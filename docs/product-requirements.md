@@ -1,0 +1,72 @@
+# FOSS ensemble-management app — product requirements (v0, from interview 2026-10-10)
+
+## Positioning
+- "lichess to ChoirGenius's chess.com": one flagship hosted multi-tenant instance, free/donation-funded; self-host possible but secondary.
+- License: AGPL-3.0 core; MIT/Apache SDKs, API clients, embeddable widgets.
+- Operator: Richard, side project; formalize governance (nonprofit / fiscal sponsor) after adoption.
+- Economics: free core with all features; fair-use quotas on storage/email; paid "patron" tiers only lift quotas (cost recovery).
+- Beachhead: auditioned/semi-pro community choirs (20–150, concert-cycle based). The model should fit any performing-arts group of 15+ organized around performances and rehearsals (dance, band, theater). Avoid minors/guardians early.
+- Timeline: shadow-run alongside CG + Monday + Gaggle in 2026–27; Cantori fully migrated Sept 2027.
+
+## Up-front architecture decisions
+1. Production-centric spine: Org → Season → Production (states incl. *proposed*) → Events. Membership is mostly derived from per-production commitment.
+2. Gig workflow is first-class: proposed Production + tentative events → availability poll → go/no-go → roster selection → per-date assignment → normal attendance.
+3. Events and Tasks are separate entities; tasks/deadlines render on calendars.
+4. Global person identity across orgs; org-scoped data with person-controlled sharing; unified in-app calendar. Multiple ICS feeds per org (e.g. events vs admin deadlines).
+5. Audience expressions (boolean set algebra over roles, sections, commitment, labels) are a core primitive. They drive mailing lists, permissions, surveys, reminders, and visibility.
+6. Permissions: built-in roles in v1; the model is ready for custom capability roles scoped by audience expressions.
+7. The app is the mail system: native list addresses, inbound replies, threading, archives (replaces Gaggle). Deliverability is critical.
+8. Audit trail on all data changes.
+9. Sensitive PII (passport, medical, emergency contact) is native with field-level encryption, per-field visibility, and access logging.
+10. Per-tenant metering/quotas from day 1.
+11. Full export at any time; first-class importers (ChoirGenius, Monday, CSV/Sheets, competitors where feasible).
+12. Native iOS/Android apps from day 1, alongside web.
+
+## Differentiators
+- Modern, fast, Monday-grade admin UX (inline-editable grids, bulk ops).
+- App-native rich reporting with embedded policy context (rehearsal debrief, pre-rehearsal dashboard, next-production pipeline) plus digests.
+- Attendance policy: v1 = linked policy doc + counts, with per-event weight and partial rules. Stretch goal: an escalation ladder where each step becomes a tracked case (assigned / acknowledged / resolved, audited).
+- RSVP UX: multi-select "yes" across a whole cycle, one-click withdraw from a cycle, season-scale commitment asks (e.g. "audition accepted — commit to the season?").
+- Workflows and automation: configurable reminder rules, templated lifecycle emails (welcome, returner, onboarding).
+- Member UX: photo-rich directory, bios and fun facts, face-name games, seating-neighbor intros, subtle opt-in birthdays. No chat; link out to WhatsApp/Slack.
+- Direct capture/upload of rehearsal recordings.
+- Native rendering of policy docs and handbooks (no PDF download); rich embeds for YouTube and Google Docs.
+
+## Scope
+**In:** roster/profiles; configurable ordered, colored sections; auditions pipeline + onboarding (external scheduling); productions/events/RSVP/attendance; kiosk/QR self check-in; leave-of-absence requests with approval; tasks/deadlines; mail system; bulletins/announcements; surveys (native, plus external form-builder integration); forms and document signing (waivers, handbook ack, photo release); full music library (PDFs, learning tracks, recordings, setlists, physical copies, in-app viewer/player); production ops (contractors: fees/contracts/W9; venues; repertoire/artistic planning); badge/name-tag printing; embeddable website widgets; public API, webhooks, Zapier.
+
+**Later:** riser/seating charts; uniform/costume inventory; music-learning assessments; SMS; umbrella orgs; ChorusClass/SingUnited-style integrations; payments (prefer free rails such as Venmo/Zelle; fee-taking processors maybe v2/v3).
+
+**Out:** public website CMS; member volunteer sign-ups; grants/donors/board action items/marketing; canned birthday/travel reports (replaced by surveys + profile features); chat.
+
+## Current-stack disposition
+- Attendance report → live rehearsal debrief + digest.
+- Projected report → pre-rehearsal dashboard.
+- Consistency report → cut (single system of record); commitment-vs-RSVP checks become in-app validation.
+- Nags → reminder rules.
+- Looking-ahead report → next-production pipeline view.
+- Welcome emails → lifecycle templates.
+- Retreat 2x weighting → per-event weights.
+- Section colors/sort → configurable sections.
+- Always-CC addresses → standing list subscribers.
+- List flags → audience expressions + opt-in lists.
+
+## Risk policies
+- Copyrighted scores/tracks are visible to org members only, with no public links; DMCA process + registered agent; ToS puts licensing responsibility on the org.
+
+## Open design gaps (resolve in the technical phase)
+1. **Ops burden vs. ambitions.** A solo-run free host + inbound mail system + native apps on day 1 + field-level-encrypted sensitive PII are each heavy commitments. Deliverability, app-store review, and key management are the riskiest. Something must be cut or staged against the Sept 2027 deadline.
+2. **Email deliverability is existential.** The AAD/O365 approach already failed on deliverability to guest/Gmail addresses. Multi-tenant sending needs SPF/DKIM/DMARC per tenant or a shared domain, bounce/complaint handling, suppression lists, and isolation so one bad tenant can't hurt the others.
+3. **Abuse on a free multi-tenant host.** Spammers can abuse lists; pirates can abuse file storage. This needs an org signup gate/verification, rate limits, and quotas.
+4. **Audience-expression semantics.** This primitive drives lists, permissions, surveys, and reminders. Design up front: membership over time (who drops off when the season or production changes), standing subscribers, list snapshots vs. live evaluation for sent messages, and performance.
+5. **Retention vs. deletion.** Choirs need long memory (alumni, waitlists, returners after years off). That conflicts with GDPR erasure and with a global identity shared across orgs. Define what an org keeps when a person deletes their account or leaves.
+6. **Escalation cases.** Tracked attendance cases create records about singers' standing. Decide visibility, whether the singer is notified, tone, and retention.
+7. **Bus factor and trust.** Orgs may hesitate to depend on one volunteer's host. A credible exit (full export + documented self-host) is part of the pitch, not optional.
+
+## Competitive notes (detail in [competitor-landscape.md](competitor-landscape.md))
+- No credible FOSS incumbent (Choir Concierge has a public repo but no license; ChurchCRM is church-focused; syncope is brand new).
+- No competitor has a public API, webhooks, or Zapier support, or publishes GDPR/accessibility commitments.
+- The gig/availability → roster workflow is unclaimed.
+- Chorus Connection validates the production ("Concerts") spine. Choir Concierge (solo dev, Laravel) proves inbound email lists and single-identity multi-tenancy are feasible.
+- Choirmate sets the member bar for practice tools (loop, speed, piano, annotations).
+- Price ceiling is low ($120–$1,100/yr). Easy migration + clearly better UX must carry the switch, not "free" alone.

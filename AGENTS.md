@@ -1,0 +1,14 @@
+# ensemble
+
+FOSS (AGPL) ensemble-management app: the "lichess to ChoirGenius's chess.com". It is intended to replace Cantori New York's current stack: ChoirGenius, Monday.com boards, and the Python/Azure Functions automation in `../cantori-attendance` and `../MondaySync`.
+
+## Status
+- Product requirements interview: **done** (2026-10-10).
+- Technical phase (stack, hosting, email provider, scope staging vs. the Sept 2027 deadline): **next**.
+
+## Read first
+- [docs/product-requirements.md](docs/product-requirements.md) covers decisions, scope, differentiators, and **open design gaps**.
+- [docs/competitor-landscape.md](docs/competitor-landscape.md) has the feature matrix and takeaways for ChoirGenius, Chorus Connection, Choir Concierge, and Choirmate.
+- [docs/current-stack.md](docs/current-stack.md) inventories what Cantori uses today. It informs the importers and migration.
+
+Treat the "Up-front architecture decisions" in the requirements doc as settled unless the user reopens them.
