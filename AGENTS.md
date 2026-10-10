@@ -8,7 +8,7 @@ FOSS (AGPL) ensemble-management app: the "lichess to ChoirGenius's chess.com". `
 
 ## Read first
 - [docs/product-requirements.md](docs/product-requirements.md) covers decisions, scope, differentiators, and **open design gaps**.
-- [docs/competitor-landscape.md](docs/competitor-landscape.md) has the feature matrix and takeaways for ChoirGenius, Chorus Connection, Choir Concierge, and Choirmate.
+- [docs/competitor-landscape.md](docs/competitor-landscape.md) has the feature matrix and takeaways for ChoirGenius, Chorus Connection, HarmonySite, Choir Concierge, and Choirmate.
 - [docs/current-stack.md](docs/current-stack.md) inventories what Cantori uses today. It informs the importers and migration.
 
 Treat the "Up-front architecture decisions" in the requirements doc as settled unless the user reopens them.

@@ -1,51 +1,90 @@
 # Competitive landscape (researched 2026-10-10)
 
-Sources: public marketing pages, help centers, app-store metadata, GitHub API, plus a read-only crawl of the Cantori ChoirGenius instance and Monday workspace. Review sites (G2, Capterra, Reddit) returned 403 errors, so **no independent complaint data was collected**.
+Sources: public marketing pages, help centers, WordPress REST APIs, app-store metadata, GitHub API, and a read-only crawl of the Cantori ChoirGenius instance and Monday workspace. Review-site and Reddit pages blocked the agents; the user saved some manually (see "Voice of the customer").
 
 ## Snapshot
 
-| | ChoirGenius (G4) | Chorus Connection | Choir Concierge | Choirmate |
-|---|---|---|---|---|
-| Scale claim | "500+ choirs" | none found | small (solo founder) | "100k+ singers", 4.8★ (584 ratings) |
-| Pricing | Flat tiers $264 / $528 / $1,056 per yr (nonprofit); +50% for-profit; $500 onboarding | Per-user, from $300/yr; ~$1,800/yr at 300 users; setup fee | Free ≤5 users; $119 / $199 / $289 per yr; all features | Freemium (≤50 members free); $320 / $640 per yr group tiers; $4.99/mo per singer |
-| Heritage | Barbershop (BHS world champ CEO) | Generalist; youth-choir strong | Barbershop (Australia) | Consumer/community; practice-first |
-| Stack | Drupal 7 (!), per-tenant subdomain + DB, AWS | Server-rendered app, Stripe, Filestack | Laravel 9 + Inertia/React, stancl/tenancy, Mailgun + IMAP | Native mobile + web |
-| Mobile | Native (2023), 4.2★ with n=15 | Native "Prelude" (2025/26), member-side only; admin web-only | PWA | Native-first |
-| Open source | No | No | Public repo, **no license** (all rights reserved) | No |
+| | ChoirGenius (G4) | Chorus Connection | HarmonySite | Choir Concierge | Choirmate |
+|---|---|---|---|---|---|
+| Scale claim | "500+ choirs" | none found | no count; 38% of sites are white-labeled "Making Music Platform" (UK, ~4,000 member groups) | small (solo founder) | "100k+ singers", 4.8★ (584 ratings) |
+| Pricing | Flat tiers $264 / $528 / $1,056 per yr (nonprofit); +50% for-profit; $500 onboarding | Per-user, from $300/yr; ~$1,800/yr at 300 users; setup fee | **Flat $250/yr** ($160 quartet); add-ons bring it to ≈$470–500/yr fully loaded; free setup | Free ≤5 users; $119 / $199 / $289 per yr; all features | Freemium (≤50 members free); $320 / $640 per yr group tiers; $4.99/mo per singer |
+| Heritage | Barbershop (BHS world champ CEO) | Generalist; youth-choir strong | Barbershop (Brisbane, 2001); Barbershop Harmony Australia's platform; also clubs, orchestras, bands | Barbershop (Australia) | Consumer/community; practice-first |
+| Stack | Drupal 7 (!), per-tenant subdomain + DB, AWS | Server-rendered app, Stripe, Filestack | Custom PHP/MySQL, self-run dedicated servers | Laravel 9 + Inertia/React, stancl/tenancy, Mailgun + IMAP | Native mobile + web |
+| Mobile | Native (2023), 4.2★ with n=15 | Native "Prelude" (2025/26), member-side only; admin web-only | Native (2023, third-party built), 4.5★ (32 ratings); member-side only; $40/yr add-on | PWA | Native-first |
+| Owner | Groupanizer (commercial) | Commercial | **Nonprofit "Virtuous Community" since Aug 2025** | Solo dev | Commercial |
+| Open source | No | No | No | Public repo, **no license** (all rights reserved) | No |
 
 ## Feature matrix (Y = yes, P = partial, N = no/not found, ? = unknown)
 
-| Feature | CG | CC | CCon | CM |
-|---|---|---|---|---|
-| Roster, custom fields, roles/labels | Y | Y | Y | P |
-| Audition pipeline | P (registration tracks) | N | Y (audition songs + onboarding checklists) | N |
-| Riser / seating charts | Y ("Places") | P ("coming soon") | Y | N |
-| Concert-cycle / production spine | N (flat events) | **Y ("Concerts" tie roster, set lists, attendance, payments)** | N | P (set lists) |
-| RSVP Yes/No/Maybe(+Virtual) | Y | Y (lockable, follow-up by bucket) | Y | Y |
-| Attendance weights / partial credit | P (partial w/ grace minutes) | **Y (points, fractional)** | P | P |
-| Leave requests / excused absences | Y (Team+) | Y | ? | Y (leave status) |
-| QR / camera check-in | Y | Y (beta) | N | N |
-| Availability polling / gig workflow | P (time-slot sign-ups) | N | N | P (section polls) |
-| Music library + learning tracks | Y | Y | Y | Y |
-| In-app player (loop / speed / offline) | P (offline) | Y | Y (mini-player, pitch pipe) | **Y (piano, annotations, smartwatch recording)** |
-| Learning-status assessment | Y | N | Y | N |
-| Native email lists w/ addresses | Y | **Y (per status/section/group/concert, archives, approved senders)** | **Y (broadcast, discussion "chat lists", forwarders; IMAP inbound)** | N (in-app chat) |
-| Boolean audience composition | P (AND added recently) | P (overlapping taxonomies) | ? | N |
-| Push notifications | Y | ? | P (PWA) | Y |
-| SMS | N | N | N | N |
-| Chat | N | N | P (email threads) | Y |
-| Bulletin / feed | Y | Y | N | N |
-| Forms / e-sign | Y | N | P (checklists) | N |
-| Store / dues / donations / ticketing | Y (own Stripe, no platform fee) | Y (Stripe; ticketing 2.5% + $1) | P (fee tracking only) | N |
-| Volunteers | Y (points) | P (Groups) | N | N |
-| Public website CMS | Y | N | N | N |
-| Embeddable widgets | ? | N | N | N |
-| ICS calendar feed | Y | Y | Y | Y (Premium) |
-| Multi-org single identity | P (linked accounts in app) | P (account chooser) | **Y (one login, unified dashboard)** | ? |
-| Youth / guardian model | Y (Executive) | Y | N | N |
-| Public API / webhooks / Zapier | N | N | N | N |
-| Data export | P (imex, CSV) | P (CSV; 15-day post-termination window) | P (Excel lib, unmarketed) | ? |
-| GDPR / DPA / accessibility statement | N / N | N / N | ? | ? |
+| Feature | CG | CC | HS | CCon | CM |
+|---|---|---|---|---|---|
+| Roster, custom fields, roles/labels | Y | Y | Y (photo, partner, birthday, clothing sizes, member map) | Y | P |
+| Delegated "positions" with auto email aliases | P (roles) | P (permission levels) | **Y (President@, Librarian@, … auto-maintained)** | P | N |
+| Audition pipeline | P (registration tracks) | N | ? | Y (audition songs + onboarding checklists) | N |
+| Riser / seating charts | Y ("Places") | P ("coming soon") | Y (drag-drop, multiple saved "stacks", face/section views) | Y | N |
+| Concert-cycle / production spine | N (flat events) | **Y ("Concerts" tie roster, set lists, attendance, payments)** | N (events + "ensembles") | N | P (set lists) |
+| RSVP Yes/No/Maybe(+Virtual) | Y | Y (lockable, follow-up by bucket) | Y (availability) | Y | Y |
+| Attendance weights / partial credit | P (partial w/ grace minutes) | **Y (points, fractional)** | ? | P | P |
+| Leave requests / excused absences | Y (Team+) | Y | ? | ? | Y (leave status) |
+| QR / camera check-in | Y | Y (beta) | Y (app-only) | N | N |
+| Availability polling / gig workflow | P (time-slot sign-ups) | N | P (availability + polls) | N | P (section polls) |
+| Music library + learning tracks | Y | Y | Y (+ choreography video, copyright metadata, download tracking, BarbershopTags.com) | Y | Y |
+| Physical inventory (library copies, uniforms, equipment) | P (music stock) | N | **Y (custom "Libraries": music, uniforms, equipment)** | N | N |
+| In-app player (loop / speed / offline) | P (offline) | Y | Y (speed, pan, loop, multi-track, shareable playlists) | Y (mini-player, pitch pipe) | **Y (piano, annotations, smartwatch recording)** |
+| Learning-status assessment | Y | N | Y (with phone voice-memo submission) | Y | N |
+| Native email lists w/ addresses | Y | **Y (per status/section/group/concert, archives, approved senders)** | Y (auto-maintained, e.g. tenors@) | **Y (broadcast, discussion "chat lists", forwarders; IMAP inbound)** | N (in-app chat) |
+| Boolean audience composition | P (AND added recently) | P (overlapping taxonomies) | ? | ? | N |
+| Push notifications | Y | ? | Y (app) | P (PWA) | Y |
+| SMS | N | N | **Y (group SMS)** | N | N |
+| Chat | N | N | N (bulletin board, comments) | P (email threads) | Y |
+| Bulletin / feed | Y | Y | Y (+ suggestion box) | N | N |
+| Polls / surveys | ? | N | Y | N | Y |
+| Forms / e-sign | Y | N | ? | P (checklists) | N |
+| Dues invoicing | Y | Y (store, payment plans) | **Y (one-click, auto-calculated periods; card/PayPal/bank/cheque)** | P (fee tracking) | N |
+| Store / ticketing | Y (own Stripe, QR tickets) | Y (Stripe; ticketing 2.5% + $1) | Y (cart; own ticketing or trybooking.com) | N | N |
+| Donations | Y (tax receipts) | N | N | N | N |
+| Accounting integration | N (CSV) | N (CSV) | **Y (Xero, $50/yr)** | N | N |
+| Volunteers | Y (points) | P (Groups) | P (positions/committees only) | N | N |
+| Public website CMS | Y | N | **Y (inline editing; public + members on one domain)** | N | N |
+| Embeddable widgets | ? | N | P (RSS feeds) | N | N |
+| ICS calendar feed | Y | Y | ? | Y | Y (Premium) |
+| Multi-org single identity | P (linked accounts in app) | P (account chooser) | **Y (app multi-site login + shared parent-body DB)** | **Y (one login, unified dashboard)** | ? |
+| Umbrella / parent-body org | ? | N | **Y (e.g. Barbershop Harmony Australia + all member choruses share one DB, since 2014)** | N | N |
+| Youth / guardian model | Y (Executive) | Y | ? | N | N |
+| Public API / webhooks / Zapier | N | N | N | N | N |
+| Data export | P (imex, CSV) | P (CSV; 15-day post-termination window) | ? (import free; export undocumented) | P (Excel lib, unmarketed) | ? |
+| GDPR / DPA / accessibility statement | N / N | N / N | N / N (no privacy page found; SSL is a $30 add-on) | ? | ? |
+| Public docs / KB / forum | In-tenant only | Y (HubSpot help center) | **N (support is 24×7 phone/email, founder answers personally)** | N | ? |
+
+## HarmonySite (harmonysite.com) — deep dive
+- **History:**
+  - Mark Virtue, a Brisbane programmer and barbershop singer, built a site for his chorus in 2001 and productized it as "HarmonySite" in 2012 at a $250/yr flat price.
+  - 2014: a shared-database architecture let **Barbershop Harmony Australia** and all its choruses share one member DB, and BHA "switched en masse".
+  - 2018–19: UK charity **Making Music** (~4,000 member groups) white-labels it as "Making Music Platform"; these are 38% of all HarmonySites by 2024.
+  - 2023: native app built by a contractor; adopted by 50% of groups within a year.
+  - **Aug 2025: ownership moved to the nonprofit "Virtuous Community".** That is the closest thing in the market to our lichess model, though it's closed source. (harmonysite.com/history/)
+- **Segments:** choirs of all kinds, barbershop, orchestras and marching bands, and also non-music clubs (Rotary, Lions, Toastmasters), art societies, and chambers of commerce: "any group that has members and events".
+- **Pricing (harmonysite.com/pricing/, USD, no tax):**
+  - Base: $250/yr, including 1 GB hosting, 24×7 phone/email support, training, and a 1-month trial.
+  - Add-ons: app $40, unlimited storage $50, nightly offsite backup $40, Scheduled Tasks automation $40, Xero $50, domain $30/yr, SSL $30 one-time.
+  - Fully loaded ≈ $470–500/yr, which matches the Reddit "≤$480" claim.
+  - Content-entry service AUD $80/hr; CSV import free.
+- **Why fans call it a superset:** one flat fee bundles a public website CMS, member DB, positions with auto aliases, email lists + SMS + push, dues invoicing + store + ticketing + Xero, music library with copyright tracking, physical inventory, riser stacks, assessments, polls, a suggestion box, and a native app.
+  - The claim is **mostly true for breadth**. Exceptions: no donations (ChoirGenius has them), no points-based volunteers, no API, no production/cycle spine, and no evidence of inbound-reply email handling.
+- **Weaknesses:**
+  - Heavy, dated WordPress/Avada marketing site.
+  - No public documentation, KB, or forum; the changelog is sparse.
+  - No privacy/GDPR page; HTTPS is a paid add-on.
+  - Support historically meant the founder personally (bus factor, partly mitigated by the nonprofit transfer).
+  - Admin tools are not in the app.
+- **Design ideas worth taking:**
+  - Inline "edit where you see it" admin. There is no separate backend; the same page shows more to members and admins.
+  - **Positions with auto-maintained role aliases** (treasurer@ follows whoever holds the office). This is a natural fit for our audience expressions + mail system.
+  - Generic custom "Libraries" for physical assets (uniforms, equipment, music copies).
+  - Copyright-oriented download tracking on scores.
+  - Shareable learning-track playlists.
+  - Parent-body shared DB, which is relevant to our "umbrella orgs: later" item and to global identity.
+  - Distribution via an umbrella association reseller (Making Music, BHA). **That channel is likely the most effective way to win many groups at once**, and it matters for go-to-market, since these products are sticky.
 
 ## Adjacent products (orchestra / theater) — and the "ensemble" name
 
@@ -142,3 +181,8 @@ Donor/patron management (multiple requests), volunteer sign-ups, dues payment, m
 7. **Nobody publishes GDPR, DPA, or accessibility commitments.** That's a cheap credibility win.
 8. **Pricing ceiling is low:** $120–$1,100/yr. The FOSS "free" pitch saves orgs only modestly, so switching must also be *easier* (importers) and *better* (UX).
 9. **Choirmate frames attendance as grant-reporting evidence.** That's worth a canned export.
+10. **HarmonySite is the breadth benchmark and the closest analog to our model.**
+    - It's nonprofit-owned since 2025, flat $250/yr, and its fans call it a superset.
+    - Our scope deliberately omits several things it bundles: website CMS, dues invoicing, SMS, store/ticketing, and Xero. We need a clear answer to "why switch from HarmonySite?" Ours is: FOSS + API + gig/production workflow + modern UX + inbound mail + importers.
+    - **Its growth came through umbrella associations** (Barbershop Harmony Australia, Making Music UK). For a sticky market, partnering with an umbrella body such as Chorus America, NY Choral Consortium, or a national association may beat choir-by-choir conversion. That argues for revisiting "umbrella orgs: later" during go-to-market planning.
+    - Steal: positions with auto-maintained role email aliases; custom physical-asset libraries; inline "edit where you see it" admin.
