@@ -62,6 +62,8 @@
 5. **Retention vs. deletion.** Choirs need long memory (alumni, waitlists, returners after years off). That conflicts with GDPR erasure and with a global identity shared across orgs. Define what an org keeps when a person deletes their account or leaves.
 6. **Escalation cases.** Tracked attendance cases create records about singers' standing. Decide visibility, whether the singer is notified, tone, and retention.
 7. **Bus factor and trust.** Orgs may hesitate to depend on one volunteer's host. A credible exit (full export + documented self-host) is part of the pitch, not optional.
+8. **Support burden.** Chorus Connection's moat is hand-holding support (100% positive in reviews). A solo operator can't replicate that. Self-serve onboarding, importers, in-app docs, and a community forum are required, and so is a UX self-explanatory enough that low-tech members and first-time admins rarely need help.
+9. **Web parity.** Native apps are decided, but every member flow must also work on the web, because some members can't or won't install apps.
 
 ## Competitive notes (detail in [competitor-landscape.md](competitor-landscape.md))
 - No credible FOSS incumbent (Choir Concierge has a public repo but no license; ChurchCRM is church-focused; syncope is brand new).

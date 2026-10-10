@@ -86,6 +86,52 @@ Sources: public marketing pages, help centers, app-store metadata, GitHub API, p
 
 Treat `ensemble` as a **working codename only**. Choose a distinct public name, and check USPTO plus app stores, before any launch branding.
 
+## Voice of the customer (Capterra/GetApp + Reddit, read 2026-10-10)
+Sources the user saved manually:
+- Capterra page 2 of Chorus Connection reviews: 4.8★ (42); **most reviews are "vendor referred – incentive offered"**.
+- GetApp Chorus Connection listing: value 4.6, features 4.4, ease of use 4.5.
+- Three r/Choir threads: "Choir management platforms" (~5 months old), "A cappella admin overload!" (~1 year), "What's the most important features of choir management software?" (~1 year).
+
+Most other products had **zero** reviews on review sites, so this market is too small for review sites to be a meaningful channel.
+
+### What people actually use (the real competition is DIY)
+- **Patchwork stacks:** WhatsApp/Slack/Discord + Google Drive/Dropbox + Google Sheets (names × dates with yes/no/late dropdowns) + Google Groups/groups.io + SignUpGenius (per-concert participation) + Google Forms (registration, polls) + a private Facebook group.
+- **A solo admin "drowning in Google Sheets".** Every join/leave forces manual updates to the email list, music-loan returns, and the attendance list. → This is exactly our audience-expression + lifecycle-automation pitch.
+- **Commercial names that came up:**
+  - Chorus Connection (most mentions; choirs of 50–300).
+  - ChoirGenius (praised for library + part-predominant tracks).
+  - **HarmonySite** (≤$480/yr with all add-ons; fans call it the best value; includes website hosting; 4-month to 1-year rollouts).
+  - **Planning Center** (church; praised for its playlist player with per-part tracks and **A-B section looping**).
+  - **choirhub.app** (repeatedly plugged, possibly by its own staff).
+  - Band (found clunky), TeamApp, ChurchTools, Presli (attendance; "support not answering").
+  - Several **solo hobbyist builders**: a German PWA at <€1/user/yr, plus syncope. The space attracts hobbyists; quality and longevity are the differentiators.
+- **Budgets are tiny:** a student choir had €0 software spend and could stretch to €100–150/yr "only if it significantly reduces workload". A church choir director found Excel adequate for the library.
+
+### Validations of our decisions
+- **Separate announcements from chatter.** People hate important info getting buried in WhatsApp. "WhatsApp communities" with announcement-only groups are a common workaround. → Supports native lists/bulletins + linking out for chat.
+- **A web version is mandatory.** "99.99% chance at least one member can't use the app." Native apps alone would exclude people.
+- **Adoption reality:** "at least one-third of members use it consistently." Our reminder rules + digests need to work for the other two-thirds.
+- **Taking attendance is painful.** Late arrivals get missed; "a new alto in a blue sweater but I can't read their name tag"; name tags are written by hand each rehearsal. → Validates kiosk/QR check-in, badge printing, and the face-name directory.
+- **Alumni reach.** Alumni span generations and platforms (older ones on Facebook, younger ones not), so email plus a persistent alumni database is wanted. → Global identity + retained alumni.
+- **Library as a repertoire database.** Church choirs cycle through ~40 pieces/yr out of a 200+ library, need metadata (composer, key, voicing, theme by week), and reuse pieces years later. Chorus Connection reviewers ask for "choral library inventory and management". → Our full library + physical-copy tracking; add rich, sortable metadata.
+- **Practice player expectations:** per-part tracks, part-predominant mixes, A-B looping, playlists per cycle.
+
+### Complaints about Chorus Connection (the market leader)
+- "You **can't email a group you don't belong to**." When a member quits or dies, they're still expected to pay dues and attend; "these modules are **not fully integrated**." → Direct support for derived membership and lifecycle cascades.
+- Learning curve; the admin UI is confusing at first; "not all very self-explanatory"; "more entries could be linked". → Our UX differentiator.
+- Support gets swamped at season start; issues take a long time to resolve.
+- Specific missing features: donor/patron database (×3), volunteer sign-ups, newcomer registration form, video uploads, library inventory, sort attendance by first name, clunky parent/child accounts, weak ticketing, virtual-choir assembly.
+
+### Hard truth: support is the incumbent's moat
+On GetApp, **100%** of reviewers who mention Chorus Connection's support are positive: proactive check-ins, phone walkthroughs, building requested features. A solo FOSS operator can't match that by hand. We need:
+- Self-serve onboarding (importers, guided setup, sample data).
+- In-app docs.
+- A community forum.
+- A product so self-explanatory that support is rarely needed.
+
+### Demand signals for things we scoped OUT or LATER
+Donor/patron management (multiple requests), volunteer sign-ups, dues payment, mass texts, and ticket sales ("something my choir was really wanting"). European users need real association accounting (fiscal years, reimbursements). Keep these out, but **make the API/webhooks good enough that integrations can fill the gap** (e.g. Arts People, donor CRMs, SignUpGenius-style tools).
+
 ## Takeaways for us
 1. **No credible FOSS incumbent.** The closest projects are ChurchCRM (MIT, mature, church-focused) and syncope (Apache-2.0, Django, created 2025, 0★). The lichess slot is open.
 2. **Nobody has an API, webhooks, or Zapier.** This is a cheap, durable differentiator and fits FOSS ethos.
