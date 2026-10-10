@@ -1,6 +1,6 @@
 # ensemble
 
-FOSS (AGPL) ensemble-management app: the "lichess to ChoirGenius's chess.com". It is intended to replace Cantori New York's current stack: ChoirGenius, Monday.com boards, and the Python/Azure Functions automation in `../cantori-attendance` and `../MondaySync`.
+FOSS (AGPL) ensemble-management app: the "lichess to ChoirGenius's chess.com". `ensemble` is a **working codename only**; the name is taken in this niche (see competitor-landscape.md). It is intended to replace Cantori New York's current stack: ChoirGenius, Monday.com boards, and the Python/Azure Functions automation in `../cantori-attendance` and `../MondaySync`.
 
 ## Status
 - Product requirements interview: **done** (2026-10-10).

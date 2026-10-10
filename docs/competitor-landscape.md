@@ -47,6 +47,45 @@ Sources: public marketing pages, help centers, app-store metadata, GitHub API, p
 | Data export | P (imex, CSV) | P (CSV; 15-day post-termination window) | P (Excel lib, unmarketed) | ? |
 | GDPR / DPA / accessibility statement | N / N | N / N | ? | ? |
 
+## Adjacent products (orchestra / theater) — and the "ensemble" name
+
+### Ensemble Manager (ensemblemanager.com)
+- **What:** SaaS for **orchestras** that hire per-service musicians. It was founded by Tony Edwards, an Austin Symphony musician. Their main page shows "Austin Symphony"; no other client names are visible (testimonials load from their API).
+- **Pricing (à la carte, per month):** Basic $150; Payroll add-on $50; Stage Plots add-on $35; Audition add-on $50. Data import is "basic" self-serve, with paid custom import.
+- **Features:**
+  - **Basic:** seasons → concerts (with schedules, repertoire, and per-concert rosters with templates); musician portal; contact management; practice-part downloads; calendar sync; online contracts; custom email notifications (email + text, "hashtag" group targeting); export of all data.
+  - **"Auto Hire":** automatically emails offers down a ranked list of musicians until someone accepts the gig. This is a gig-staffing workflow similar to our gig workflow, but it is hire-down-a-list rather than poll-the-membership.
+  - **Payroll:** default pay rates per member; payroll auto-generated from the concert roster; extras (cartage, doubling, mileage, dues); attendance adjustments; Excel export. Partnership with ART Payroll (employer-of-record, union benefits).
+  - **Stage plots:** scaled ensemble/stage plot designer, auto-generated from the concert roster, exported to PDF and visible to musicians and crew.
+  - **Auditions:** listings, applications, audio/video submissions, live/virtual scheduling, panel evaluation.
+  - **Also:** season budgets, todos, venues, a "Guru" support-login feature.
+- **Privacy claims:** collects name, cell, email, and optional address; "encrypted, no plaintext"; no analytics or cookie tracking; not for under-13s.
+- **Stack:** Angular SPA (marketing + app in one bundle), PHP endpoints (`/api/admin/*.php`), Firebase. Web only; no native app found. Not open source.
+- **Relevance:** Its per-concert roster + contracts + payroll model is a good reference for our "production ops / contractors" scope (Cantori's Players boards). "Auto Hire" and roster-derived stage plots are ideas worth stealing.
+
+### Ensemble: Performing Arts OS (ensembleos.com, Ensemble Incorporated)
+- **What:** A native iOS/Android app for **theater productions**, especially youth and regional musical theater. It serves directors, cast, crew, **parents**, and the audience. Use-case pages list theatres, orchestras, dance studios, and performing-arts orgs. iOS: 4.6★ (89 ratings), launched Nov 2023, v2.0.8 released Oct 2026 (active).
+- **Features:**
+  - Production-centric show pages (current, past, and upcoming).
+  - Push-notification announcements.
+  - Moderated cast posts (admin-approved).
+  - **"RoleCall"** rehearsal-call scheduling (who is called when).
+  - Calendar.
+  - Audience "Bravos" (fan encouragement).
+  - Ticketing / ancillary revenue.
+  - Roadmap: volunteers, donations.
+- **Pricing:** free for members; org pricing via "Book a Demo" (undisclosed). Marketing site on Wix. Not open source.
+- **Relevance:**
+  - Validates the cross-discipline, production-centric thesis and a parent/family-heavy theater market (which we deferred).
+  - Per-scene/role rehearsal calls ("RoleCall") are a theater-specific twist on per-date casting.
+
+### Naming implication
+"Ensemble" is crowded in this exact niche:
+- **Ensemble Inc / ensembleos.com** has the app-store name "Ensemble" in performing arts.
+- **ensemblemanager.com** is an orchestra SaaS.
+
+Treat `ensemble` as a **working codename only**. Choose a distinct public name, and check USPTO plus app stores, before any launch branding.
+
 ## Takeaways for us
 1. **No credible FOSS incumbent.** The closest projects are ChurchCRM (MIT, mature, church-focused) and syncope (Apache-2.0, Django, created 2025, 0★). The lichess slot is open.
 2. **Nobody has an API, webhooks, or Zapier.** This is a cheap, durable differentiator and fits FOSS ethos.
