@@ -141,7 +141,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Isolation:** one SES tenant per org, each with its own configuration set and reputation policy. Transactional and list mail go in separate configuration sets. Verify the limits of SES's 2025 tenant features.
 - **Adapter:** `MailProvider`, implemented by SES and by SMTP (the self-host default).
 - **Domains:**
-  - **Platform domain:** a domain we own. Org list addresses use per-org subdomains: `<list>@<org>.lists.<platform-domain>`.
+  - **Platform domain:** `jointactus.com`, registered at Cloudflare Registrar on 2026-10-11 (its zone is on Cloudflare, per ADR-013). It serves both the app and all mail. Org list addresses use per-org subdomains: `<list>@<org>.lists.jointactus.com`.
   - **Bring-your-own-domain** comes later. `lists.cantorinewyork.com` is the first dogfood. Never send from the root of `cantorinewyork.com`.
   - **Testbed mail** goes only from the operator's personal-project domains, so experiments can't damage a reputation that matters.
 - **Compliance:**
@@ -380,7 +380,7 @@ Researched Gaggle Mail, groups.io, and Mailman 3, plus the ChoirGenius list type
   | Always list | list | list | `Reply-To: list` | — |
 
 - **Header rewriting:**
-  - `From: "Alice Smith via Sopranos" <sopranos@<org>.lists.<platform-domain>>` (Mailman's `munge_from`), which keeps DMARC alignment.
+  - `From: "Alice Smith via Sopranos" <sopranos@<org>.lists.jointactus.com>` (Mailman's `munge_from`), which keeps DMARC alignment.
   - **Reply-To carries the sender's real address** wherever the policy routes replies to the sender.
     - Posting to a list therefore shows your address to its recipients, whatever your email-visibility setting.
     - The composer says so before sending.
@@ -548,7 +548,7 @@ This covers everything except list mail, which follows ADR-023's per-list delive
   - Previews render against a real recipient, and test sends go to the author.
   - Built-in system notifications use templates owned by the code.
 - **Sender identity:**
-  - From: `"<Org> via Tactus" <notify@<org>.<platform-domain>>`, sent through the transactional configuration set (ADR-012).
+  - From: `"<Org> via Tactus" <notify@<org>.jointactus.com>`, sent through the transactional configuration set (ADR-012).
   - Reply-To is a position alias chosen per rule or template (e.g., attendance@), or no-reply.
   - Personal notifications (mentions, comments) use signed `reply+<token>` addresses (ADR-023).
 - **Unsubscribe:** every email in a non-mandatory category carries one-click List-Unsubscribe, which turns off email for that category in that org. Mandatory categories carry only a "manage preferences" link.
@@ -895,12 +895,7 @@ Cantori doesn't track dues or balances in ChoirGenius, so the ledger can wait un
 | **Deferred past Sept 2027** | | Everything tagged "later" in the product requirements |
 
 ## Accounts, grants, action items
-- [ ] **Buy the platform domain** (one domain for the app and all mail). The shortlist, as checked by RDAP and DNS on 2026-10-11, needs confirming at the registrar for availability and price:
-  1. `usetactus.com`
-  2. `jointactus.com`
-  3. `tactus.art`
-
-  Registered and so ruled out: `tactus.com`, `.net`, `.org`, `.co`, `.app`, `.dev`, `.io`, `.ai`, `.studio`, plus `gettactus.com`, `tactusapp.com`, and `tactushq.com`. No defensive registrations for now.
+- [x] **Buy the platform domain:** `jointactus.com`, bought at Cloudflare Registrar on 2026-10-11. It was chosen over `usetactus.com` and `tactus.art` ($140, then $90/yr). No defensive registrations for now.
 - [ ] **Register Cantori with TechSoup and Goodstack** (requires 501(c)(3) status and the EIN).
   - Then apply for: AWS nonprofit credits ($1k/yr after a $95 fee), the Apple Developer fee waiver, GitHub for Nonprofits, and Sentry's open-source sponsorship.
   - Google for Nonprofits gives Workspace only; on GCP it's just the standard free tier.
@@ -911,7 +906,7 @@ Cantori doesn't track dues or balances in ChoirGenius, so the ledger can wait un
 - [ ] **Verify** the SES tenant limits and that SES inbound is available in the chosen region.
 
 ## Open items
-1. **Platform domain:** a shortlist exists; buying it is an action item above.
+1. ~~**Platform domain**~~: `jointactus.com` (ADR-012).
 2. Product-side: all **[new]** items are decided.
 3. **Domain model:** specified in [domain-model.md](domain-model.md). Its only open items are deferred to the research round below.
 4. ~~**GDPR roles**~~: done; see ADR-034.
