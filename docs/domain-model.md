@@ -146,7 +146,7 @@ erDiagram
 | **GroupMembership** | group (manual only), org_person | **Yes** |
 | **Position** | name, category, email alias, max holders (nullable) | No |
 | **PositionHolder** | position, org_person | **Yes** |
-| **RoleAssignment** | org_person, built-in role (`org_admin`, `member`, `section_leader`, `production_manager`, `librarian`, `membership_coordinator`), scope (audience; for `production_manager`, a production) | **Yes** |
+| **RoleAssignment** | org_person, built-in role (`org_admin`, `member`, `section_leader`, `production_manager`, `librarian`, `membership_coordinator`, and `treasurer` once the ledger ships), scope (audience; for `production_manager`, a production) | **Yes** |
 | **AudienceMember** (derived) | audience/group, org_person | Materialized; refreshed by jobs (ADR-007) |
 
 **Rules:**
@@ -180,13 +180,13 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | `AuditionStage(stage category, season?)` | |
 | `CustomField(field, op, value)` | current values only; history is in the audit log |
 | `Performed(within: Range, where?: Expr, count op n)` | **history count.** `where` is evaluated `AtFact`, i.e. at each production's dates |
+| `LedgerStatus(paid \| owing \| overdue)` | v1.x, when the ledger ships (ADR-035) |
 
 - **Time defaults:**
   - Top-level operands default to `Now`.
   - Operands nested inside a history operand (`Performed`, `AttendanceScore`) default to `AtFact`.
   - So "sopranos who performed in the last 5 years" is `Performed(Last(5y), where: InSection(Soprano))`, which checks the section *at each performance*.
   - "Sopranos now who performed in the last 5 years" is `And(InSection(Soprano), Performed(Last(5y)))`.
-- **Ledger status** joins the grammar when the ledger ships (v1.x).
 - **Compilation:** the compiler emits parameterized SQL from this AST only (ADR-021), never by concatenating strings.
 
 ## 6. Tasks, forms, auditions
@@ -379,6 +379,21 @@ Org gains `tier` (`probation` / `standard` / `patron` / `patron_plus`), `enforce
 - A `restricted` org sends no outbound mail and serves no public pages. A `suspended` org is read-only, except for export.
 - Operator reads of tenant data require an active SupportGrant or break-glass. Either way, every read writes a SupportAccessLog row, which the org can see.
 
+## 15. Ledger (ADR-035; ships v1.x)
+
+| Entity | Key fields |
+|---|---|
+| **FeeSchedule** | name, amount, frequency (`season` / `term` / `year`), audience (AST), due date rule, grace days, `active` |
+| **LedgerEntry** | org_person, kind (`charge` / `payment` / `credit` / `reversal`), amount (`personal`), date, memo, source (fee schedule, one-off charge, payment claim, admin), reverses (entry, for `reversal`), reason (`sensitive`, for credits) |
+| **PaymentClaim** | org_person, amount, method, date, note, status (`pending` / `confirmed` / `rejected`), confirming admin |
+
+Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque details, plus a memo-code format).
+
+**Rules:**
+- A person's balance in an org is the sum of their LedgerEntries.
+- Confirming a PaymentClaim writes one `payment` entry.
+- Overdue means a charge is unpaid past its due date plus the schedule's grace days.
+
 ## Invariants (each one gets a test)
 1. A reference to another org's row fails at the database (composite foreign keys).
 2. An org-A request for an org-B resource returns 404 (cross-tenant tests, ADR-021).
@@ -416,6 +431,7 @@ Org gains `tier` (`probation` / `standard` / `patron` / `patron_plus`), `enforce
 34. A late-arriving offline write never overwrites a value with a later `recorded_at`.
 35. A `kiosk` credential can't read anything beyond the day's expected roster, or write anything but check-ins.
 36. Being over quota never blocks reads, exports, RSVPs, attendance, login codes, account and security mail, or urgent notifications.
+37. LedgerEntries are never updated or deleted, except by tenant purge or person purge. An entry can be reversed at most once.
 
 ## Open questions
-Deferred to the research round: the ledger.
+None. New ones get added here as they come up.

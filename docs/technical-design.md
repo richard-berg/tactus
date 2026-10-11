@@ -837,6 +837,52 @@ These ship before public signup opens. They address product gap 8: a solo operat
   - A published postmortem for every incident that affects users.
 - **Not planned:** an AI help assistant, or email support with an SLA.
 
+## ADR-034 Legal entity, GDPR roles, and analytics (accepted 2026-10-11)
+- **Legal party:**
+  - **Until cutover, Cantori is the only tenant.** Cantori is the controller of its data. The operator processes that data as a Cantori volunteer, under a short internal data-handling agreement with Cantori's board.
+  - **Before public signup opens,** Tactus gets a legal home that can sign DPAs: a fiscal sponsor (such as an Open Collective host), an LLC, or a nonprofit. **Signup stays closed until it exists** (ADR-029).
+- **Controller and processor split:**
+
+  | Data | Controller | Tactus's role |
+  |---|---|---|
+  | Global Person profile and login (ADR-009) | Tactus | Controller |
+  | Platform security and abuse data: suppression list, abuse reports, auth logs, OrgRequests, enforcement records | Tactus | Controller |
+  | Public cost and usage page | Tactus | Controller (aggregates only) |
+  | Everything in a tenant: OrgPersons (including the org's copy of shared profile fields), attendance, mail archives, forms, engagements, ledger | The org | Processor, under the Tactus DPA |
+
+  - **Data-subject requests about org data are forwarded to that org.** Tactus answers directly only for the data it controls. For example, account deletion removes the global profile (ADR-009).
+  - Choices with privacy weight inside a tenant belong to the org as controller. One example is email open tracking (ADR-026), which is an org setting.
+- **EU orgs** can join once signup opens. Transfers are covered by the DPA with Standard Contractual Clauses, plus our sub-processors' EU-US Data Privacy Framework certifications. EU data residency waits for region-pinned deployments (ADR-008).
+- **Analytics:**
+  - The product has **no third-party analytics or tracking scripts**.
+  - Usage is measured server-side as privacy-preserving aggregates only: feature usage counts per org, with no per-person profiles.
+  - The marketing site may use cookieless analytics.
+
+## ADR-035 Ledger (accepted 2026-10-11; ships v1.x, after cutover)
+Cantori doesn't track dues or balances in ChoirGenius, so the ledger can wait until after cutover. Entities are in [domain-model.md](domain-model.md) §15.
+
+- **Model:**
+  - Each person has one account per org, made of **append-only entries**: `charge`, `payment`, `credit` (covering waivers, discounts, and scholarships), and `reversal`.
+  - **The balance is the sum of the entries.** A mistake is corrected with a reversal entry that points to the original; entries are never edited.
+  - Each org has one currency.
+  - **This is not double-entry bookkeeping.** The treasurer's accounting tool remains the books of record.
+  - Contractor pay (ADR-027) is a separate payables record, not part of this ledger.
+- **Features:**
+  - **Fee schedules:** an amount, a frequency (season, term, or year), the audience it applies to, a due date, and grace days. Schedules generate charges.
+  - **One-off charges** to an audience (attire, tour fee, music deposit).
+  - **Credits** for waivers, discounts, and scholarships. The reason is `sensitive`.
+  - **Payment instructions:** the org's Venmo, Zelle, or cheque details, plus a memo code per person.
+  - **"I paid" self-reports** by members, which an admin confirms to create the payment entry.
+  - **Receipts** by email. Balance and overdue reminders run through reminder rules (ADR-026).
+  - **Audience operand** `LedgerStatus(paid | owing | overdue)`.
+  - **CSV export** for the treasurer's accounting tool.
+- **Access:**
+  - Amounts are `personal`, visible to the person, org admins, and a new built-in **`treasurer`** role.
+  - The `app` database role has no `UPDATE` or `DELETE` on ledger entries. Only tenant purge and person purge remove them, as with the audit table (ADR-022).
+- **Deferred to v2:**
+  - A payment processor, behind a `PaymentProvider` adapter whose open default is manual payment.
+  - Bank or Venmo CSV import for reconciliation.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -849,7 +895,12 @@ These ship before public signup opens. They address product gap 8: a solo operat
 | **Deferred past Sept 2027** | | Everything tagged "later" in the product requirements |
 
 ## Accounts, grants, action items
-- [ ] **Buy a platform domain.** `gettactus.com`, `usetactus.com`, `tactus.so`, `tactus.community`, and `tactus.events` had no DNS records on 2026-10-10. `tactus.app/.org/.dev/.io` and `tactusapp.com` are taken. Confirm with a registrar.
+- [ ] **Buy the platform domain** (one domain for the app and all mail). The shortlist, as checked by RDAP and DNS on 2026-10-11, needs confirming at the registrar for availability and price:
+  1. `usetactus.com`
+  2. `jointactus.com`
+  3. `tactus.art`
+
+  Registered and so ruled out: `tactus.com`, `.net`, `.org`, `.co`, `.app`, `.dev`, `.io`, `.ai`, `.studio`, plus `gettactus.com`, `tactusapp.com`, and `tactushq.com`. No defensive registrations for now.
 - [ ] **Register Cantori with TechSoup and Goodstack** (requires 501(c)(3) status and the EIN).
   - Then apply for: AWS nonprofit credits ($1k/yr after a $95 fee), the Apple Developer fee waiver, GitHub for Nonprofits, and Sentry's open-source sponsorship.
   - Google for Nonprofits gives Workspace only; on GCP it's just the standard free tier.
@@ -860,10 +911,10 @@ These ship before public signup opens. They address product gap 8: a solo operat
 - [ ] **Verify** the SES tenant limits and that SES inbound is available in the chosen region.
 
 ## Open items
-1. Choose the platform domain (action items above).
+1. **Platform domain:** a shortlist exists; buying it is an action item above.
 2. Product-side: all **[new]** items are decided.
 3. **Domain model:** specified in [domain-model.md](domain-model.md). Its only open items are deferred to the research round below.
-4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Product gap 5 is resolved; this is the remaining piece.
+4. ~~**GDPR roles**~~: done; see ADR-034.
 5. **Research and interview round: done** (ADR-023 through ADR-033). Ordered by the delivery phase that needed each answer first:
    - ~~Mail system semantics~~: done; see ADR-023.
    - **Phase 0:**
@@ -878,4 +929,4 @@ These ship before public signup opens. They address product gap 8: a solo operat
      - ~~Metering and quotas~~: done; see ADR-031.
      - ~~Accessibility and i18n targets~~: done; see ADR-032.
      - ~~Self-serve support~~: done; see ADR-033.
-   - **Post-cutover:** the ledger (v1.x). Also a domain-model open question.
+   - **Post-cutover:** ~~the ledger~~: designed; see ADR-035. It ships in v1.x.
