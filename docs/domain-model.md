@@ -223,7 +223,29 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - @mention autocomplete offers only people who can see the subject.
 - Mentions produce notifications.
 - A suggestion can be anonymous only if its category allows it.
-- Mail, message archives, and the notification model are deferred to the research round.
+- The notification model is deferred to the research round.
+
+### Mail (ADR-023)
+
+| Entity | Key fields |
+|---|---|
+| **Group** (mail settings, when it has an address) | address local part, reply policy (`sender` / `recipient_choice` / `list`), `moderate_all`, unauthorized-sender action (`hold` / `reject`), archive access (`recipients` / `current_members`), `required`, subject prefix, attachment threshold |
+| **ListOptOut** | group, org_person (single-state + audit) |
+| **DeliveryPreference** | group, org_person, mode (`each` / `daily_digest` / `app_only`) |
+| **Thread** | subject, started_at, group(s) |
+| **ThreadMute** | thread, org_person |
+| **Message** | thread, author (org_person, or external address), sent as (person / position), source (`email` / `app`), Message-ID, In-Reply-To, body (sanitized), raw storage key, status (`held` / `rejected` / `sent`), scheduled_at |
+| **MessageRecipient** | message, org_person, address, delivery status (`sent` / `app_only` / `digest_pending` / `bounced` / `complained` / `suppressed`) |
+| **ModerationItem** | message, reason (`unauthorized` / `auth_failed` / `moderated_list`), decision, moderator |
+| **ReplyToken** | token, subject (comment / mention / bulletin), org_person, expires_at |
+| **Suppression** (global, not tenant-scoped) | email address, reason, source event |
+
+**Rules:**
+- **MessageRecipient is the snapshot.** It's written once, when the message is sent, with one row per `(message, org_person)`. That uniqueness is what de-duplicates cross-posted messages.
+- **Recipients-only archives:** a person can read a message only if a MessageRecipient row links them to it.
+- **Each message's recipients** are the union of its target lists' audiences, minus ListOptOuts for those lists, minus Suppression.
+  - Everyone in that set gets a MessageRecipient row, so they can read the message in the archive.
+  - Delivery mode only decides **how** the message reaches them: email now, in tomorrow's digest, or in the app only.
 
 ## 9. Production ops and escalation (later in delivery; shape only)
 - **Venue:** capacity, rates, contacts, "good for".
@@ -247,4 +269,4 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 13. Seasons don't overlap within an org.
 
 ## Open questions
-Deferred to the research round: event recurrence and time zones; mail and message archive entities; the notification model; the ledger.
+Deferred to the research round: event recurrence and time zones; the notification model; the ledger.

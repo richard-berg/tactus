@@ -364,6 +364,51 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
 
   The hybrid keeps the useful parts: audit, replayable history, and as-of queries on everything audiences touch.
 
+## ADR-023 Mail system semantics (accepted 2026-10-11)
+Researched Gaggle Mail, groups.io, and Mailman 3, plus the ChoirGenius list types noted in [incumbent-internals.md](incumbent-internals.md). Entities are in [domain-model.md](domain-model.md) §8.
+
+- **A list is a Group with an address.** Recipients and allowed senders are independent audiences.
+  - **Recipients:** the group's audience, minus that list's opt-outs, minus the platform suppression list.
+  - The recipient set is resolved and **stored with each message** as a snapshot.
+  - **De-duplication:** a message addressed to several lists reaches each person once.
+- **Reply policy is a per-list setting**, borrowed from Gaggle:
+
+  | Policy | Reply goes to | Reply-all goes to | Headers | Default for |
+  |---|---|---|---|---|
+  | Sender only | sender | sender | `Reply-To: sender` | announcement lists |
+  | Recipient's choice | sender | list | `Reply-To: sender`, `To: list` | discussion lists |
+  | Always list | list | list | `Reply-To: list` | — |
+
+- **Header rewriting:**
+  - `From: "Alice Smith via Sopranos" <sopranos@<org>.lists.<platform-domain>>` (Mailman's `munge_from`), which keeps DMARC alignment.
+  - **Reply-To carries the sender's real address** wherever the policy routes replies to the sender.
+    - Posting to a list therefore shows your address to its recipients, whatever your email-visibility setting.
+    - The composer says so before sending.
+  - Optional subject prefix `[List]`.
+  - A footer with links to manage preferences, the archive, and unsubscribe.
+  - Headers: `List-Id`, `List-Archive`, and `List-Unsubscribe` with `List-Unsubscribe-Post` (one-click).
+  - Message-ID, In-Reply-To, and References are preserved for threading.
+- **Inbound pipeline:**
+  1. SES receipt rule → raw message stored in object storage → webhook.
+  2. The isolated parser job (ADR-021) parses the message.
+  3. Messages that fail the SES spam or virus check are dropped.
+  4. Loop protection drops auto-replies (`Auto-Submitted`, `Precedence: bulk/auto_reply`) and bounces, and each sender is rate-limited.
+  5. **Sender authentication:** to count as an allowed sender, a message must match the allowed-senders audience **and** pass SPF/DKIM/DMARC. A message that matches but fails authentication is **held for moderation**.
+  6. **Senders who aren't allowed:** each list either holds their mail for moderation or rejects it with a notice.
+  7. Lists can also require moderation of every post.
+  8. Approved messages fan out.
+- **Member delivery options (per member, per list):** every message, daily digest, or app/web only (push plus the in-app inbox). Members can also **mute a thread**.
+- **Unsubscribe:** every list honors one-click unsubscribe, which records a per-list opt-out. For lists the org marks **required**, admins see who opted out and can follow up.
+- **Archive access is a per-list setting.** By default, each message is visible only to the people who received it (checked against the stored snapshot). Optionally, current list members can see the full history.
+- **Attachments:** files under an org-set size threshold (with a platform cap) are sent inline. Larger files are uploaded to storage and replaced with a members-only link.
+- **Position aliases** (e.g., treasurer@) forward to the current holders as "via Treasurer". Holders can also send as the position from the app.
+- **Reply by email to notifications:** comment, @mention, and bulletin notifications carry a signed reply address (`reply+<token>@…`). A reply to it posts back into the app, after the same authentication check.
+- **App composer:**
+  - Audience picker with a live recipient count.
+  - Send as yourself or as a position you hold.
+  - Scheduled send.
+  - Test-send to yourself.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -392,8 +437,8 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
 2. Product-side: all **[new]** items are decided.
 3. **Domain model:** specified in [domain-model.md](domain-model.md). Its only open items are deferred to the research round below.
 4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Product gap 5 is resolved; this is the remaining piece.
-5. **Research and interview round (deferred until the current round closes):**
-   - **Mail system semantics:** copy Gaggle or another best-in-class list service for routing, threading, archives, and digests. *Decided:* recipients and allowed senders are independent audience expressions.
+5. **Research and interview round (in progress):**
+   - ~~Mail system semantics~~: done; see ADR-023.
    - Public API auth and webhooks.
    - Importers and the shadow sync.
    - The notification model.
