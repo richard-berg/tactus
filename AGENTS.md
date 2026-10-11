@@ -7,11 +7,11 @@ FOSS (AGPL) ensemble-management app: the "lichess to ChoirGenius's chess.com". *
 - Technical design v0 (stack, hosting, email, scope staging vs. the Sept 2027 deadline): **done** (2026-10-10).
 - Domain round 1 (audiences, roster state, retention, escalation, scope calls): **done** (2026-10-10).
 - Domain model v0: **done** (2026-10-11).
-- Next: the research round on mail, API, importers, and the other items listed in technical-design "Open items". After that, a research round on mail, API, importers, and the other items listed in technical-design "Open items".
+- Research round: mail semantics **done** (ADR-023, 2026-10-11). Phase 0 scope and importers **done** (ADR-024, 2026-10-11): import-first evaluation with no live sync. The rest is listed in technical-design "Open items" in phase order. Next: time zones, recurring events, and ICS; then the notification model.
 
 ## Read first
 - [docs/product-requirements.md](docs/product-requirements.md) covers decisions, scope, differentiators, and **open design gaps**.
-- [docs/technical-design.md](docs/technical-design.md) records the stack, hosting, email, and delivery plan as ADRs, plus action items and open items. Hard rules include: TypeScript everywhere, `org_id` leading every tenant key, UUIDv7 IDs, no shared cross-request caches, a data class on every field, `sensitive` values never in logs or notifications, all outbound HTTP through the guarded client, and real member data only in cloud environments.
+- [docs/technical-design.md](docs/technical-design.md) records the stack, hosting, email, and delivery plan as ADRs, plus action items and open items. Hard rules include: TypeScript everywhere, `org_id` leading every tenant key, UUIDv7 IDs, no shared cross-request caches, a data class on every field, `sensitive` values never in logs or notifications, all outbound HTTP through the guarded client, all time read through the injected `Clock` (never the system clock), and real member data only in cloud environments.
 - [docs/domain-model.md](docs/domain-model.md) is the schema spec: entities, which relationships carry date ranges, the audience-expression grammar, invariants, and open questions.
 - [docs/competitor-landscape.md](docs/competitor-landscape.md) has the feature matrix and takeaways for ChoirGenius, Chorus Connection, HarmonySite, Choir Concierge, and Choirmate.
 - [docs/harmonysite-teardown.md](docs/harmonysite-teardown.md) is the idea backlog harvested from HarmonySite's demo, tagged by scope, with a barbershop pack and UX anti-patterns. Several items are tagged **[new]** and still need a decision.

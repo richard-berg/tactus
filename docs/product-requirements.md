@@ -6,7 +6,7 @@
 - Operator: Richard, side project; formalize governance (nonprofit / fiscal sponsor) after adoption.
 - Economics: free core with all features; fair-use quotas on storage/email; paid "patron" tiers only lift quotas (cost recovery).
 - Beachhead: auditioned/semi-pro community choirs (20–150, concert-cycle based). The model should fit any performing-arts group of 15+ organized around performances and rehearsals (dance, band, theater). Avoid minors/guardians early.
-- Timeline: shadow-run alongside CG + Monday + Gaggle in 2026–27; Cantori fully migrated Sept 2027.
+- Timeline: evaluation imports of Cantori's data during 2026–27, with no live sync with CG, Monday, or Gaggle; big-bang cutover in Sept 2027 (see [technical-design.md](technical-design.md) ADR-024).
 
 ## Up-front architecture decisions
 1. Production-centric spine: Org → Season → Production (states incl. *proposed*) → Events. Membership is mostly derived from per-production commitment.

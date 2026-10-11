@@ -107,7 +107,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 | Concern | Now | Later |
 |---|---|---|
 | Write scaling (one primary) | We need about 100× less than one large primary can handle | Partition by `org_id`, then shard by tenant with **Citus**; `person` becomes a reference table |
-| Single point of failure | Single instance for the shadow run; **Cloud SQL HA (synchronous standby) at cutover** | Cross-region replica for disaster recovery |
+| Single point of failure | Single instance for Phase 0; **Cloud SQL HA (synchronous standby) at cutover** | Cross-region replica for disaster recovery |
 | Major upgrades | Minutes of downtime in a maintenance window | Blue/green via logical replication |
 | Heavy tenants | Separate API and worker pools; statement timeouts; per-tenant quotas | Read replica for reports and exports |
 | Blast radius of migrations | Expand/contract migrations; rehearse on a prod-size synthetic snapshot in CI | Per-tenant feature flags |
@@ -131,7 +131,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - Admin work happens on the web; the apps deep-link to it.
 - **Every member flow also works on the web** (product open gap 9).
 - **Push:** the Expo push service, which forwards to APNs/FCM. The adapter also allows calling APNs/FCM directly, for self-hosters.
-- **Timeline:** store-listed apps at cutover, with TestFlight and Play beta builds in the hands of Cantori members by about spring 2027.
+- **Timeline:** store-listed apps at cutover, with TestFlight and Play beta builds in the hands of Cantori members by about summer 2027, using a throwaway org seeded from an import (ADR-024).
 - **Apple requirements:** in-app account deletion, Sign in with Apple, privacy labels.
 - **Rejected:**
   - **Capacitor:** it can pass review, but has a webview feel and weaker background audio.
@@ -217,7 +217,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 | **Local** | Operator's homelab: a Proxmox VM running the Docker Compose file of ADR-016 (API, worker, web, Postgres, Garage, **Mailpit** to capture mail). Cloudflare Tunnel provides remote access. | Synthetic | Fast loop for the core app (not the whole product), self-host validation, k6 load tests |
 | **PR preview** | Cloud Run revision tag + a Neon branch or database per PR | Synthetic, Cantori-shaped | Agent PR review and screenshots |
 | **Staging** | Cloud Run + Cloud SQL | Synthetic plus a rehearsal of the anonymized import | Matches production; migration rehearsal |
-| **Production** | Cloud Run + Cloud SQL (HA at cutover) | Real | Cantori shadow run, then all tenants |
+| **Production** | Cloud Run + Cloud SQL (HA at cutover) | Real | Cantori's `evaluation` org (Phase 0), then all tenants |
 
 - **Real member data only ever lives in the cloud environments.** It never goes to the homelab, previews, or agent environments.
 - Agents (e.g., the Copilot coding agent) build and test in their own environments, using Testcontainers. They don't need homelab access.
@@ -409,17 +409,88 @@ Researched Gaggle Mail, groups.io, and Mailman 3, plus the ChoirGenius list type
   - Scheduled send.
   - Test-send to yourself.
 
+## ADR-024 Phase 0: import-first evaluation (accepted 2026-10-11)
+This replaces the earlier plan for a read-only shadow sync. **There is no live sync** between Tactus and ChoirGenius, Monday, or Gaggle. Tactus owns all of its data from the start. Entities are in [domain-model.md](domain-model.md) §10.
+
+- **Goal:** by about March 2027, prove the model on Cantori's real data the way a migrating customer would: import, browse, and run reports.
+- **Users:** the operator only. Cantori's Azure Functions keep sending the real reports, still reading from ChoirGenius and Monday, until cutover.
+- **Import, not sync:**
+  - Imports are one-way and in bulk. To re-run one, wipe the org (tenant purge) and import again. This is allowed until the final cutover import.
+  - **The in-app wizard exists from day 1**, because it is the customer migration flow. Its steps: connect the sources, fetch, map, preview, commit.
+  - **Import profile:** the wizard saves its decisions (identity matches, taxonomy mapping, production boundaries, value mappings). A re-import replays the profile and asks only about items that are new or changed.
+  - **External IDs:** every imported row records its source and external ID. Profile replay and any later incremental refresh depend on them.
+  - **Identity matching:** by normalized email first, then by normalized name. The preview lists proposed matches, conflicts, and unmatched people for the admin to confirm.
+- **Connectors** run in the worker, written in TypeScript. All their HTTP goes through the guarded client (ADR-021).
+  - **ChoirGenius:** a product feature for any CG customer. It scrapes using the org's stored admin credentials.
+  - **Monday:** Cantori-only and disposable, since no other org will migrate from Monday. It uses a personal API token, sits behind a per-org flag, and is deleted after cutover.
+  - **Stored credentials** go through a `SecretStore` adapter: GCP Secret Manager in the cloud, an encrypted local file for self-hosters. The database holds only a reference, and only the worker's service account can read the secret.
+  - **Stretch goal, after Phase 0:** incremental CG refresh of attendance and RSVPs into an evaluation org. Upsert-only, keyed by external ID.
+- **Default mappings** (each one can be changed in the wizard):
+
+  | Source | Tactus |
+  |---|---|
+  | Monday cycle status column (one per concert on each season board) | A Production. CG has no productions, so for a generic CG import the wizard groups events around concerts and gigs. Each event goes to the production whose window (after the previous concert, up to and including this one) contains it. |
+  | Monday status Yes / Partial / Maybe / No / blank | Org-named roster states Yes (on roster), Partial (on roster), Maybe (candidate), No (off roster). Blank means no entry. For a Partial singer, a CG concert forecast of 0 becomes a RosterEventOverride (off roster) for that date. |
+  | Monday Voice Part (ordered, colored statuses) | Sections S1 through B2 under the parents Soprano, Alto, Tenor, and Bass. Each season board gives a SectionAssignment covering that season. The CG voice part is used only for people with no Monday row. Disagreements appear in the preview. |
+  | CG labels and subgroups | Manual Groups, starting at the import date (CG keeps no history) |
+  | Monday Section Leader / Section Coordinator flags | Positions, ranged per season |
+  | Monday Chorus Emails / Social Emails flags | Groups, ranged per season. List addresses come in Phase 1. |
+  | CG roles | Dropped |
+  | CG forecast grid 1 / 0.5 / 0 / blank | Rsvp yes / partial / no / none |
+  | CG attendance grid 1 / 0.5 / 0 / blank | Attendance values, mapped per event. For Cantori, 0.5 means **Late** at a normal rehearsal and **Partial** at a retreat. |
+  | Event title containing "retreat" (a Cantori preset) | Per-event weight 2. The event type stays Rehearsal. |
+  | Monday Auditions board | Auditions; the result column maps to audition stages |
+
+- **History:** import everything both systems have.
+- **Import scope by cutover:**
+  - Phase 0 needs people, profiles, sections, events, productions, roster states, RSVPs, attendance, the taxonomy, and auditions.
+  - The final import adds:
+    - CG profile extras, including sensitive fields (emergency contacts, medical notes) and photos.
+    - The CG music library with its files, plus set lists.
+    - The CG email archive and the Gaggle archives.
+    - Monday's Players, Rolodex, Venues, and Artistic Planning boards. Production ops (guest artists, venues, repertoire planning) isn't specified yet, so these importers wait for that spec.
+- **Reports are rebuilt as org-configurable features, with Cantori's setup as presets.** Nothing is hard-coded to Cantori's policies.
+  - **Attendance values** are org-defined. Each maps to a fixed category (`present`, `partial`, `absent`, `excused`) and has a credit and a `flag_in_debrief` toggle, which is how Cantori's "Late" gets called out.
+  - **Absence points** per event = (1 − credit) × event weight, rounded per an org setting (`none`, or `floor` per event). Cantori uses `floor`: a late arrival costs nothing at a normal rehearsal, and a partial at a retreat counts as one absence.
+  - **AWOL vs. marked absent:** absent without a prior "no" RSVP, vs. absent after one.
+  - **Escalation ladder, as guidance only:** each step has a point threshold, a name, and guidance text. Points are counted per production, per season, or over a rolling window. Tracked cases come later.
+  - **At-risk threshold,** which can include projected absences.
+  - **Report schedules,** with recipients given as audiences or positions.
+  - **What each Cantori report becomes:**
+
+    | Today | In Tactus |
+    |---|---|
+    | Nightly attendance report | Rehearsal debrief |
+    | Same-day projected report | Pre-rehearsal dashboard |
+    | Looking-ahead report | Next-production pipeline: preset saved audiences (returners, joining auditionees, uncommitted auditionees, departures) that compare the current and next production |
+    | Welcome emails | Lifecycle templates, sent N days before a production's first event to a chosen audience |
+    | Tuesday nags | A reminder rule on unanswered RSVPs |
+    | Consistency report | Dropped |
+
+- **Time travel ("pretend now"):**
+  - Any org admin can set a per-session instant. The whole UI and all reports then render as of that instant, read-only, under a banner.
+  - Scheduled reports and jobs can be replayed for a chosen instant. Their mail goes to the captured outbox.
+  - **Hard rule: no code reads the system clock directly.** Everything gets the time from an injected `Clock`, enforced by lint. This also makes tests deterministic.
+  - Rsvp and Attendance carry a `recorded_at`, and rows recorded after the pretend instant are hidden.
+    - Imports set attendance's `recorded_at` to the event's end.
+    - Imported RSVPs have no history, so they show their final values at every instant.
+- **Org lifecycle:** an org's `status` goes from `evaluation` to `live`, one way only, confirmed by the operator or an org admin.
+  - Only an `evaluation` org can be wiped and re-imported.
+  - **Mail allowlist:** while an org is in `evaluation`, outbound mail goes only to allowlisted addresses. Everything else is captured in an in-app outbox. The operator tests real sending from personal subdomains (ADR-012).
+  - Native betas use a separate throwaway org seeded from an import.
+- **Fixtures:** a synthetic generator, calibrated by hand to Cantori's aggregate shape: counts, section sizes, RSVP and attendance rates, cycle structure. Nothing is derived from real data.
+- **The security controls in ADR-021** still have to be in place before the first import of real Cantori data.
+
 ---
 
 ## Delivery staging toward Sept 2027
 **The data model is multi-tenant from day 1, but public org signup stays gated until after Cantori's cutover.** That defers most of the abuse risk (open gap 3) and support load (open gap 8).
 
-| Phase | Scope |
-|---|---|
-| **0** | Core model, ChoirGenius and Monday importers, a read-only shadow sync, and the `cantori-attendance` reports rebuilt inside Tactus. This proves the model on real data early. |
-| **1** | RSVP, attendance, and check-in go live. Outbound lists replace Gaggle. |
-| **2** | Music library, auditions, production ops, inbound mail and archives. Native apps go to beta, then to the stores. |
-| **Deferred past Sept 2027** | Everything tagged "later" in the product requirements |
+| Phase | Target | Scope |
+|---|---|---|
+| **0** | ~Mar 2027 | Core model; the ChoirGenius and Monday importers in the in-app wizard; time travel; the `cantori-attendance` reports rebuilt as configurable features. Operator-only, on real Cantori data in an `evaluation` org (ADR-024). |
+| **1** | Sept 2027 (cutover) | RSVP, attendance, and check-in; outbound lists replacing Gaggle; music library; auditions; production ops; inbound mail and archives; the remaining importers. Native apps reach beta around summer 2027 and are in the stores at cutover. **Big-bang cutover:** a final import in Aug 2027, then members move to Tactus for the fall season, and ChoirGenius, Monday, and Gaggle become read-only. |
+| **Deferred past Sept 2027** | | Everything tagged "later" in the product requirements |
 
 ## Accounts, grants, action items
 - [ ] **Buy a platform domain.** `gettactus.com`, `usetactus.com`, `tactus.so`, `tactus.community`, and `tactus.events` had no DNS records on 2026-10-10. `tactus.app/.org/.dev/.io` and `tactusapp.com` are taken. Confirm with a registrar.
@@ -437,14 +508,18 @@ Researched Gaggle Mail, groups.io, and Mailman 3, plus the ChoirGenius list type
 2. Product-side: all **[new]** items are decided.
 3. **Domain model:** specified in [domain-model.md](domain-model.md). Its only open items are deferred to the research round below.
 4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Product gap 5 is resolved; this is the remaining piece.
-5. **Research and interview round (in progress):**
+5. **Research and interview round (in progress).** Ordered by the delivery phase that needs each answer first:
    - ~~Mail system semantics~~: done; see ADR-023.
-   - Public API auth and webhooks.
-   - Importers and the shadow sync.
-   - The notification model.
-   - Metering and quotas.
-   - Time zones, recurring events, and ICS.
-   - Mobile offline.
-   - Accessibility and i18n targets.
-   - Self-serve support.
-   - Org signup gate and abuse controls.
+   - **Phase 0:**
+     - ~~Phase 0 scope and importers~~: done; see ADR-024.
+     - Time zones, recurring events, and ICS. Also a domain-model open question.
+     - The notification model. Phase 0 needs it for reminder rules, lifecycle templates, and report schedules. Also a domain-model open question.
+   - **Phase 1 (cutover):**
+     - Production ops spec: guest artists, players, venues, artistic planning. The Monday Players, Rolodex, Venues, and Artistic Planning importers depend on it.
+     - Public API auth and webhooks.
+     - Org signup gate and abuse controls (light while signup is gated).
+     - Mobile offline (before the native beta).
+     - Metering and quotas.
+     - Accessibility and i18n targets.
+     - Self-serve support.
+   - **Post-cutover:** the ledger (v1.x). Also a domain-model open question.

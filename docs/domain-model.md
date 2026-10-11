@@ -1,6 +1,6 @@
 # Tactus — domain model (v0, 2026-10-11)
 
-This is the spec agents build the schema from. Decisions come from "Domain model decisions" in [product-requirements.md](product-requirements.md) and from ADR-004, ADR-017, and ADR-022 in [technical-design.md](technical-design.md). Items marked **Open** need a decision before the affected tables are built.
+This is the spec agents build the schema from. Decisions come from "Domain model decisions" in [product-requirements.md](product-requirements.md) and from ADR-004, ADR-017, ADR-022, ADR-023, and ADR-024 in [technical-design.md](technical-design.md). Items marked **Open** need a decision before the affected tables are built.
 
 ## Conventions (apply to every table)
 - **IDs and tenancy:**
@@ -50,7 +50,7 @@ erDiagram
 | Entity | Scope | Key fields | Notes |
 |---|---|---|---|
 | **Person** | Global | Login identity (Better Auth tables), shared core profile: name parts, pronouns, photo, email(s), phone, address, birthday, bio | Removed when the account is deleted. |
-| **Org** | Global row; tenant root | slug, name, `home_region`, settings (Partial/Virtual RSVP enabled, leave approval required) | |
+| **Org** | Global row; tenant root | slug, name, `home_region`, time zone, **`status`** (`evaluation` / `live`), mail allowlist (addresses), settings (Partial/Virtual RSVP enabled, leave approval required, leave attendance value, absence rounding `none` / `floor`) | `status` only moves from `evaluation` to `live` (ADR-024). |
 | **PolicyBinding** | Org | policy (`login_access`, `directory_listing`, `attendance_tracked`, `dues_payable`, …) → audience | Replaces any built-in member/alum/guest status. |
 | **OrgPerson** | Org | `person_id` (nullable), the org's copy of shared fields, a per-field `shared` flag, org-only fields | **The org's record of a person.** Every org-scoped relationship references OrgPerson, never Person. Applicants, alumni, hired players, and people who never had an account are all OrgPersons. |
 | **CustomFieldDef** | Org | entity (org_person, production, event, edition, asset…), key, label, type (text, number, date, select, multi-select, boolean, **person reference**, file), data class, visibility, member-editable, `retired_at` | Values are stored in a `custom` JSONB column on the owning row, with a GIN index. |
@@ -106,9 +106,9 @@ erDiagram
 
 | Entity | Key fields | Uniqueness |
 |---|---|---|
-| **Rsvp** | org_person, event, value (`yes` / `no` / `maybe` / `partial` / `virtual`), note | one per `(org_person, event)` |
-| **AttendanceValueDef** | name, color, **credit** (numeric; NULL means excluded from the count), `is_excused` | |
-| **Attendance** | org_person, event, value, source (`admin` / `kiosk` / `qr` / `leave` / `import`), note | one per `(org_person, event)` |
+| **Rsvp** | org_person, event, value (`yes` / `no` / `maybe` / `partial` / `virtual`), note, `recorded_at` | one per `(org_person, event)` |
+| **AttendanceValueDef** | name, color, **category** (`present` / `partial` / `absent` / `excused`), **credit** (numeric; NULL means excluded from the count), `flag_in_debrief` | |
+| **Attendance** | org_person, event, value, source (`admin` / `kiosk` / `qr` / `leave` / `import`), note, `recorded_at` | one per `(org_person, event)` |
 | **Leave** | org_person, date range, reason (`sensitive`), status (`requested` / `approved` / `denied` / `withdrawn`), approver | |
 
 **Rules:**
@@ -116,8 +116,10 @@ erDiagram
 - **A production-level ("whole cycle") RSVP is a bulk write** to the production's events. The production-level answer is derived, and there is no separate record.
 - Attendance can only be recorded for events whose type has `tracks_attendance`.
 - **Weighted attendance** = Σ(credit × event weight) over counted values.
+- **Absence points** per event = (1 − credit) × event weight, rounded per the org's absence-rounding setting. Values with NULL credit score nothing. Escalation thresholds and at-risk counts use absence points.
+- **`recorded_at`** is when the RSVP or mark was recorded. It defaults to now; imports set a best guess (ADR-024). Time travel hides rows recorded after the pretend instant.
 - **When a leave is approved:**
-  - For each covered event that tracks attendance and has no non-leave attendance mark, write the org's `is_excused` value with `source = leave`. **A real mark always wins** over a leave mark.
+  - For each covered event that tracks attendance and has no non-leave attendance mark, write the org's leave attendance value (an `excused`-category value) with `source = leave`. **A real mark always wins** over a leave mark.
   - Suppress reminders for the covered dates.
   - Create RosterSuggestions to move the person off roster for covered productions.
 - When a leave is withdrawn or denied after approval, remove the attendance rows it created (`source = leave`).
@@ -252,6 +254,26 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - **Engagement:** production, org_person, instrument/role, fee, contract status, W9 status. The W9 document itself is `sensitive`.
   - Hired players are on the production roster (a RosterEntry with an org-defined state), so rosters, call sheets, and comms include them. The Engagement record holds the fee and contract details.
 - **EscalationLadder / EscalationCase:** org-defined steps, visibility audience, notification templates, retention. Case notes are `sensitive`.
+  - **The ladder ships in Phase 0, as guidance only.** Each step has an absence-point threshold, a name, and guidance text. The ladder also sets its counting scope: per production, per season, or a rolling window. Cases come later.
+
+## 10. Import, evaluation, and reports (ADR-024)
+
+| Entity | Key fields |
+|---|---|
+| **ImportSource** | connector (`choirgenius` / `monday`), `secret_ref` (a SecretStore reference, never the secret itself), last fetched |
+| **ImportProfile** | sources, saved decisions: identity matches, taxonomy mapping, production boundaries, value mappings |
+| **ImportRun** | profile, status (`fetching` / `awaiting_review` / `committed` / `failed`), started/finished, counts, preview (object storage key) |
+| **ExternalRef** | source, external type, external ID, Tactus entity type + id |
+| **ReportSchedule** | report kind (`rehearsal_debrief` / `pre_rehearsal` / `pipeline` / …), schedule, recipients (audience or position), send conditions, parameters (at-risk threshold, whether projected absences count) |
+| **CapturedMail** | origin (report / reminder / lifecycle / list), intended recipients, subject, body, `captured_at` |
+
+Reminder rules and lifecycle templates take their shape from the notification-model research.
+
+**Rules:**
+- `ExternalRef` is unique per `(org, source, external type, external ID)`. Re-imports and incremental refresh upsert through it.
+- Wipe-and-reimport is a tenant purge followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
+- While an org is in `evaluation`, mail to any address not on its allowlist becomes a CapturedMail row instead of being sent.
+- **Time travel** is a per-session pretend instant that every read sees through the injected `Clock`. Commands are rejected while it's set.
 
 ## Invariants (each one gets a test)
 1. A reference to another org's row fails at the database (composite foreign keys).
@@ -267,6 +289,10 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 11. A production section override belongs to the production's ensemble.
 12. Account deletion leaves every OrgPerson intact, with `person_id = NULL`.
 13. Seasons don't overlap within an org.
+14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
+15. Wipe-and-reimport is rejected for a `live` org.
+16. Every command fails while a time-travel instant is set.
+17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule).
 
 ## Open questions
 Deferred to the research round: event recurrence and time zones; the notification model; the ledger.
