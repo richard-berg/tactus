@@ -53,9 +53,9 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
 | Youth / guardian model | Y (Executive) | Y | ? | N | N |
 | Public API / webhooks / Zapier | N | N | N | N | N |
 | Data export | P (imex, CSV) | P (CSV; 15-day post-termination window) | ? (import free; export undocumented) | P (Excel lib, unmarketed) | ? |
-| GDPR / DPA / accessibility statement | N / N | N / N | N / N (no privacy page found; SSL is a $30 add-on) | ? | ? |
+| GDPR / DPA / accessibility statement | N / N | N / N | P (privacy + data-protection policy pages; SSL is a $30 add-on) / P (dark mode, font sizes, "visually impaired" settings) | ? | ? |
 | Rehearsal program / run-sheet w/ templates | Y (activities, durations, song links) | N | Y (program items + templates) | N | N |
-| Public docs / KB / forum | In-tenant only | Y (HubSpot help center) | **N (support is 24×7 phone/email, founder answers personally)** | N | ? |
+| Public docs / KB / forum | In-tenant only | Y (HubSpot help center) | Y (Freshdesk KB at support.harmonysite.com) + 24×7 phone/email | N | ? |
 
 ## HarmonySite (harmonysite.com) — deep dive
 - **History:**
@@ -74,10 +74,10 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
   - The claim is **mostly true for breadth**. Exceptions: no donations (ChoirGenius has them), no points-based volunteers, no API, no production/cycle spine, and no evidence of inbound-reply email handling.
 - **Weaknesses:**
   - Heavy, dated WordPress/Avada marketing site.
-  - No public documentation, KB, or forum; the changelog is sparse.
-  - No privacy/GDPR page; HTTPS is a paid add-on.
+  - Knowledge base exists (Freshdesk) but the marketing site has no changelog.
+  - Privacy + data-protection policies exist; HTTPS is a paid add-on.
   - Support historically meant the founder personally (bus factor, partly mitigated by the nonprofit transfer).
-  - Admin tools are not in the app.
+  - Admin tools are not in the app, and the web UI is **not responsive** on phones.
 - **Design ideas worth taking:** see **[harmonysite-teardown.md](harmonysite-teardown.md)** for the full demo-site teardown (ideas tagged by scope, barbershop pack, UX anti-patterns). Highlights:
   - Inline "edit where you see it" admin. There is no separate backend; the same page shows more to members and admins.
   - **Positions with auto-maintained role aliases** (treasurer@ follows whoever holds the office). This is a natural fit for our audience expressions + mail system.

@@ -122,6 +122,39 @@ Method:
 - CSV exports formatted for Excel (title rows, CR line endings), and **date-range semantics that changed between closed and half-open intervals**. Unstable, undocumented, no API: our scraper had to work around both.
 - Status vocabulary split across Role, Subgroup, and Label (three overlapping taxonomies, same problem as Chorus Connection).
 
+## 3b. Visual pass (screenshots, desktop 1400px + phone 390px)
+Screenshots are kept out of the repo because they contain member names; they live in the session workspace.
+
+**ChoirGenius (Cantori, live):**
+- **The theme is a decent responsive Bootstrap reskin of Drupal 7.** It looks cleaner than the form internals suggest and works on a phone (single column, readable). Clunkiness shows in the *workflows*, not the paint.
+- **Leadership dashboard:** "Attendance approvals (20)" and "**Events ready for attendance taking (279)**". Attendance-taking backlog is the norm, which is evidence that recording attendance is too heavy. Cantori's nightly reports and nags exist to compensate.
+- **Member "Events and attendance" page:** a table of future events with "Will attend · RSVP · Change" per row, plus a **multi-select "Mark selected as…" bulk RSVP**.
+  - So bulk RSVP exists but is buried; changing intent per event opens a modal.
+  - The member home shows the same "My Upcoming Events" widget twice, a sign of a fiddly dashboard builder.
+- **Event view:** "Invited: Label: Active, Invited to RSVP · Subgroup: Staff, Invited to RSVP", with Your status and "Manage your status". It exposes internal set names to members.
+- **Per-event attendance management:** a DataTable with columns Person · Attendance intent · **Invite Actions (Will/Won't override buttons)** · Actual (inline edit, "Unknown") · User note · Admin note, plus "Send group email", a column chooser, print, and export. Functional and dense; recording 60 people means 60 inline edits.
+- **Music library:** a DataTable with ID, title/composer, tags, set lists, files/links counts (pdf/audio/video icons), **"Last performed: 7 years ago"** (a nice derived field), and **average learning % (red 0% badges)**.
+- **Mail compose:** "**Unfortunately you don't have permission to send to any mailing lists!**" is shown to the admin account, so the permission model is confusing. A CKEditor with Font/Size/Styles encourages non-semantic, off-brand email.
+- **A floating "Ask me" AI chat bubble overlaps table content on every page.**
+- **Event edit:** a giant single page: Save/Cancel/Delete/Copy at the top, an "update or delete whole series" checkbox, a full CKEditor for internal notes, and the invitation section far below the fold.
+
+**HarmonySite (demo):**
+- **Branding first, task second.** Every page starts with a ~350px black/red public-site header and nav before any content; admins and members navigate through the public site's menus.
+- **Members home:** a grid of large skeuomorphic tile buttons ("For New Members", "Ensembles", "Member Database", "Song Library", "Tags and Things"), each with a red **inline edit badge**. That's the "edit where you see it" model, visible everywhere. Next to it is a "My attendance/availability" mini-table.
+- **Admin dashboard:** a 4-column table (Area · Public/Member pages · Admin pages · **Database tables**) that openly tells admins to edit raw tables when no page fits.
+- **Attendance entry:**
+  - A wizard: "Step 1: select event" (a dropdown of every past/future event) → "Before attendances can be entered, this event must be switched from availability-tracking to attendance-tracking [Enable Attendance Tracking]" → "Step 2: record attendance".
+  - Step 2 is one dropdown per member, with an on-page tip: "type **TAB-p-TAB-p-TAB-a-TAB-p** … you should not have to use the mouse at all".
+  - → The availability→attendance phase switch is explicit (good concept), but data entry is painful (bad UX).
+- **Riser stack editor:** **true curved riser arcs** with slot dots; members are dragged from **per-section bins** (Lead / Alto 1 / Tenor 1 / Baritone / Bass 1, color-coded) onto the arc.
+  - More physically realistic than Chorus Connection's straight staggered grid; the two together set the bar.
+- **Song page:** a details card (ensembles, made available, status, category, public repertoire?, singing/presentation assessment required + status, arranger, composer, key written/sung, tune-up, first words) next to an embedded **jPlayer** with per-part tracks (Baritone, Bass, Lead, Tenor, "Tenor dominant", "Current interpretation"), loop and shuffle.
+  - Notify-via-App and "Email song to members now" actions sit on the record.
+- **Event form:** tabbed (General / Public / Members / Attendance-Availability / Admin / Past), a Production picker, and yellow inline help boxes ("Leave blank if event is all day").
+- **Generic admin tables:** a red-header DataTable with first/last name + edit icon, and little else.
+- **Phone (390px):** **not responsive**. The page renders wider than the viewport and is cropped; mobile users are pushed to the native app.
+- **Correction to earlier research:** the footer links a **privacy policy**, a **data-protection policy**, and a **Freshdesk support knowledge base** (support.harmonysite.com). The earlier "no privacy page / no KB" finding was wrong.
+
 ## 4. Implications for our design (summary)
 1. **Audience expressions must cover state, not just attributes:** RSVP/attendance/form-response state per event or production, composable with AND/OR/NOT, explainable ("why is X in/out?"), and usable for email, reminders, permissions, and visibility.
 2. **Invitation modes per event × audience:** calendar-only / RSVP / must-attend / may-apply (→ select). A production-level default, overridable per event.
@@ -132,4 +165,8 @@ Method:
 7. **Short, task-oriented forms** (Chorus Connection) over exhaustive ones (ChoirGenius, HarmonySite). Hide advanced options progressively.
 8. **Onboarding to-dos** on the member home (upload photo, complete profile, mark availability).
 9. **Shared global profile across orgs** (avoid Chorus Connection's per-org duplication) + explicit tenant retention/purge policy.
-10. **Assisted support** (docs + an AI help agent) to offset solo-operator support load.
+10. **Assisted support** (docs + an AI help agent) to offset solo-operator support load. Don't let it obscure content, as ChoirGenius's bubble does.
+11. **Make taking attendance nearly free**: self check-in (QR/kiosk), a one-tap roster with "everyone present except…", and defaults from RSVP intent. Both incumbents' screens (279-event backlog; TAB-p-TAB-p dropdowns) show this is where admin effort leaks.
+12. **Phase switch per event/production** (availability → selection → attendance) as an explicit, visible state, as HarmonySite does, but automatic by date and reversible.
+13. **Riser editor reference:** HarmonySite's curved arcs + section bins, plus Chorus Connection's heights, picture mode, and completeness check.
+14. **Bulk RSVP front and center** (ChoirGenius hides it behind checkboxes + "Mark selected as…"); one-tap "whole cycle" actions.
