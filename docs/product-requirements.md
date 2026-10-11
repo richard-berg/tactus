@@ -95,7 +95,7 @@
   - an audience, where each member must complete it
   - an audience, where any one member can complete it
   - a position (follows whoever holds the office)
-- **Music library:** Work → Edition (arrangement, publisher, voicing) → physical copies, which are kept in the asset register. Files attach to the Edition, and production set lists reference Editions.
+- **Music library:** Work → Edition (arrangement, publisher, voicing) → physical copies, which are kept in the asset register. Files attach to the Edition. Production set lists are built from planned pieces, which reference a Work and, once one is chosen, an Edition (ADR-027).
 - **Learning tracks and part files** are tagged by part or section. Members see their own part first but can open all of them.
 
 ## Differentiators
@@ -122,7 +122,7 @@
 ## Scope
 **In:** roster/profiles; custom fields, including fields that point to another person ("Buddies", mentors for new members, ships as a preset on these rather than as a dedicated feature); configurable ordered, colored sections; auditions pipeline + onboarding (external scheduling); productions/events/RSVP/attendance; kiosk/QR self check-in; leave-of-absence requests with approval; tasks/deadlines; mail system; bulletins/announcements; surveys (native, plus external form-builder integration); forms and document signing (waivers, handbook ack, photo release); full music library (PDFs, learning tracks, recordings, setlists, physical copies, in-app viewer/player); production ops (contractors: fees/contracts/W9; venues; repertoire/artistic planning); badge/name-tag printing; rehearsal programs/run-sheets with templates and song links; generic physical-asset registers (music copies, uniforms/costumes, equipment) with loans; comments on any record with @mentions and a central notification inbox; suggestion box; embeddable website widgets; public API, webhooks, Zapier.
 
-**Later:** riser/seating charts; dues ledger without a payment processor (manual mark-paid for Venmo/Zelle/cheque), v1.x; music-learning assessments; SMS; umbrella orgs; ChorusClass/SingUnited-style integrations; payments (prefer free rails such as Venmo/Zelle; fee-taking processors maybe v2/v3).
+**Later:** riser/seating charts; dues ledger without a payment processor (manual mark-paid for Venmo/Zelle/cheque), v1.x; music-learning assessments; SMS; umbrella orgs; ChorusClass/SingUnited-style integrations; payments (prefer free rails such as Venmo/Zelle; fee-taking processors maybe v2/v3); production ops v2 (commissions, production checklists, cost roll-up, call sheets, stage plots, tours, union rules, accompanist bookings, auto-hire, contractor logins and in-browser contract signing; see [technical-design.md](technical-design.md) ADR-027).
 
 **Out:** public website CMS; member volunteer sign-ups; grants/donors/board action items/marketing; canned birthday/travel reports (replaced by surveys + profile features); chat; newsletters (lists + bulletins cover it); barbershop pack (for now).
 

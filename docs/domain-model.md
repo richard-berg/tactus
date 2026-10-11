@@ -42,7 +42,10 @@ erDiagram
   WORK ||--o{ EDITION : has
   EDITION ||--o{ MUSIC_FILE : has
   EDITION ||--o{ ASSET : "physical copies"
-  PRODUCTION ||--o{ SET_LIST_ITEM : has
+  PRODUCTION ||--o{ PLANNED_PIECE : "placed on"
+  WORK ||--o{ PLANNED_PIECE : planned
+  PRODUCTION ||--o{ ENGAGEMENT : hires
+  ORG_PERSON ||--o{ ENGAGEMENT : "engaged as"
 ```
 
 ## 1. People and orgs
@@ -168,7 +171,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | `InGroup(group, at)` | manual or expression group |
 | `HoldsPosition(position, at)` | |
 | `HasRole(role, at)` | |
-| `Roster(prod, category \| stateDef, at)` | |
+| `Roster(prod, category \| stateDef, at)` | volunteer roster only |
+| `Engaged(prod, stage category, role?)` | hired and contracted people (ADR-027) |
 | `Rsvp(event \| prod, values[])` / `NotResponded(event \| prod)` | |
 | `Attended(event, values[])` | |
 | `AttendanceScore(scope: Range \| ProdRef, op, n, weighted?)` | counts and thresholds |
@@ -211,7 +215,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | **Work** | title, alternate title, composer, lyricist, language, duration, notes |
 | **Edition** | work, arranger, publisher, voicing, key, catalog number, copyright holder/year, custom fields |
 | **MusicFile** | edition, kind (`score` / `part` / `track` / `recording`), **part tags** (sections or free labels), storage key, uploaded_by |
-| **SetListItem** | production, edition, order, notes |
+| **PlannedPiece** | work, edition (nullable until chosen), production (nullable = org backlog), status (`idea` / `proposed` / `confirmed`), order, `premiere`, duration override, notes |
 | **Register** | name (Music copies, Uniforms, Equipment, …), field definitions |
 | **Asset** | register, label/number, edition (nullable, for music copies), condition, value fields, custom fields |
 | **Loan** | asset, org_person, `valid_during` (out → returned), due date |
@@ -221,6 +225,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - Files are visible to org members only (copyright policy); access is via short-lived presigned URLs (ADR-013).
 - Members see files tagged with their effective section first.
 - An asset has at most one open loan at a time (no overlapping `valid_during` per asset).
+- **A production's set list** is its `confirmed` PlannedPieces in order. Moving a piece to another production or to the backlog is an update to its placement; the audit log keeps the moves (ADR-027).
 
 ## 8. Social and comms
 
@@ -260,10 +265,29 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
   - Everyone in that set gets a MessageRecipient row, so they can read the message in the archive.
   - Delivery mode only decides **how** the message reaches them: email now, in tomorrow's digest, or in the app only.
 
-## 9. Production ops and escalation (later in delivery; shape only)
-- **Venue:** capacity, rates, contacts, "good for".
-- **Engagement:** production, org_person, instrument/role, fee, contract status, W9 status. The W9 document itself is `sensitive`.
-  - Hired players are on the production roster (a RosterEntry with an org-defined state), so rosters, call sheets, and comms include them. The Engagement record holds the fee and contract details.
+## 9. Production ops (ADR-027) and escalation
+
+| Entity | Key fields |
+|---|---|
+| **EngagementRole** | name (Violin I, Soprano soloist, Conductor, …), org-defined |
+| **EngagementStageDef** | name, order, category (`prospect` / `offered` / `confirmed` / `declined` / `cancelled`) |
+| **Engagement** | production, org_person, role, stage, fee kind (`flat` / `per_service`), fee amount (`personal`), checklist flags (contract sent, contract signed, W-9 received, music sent, paid), notes |
+| **EngagementService** | engagement, event |
+| **EngagementDocument** | engagement, kind (`contract_unsigned` / `contract_signed` / `w9`), storage key, data class (`w9` is `sensitive`) |
+| **UploadLink** | engagement, purpose (`signed_contract` / `w9`), token hash, `expires_at`, `used_at` |
+| **Payment** | engagement, amount, date, method, note (`personal`) |
+| **CallList** / **CallListEntry** | role; org_person + rank |
+| **Venue** | name, address, capacity, good-for tags, contacts (org_person references or plain entries), notes, custom fields (rates) |
+| **VenueBooking** | event, venue, status (`hold` / `confirmed` / `contracted` / `paid`), cost |
+
+**Rules:**
+- An EngagementService's event belongs to the engagement's production.
+- Engaged people aren't on the volunteer roster. `Roster(...)` never matches them; `Engaged(...)` does.
+- Fees and payments are visible only to org admins, the production's manager, and the engaged person.
+- An UploadLink works once, until it expires, and only for its one engagement and purpose. W-9 uploads go straight to `sensitive` storage and are never parsed.
+- "Last hired" and the hire count are derived from Engagements. "Last used" for a venue is derived from events.
+
+### Escalation
 - **EscalationLadder / EscalationCase:** org-defined steps, visibility audience, notification templates, retention. Case notes are `sensitive`.
   - **The ladder ships in Phase 0, as guidance only.** Each step has an absence-point threshold, a name, and guidance text. The ladder also sets its counting scope: per production, per season, or a rolling window. Cases come later.
 
@@ -338,6 +362,9 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 21. No message template can reference a `sensitive` field.
 22. A reminder rule never messages a person on approved leave for the dates it covers, and never messages the same person twice in one run.
 23. Push is never delivered during a person's quiet hours unless the notification is urgent.
+24. An EngagementService's event belongs to the engagement's production.
+25. An UploadLink accepts exactly one upload, before it expires, for its one engagement and purpose.
+26. `Roster(...)` audiences never include a person only because they have an Engagement.
 
 ## Open questions
 Deferred to the research round: the ledger.

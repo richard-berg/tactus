@@ -448,7 +448,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
     - CG profile extras, including sensitive fields (emergency contacts, medical notes) and photos.
     - The CG music library with its files, plus set lists.
     - The CG email archive and the Gaggle archives.
-    - Monday's Players, Rolodex, Venues, and Artistic Planning boards. Production ops (guest artists, venues, repertoire planning) isn't specified yet, so these importers wait for that spec.
+    - Monday's Players, Rolodex, Venues, and Artistic Planning boards, mapped per ADR-027.
 - **Reports are rebuilt as org-configurable features, with Cantori's setup as presets.** Nothing is hard-coded to Cantori's policies.
   - **Attendance values** are org-defined. Each maps to a fixed category (`present`, `partial`, `absent`, `excused`) and has a credit and a `flag_in_debrief` toggle, which is how Cantori's "Late" gets called out.
   - **Absence points** per event = (1 − credit) × event weight, rounded per an org setting (`none`, or `floor` per event). Cantori uses `floor`: a late arrival costs nothing at a normal rehearsal, and a partial at a retreat counts as one absence.
@@ -565,6 +565,63 @@ This covers everything except list mail, which follows ADR-023's per-list delive
   - **Evaluation orgs** send email only to allowlisted addresses and capture the rest as CapturedMail (ADR-024). Time-travel replays render with the pretend instant.
   - Push payloads and email bodies never carry `sensitive` values.
 
+## ADR-027 Production ops (accepted 2026-10-11)
+It ships at cutover. Entities are in [domain-model.md](domain-model.md) §7 and §9.
+
+- **Engagements** cover everyone who is hired or contracted: instrumentalists, soloists, conductors, accompanists, engineers.
+  - **They form a separate roster per production**, kept apart from the volunteer RosterEntry.
+    - `Roster(...)` audiences never include engaged people.
+    - A new operand, `Engaged(prod, stage category, role?)`, selects them.
+    - An org can build a saved audience that combines the two, but nothing combines them by default. Cantori never sends one message to both.
+  - **Services:** each Engagement lists the events it covers. The fee is either flat or per service.
+  - **Stages** are org-defined, and each maps to a fixed category: `prospect`, `offered`, `confirmed`, `declined`, `cancelled`. Reminder rules and tasks can trigger on stage changes.
+  - **Checklist flags,** tracked separately from the stage: contract sent, contract signed, W-9 received, music sent, paid.
+- **The Rolodex** is OrgPersons in a "Contractors" group, with instruments and tier as preset custom fields. "Last hired" and the hire count are derived from Engagements, not stored.
+  - **Ranked call lists:** an org can keep an ordered list of people per role or instrument and work down it by hand. Automatic "offer down the list" hiring comes later.
+- **Engaged people don't log in in v1.** Everything reaches them by email.
+  - **Contracts:** generated as a PDF from an org template (Liquid, ADR-026) and emailed.
+  - **Returning documents:** the signed contract and the W-9 come back through a **login-free upload link**. Each link is a signed token for one engagement and one purpose, and it expires once used.
+  - **W-9s never travel by email,** to keep taxpayer IDs out of mailboxes and inbound-mail storage.
+    - They go straight into storage, classed `sensitive`.
+    - They are stored as-is, never parsed, and served only to admins through presigned URLs that force a download.
+    - TINs are never stored as fields.
+  - **PDF rendering** runs with no network access, so an org template can't be used to fetch internal URLs (the SSRF risk in ADR-021).
+  - **Later:** in-browser signing through the same link, or a DocuSign adapter.
+- **Payments** are recorded by hand (amount, date, method), with no payment processor. A year-end **1099 helper report** totals payments per payee for each calendar year.
+- **Data classes:**
+  - Fees and payment records are `personal`, but only org admins, the production's manager, and the engaged person can see them.
+  - W-9 documents are `sensitive`.
+- **Venues:**
+  - A register holds each venue's address, capacity, "good for" tags, rates (custom fields), contacts, and notes.
+  - Events reference a venue. "Last used" is derived from events.
+  - A **VenueBooking** tracks a booking's status for each event (`hold`, `confirmed`, `contracted`, `paid`) and its cost.
+- **Repertoire planning** is fluid. A **PlannedPiece** is a work placed either in the org's "someday" backlog or on a production.
+  - Its status is `idea`, `proposed`, or `confirmed`.
+  - Moving a piece between concerts, or to and from the backlog, is a drag that changes where it's placed. The audit log keeps the moves.
+  - A piece can be planned before an edition is chosen.
+  - **A production's set list is its confirmed pieces.**
+  - The season board shows the backlog plus a column for every production, with total duration and premieres flagged.
+- **Importers (ADR-024):**
+
+  | Monday board | Tactus |
+  |---|---|
+  | Players | Engagements |
+  | Rolodex | Contractor OrgPersons |
+  | Venues | Venues |
+  | Artistic Planning | PlannedPieces |
+
+- **v2 ideas, not at cutover:**
+  - Commissions.
+  - Production checklists (templated tasks relative to the concert date).
+  - Per-production cost roll-up.
+  - Call sheets.
+  - Stage plots and instrument layouts.
+  - Travel and tours.
+  - Union rules.
+  - Rehearsal-only accompanist bookings.
+  - Auto-hire.
+  - Contractor logins.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -599,7 +656,7 @@ This covers everything except list mail, which follows ADR-023's per-list delive
      - ~~Time zones, recurring events, and ICS~~: done; see ADR-025.
      - ~~The notification model~~: done; see ADR-026.
    - **Phase 1 (cutover):**
-     - Production ops spec: guest artists, players, venues, artistic planning. The Monday Players, Rolodex, Venues, and Artistic Planning importers depend on it.
+     - ~~Production ops spec~~: done; see ADR-027.
      - Public API auth and webhooks.
      - Org signup gate and abuse controls (light while signup is gated).
      - Mobile offline (before the native beta).
