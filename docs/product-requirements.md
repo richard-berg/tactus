@@ -13,7 +13,15 @@
 2. Gig workflow is first-class: proposed Production + tentative events → availability poll → go/no-go → roster selection → per-date assignment → normal attendance.
 3. Events and Tasks are separate entities; tasks/deadlines render on calendars.
 4. Global person identity across orgs; org-scoped data with person-controlled sharing; unified in-app calendar. Multiple ICS feeds per org (e.g. events vs admin deadlines).
-5. Audience expressions (boolean set algebra over roles, sections, commitment, labels) are a core primitive. They drive mailing lists, permissions, surveys, reminders, and visibility.
+5. Audience expressions are a core primitive. They are boolean set algebra (AND / OR / NOT) over roles, sections, roster states, labels, positions, and hand-picked sets of people, and each term can be time-qualified. They drive mailing lists, permissions, surveys, reminders, visibility, and policy bindings.
+   - **There is no built-in "active" concept.** Orgs define their own vocabulary and criteria, starting from sane presets, for example:
+     - "anyone on any event roster in the 26-27 season"
+     - "anyone on the confirmed roster for the November cycle"
+     - "any soprano who has performed with us in the last 5 years"
+     - "current board members"
+   - **Manual includes and excludes need no special feature:** they're just OR / AND NOT with a hand-picked set.
+   - **Every sent message archives a snapshot of its resolved audience.**
+   - **A "why is X in or out?" explanation is nice-to-have.**
 6. Permissions: built-in roles in v1; the model is ready for custom capability roles scoped by audience expressions.
 7. The app is the mail system: native list addresses, inbound replies, threading, archives (replaces Gaggle). Deliverability is critical.
 8. Audit trail on all data changes.
@@ -21,6 +29,15 @@
 10. Per-tenant metering/quotas from day 1.
 11. Full export at any time; first-class importers (ChoirGenius, Monday, CSV/Sheets, competitors where feasible).
 12. Native iOS/Android apps from day 1, alongside web.
+13. **Roster State is first-class**, separate from three other kinds of state:
+    - **RSVP:** a member's intent.
+    - **Attendance:** what actually happened.
+    - **Form responses:** member intent that isn't tied to an event.
+
+    Roster State records a person's standing on a production. **Admins control it.**
+    - Other workflows can feed it, through one-click accept or tenant-configured automation: RSVPs, attendance, forms, auditions and feedback, dues and payment. None of them owns it.
+    - *Proposed detail:* per-event overrides for per-date casting.
+    - *Proposed detail:* orgs name their own states, and each maps to a small set of system meanings (e.g., candidate / on roster / off roster).
 
 ## Differentiators
 - **Purpose-built views per task, not one generic list view.** The incumbents' core UX failure is forcing every feature through the same table/listview (ChoirGenius's Drupal DataTables, HarmonySite's generic admin tables). Each core job gets a view shaped for it:
@@ -44,11 +61,11 @@
 - Native rendering of policy docs and handbooks (no PDF download); rich embeds for YouTube and Google Docs.
 
 ## Scope
-**In:** roster/profiles; configurable ordered, colored sections; auditions pipeline + onboarding (external scheduling); productions/events/RSVP/attendance; kiosk/QR self check-in; leave-of-absence requests with approval; tasks/deadlines; mail system; bulletins/announcements; surveys (native, plus external form-builder integration); forms and document signing (waivers, handbook ack, photo release); full music library (PDFs, learning tracks, recordings, setlists, physical copies, in-app viewer/player); production ops (contractors: fees/contracts/W9; venues; repertoire/artistic planning); badge/name-tag printing; embeddable website widgets; public API, webhooks, Zapier.
+**In:** roster/profiles; custom fields, including fields that point to another person ("Buddies", mentors for new members, ships as a preset on these rather than as a dedicated feature); configurable ordered, colored sections; auditions pipeline + onboarding (external scheduling); productions/events/RSVP/attendance; kiosk/QR self check-in; leave-of-absence requests with approval; tasks/deadlines; mail system; bulletins/announcements; surveys (native, plus external form-builder integration); forms and document signing (waivers, handbook ack, photo release); full music library (PDFs, learning tracks, recordings, setlists, physical copies, in-app viewer/player); production ops (contractors: fees/contracts/W9; venues; repertoire/artistic planning); badge/name-tag printing; rehearsal programs/run-sheets with templates and song links; generic physical-asset registers (music copies, uniforms/costumes, equipment) with loans; comments on any record with @mentions and a central notification inbox; suggestion box; embeddable website widgets; public API, webhooks, Zapier.
 
-**Later:** riser/seating charts; uniform/costume inventory; music-learning assessments; SMS; umbrella orgs; ChorusClass/SingUnited-style integrations; payments (prefer free rails such as Venmo/Zelle; fee-taking processors maybe v2/v3).
+**Later:** riser/seating charts; dues ledger without a payment processor (manual mark-paid for Venmo/Zelle/cheque), v1.x; music-learning assessments; SMS; umbrella orgs; ChorusClass/SingUnited-style integrations; payments (prefer free rails such as Venmo/Zelle; fee-taking processors maybe v2/v3).
 
-**Out:** public website CMS; member volunteer sign-ups; grants/donors/board action items/marketing; canned birthday/travel reports (replaced by surveys + profile features); chat.
+**Out:** public website CMS; member volunteer sign-ups; grants/donors/board action items/marketing; canned birthday/travel reports (replaced by surveys + profile features); chat; newsletters (lists + bulletins cover it); barbershop pack (for now).
 
 ## Current-stack disposition
 - Attendance report → live rehearsal debrief + digest.
@@ -69,9 +86,24 @@
 1. **Ops burden vs. ambitions.** A solo-run free host + inbound mail system + native apps on day 1 + field-level-encrypted sensitive PII are each heavy commitments. Deliverability, app-store review, and key management are the riskiest. Something must be cut or staged against the Sept 2027 deadline.
 2. **Email deliverability is existential.** The AAD/O365 approach already failed on deliverability to guest/Gmail addresses. Multi-tenant sending needs SPF/DKIM/DMARC per tenant or a shared domain, bounce/complaint handling, suppression lists, and isolation so one bad tenant can't hurt the others.
 3. **Abuse on a free multi-tenant host.** Spammers can abuse lists; pirates can abuse file storage. This needs an org signup gate/verification, rate limits, and quotas.
-4. **Audience-expression semantics.** This primitive drives lists, permissions, surveys, and reminders. Design up front: membership over time (who drops off when the season or production changes), standing subscribers, list snapshots vs. live evaluation for sent messages, and performance.
-5. **Retention vs. deletion.** Choirs need long memory (alumni, waitlists, returners after years off). That conflicts with GDPR erasure and with a global identity shared across orgs. Define what an org keeps when a person deletes their account or leaves.
-6. **Escalation cases.** Tracked attendance cases create records about singers' standing. Decide visibility, whether the singer is notified, tone, and retention.
+4. **Audience-expression semantics.** *Partly resolved 2026-10-10* (see decisions 5 and 13):
+   - There is no built-in "active" concept.
+   - Roster State is first-class.
+   - Overrides are just OR / AND NOT with hand-picked sets.
+   - Sent messages snapshot their audience.
+   - Explanations are nice-to-have.
+
+   Still open: the time model ([technical-design.md](technical-design.md) ADR-022, proposed), the catalog of operands, and performance.
+5. **Retention vs. deletion.** *Resolved 2026-10-10:*
+   - **Within a tenant, keep everything** (alumni, waitlists, returners).
+   - **Tenant-level purge** is the standard deletion path.
+   - **Purging one person** inside an org is an admin action taken on a side-channel request. It is not a member-facing feature.
+   - **Caveat:** the App Store requires in-app account deletion. So "delete my Tactus account" removes the global login and shared profile, while each org's own records about that person stay under the org's control (like an alumnus with no login) until the org purges them.
+6. **Escalation cases.** *Resolved 2026-10-10:* tenant-controlled and customizable. The org defines:
+   - the ladder steps
+   - who can see cases (via audience expressions)
+   - whether and how the singer is notified (tenant-authored templates)
+   - how long cases are kept
 7. **Bus factor and trust.** Orgs may hesitate to depend on one volunteer's host. A credible exit (full export + documented self-host) is part of the pitch, not optional.
 8. **Support burden.** Chorus Connection's moat is hand-holding support (100% positive in reviews). A solo operator can't replicate that. Self-serve onboarding, importers, in-app docs, and a community forum are required, and so is a UX self-explanatory enough that low-tech members and first-time admins rarely need help.
 9. **Web parity.** Native apps are decided, but every member flow must also work on the web, because some members can't or won't install apps.

@@ -19,7 +19,7 @@ Scope tags: **[v1]** fits current in-scope items · **[later]** · **[bbs]** bar
     - registration date, date left, date re-joined, effective registration date
     - founding/charter member flags
     - mailing-list preference
-    - **"Buddies"** (assigned mentors for new members) [new: fits the social/onboarding layer]
+    - **"Buddies"** (assigned mentors for new members) [decided 2026-10-10: a preset built on person-reference custom fields + lifecycle templates, not a dedicated feature]
   - *Participation* = member × **ensemble** × **section**. One person can sing different parts in different ensembles (main chorus, quartet, junior choir). [v1 data model; multi-ensemble UI later]
 - **Ensembles inside one org:** choir, quartet, quintet/octet, other, plus "website profile only". Each has a rehearsal day/time/venue/map, music director, membership manager, logo, sample recording, and blurb. [later; quartets are core for bbs]
 - **Member groupings = saved audiences.** [v1] This is our audience-expression primitive, prior art included.

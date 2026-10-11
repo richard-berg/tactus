@@ -335,6 +335,34 @@ Likely attack vectors for this project, most likely first:
 - **Every UI PR includes screenshots.** The operator's taste review is the quality gate.
 - **Contracts come first:** Zod schemas and OpenAPI change before the implementations do.
 
+## ADR-022 Time axis and change history (accepted 2026-10-10)
+Goal: make it look as if *everything* supports "as of" queries, without full event sourcing.
+
+- **Relationships are time-ranged.** Anything an audience expression can reference is stored as a fact with a `valid_during` range: a person's section, role, label, position, membership, and roster state.
+  - An edit closes the old range and opens a new one. Nothing is overwritten.
+  - An as-of query is just a range predicate.
+  - Expressions can say either "soprano at the time" or "soprano now".
+  - Overlap rules use Postgres 18's temporal constraints (`WITHOUT OVERLAPS`) if Cloud SQL offers PG18 by then; otherwise exclusion constraints with `btree_gist`.
+- **Entity definitions are not time-ranged.** A section's name, color, and order, or an event's details, keep their history in the audit log only. Renaming a section doesn't change who was in it.
+- **Every single-state record has an append-only history.** This covers entity definitions, and also per-person records such as one person's RSVP to one event, an attendance mark, or a form response.
+  - Each change writes an audit row (old value, new value, actor, source, timestamp) via trigger.
+  - **The audit table is append-only:** the `app` and `migrator` roles have no `UPDATE` or `DELETE` on it. Rows are removed only by tenant purge or an admin's person purge (product gap 5).
+  - So questions like "when did Alice change her RSVP from yes to no?" can always be answered, even for records that aren't time-ranged.
+- **Domain event log.** All writes go through a command layer that does three things in the same transaction:
+  1. Updates the state tables.
+  2. Appends a typed domain event, e.g. `RosterStateChanged { person, production, from, to, source: rsvp | form | admin | automation }`.
+  3. Writes the audit row, via trigger.
+
+  The event log serves as the outbox for webhooks, notifications, activity feeds, the @mention inbox, and jobs.
+- **Rejected: full event sourcing** (state rebuilt from an event stream):
+  - Every event type becomes a permanent schema contract that must be upgraded forever.
+  - Rebuilding state from events needs tooling. It's either eventually consistent, which means read-your-writes bugs, or synchronous, which is just this design.
+  - Invariants such as "one RSVP per person per event" are harder to enforce without state tables.
+  - Purging one person conflicts with an immutable log.
+  - Agents write CRUD-plus-history reliably; event-sourcing boilerplate is where they go subtly wrong.
+
+  The hybrid keeps the useful parts: audit, replayable history, and as-of queries on everything audiences touch.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -360,6 +388,17 @@ Likely attack vectors for this project, most likely first:
 
 ## Open items
 1. Choose the platform domain (action items above).
-2. Product-side: the **[new]** items in [harmonysite-teardown.md](harmonysite-teardown.md) still need decisions.
-3. Product open gaps 4–6 (audience-expression semantics, retention vs. deletion, escalation cases) must be specified before the schemas they affect are written. Gap 4 is first, because ADR-004 and ADR-007 depend on it.
-4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Settle this together with gap 5.
+2. Product-side: all **[new]** items are decided.
+3. **Next:** specify the catalog of audience-expression operands and time qualifiers, then the core domain model (ADR-022 is accepted).
+4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Product gap 5 is resolved; this is the remaining piece.
+5. **Research and interview round (deferred until the current round closes):**
+   - **Mail system semantics:** copy Gaggle or another best-in-class list service for routing, threading, archives, and digests. *Decided:* recipients and allowed senders are independent audience expressions.
+   - Public API auth and webhooks.
+   - Importers and the shadow sync.
+   - The notification model.
+   - Metering and quotas.
+   - Time zones, recurring events, and ICS.
+   - Mobile offline.
+   - Accessibility and i18n targets.
+   - Self-serve support.
+   - Org signup gate and abuse controls.
