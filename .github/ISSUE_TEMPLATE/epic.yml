@@ -1,0 +1,32 @@
+name: Epic
+description: One workstream in one phase. Its tasks are linked as sub-issues.
+title: "[Epic] "
+labels: ["type:epic"]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What is true when this epic is done.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: The ADRs and domain-model sections this epic implements.
+    validations:
+      required: true
+  - type: textarea
+    id: exit
+    attributes:
+      label: Exit criteria
+      description: A checklist the operator verifies before closing the epic.
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: Risks and open questions
+    validations:
+      required: false

@@ -1,0 +1,32 @@
+name: Operator task
+description: Work only the operator can do (accounts, legal, grants, prod access, taste review). Never assigned to an agent.
+title: "[Operator] "
+labels: ["type:operator"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why / what it unblocks
+      description: Link the issues this blocks.
+    validations:
+      required: true
+  - type: input
+    id: deadline
+    attributes:
+      label: External deadline or lead time
+      placeholder: e.g. "D-U-N-S takes weeks"; "SES review before Phase 1"
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Never paste credentials here.
+    validations:
+      required: false

@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in Tactus is broken.
+title: "[Bug] "
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Don't include anyone's personal data** (names, emails, phone numbers, medical notes) or screenshots that show it.
+        To report a security vulnerability, use private vulnerability reporting instead (see the issue chooser).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Web
+        - iOS app
+        - Android app
+        - Email
+        - API / webhooks
+        - Self-hosted install
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or date observed
+    validations:
+      required: false

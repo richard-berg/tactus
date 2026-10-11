@@ -1,0 +1,24 @@
+[
+  { "name": "type:epic", "color": "5319e7", "description": "Parent issue for one workstream in one phase; its tasks are sub-issues" },
+  { "name": "type:task", "color": "1d76db", "description": "PR-sized, self-contained spec (ADR-020)" },
+  { "name": "type:bug", "color": "d73a4a", "description": "Something is broken" },
+  { "name": "type:operator", "color": "fbca04", "description": "Operator-only work: accounts, legal, grants, prod access, taste review" },
+
+  { "name": "area:foundations", "color": "c5def5", "description": "Monorepo, CI, lint rules, test harness" },
+  { "name": "area:security", "color": "c5def5", "description": "ADR-021 controls, RLS, cross-tenant tests, supply chain" },
+  { "name": "area:data-model", "color": "c5def5", "description": "Schema, command layer, audit, domain events" },
+  { "name": "area:audience", "color": "c5def5", "description": "Audience-expression grammar and compiler" },
+  { "name": "area:import", "color": "c5def5", "description": "Import wizard and connectors (ADR-024)" },
+  { "name": "area:reports-notify", "color": "c5def5", "description": "Reports, reminder rules, notifications (ADR-026)" },
+  { "name": "area:mail", "color": "c5def5", "description": "Lists, inbound/outbound mail (ADR-012, ADR-023)" },
+  { "name": "area:web", "color": "c5def5", "description": "React SPA" },
+  { "name": "area:mobile", "color": "c5def5", "description": "Expo apps" },
+  { "name": "area:infra", "color": "c5def5", "description": "OpenTofu, environments, deploys" },
+  { "name": "area:docs-support", "color": "c5def5", "description": "Docs site, in-app help, forum (ADR-033)" },
+  { "name": "area:admin", "color": "c5def5", "description": "Accounts, legal, grants, vendor applications" },
+
+  { "name": "external", "color": "e99695", "description": "Filed by someone outside the project; not a spec. The operator rewrites it before it can become Ready" },
+  { "name": "sensitive-data", "color": "b60205", "description": "Touches fields classed `sensitive` (ADR-017)" },
+  { "name": "contract-change", "color": "0e8a16", "description": "Changes Zod schemas or the OpenAPI contract" },
+  { "name": "migration", "color": "0e8a16", "description": "Adds or changes a database migration (CODEOWNERS review)" }
+]

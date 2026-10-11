@@ -338,6 +338,71 @@ Likely attack vectors for this project, most likely first:
 - **Fixtures:** anonymized, Cantori-shaped data (sections, productions, RSVP histories, lists).
 - **Every UI PR includes screenshots.** The operator's taste review is the quality gate.
 - **Contracts come first:** Zod schemas and OpenAPI change before the implementations do.
+- **Project tracking (2026-10-11):**
+  - **Where things live:**
+    - One user-owned GitHub Project, **"Tactus"**, linked to `richard-berg/tactus`.
+    - `scripts/setup-project.ps1` creates the milestones, the project, and its fields. Run `gh auth refresh -s project` first.
+    - Labels are kept as code in `.github/labels.json` and synced by `scripts/sync-labels.ps1` and the `Sync labels` workflow.
+    - Issue forms are in `.github/ISSUE_TEMPLATE/`.
+  - **Phases are milestones:** Phase 0: Evaluation (due 2027-03-31), Phase 1: Cutover (due 2027-09-01), v1.x, v2, and Ongoing (ops and chores).
+  - **Hierarchy:**
+    - **Epics** are parent issues, roughly one per workstream per phase.
+    - **Tasks** are their sub-issues, each one PR in size.
+    - Dependencies use native blocked-by links.
+    - User-owned repos have no issue types, so the type is a label: `type:epic`, `type:task`, `type:bug`, or `type:operator`.
+  - **Labels are for whatever agents and CI need to read:**
+    - Type.
+    - `area:*`, one per workstream: foundations, security, data-model, audience, import, reports-notify, mail, web, mobile, infra, docs-support, admin.
+    - The review flags `sensitive-data`, `contract-change`, and `migration`.
+    - `external`.
+  - **Project fields are for planning:**
+
+    | Field | Values |
+    |---|---|
+    | Status | Backlog → Needs spec → Ready → In progress → In review → Blocked → Done |
+    | Priority | P0 (blocks the milestone), P1, P2 |
+    | Size | XS, S, M, L. An L must be split before it can be Ready. |
+    | Executor | Agent, Operator, Pair |
+    | Workstream | Mirrors the `area:*` labels |
+    | ADRs | Text, e.g. "ADR-021, ADR-024" |
+    | Target date | Only for external deadlines (SES review, store submissions) |
+
+  - **Agent gate (ADR-021, prompt injection):**
+    - Only the operator sets Status = Ready. The public can't write project fields.
+    - Agents are assigned only issues that are Ready and have Executor = Agent.
+    - Issues filed by outsiders get the `external` label. They are never assigned as-is: the operator rewrites them into a new task spec.
+  - **Definition of Ready:**
+    - The task form is complete: context links, contracts, testable acceptance criteria, fixtures, data classes, and security notes.
+    - Size is M or smaller.
+    - Blocked-by issues are Done.
+    - The fixtures it needs exist.
+    - The operator has set it to Ready.
+  - **Definition of Done:**
+    - Every acceptance criterion is covered by a test or a screenshot.
+    - Required CI checks pass.
+    - Contracts and OpenAPI are updated.
+    - [domain-model.md](domain-model.md) and the ADRs are updated if the schema or a decision changed.
+    - Every new invariant has a test.
+    - Every new dependency is justified in the PR.
+    - UI PRs include screenshots.
+    - The operator merged it.
+  - **Views, created by hand because the API can't create them:**
+
+    | View | Layout | Filter / grouping |
+    |---|---|---|
+    | Flow | Board by Status | `-status:Done` |
+    | Agent queue | Table | `status:Ready executor:Agent`, sorted by Priority |
+    | Operator | Table | `executor:Operator,Pair -status:Done`, sorted by Target date |
+    | Triage | Table | `status:Backlog,"Needs spec"` or `label:external` |
+    | Epics | Table | `label:type:epic`, with sub-issue progress shown |
+    | By workstream | Table | Grouped by Workstream, `-status:Done` |
+    | Roadmap | Roadmap | Grouped by Milestone |
+
+  - **Built-in project workflows, also turned on by hand:**
+    - Auto-add issues and PRs from the repo, with Status = Backlog.
+    - Item closed → Done.
+    - PR merged → Done.
+    - Auto-archive items that have been Done for 14 days.
 
 ## ADR-022 Time axis and change history (accepted 2026-10-10)
 Goal: make it look as if *everything* supports "as of" queries, without full event sourcing.
