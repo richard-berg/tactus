@@ -7,7 +7,7 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
 | | ChoirGenius (G4) | Chorus Connection | HarmonySite | Choir Concierge | Choirmate |
 |---|---|---|---|---|---|
 | Scale claim | "500+ choirs" | none found | no count; 38% of sites are white-labeled "Making Music Platform" (UK, ~4,000 member groups) | small (solo founder) | "100k+ singers", 4.8★ (584 ratings) |
-| Pricing | Flat tiers $264 / $528 / $1,056 per yr (nonprofit); +50% for-profit; $500 onboarding | Per-user, from $300/yr; ~$1,800/yr at 300 users; setup fee | **Flat $250/yr** ($160 quartet); add-ons bring it to ≈$470–500/yr fully loaded; free setup | Free ≤5 users; $119 / $199 / $289 per yr; all features | Freemium (≤50 members free); $320 / $640 per yr group tiers; $4.99/mo per singer |
+| Pricing | Flat tiers $264 / $528 / $1,056 per yr (nonprofit); +50% for-profit; $500 onboarding | Per-user tiers (seen in-app): $30/mo for 25 users up to $240/mo for 300 users (+$50–$400 setup); ~$1,150/yr at 100 users | **Flat $250/yr** ($160 quartet); add-ons bring it to ≈$470–500/yr fully loaded; free setup | Free ≤5 users; $119 / $199 / $289 per yr; all features | Freemium (≤50 members free); $320 / $640 per yr group tiers; $4.99/mo per singer |
 | Heritage | Barbershop (BHS world champ CEO) | Generalist; youth-choir strong | Barbershop (Brisbane, 2001); Barbershop Harmony Australia's platform; also clubs, orchestras, bands | Barbershop (Australia) | Consumer/community; practice-first |
 | Stack | Drupal 7 (!), per-tenant subdomain + DB, AWS | Server-rendered app, Stripe, Filestack | Custom PHP/MySQL, self-run dedicated servers | Laravel 9 + Inertia/React, stancl/tenancy, Mailgun + IMAP | Native mobile + web |
 | Mobile | Native (2023), 4.2★ with n=15 | Native "Prelude" (2025/26), member-side only; admin web-only | Native (2023, third-party built), 4.5★ (32 ratings); member-side only; $40/yr add-on | PWA | Native-first |
@@ -27,13 +27,13 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
 | Attendance weights / partial credit | P (partial w/ grace minutes) | **Y (points, fractional)** | ? | P | P |
 | Leave requests / excused absences | Y (Team+) | Y | ? | ? | Y (leave status) |
 | QR / camera check-in | Y | Y (beta) | Y (app-only) | N | N |
-| Availability polling / gig workflow | P (time-slot sign-ups) | N | P (availability + polls) | N | P (section polls) |
+| Availability polling / gig workflow | P (per-event "May apply" → application accepted/declined; time slots) | N (live orgs use external absence forms) | P (availability + "waitlisted / not accepted") | N | P (section polls) |
 | Music library + learning tracks | Y | Y | Y (+ choreography video, copyright metadata, download tracking, BarbershopTags.com) | Y | Y |
 | Physical inventory (library copies, uniforms, equipment) | P (music stock) | N | **Y (custom "Libraries": music, uniforms, equipment)** | N | N |
 | In-app player (loop / speed / offline) | P (offline) | Y | Y (speed, pan, loop, multi-track, shareable playlists) | Y (mini-player, pitch pipe) | **Y (piano, annotations, smartwatch recording)** |
 | Learning-status assessment | Y | N | Y (with phone voice-memo submission) | Y | N |
 | Native email lists w/ addresses | Y | **Y (per status/section/group/concert, archives, approved senders)** | Y (auto-maintained, e.g. tenors@) | **Y (broadcast, discussion "chat lists", forwarders; IMAP inbound)** | N (in-app chat) |
-| Boolean audience composition | P (AND added recently) | P (overlapping taxonomies) | ? | ? | N |
+| Boolean audience composition | P (custom sets: ALL/ANY, one level; email to RSVP-state slices) | N (statuses/sections/groups/concerts, no composition) | P (criteria groupings + "why not?" checker) | ? | N |
 | Push notifications | Y | ? | Y (app) | P (PWA) | Y |
 | SMS | N | N | **Y (group SMS)** | N | N |
 | Chat | N | N | N (bulletin board, comments) | P (email threads) | Y |
@@ -48,12 +48,13 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
 | Public website CMS | Y | N | **Y (inline editing; public + members on one domain)** | N | N |
 | Embeddable widgets | ? | N | P (RSS feeds) | N | N |
 | ICS calendar feed | Y | Y | ? | Y | Y (Premium) |
-| Multi-org single identity | P (linked accounts in app) | P (account chooser) | **Y (app multi-site login + shared parent-body DB)** | **Y (one login, unified dashboard)** | ? |
+| Multi-org single identity | P (per-tenant accounts; app links them) | P (global login + chooser; per-org profiles) | **Y (app multi-site login + shared parent-body DB)** | **Y (one login, unified dashboard)** | ? |
 | Umbrella / parent-body org | ? | N | **Y (e.g. Barbershop Harmony Australia + all member choruses share one DB, since 2014)** | N | N |
 | Youth / guardian model | Y (Executive) | Y | ? | N | N |
 | Public API / webhooks / Zapier | N | N | N | N | N |
 | Data export | P (imex, CSV) | P (CSV; 15-day post-termination window) | ? (import free; export undocumented) | P (Excel lib, unmarketed) | ? |
 | GDPR / DPA / accessibility statement | N / N | N / N | N / N (no privacy page found; SSL is a $30 add-on) | ? | ? |
+| Rehearsal program / run-sheet w/ templates | Y (activities, durations, song links) | N | Y (program items + templates) | N | N |
 | Public docs / KB / forum | In-tenant only | Y (HubSpot help center) | **N (support is 24×7 phone/email, founder answers personally)** | N | ? |
 
 ## HarmonySite (harmonysite.com) — deep dive
