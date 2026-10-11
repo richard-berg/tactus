@@ -73,6 +73,30 @@
 - **Groups and saved audiences are one concept.** A Group is either hand-picked (time-ranged membership) or defined by an expression, and either kind can have a list address.
   - Groups defined by expressions may reference other groups, but references must not form a cycle.
 - **Built-in permission roles (v1):** org admin, member, section leader (attendance and contact for their section), production manager (one production's roster, events, and comms), librarian, membership/auditions coordinator. Each role assignment is scoped by an audience expression.
+- **Invitation modes** are calendar-only, invited to RSVP, must attend, and may apply. The event type sets the default, a production can override it, and an individual event can override that.
+- **How RSVPs, applications, and form answers affect Roster State:**
+  - **By default they produce suggestions,** which an admin accepts in one click, individually or in bulk.
+  - **Orgs can opt in to automation rules** (e.g., "Yes on the whole cycle → on roster").
+- **Gig availability poll:** there is no separate poll object. A poll is just RSVPs on the tentative events of a production in polling state, using the same RSVP UI and people × dates matrix.
+- **Go/no-go is a manual decision,** supported by a coverage dashboard: yes/maybe counts per section against minimums the org sets.
+- **Shared profile:**
+  - **Shared core fields:** name, pronouns, photo, email, phone, address, birthday, bio. The person chooses per org which of them to share. Orgs add their own fields.
+  - **Each org keeps its own copy** of the shared fields it was given.
+    - The person's edits sync to that copy while the account is linked.
+    - **Deleting the account does not remove that copy** from the org's records (see open gap 5).
+  - *Proposed detail:* an admin's edit to a shared field changes only the org's copy.
+- **Leaves of absence:**
+  - Approval is required by default; the org can turn that off.
+  - An approved leave automatically marks covered events with an excused attendance value.
+  - It suppresses reminders and nags for the covered dates.
+  - It lets an admin move the person's Roster State to off roster for covered productions.
+- **Tasks are one concept:** "someone must do X by a date", optionally linked to a form, document, or payment. This covers form assignments, onboarding to-dos, and admin deadlines. A task can be assigned to:
+  - a person
+  - an audience, where each member must complete it
+  - an audience, where any one member can complete it
+  - a position (follows whoever holds the office)
+- **Music library:** Work → Edition (arrangement, publisher, voicing) → physical copies, which are kept in the asset register. Files attach to the Edition, and production set lists reference Editions.
+- **Learning tracks and part files** are tagged by part or section. Members see their own part first but can open all of them.
 
 ## Differentiators
 - **Purpose-built views per task, not one generic list view.** The incumbents' core UX failure is forcing every feature through the same table/listview (ChoirGenius's Drupal DataTables, HarmonySite's generic admin tables). Each core job gets a view shaped for it:
@@ -133,7 +157,7 @@
    - **Within a tenant, keep everything** (alumni, waitlists, returners).
    - **Tenant-level purge** is the standard deletion path.
    - **Purging one person** inside an org is an admin action taken on a side-channel request. It is not a member-facing feature.
-   - **Caveat:** the App Store requires in-app account deletion. So "delete my Tactus account" removes the global login and shared profile, while each org's own records about that person stay under the org's control (like an alumnus with no login) until the org purges them.
+   - **Caveat:** the App Store requires in-app account deletion. So "delete my Tactus account" removes the global login and shared profile, while each org's own records about that person (including the org's copy of the shared profile fields) stay under the org's control (like an alumnus with no login) until the org purges them.
 6. **Escalation cases.** *Resolved 2026-10-10:* tenant-controlled and customizable. The org defines:
    - the ladder steps
    - who can see cases (via audience expressions)
