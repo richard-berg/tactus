@@ -481,6 +481,40 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
 - **Fixtures:** a synthetic generator, calibrated by hand to Cantori's aggregate shape: counts, section sizes, RSVP and attendance rates, cycle structure. Nothing is derived from real data.
 - **The security controls in ADR-021** still have to be in place before the first import of real Cantori data.
 
+## ADR-025 Time zones, recurring events, and calendar feeds (accepted 2026-10-11)
+Entities are in [domain-model.md](domain-model.md) §3 and "Calendar feeds".
+
+- **Time representation:**
+  - Every event stores UTC instants plus an IANA time zone, which defaults to the org's.
+  - All date and time math uses **Temporal** (polyfilled where it isn't native), never `Date`, and gets the current time from the injected `Clock` (ADR-024).
+  - All-day events store dates in the event's time zone. Events may span several days.
+- **Display:** times are shown in the event's time zone. If the viewer's display zone differs, their local time is shown as well. Each person has a display zone, which defaults to the device's.
+- **Call time:** performers' views and their personal feeds start the entry at the call time and show the performance time in the title or description (e.g., "Concert 7:30"). Public and audience-facing views use the start time.
+- **Recurring events:**
+  - **A series is a template that materializes real Event rows**, because RSVPs, attendance, and overrides all attach to concrete events. Rejected: virtual occurrences computed on read (Google-style), which make every RSVP and attendance path handle events that don't exist yet.
+  - **Series are bounded** by a production's window, a season, or an end date. Nothing is generated indefinitely.
+  - **Patterns:** weekly on chosen weekdays every N weeks; monthly by nth weekday or by date; plus dates added or skipped by hand. There are no yearly or sub-daily rules.
+  - Recurrence works in wall-clock time, so a 7 PM rehearsal stays at 7 PM across DST changes.
+  - **Org blackout dates** (holidays, venue closures) are skipped automatically by new series, and the editor shows which occurrences were skipped.
+  - **Edits** apply to "this event", "this and following", or "all". An occurrence edited on its own keeps the fields it overrides when "all" is edited later.
+- **Schedule changes:** if an event's date or times change after people have RSVP'd, their RSVPs stay but are marked "changed since you answered", and those people are notified. The admin can choose to reset the RSVPs instead.
+- **Event status** is `scheduled`, `tentative`, or `cancelled`, replacing the `tentative` flag.
+  - Cancelled events stay visible (struck through), appear in ICS feeds as `STATUS:CANCELLED`, and take no attendance. Their RSVPs are kept for history.
+  - Tentative events appear as `STATUS:TENTATIVE`.
+- **ICS feeds:**
+
+  | Feed | Who | Contents |
+  |---|---|---|
+  | **My schedule** | One per person, across all their orgs | Events they're invited to or on the roster for. Off-roster events drop out. Events they declined stay in, marked "(not attending)" and `TRANSP:TRANSPARENT`; a personal setting can hide them. Their RSVP status shows in the title. |
+  | **Org feeds** | Per person, per org-defined feed (e.g., Performances, Admin deadlines) | Events and tasks that person can see. Event types and tasks are assigned to a feed, and an event can override its type's feed. Tasks appear as all-day entries on their due date. |
+  | **Public** | One per org; no token | Events marked `public` (concert listings). Uses start times, not call times. |
+
+  - Personal feed URLs carry a secret token. The token is stored hashed, can be revoked and regenerated, and is cached at the edge per token with ETag (ADR-007).
+  - Feeds never include `sensitive` values.
+  - Calendar apps refresh subscribed feeds on their own schedule (Google can take most of a day), so the UI says so.
+- **Calendar invites by email are not in v1.** Emails carry "Add to calendar" links to `.ics` downloads instead. Rejected for v1: iTIP invites (`METHOD:REQUEST`) and mapping Accept/Decline replies to RSVPs, because of client quirks, update and cancel sequencing, and inbound parsing.
+- **Imports** bring in concrete events only; they don't try to detect series.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -512,7 +546,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
    - ~~Mail system semantics~~: done; see ADR-023.
    - **Phase 0:**
      - ~~Phase 0 scope and importers~~: done; see ADR-024.
-     - Time zones, recurring events, and ICS. Also a domain-model open question.
+     - ~~Time zones, recurring events, and ICS~~: done; see ADR-025.
      - The notification model. Phase 0 needs it for reminder rules, lifecycle templates, and report schedules. Also a domain-model open question.
    - **Phase 1 (cutover):**
      - Production ops spec: guest artists, players, venues, artistic planning. The Monday Players, Rolodex, Venues, and Artistic Planning importers depend on it.

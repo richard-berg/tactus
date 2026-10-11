@@ -49,7 +49,7 @@ erDiagram
 
 | Entity | Scope | Key fields | Notes |
 |---|---|---|---|
-| **Person** | Global | Login identity (Better Auth tables), shared core profile: name parts, pronouns, photo, email(s), phone, address, birthday, bio | Removed when the account is deleted. |
+| **Person** | Global | Login identity (Better Auth tables), shared core profile: name parts, pronouns, photo, email(s), phone, address, birthday, bio; display time zone (defaults to the device's); calendar preference "hide events I declined" | Removed when the account is deleted. |
 | **Org** | Global row; tenant root | slug, name, `home_region`, time zone, **`status`** (`evaluation` / `live`), mail allowlist (addresses), settings (Partial/Virtual RSVP enabled, leave approval required, leave attendance value, absence rounding `none` / `floor`) | `status` only moves from `evaluation` to `live` (ADR-024). |
 | **PolicyBinding** | Org | policy (`login_access`, `directory_listing`, `attendance_tracked`, `dues_payable`, …) → audience | Replaces any built-in member/alum/guest status. |
 | **OrgPerson** | Org | `person_id` (nullable), the org's copy of shared fields, a per-field `shared` flag, org-only fields | **The org's record of a person.** Every org-scoped relationship references OrgPerson, never Person. Applicants, alumni, hired players, and people who never had an account are all OrgPersons. |
@@ -80,8 +80,11 @@ erDiagram
 | Entity | Key fields | Time-ranged? |
 |---|---|---|
 | **Production** | ensemble, season, name, **state**, invitation-mode override, section minimums (for go/no-go), custom fields | No (state history comes from the audit log and domain events) |
-| **EventType** | name, color, `tracks_attendance`, default weight, default invitation mode, ICS feed | No |
-| **Event** | production (nullable = standalone), event type, title, start/end, time zone, call time, venue, `tentative`, weight override, invitation-mode override | No |
+| **EventType** | name, color, `tracks_attendance`, default weight, default invitation mode, calendar feed | No |
+| **Event** | production (nullable = standalone), event type, title, `starts_at` / `ends_at` (UTC), time zone (IANA), `all_day`, call time, venue, **status** (`scheduled` / `tentative` / `cancelled`), `public`, weight override, invitation-mode override, calendar-feed override, series (nullable), overridden fields (when it belongs to a series), `schedule_changed_at` | No |
+| **EventSeries** | template fields (title, type, venue, wall-clock start/end/call time, time zone, production), rule (weekly on weekdays every N weeks / monthly by nth weekday / monthly by date), bound (production window, season, or end date), added dates, skipped dates | No |
+| **BlackoutDate** | date or date range, label (holiday, venue closure) | No |
+| **CalendarFeed** | name (e.g., Performances, Admin deadlines), org-defined | No |
 | **Invitation** | target (production or event), audience, mode (`calendar_only` / `rsvp` / `must_attend` / `may_apply`) | No |
 | **RosterStateDef** | name, color, order, **category** (`candidate` / `on_roster` / `off_roster`) | No |
 | **RosterEntry** | org_person, production, roster state | **Yes**; no overlap per `(org_person, production)` |
@@ -100,6 +103,14 @@ erDiagram
 - **Effective roster status of a person for an event:** the RosterEventOverride if there is one, otherwise the category of the person's RosterEntry on that event's production.
 - **Effective section of a person in a production:** the ProductionSectionOverride if there is one, otherwise their SectionAssignment for the production's ensemble at the production's dates.
 - **Gig availability poll:** RSVPs on the `tentative` events of a production in `polling` state. There is no poll entity.
+- **Series (ADR-025):**
+  - A series materializes real Event rows when it is saved. It must be bounded.
+  - Occurrences on a BlackoutDate are skipped unless explicitly added.
+  - Edits apply to "this event", "this and following" (which splits the series), or "all". An event that was edited on its own records which fields it overrides, and later "all" edits leave those fields alone.
+  - Recurrence works in the series' wall-clock time, so 7 PM stays 7 PM across DST changes.
+- **Schedule changes:** changing an event's date or times sets `schedule_changed_at`. An RSVP recorded before that is shown as "changed since you answered". The admin can choose to reset the RSVPs instead; the audit log keeps the old ones.
+- **Cancelled events** stay visible, take no attendance, and keep their RSVPs.
+- **All-day events** store dates in the event's time zone. Events may span several days. Attendance is per event, so a retreat that needs per-day attendance is several events.
 - **Go/no-go coverage:** yes/maybe counts per section (using effective sections), compared with the production's section minimums. The decision itself is a manual state transition.
 
 ## 4. Intent, attendance, leave
@@ -178,7 +189,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 
 | Entity | Key fields |
 |---|---|
-| **Task** | title, description, `due_at`, assignee kind (`person` / `audience_each` / `audience_any` / `position`), assignee reference, link (form / document / payment, nullable), visibility, ICS feed |
+| **Task** | title, description, `due_at`, assignee kind (`person` / `audience_each` / `audience_any` / `position`), assignee reference, link (form / document / payment, nullable), visibility, calendar feed |
 | **TaskCompletion** | task, org_person, completed_at, evidence reference (e.g., form response) |
 | **Form** | fields (JSONB schema), public flag (embeddable), purpose tag (intake / permission / poll / waiver / tour-ID), purge-after rule |
 | **FormResponse** | form, org_person (nullable for public submissions until matched), answers (data class per field), `submitted_at` |
@@ -293,6 +304,19 @@ Reminder rules and lifecycle templates take their shape from the notification-mo
 15. Wipe-and-reimport is rejected for a `live` org.
 16. Every command fails while a time-travel instant is set.
 17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule).
+18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
+19. Attendance can't be recorded for a cancelled event.
+20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.
+
+## Calendar feeds (ADR-025)
+
+| Entity | Scope | Key fields |
+|---|---|---|
+| **FeedToken** | Global (person) or org | kind (`my_schedule` / `org_feed`), person, org + CalendarFeed (for `org_feed`), token hash, `revoked_at` |
+
+- **My schedule** is one feed per person, spanning all of their orgs.
+- **Org feeds** are per person and per CalendarFeed, and contain what that person can see. Each event goes to its type's feed unless the event overrides it; tasks name their feed.
+- **The public feed** has one URL per org, needs no token, and contains only `public` events.
 
 ## Open questions
-Deferred to the research round: event recurrence and time zones; the notification model; the ledger.
+Deferred to the research round: the notification model; the ledger.
