@@ -343,7 +343,7 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 | Entity | Key fields |
 |---|---|
 | **ServiceAccount** | name, role assignments (like an OrgPerson's), created_by |
-| **ApiCredential** | kind (`service_account` / `pat` / `oauth`), owner (service account, or org_person for PAT/OAuth), OAuth client (nullable), scopes, data-class ceiling, token hash, visible prefix, `last_used_at`, `expires_at`, `revoked_at` |
+| **ApiCredential** | kind (`service_account` / `pat` / `oauth` / `kiosk`), owner (service account, or org_person for PAT/OAuth, or the pairing admin for kiosk), OAuth client (nullable), scopes, data-class ceiling, token hash, visible prefix, device label (kiosk), `last_used_at`, `expires_at`, `revoked_at` |
 | **OAuthClient** (global, after cutover) | name, redirect URIs, publisher, `public` flag |
 | **WebhookEndpoint** | owner credential, URL, signing secrets (current + previous during rotation; via SecretStore), event types, status (`active` / `disabled`), consecutive failures |
 | **WebhookDelivery** | endpoint, domain event, attempt count, status (`pending` / `delivered` / `failed`), last response code, `next_attempt_at` |
@@ -352,6 +352,8 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 **Rules:**
 - An audit row's actor is a person, a service account, or a credential acting for a person. `SET LOCAL` carries whichever it is.
 - A credential's effective permissions are its owner's permissions intersected with its scopes and data-class ceiling.
+- A `kiosk` credential can only read the expected roster for the day's events (names, photos, sections) and write check-ins, for one org (ADR-030).
+- **Offline writes** (ADR-030) arrive with the device's `recorded_at`, clamped to the server's current time. For RSVPs and attendance, the latest `recorded_at` wins.
 
 ## 14. Platform governance (ADR-029)
 
@@ -406,6 +408,8 @@ Org gains `tier` (`probation` / `standard` / `patron`), `enforcement_state` (`ac
 31. No list mail reaches a person before their AddedNotice was sent.
 32. A `restricted` or `suspended` org sends no outbound mail.
 33. Every operator read of tenant data has a SupportAccessLog row.
+34. A late-arriving offline write never overwrites a value with a later `recorded_at`.
+35. A `kiosk` credential can't read anything beyond the day's expected roster, or write anything but check-ins.
 
 ## Open questions
 Deferred to the research round: the ledger.

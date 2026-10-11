@@ -722,6 +722,45 @@ Entities are in [domain-model.md](domain-model.md) §14.
   - Purged at 24 months, after a final notice with an export link.
   - Patron orgs are exempt.
 
+## ADR-030 Mobile offline (accepted 2026-10-11)
+- **No sync engine.**
+  - The native apps persist TanStack Query's cache on the device (SQLite or MMKV).
+  - Offline writes go into an **outbox of idempotent API commands**, each with an `Idempotency-Key` (ADR-028), and are replayed when the device is back online.
+  - The server stays the source of truth.
+  - Rejected: PowerSync, ElectricSQL, and Zero. Each is another always-on service with logical replication and a second permission model alongside RLS.
+- **Readable offline:**
+  - My schedule: upcoming events in all my orgs, my RSVPs, call times, venues.
+  - The directory: names, photos, and sections, plus the `personal` fields people chose to share with the org.
+  - Policy documents and the handbook.
+  - Learning tracks for productions I chose to download, cached inside the app for its offline player.
+- **Writable offline:**
+  - RSVPs.
+  - Attendance marks (by section leaders and admins).
+  - Check-in, both kiosk and self check-in.
+  - Recording capture. Recordings upload later through resumable S3 multipart upload with presigned parts.
+- **Conflicts:**
+  - Each queued write carries the time it was made on the device as its `recorded_at`. On arrival it's clamped so it can't be later than the server's current time, or earlier than the start of the device's offline window.
+  - **The write with the latest `recorded_at` wins.** Both versions stay in the audit log.
+  - Existing rules still apply; for example, a real attendance mark beats a leave mark.
+  - If someone's write lost, the app shows them the final value.
+- **Kiosk devices:**
+  - An admin pairs a tablet by QR code. Pairing creates a `kiosk` credential scoped to check-in for one org.
+  - The kiosk can read the expected roster for the day's events (names, photos, sections) and write check-ins. Nothing else.
+  - It preloads the day's roster, works fully offline, and queues check-ins.
+  - Admins can revoke it remotely.
+- **Score and file downloads:**
+  - Members download files for chosen productions, usually on a tablet over Wi-Fi.
+  - Files can be saved outside the app or opened in apps like forScore, from the share sheet. On iOS that's "Save to Files" or "Open in…"; on Android it's the Downloads folder.
+  - **Once a file leaves the app, Tactus doesn't control it.** The org is responsible for licensing, per the Terms of Service.
+  - There are still no public links (product requirements, "Risk policies").
+- **Device data hygiene:**
+  - `sensitive` values are never cached on a device. Member-flow endpoints don't return them, and admin endpoints are excluded from the persisted cache.
+  - The cache is keyed by person, so a shared device can't leak data between accounts.
+  - Signing out wipes all cached data and the outbox for every org on that device.
+  - When a sync shows a person has lost access to an org, that org's cached data is dropped, including cached tracks.
+  - Admins can turn on an optional biometric app lock.
+- **The web app is online-only.** Web parity (product gap 9) covers flows, not offline use. A service worker caches only the app shell, for fast loads.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -759,7 +798,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
      - ~~Production ops spec~~: done; see ADR-027.
      - ~~Public API auth and webhooks~~: done; see ADR-028.
      - ~~Org signup gate and abuse controls~~: done; see ADR-029.
-     - Mobile offline (before the native beta).
+     - ~~Mobile offline~~: done; see ADR-030.
      - Metering and quotas.
      - Accessibility and i18n targets.
      - Self-serve support.
