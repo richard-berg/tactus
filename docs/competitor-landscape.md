@@ -124,7 +124,31 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
 - **Ensemble Inc / ensembleos.com** has the app-store name "Ensemble" in performing arts.
 - **ensemblemanager.com** is an orchestra SaaS.
 
-Treat `ensemble` as a **working codename only**. Choose a distinct public name, and check USPTO plus app stores, before any launch branding.
+`ensemble` was a working codename only. The product name is now **Tactus** (2026-10-10).
+- Rejected because they collide: Callboard (callboard.nz, below), Khoregos (Khorikos, an NYC vocal ensemble), Ghostlight (Ghostlight Chorus).
+- Tactus is crowded in adjacent spaces: Tactus Therapy (speech apps), a "Tactus" vocal and breath-control app, and "Tactus" rhythm and haptic music apps. Store listings will likely need a qualifier.
+- Check USPTO before any launch branding.
+
+### Callboard (callboard.nz)
+This is a direct theater competitor found during naming.
+- Built in New Zealand; iOS app launched July 2026, v1.11.1 as of 2026-10-08.
+- Features:
+  - Company feed with @role mentions.
+  - Callsheets that set each person's call time from the scene breakdown.
+  - Rehearsal notes compiled into reports.
+  - Learning tracks by voice part.
+  - Choreography video.
+  - Costume plot.
+  - Auditions pipeline.
+  - Availability and attendance matrix.
+  - Budget.
+  - Offline "music stand mode."
+  - "Stage Door" late or absent messages.
+  - An auto-generated public website.
+- A society/committee layer above the shows, with closed seasons kept as a read-only record.
+- Pricing: Free (1 show, 30 members), $99 Show Pass per show, $390/yr Company.
+- Worth borrowing: per-person call times built from the scene breakdown, and the way its public site updates itself from show data.
+- Also seen: **VirtualCallboard**, theatre production management since 2019.
 
 ## Voice of the customer (Capterra/GetApp + Reddit, read 2026-10-10)
 Sources the user saved manually:
