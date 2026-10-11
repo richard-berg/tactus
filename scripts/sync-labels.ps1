@@ -7,6 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $wanted = Get-Content (Join-Path $PSScriptRoot '..' '.github' 'labels.json') -Raw | ConvertFrom-Json
+$tooLong = $wanted | Where-Object { $_.description.Length -gt 100 }
+if ($tooLong) { throw "Label descriptions over GitHub's 100-char limit: $($tooLong.name -join ', ')" }
 foreach ($l in $wanted) {
     gh label create $l.name --repo $Repo --color $l.color --description $l.description --force
     if ($LASTEXITCODE -ne 0) { throw "Failed to sync label '$($l.name)'" }
