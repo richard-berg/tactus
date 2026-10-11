@@ -338,6 +338,21 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 - **Org feeds** are per person and per CalendarFeed, and contain what that person can see. Each event goes to its type's feed unless the event overrides it; tasks name their feed.
 - **The public feed** has one URL per org, needs no token, and contains only `public` events.
 
+## 13. API credentials and webhooks (ADR-028)
+
+| Entity | Key fields |
+|---|---|
+| **ServiceAccount** | name, role assignments (like an OrgPerson's), created_by |
+| **ApiCredential** | kind (`service_account` / `pat` / `oauth`), owner (service account, or org_person for PAT/OAuth), OAuth client (nullable), scopes, data-class ceiling, token hash, visible prefix, `last_used_at`, `expires_at`, `revoked_at` |
+| **OAuthClient** (global, after cutover) | name, redirect URIs, publisher, `public` flag |
+| **WebhookEndpoint** | owner credential, URL, signing secrets (current + previous during rotation; via SecretStore), event types, status (`active` / `disabled`), consecutive failures |
+| **WebhookDelivery** | endpoint, domain event, attempt count, status (`pending` / `delivered` / `failed`), last response code, `next_attempt_at` |
+| **IdempotencyRecord** | credential, key, request hash, stored response, `expires_at` |
+
+**Rules:**
+- An audit row's actor is a person, a service account, or a credential acting for a person. `SET LOCAL` carries whichever it is.
+- A credential's effective permissions are its owner's permissions intersected with its scopes and data-class ceiling.
+
 ## Invariants (each one gets a test)
 1. A reference to another org's row fails at the database (composite foreign keys).
 2. An org-A request for an org-B resource returns 404 (cross-tenant tests, ADR-021).
@@ -365,6 +380,10 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 24. An EngagementService's event belongs to the engagement's production.
 25. An UploadLink accepts exactly one upload, before it expires, for its one engagement and purpose.
 26. `Roster(...)` audiences never include a person only because they have an Engagement.
+27. An API credential never exceeds its owner's permissions, and reads `sensitive` values only with `sensitive:read`.
+28. A webhook URL that resolves to a private, link-local, or metadata address is rejected when subscribing and at delivery.
+29. Webhook payloads never include `sensitive` values.
+30. Reusing an Idempotency-Key with a different request body returns 422, not a second write.
 
 ## Open questions
 Deferred to the research round: the ledger.

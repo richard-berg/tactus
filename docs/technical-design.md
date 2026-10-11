@@ -622,6 +622,55 @@ It ships at cutover. Entities are in [domain-model.md](domain-model.md) §7 and 
   - Auto-hire.
   - Contractor logins.
 
+## ADR-028 Public API auth and webhooks (accepted 2026-10-11)
+Entities are in [domain-model.md](domain-model.md) §13.
+
+- **Our own apps:**
+  - **Web:** the SPA and the API share one host. Cloudflare serves the SPA from the CDN at `/` and routes `/api` to Cloud Run. Sessions use Better Auth's HttpOnly, `SameSite=Lax` cookie, plus CSRF protection.
+  - **Native:** Better Auth bearer session tokens, kept in the OS secure store.
+  - Both use the same endpoints and the same permission checks as third parties.
+- **Third-party credentials:**
+
+  | Kind | Acts as | Ships |
+  |---|---|---|
+  | **Service account** | A named org principal with role assignments and scopes, created by an org admin. Audit rows name it as the actor. | Cutover |
+  | **Personal access token** | Me, in one org, limited to my permissions intersected with its scopes | Cutover |
+  | **OAuth 2.1 app** (auth code + PKCE) | The approving user, limited to the scopes granted | After cutover |
+
+  - Tokens are shown once and stored hashed. Each has a visible prefix, a last-used time, an optional expiry, and can be revoked.
+- **Scopes:**
+  - Each scope is a resource area plus `read` or `write`. The areas: people, schedule, attendance, rosters, music, mail, comms, production ops, admin.
+  - Each credential also has a data-class ceiling. Reading `sensitive` requires an explicit `sensitive:read` scope, and only org admins can grant it.
+  - **A credential never exceeds its owner's permissions.**
+- **Conventions:**
+  - Versioned under `/v1`. Only additive changes within a version. A breaking change means a new version, with at least 12 months of overlap and `Deprecation` / `Sunset` headers.
+  - Cursor pagination, ordered by UUIDv7.
+  - Every POST accepts an `Idempotency-Key` header, remembered for 24 hours per credential.
+  - Errors are RFC 9457 `problem+json`.
+  - The OpenAPI spec is published, along with a generated TypeScript SDK under MIT.
+- **Rate limits:**
+  - Cloudflare rules limit each IP at the edge.
+  - In the app, a Postgres-backed token bucket (the `RateLimiter` interface, ADR-006) limits each credential and each org.
+  - Over the limit, the API returns 429 with `Retry-After` and `RateLimit` headers.
+  - Limits are generous; patron tiers can raise them once metering exists.
+- **Webhooks:**
+  - **Source:** the domain event log (ADR-022), through a **curated public event catalog** versioned with the API: `person.created`, `rsvp.changed`, `attendance.recorded`, `roster_state.changed`, `event.changed`, `event.cancelled`, `engagement.stage_changed`, `form.submitted`, `message.sent`, … Internal domain events aren't exposed by default.
+  - **Payload: thin, plus a summary.**
+    - An envelope (id, type, org, `occurred_at`, actor), the resource ID, and a small summary with no `sensitive` values (e.g., the event title and the RSVP value).
+    - Receivers fetch details through the API, which applies the credential's *current* permissions.
+  - **Ownership:** each subscription belongs to a service account or a PAT, and events are filtered by that credential's scopes.
+  - **Delivery:**
+    - Follows the **Standard Webhooks** spec: an HMAC signature, `webhook-id` and `webhook-timestamp` headers, and secret rotation.
+    - At-least-once, with no ordering guarantee.
+    - HTTPS only, through the guarded client (ADR-021). URLs that resolve to, or redirect to, private addresses are rejected both when subscribing and at delivery.
+    - Exponential retries for about 3 days. After that the endpoint is disabled automatically and the org's admins are emailed.
+    - Admins get a delivery log and can replay deliveries.
+- **Zapier:** an official public Zapier app comes after cutover, built on OAuth 2.1 and REST-hook subscriptions (the webhook subscribe API). Until then, Zapier's generic webhook and API-key steps work.
+- **Public, unauthenticated endpoints** (public event feeds and widgets, public form submissions, upload links, unsubscribe):
+  - Bot protection goes behind a `HumanCheck` adapter. Our cloud uses Cloudflare Turnstile; the open default for self-hosters is a honeypot plus a time-to-submit check.
+  - Rate limits per IP and per form.
+  - Responses never reveal whether a person exists.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -657,7 +706,7 @@ It ships at cutover. Entities are in [domain-model.md](domain-model.md) §7 and 
      - ~~The notification model~~: done; see ADR-026.
    - **Phase 1 (cutover):**
      - ~~Production ops spec~~: done; see ADR-027.
-     - Public API auth and webhooks.
+     - ~~Public API auth and webhooks~~: done; see ADR-028.
      - Org signup gate and abuse controls (light while signup is gated).
      - Mobile offline (before the native beta).
      - Metering and quotas.
