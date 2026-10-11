@@ -116,6 +116,12 @@ Method:
 - **In-app AI support agent** ("Miles Support Superstar (Trainee)"). Notable as a way to cut support load, which is our biggest solo-operator risk.
 
 ### UX anti-patterns (Drupal 7)
+- **The root cause: every feature is shoehorned into the same generic Drupal list view.** The same DataTable chrome (search/filter funnel, Columns, Print, Export, Edit, Delete, checkbox column) wraps attendance, music, people, events, and orders, regardless of the task.
+  - Member face cards become postage-stamp thumbnails in a list row.
+  - The RSVP workflow becomes confusingly named and styled "Will/Won't/Change/RSVP" buttons inside list cells.
+  - Recording attendance means inline-editing cells row by row.
+
+  HarmonySite has the same disease (generic red-header admin tables for every one of its ~45 database tables). This is the single biggest UX lesson from both incumbents.
 - Raw Drupal forms: "Text format: Unfiltered HTML / HTML / Email / Plain text" exposed to admins; a 250-country `<select>`; RRULE checkbox soup (days 1..31 and -1..-31).
 - Audience pickers are flat dropdowns listing every Role/Subgroup/Label with counts. The event invitation picker offers only "All accounts" and voice parts.
 - Inline **license upsells** inside forms ("Upgrade your license to create volunteer jobs").

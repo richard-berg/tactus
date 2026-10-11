@@ -23,6 +23,17 @@
 12. Native iOS/Android apps from day 1, alongside web.
 
 ## Differentiators
+- **Purpose-built views per task, not one generic list view.** The incumbents' core UX failure is forcing every feature through the same table/listview (ChoirGenius's Drupal DataTables, HarmonySite's generic admin tables). Each core job gets a view shaped for it:
+  - directory → a large face-card grid (also powers face-name games)
+  - RSVP → calendar/cycle view with clear yes/no/partial toggles and whole-cycle actions
+  - check-in → a big tappable roster/kiosk
+  - attendance recording → section-grouped roster, "all present except…"
+  - availability poll → people × dates matrix
+  - risers → spatial editor
+  - music → per-song page with player
+  - reports → narrative dashboards with policy context
+
+  Spreadsheet-style grids (Monday-like) are reserved for admin bulk editing, where tables *are* the right tool.
 - Modern, fast, Monday-grade admin UX (inline-editable grids, bulk ops).
 - App-native rich reporting with embedded policy context (rehearsal debrief, pre-rehearsal dashboard, next-production pipeline) plus digests.
 - Attendance policy: v1 = linked policy doc + counts, with per-event weight and partial rules. Stretch goal: an escalation ladder where each step becomes a tracked case (assigned / acknowledged / resolved, audited).
