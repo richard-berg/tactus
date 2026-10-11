@@ -6,7 +6,8 @@ FOSS (AGPL) ensemble-management app: the "lichess to ChoirGenius's chess.com". *
 - Product requirements interview: **done** (2026-10-10).
 - Technical design v0 (stack, hosting, email, scope staging vs. the Sept 2027 deadline): **done** (2026-10-10).
 - Domain round 1 (audiences, roster state, retention, escalation, scope calls): **done** (2026-10-10).
-- Next: resolve the open questions in docs/domain-model.md, then the research round on mail, API, importers, and the other items listed in technical-design "Open items". After that, a research round on mail, API, importers, and the other items listed in technical-design "Open items".
+- Domain model v0: **done** (2026-10-11).
+- Next: the research round on mail, API, importers, and the other items listed in technical-design "Open items". After that, a research round on mail, API, importers, and the other items listed in technical-design "Open items".
 
 ## Read first
 - [docs/product-requirements.md](docs/product-requirements.md) covers decisions, scope, differentiators, and **open design gaps**.

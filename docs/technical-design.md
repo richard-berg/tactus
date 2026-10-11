@@ -343,6 +343,7 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
   - An as-of query is just a range predicate.
   - Expressions can say either "soprano at the time" or "soprano now".
   - Overlap rules use Postgres 18's temporal constraints (`WITHOUT OVERLAPS`) if Cloud SQL offers PG18 by then; otherwise exclusion constraints with `btree_gist`.
+  - **The one exception is custom field values.** They're stored as current values only, so audience expressions can filter on them only as they are now. Their history lives in the audit log.
 - **Entity definitions are not time-ranged.** A section's name, color, and order, or an event's details, keep their history in the audit log only. Renaming a section doesn't change who was in it.
 - **Every single-state record has an append-only history.** This covers entity definitions, and also per-person records such as one person's RSVP to one event, an attendance mark, or a form response.
   - Each change writes an audit row (old value, new value, actor, source, timestamp) via trigger.
@@ -389,7 +390,7 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
 ## Open items
 1. Choose the platform domain (action items above).
 2. Product-side: all **[new]** items are decided.
-3. **Domain model:** drafted in [domain-model.md](domain-model.md). Resolve its open questions before building the affected tables.
+3. **Domain model:** specified in [domain-model.md](domain-model.md). Its only open items are deferred to the research round below.
 4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Product gap 5 is resolved; this is the remaining piece.
 5. **Research and interview round (deferred until the current round closes):**
    - **Mail system semantics:** copy Gaggle or another best-in-class list service for routing, threading, archives, and digests. *Decided:* recipients and allowed senders are independent audience expressions.

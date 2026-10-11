@@ -60,7 +60,7 @@ erDiagram
 - **Syncing the shared profile:**
   - While an OrgPerson is linked, the person's edits to shared fields propagate to that org's copy, but only for fields marked `shared`.
   - Account deletion sets `person_id = NULL`. The org's copy stays as it is.
-  - *Proposed:* an admin's edit to a shared field writes only the org's copy and marks that field locally overridden, so the person's later edits don't overwrite it.
+  - An admin's edit to a shared field writes only the org's copy and marks that field locally overridden, so the person's later edits don't overwrite it.
 - **Person-reference custom fields** (e.g., the "Buddies" preset) point to an OrgPerson in the same org.
 
 ## 2. Structure: ensembles, sections, seasons
@@ -72,7 +72,7 @@ erDiagram
 | **SectionAssignment** | org_person, ensemble, section | **Yes**; no overlap per `(org_person, ensemble)` |
 | **Season** | name, date range | No |
 
-- **Open:** can seasons overlap within an org? Proposed: no.
+- Seasons don't overlap within an org (exclusion constraint).
 - The section hierarchy lets "sopranos" match both S1 and S2.
 
 ## 3. Productions, events, rosters
@@ -94,7 +94,7 @@ erDiagram
 - **Production state machine:**
   - `proposed → polling → confirmed → completed`, with `cancelled` reachable from any non-terminal state.
   - States may be skipped going forward, and a production can be created directly in `proposed`, `polling`, or `confirmed`.
-  - **Open:** whether an admin can move a production backward (e.g., un-cancel). Proposed: yes, admin-only, recorded as a domain event.
+  - Admins can also move a production backward (e.g., un-cancel, or confirmed back to polling). Each backward move is recorded as a domain event.
 - **Roster State exists only on productions.** Standalone events use invitations only.
 - **Invitation mode precedence:** event > production > event type.
 - **Effective roster status of a person for an event:** the RosterEventOverride if there is one, otherwise the category of the person's RosterEntry on that event's production.
@@ -113,7 +113,7 @@ erDiagram
 
 **Rules:**
 - `partial` and `virtual` RSVPs are accepted only if the org has enabled them.
-- **Open:** is a production-level RSVP its own record, or a bulk write to the production's events? Proposed: a bulk write (the "whole cycle" action), with the production-level state derived.
+- **A production-level ("whole cycle") RSVP is a bulk write** to the production's events. The production-level answer is derived, and there is no separate record.
 - Attendance can only be recorded for events whose type has `tracks_attendance`.
 - **Weighted attendance** = Σ(credit × event weight) over counted values.
 - **When a leave is approved:**
@@ -161,7 +161,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | `AttendanceScore(scope: Range \| ProdRef, op, n, weighted?)` | counts and thresholds |
 | `Task(task, status: assigned \| done \| not_done \| overdue)` | covers form assignment and response |
 | `AuditionStage(stage category, season?)` | |
-| `CustomField(field, op, value)` | current values only (see Open) |
+| `CustomField(field, op, value)` | current values only; history is in the audit log |
 | `Performed(within: Range, where?: Expr, count op n)` | **history count.** `where` is evaluated `AtFact`, i.e. at each production's dates |
 
 - **Time defaults:**
@@ -215,18 +215,20 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 |---|---|
 | **Comment** | subject (entity type + id), author, body (sanitized rich text), mentions (org_person ids), parent (for threads) |
 | **Post** (bulletin) | title, body, audience, `expires_at` |
-| **Suggestion** | category, body, author (nullable if anonymous), status, processor position |
+| **SuggestionCategory** | name, processor position, `allow_anonymous` |
+| **Suggestion** | category, body, author (NULL when anonymous), status |
 
 **Rules:**
 - A comment inherits its subject's visibility.
 - @mention autocomplete offers only people who can see the subject.
 - Mentions produce notifications.
+- A suggestion can be anonymous only if its category allows it.
 - Mail, message archives, and the notification model are deferred to the research round.
 
 ## 9. Production ops and escalation (later in delivery; shape only)
 - **Venue:** capacity, rates, contacts, "good for".
 - **Engagement:** production, org_person, instrument/role, fee, contract status, W9 status. The W9 document itself is `sensitive`.
-  - **Open:** are hired players also on the production roster (RosterEntry) with an org-defined state? Proposed: yes, so rosters, the call sheet, and comms include them.
+  - Hired players are on the production roster (a RosterEntry with an org-defined state), so rosters, call sheets, and comms include them. The Engagement record holds the fee and contract details.
 - **EscalationLadder / EscalationCase:** org-defined steps, visibility audience, notification templates, retention. Case notes are `sensitive`.
 
 ## Invariants (each one gets a test)
@@ -242,14 +244,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 10. `sensitive` values never appear in logs, Sentry events, emails, or push payloads (enforced with a redaction test over fixtures).
 11. A production section override belongs to the production's ensemble.
 12. Account deletion leaves every OrgPerson intact, with `person_id = NULL`.
+13. Seasons don't overlap within an org.
 
 ## Open questions
-1. Can seasons overlap within an org? (Proposed: no.)
-2. Production-level RSVP: a bulk write or its own record? (Proposed: bulk write.)
-3. Can a production move backward or be un-cancelled? (Proposed: admin-only, recorded as an event.)
-4. **Custom field history:** ADR-022 says anything an audience can reference is time-ranged, but custom field values are stored current-only. Options:
-   - (a) Make an exception: custom fields are current-only in expressions, and their history lives in the audit log. **Proposed.**
-   - (b) A per-field "track history" option that stores values as time-ranged facts.
-5. Hired players on the roster (proposed: yes, plus an Engagement record).
-6. Can suggestions be anonymous? (Proposed: the org chooses per category.)
-7. Deferred to the research round: event recurrence and time zones; mail and message archive entities; the notification model; the ledger.
+Deferred to the research round: event recurrence and time zones; mail and message archive entities; the notification model; the ledger.
