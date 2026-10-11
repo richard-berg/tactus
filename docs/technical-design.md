@@ -389,7 +389,7 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
 ## Open items
 1. Choose the platform domain (action items above).
 2. Product-side: all **[new]** items are decided.
-3. **Next:** specify the catalog of audience-expression operands and time qualifiers, then the core domain model (ADR-022 is accepted).
+3. **Next:** finish the core domain model. The audience-expression filters, time qualifiers, and core vocabularies are decided (see the "Domain model decisions" section in product-requirements). Still to cover: invitation modes, the gig workflow, the split between the shared profile and org-scoped profile fields, leaves of absence, tasks, and music library entities.
 4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Product gap 5 is resolved; this is the remaining piece.
 5. **Research and interview round (deferred until the current round closes):**
    - **Mail system semantics:** copy Gaggle or another best-in-class list service for routing, threading, archives, and digests. *Decided:* recipients and allowed senders are independent audience expressions.

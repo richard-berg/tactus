@@ -39,6 +39,41 @@
     - *Proposed detail:* per-event overrides for per-date casting.
     - *Proposed detail:* orgs name their own states, and each maps to a small set of system meanings (e.g., candidate / on roster / off roster).
 
+## Domain model decisions (interview, 2026-10-10)
+- **Ensembles:** an org can have several (main choir, chamber group, quartets), each with its own sections and productions. The data model supports this now; v1's UI assumes one ensemble.
+- **Seasons** are first-class: named date ranges whose boundaries the org sets. Productions belong to a season.
+- **Events** belong to a production or stand alone (socials, board meetings). Standalone events invite people by audience expression; they have no Roster State.
+- **Roster State** is kept per person per production, with per-event overrides (per-date casting).
+- **Sections:** each person has an org-wide default section, time-ranged and per ensemble, which can be overridden per production.
+- **Taxonomy:** three concepts replace ChoirGenius's overlapping Role / Subgroup / Label:
+  - **Permission roles:** capabilities.
+  - **Groups:** org-defined, with time-ranged membership and an optional list address.
+  - **Positions:** offices held over time by one or more people, with an email alias that follows whoever holds the office.
+- **What audience expressions can filter on (v1):**
+  - sections, groups, positions, permission roles, hand-picked sets
+  - Roster State
+  - RSVP state (per event or production)
+  - attendance (per event, counts, thresholds)
+  - forms (assigned / responded)
+  - audition stage
+  - custom field values
+  - history counts (e.g., "performed in ≥ N productions")
+  - dues/ledger status, once the ledger ships (v1.x)
+- **Time qualifiers:**
+  - Absolute dates and ranges.
+  - **Relative references that roll forward** (current season, next production, last N years).
+  - **Default:** an attribute is evaluated at the time of the fact being referenced ("sopranos who performed in the last 5 years" means a soprano *at that performance*). An expression can override this to "now".
+- **Org membership is minimal.** Being in an org's people database is the only built-in link. Login access, directory listing, dues, attendance tracking, and other policies are each tied to an org-defined audience (as HarmonySite's "used for" flags do). There is no built-in member / alum / guest status.
+- **Production lifecycle is fixed:** proposed → polling → confirmed → completed, or cancelled. Workflows depend on these states.
+  - A production can **skip states** or **start at confirmed** (e.g., a self-produced concert never goes through a poll).
+- **Roster State categories:** each org-named state maps to one of three fixed system categories: **candidate / on roster / off roster**.
+- **RSVP values are fixed:** Yes / No / Maybe, plus Partial and Virtual, which the org can turn on.
+- **Attendance values are org-defined.** Each value carries a credit fraction (e.g., Present 1, Partial 0.5, Absent 0, Excused excluded from the count), and each event has a weight on top of that.
+- **Event types are org-defined** (Rehearsal, Concert, Gig, Board, Social…). Each type sets whether attendance is tracked, a default weight, and a default invitation mode.
+- **Groups and saved audiences are one concept.** A Group is either hand-picked (time-ranged membership) or defined by an expression, and either kind can have a list address.
+  - Groups defined by expressions may reference other groups, but references must not form a cycle.
+- **Built-in permission roles (v1):** org admin, member, section leader (attendance and contact for their section), production manager (one production's roster, events, and comms), librarian, membership/auditions coordinator. Each role assignment is scoped by an audience expression.
+
 ## Differentiators
 - **Purpose-built views per task, not one generic list view.** The incumbents' core UX failure is forcing every feature through the same table/listview (ChoirGenius's Drupal DataTables, HarmonySite's generic admin tables). Each core job gets a view shaped for it:
   - directory → a large face-card grid (also powers face-name games)
