@@ -794,6 +794,49 @@ Entities are in [domain-model.md](domain-model.md) §14.
   - A public page shows monthly platform costs, donations, and aggregate usage, as lichess does.
   - Each org's admins have a usage page.
 
+## ADR-032 Accessibility and internationalization (accepted 2026-10-11)
+- **Accessibility target:**
+  - **WCAG 2.2 AA for member flows** on web and native at cutover.
+  - Admin views aim for AA, best effort, before public signup opens.
+  - CI requires axe checks in Playwright and the native accessibility lint checks.
+  - Core flows get a manual screen-reader pass (VoiceOver and TalkBack) before each store release.
+  - An accessibility statement is published.
+- **For older and low-tech members (product gap 8):**
+  - Large default type, and layouts that hold up with OS text scaling at 200%.
+  - Tap targets of at least 44pt.
+  - No icon-only buttons in member flows.
+  - Plain-language copy, reviewed against a readability target of about grade 8.
+- **i18n:**
+  - English only at cutover, but the code is **ready to translate from day 1**:
+    - Every UI string goes through ICU MessageFormat (FormatJS or Lingui).
+    - Dates, numbers, and currency are formatted for the locale via Intl and Temporal.
+    - Sentences are never assembled by concatenation.
+    - Layouts are RTL-safe (CSS logical properties).
+  - Community translation through Weblate starts after cutover.
+- **Locales:**
+  - Each org has a locale for the text Tactus generates.
+  - Each person can set a UI locale, which overrides the org's.
+  - Content the org writes (templates, event titles, the handbook) stays in whatever language it was written in. There's no multi-language org content.
+
+## ADR-033 Self-serve support (accepted 2026-10-11)
+These ship before public signup opens. They address product gap 8: a solo operator can't offer hand-holding support.
+- **In-app contextual help:** every view has a "?" explainer that links to the docs.
+- **Docs site,** versioned in the monorepo:
+  - Task-oriented guides.
+  - Migration guides for ChoirGenius, Chorus Connection, and HarmonySite.
+- **Community forum** for org admins (Discourse or GitHub Discussions).
+- **Onboarding checklist** for new org admins: import, then sections, then the first production, then inviting members.
+- **Public demo org** with synthetic data from the fixture generator. Visitors can switch between personas (member, section leader, admin). It's read-only, so no visitor can post content that others see.
+- **Member help goes to the member's own org first.**
+  - A "Get help" button reaches a position the org chooses (e.g., membership@).
+  - The platform forum is for admins.
+  - Login problems have a self-service troubleshooter: wrong email, codes not arriving, the spam folder.
+- **Outages:**
+  - A public status page, hosted outside our own stack.
+  - An in-app banner during incidents.
+  - A published postmortem for every incident that affects users.
+- **Not planned:** an AI help assistant, or email support with an SLA.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -821,7 +864,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
 2. Product-side: all **[new]** items are decided.
 3. **Domain model:** specified in [domain-model.md](domain-model.md). Its only open items are deferred to the research round below.
 4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Product gap 5 is resolved; this is the remaining piece.
-5. **Research and interview round (in progress).** Ordered by the delivery phase that needs each answer first:
+5. **Research and interview round: done** (ADR-023 through ADR-033). Ordered by the delivery phase that needed each answer first:
    - ~~Mail system semantics~~: done; see ADR-023.
    - **Phase 0:**
      - ~~Phase 0 scope and importers~~: done; see ADR-024.
@@ -833,6 +876,6 @@ Entities are in [domain-model.md](domain-model.md) §14.
      - ~~Org signup gate and abuse controls~~: done; see ADR-029.
      - ~~Mobile offline~~: done; see ADR-030.
      - ~~Metering and quotas~~: done; see ADR-031.
-     - Accessibility and i18n targets.
-     - Self-serve support.
+     - ~~Accessibility and i18n targets~~: done; see ADR-032.
+     - ~~Self-serve support~~: done; see ADR-033.
    - **Post-cutover:** the ledger (v1.x). Also a domain-model open question.
