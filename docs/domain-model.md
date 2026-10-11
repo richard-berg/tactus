@@ -367,7 +367,12 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 | **SupportAccessLog** | Org | grant (nullable = break-glass), operator, resource accessed, timestamp |
 | **AddedNotice** | Org | org_person, `sent_at`, `opted_out_at` |
 
-Org gains `tier` (`probation` / `standard` / `patron`), `enforcement_state` (`active` / `restricted` / `suspended`), and `last_login_at`.
+Org gains `tier` (`probation` / `standard` / `patron` / `patron_plus`), `enforcement_state` (`active` / `restricted` / `suspended`), and `last_login_at`.
+
+| Entity | Scope | Key fields |
+|---|---|---|
+| **UsageCounter** (ADR-031) | Org | metric (`storage_bytes` / `emails_sent`), day, value |
+| **QuotaGrace** (ADR-031) | Org | year, `valid_during` (30 days) |
 
 **Rules:**
 - No list mail reaches an OrgPerson until their AddedNotice has been sent.
@@ -410,6 +415,7 @@ Org gains `tier` (`probation` / `standard` / `patron`), `enforcement_state` (`ac
 33. Every operator read of tenant data has a SupportAccessLog row.
 34. A late-arriving offline write never overwrites a value with a later `recorded_at`.
 35. A `kiosk` credential can't read anything beyond the day's expected roster, or write anything but check-ins.
+36. Being over quota never blocks reads, exports, RSVPs, attendance, login codes, account and security mail, or urgent notifications.
 
 ## Open questions
 Deferred to the research round: the ledger.

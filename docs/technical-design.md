@@ -761,6 +761,39 @@ Entities are in [domain-model.md](domain-model.md) §14.
   - Admins can turn on an optional biometric app lock.
 - **The web app is online-only.** Web parity (product gap 9) covers flows, not offline use. A service worker caches only the app shell, for fast loads.
 
+## ADR-031 Metering and quotas (accepted 2026-10-11)
+- **Two things are metered:**
+  - Storage bytes: files, recordings, archives.
+  - Outbound email per month: list mail and notification mail together.
+
+  People, logins, API calls, and push notifications are not metered. Rate limits (ADR-028) cover API abuse.
+- **Tiers:**
+
+  | Tier | Storage | Email / month | Price |
+  |---|---|---|---|
+  | Probation (ADR-029) | Lower | Capped per day | Free |
+  | **Free** | 25 GB | 25k | Free, fully featured |
+  | Patron | 100 GB | 100k | ~$60/yr (roughly cost × 2) |
+  | Patron+ | Custom | Custom | Custom, for very large orgs |
+
+  For scale: a 150-person choir sending 50 emails per member per month uses about 7.5k emails, which costs roughly $0.75 at SES rates.
+- **Over the limit:**
+  - Admins get warnings at 80% and 100%.
+  - Over 100%, **only new uploads and new list sends are blocked.**
+  - These are never blocked: reads, exports, RSVPs, attendance, login codes, account and security mail, and urgent schedule notifications.
+  - Each org gets one automatic 30-day grace period per year.
+- **Payments go through Open Collective,** via a fiscal host: donations and recurring patron tiers, with a public ledger.
+  - There's no payment processor in the app.
+  - The operator applies tier changes by hand at first, and later automates them with Open Collective webhooks.
+- **Implementation:**
+  - Usage counters live in Postgres, per org, per metric, per day. Each is updated in the same transaction as the send or the completed upload.
+  - File sizes are recorded when an upload completes, and a nightly job reconciles them against R2.
+  - Quota checks read the counters.
+  - Self-hosted instances have quotas off by default.
+- **Transparency:**
+  - A public page shows monthly platform costs, donations, and aggregate usage, as lichess does.
+  - Each org's admins have a usage page.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -799,7 +832,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
      - ~~Public API auth and webhooks~~: done; see ADR-028.
      - ~~Org signup gate and abuse controls~~: done; see ADR-029.
      - ~~Mobile offline~~: done; see ADR-030.
-     - Metering and quotas.
+     - ~~Metering and quotas~~: done; see ADR-031.
      - Accessibility and i18n targets.
      - Self-serve support.
    - **Post-cutover:** the ledger (v1.x). Also a domain-model open question.
