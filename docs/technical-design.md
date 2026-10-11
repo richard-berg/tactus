@@ -181,6 +181,10 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **DNS:** Cloudflare DNS (free). R2 custom domains require the zone to be on Cloudflare.
 - **Access:** the API talks to storage only through the **S3 API** adapter. Copyrighted, member-only files are served via **short-lived presigned URLs**; since egress is free either way, edge caching is only a speed optimization. A Cloudflare Worker that checks a signed token can add caching later.
 - **R2 credentials** are static API tokens, kept in Secret Manager and rotated.
+- **Account (2026-10-11):** Tactus shares the operator's existing personal Cloudflare account (which has MFA on) with his personal domains. Separation comes from token scoping, not separate accounts:
+  - Every API token (OpenTofu, CI, the app's R2 access) is scoped to the `jointactus.com` zone and the specific Tactus resources it needs. The Global API Key is never used.
+  - Billing is shared for now. The platform cost page (ADR-031) separates out the Tactus line items.
+  - **At handover** to the Tactus legal entity (ADR-034), either the personal domains move out of the account or `jointactus.com` moves to the entity's account.
 - **Self-host / local dev:** Garage or SeaweedFS. (MinIO's free edition has been scaled back; verify before using it.)
 
 ## ADR-014 Hosting: GCP Cloud Run + Cloud SQL
