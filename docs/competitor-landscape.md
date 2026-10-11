@@ -125,9 +125,18 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
 - **ensemblemanager.com** is an orchestra SaaS.
 
 `ensemble` was a working codename only. The product name is now **Tactus** (2026-10-10).
-- Rejected because they collide: Callboard (callboard.nz, below), Khoregos (Khorikos, an NYC vocal ensemble), Ghostlight (Ghostlight Chorus).
-- Tactus is crowded in adjacent spaces: Tactus Therapy (speech apps), a "Tactus" vocal and breath-control app, and "Tactus" rhythm and haptic music apps. Store listings will likely need a qualifier.
 - Check USPTO before any launch branding.
+
+#### Name shortlist (checked 2026-10-10 via App Store search, GitHub, web)
+| Name | Meaning / appeal | Collisions found | Verdict |
+|---|---|---|---|
+| **Tactus** | Latin for the conductor's beat, the pulse that keeps an ensemble together. Cross-discipline. | Tactus Therapy (large speech/aphasia app brand); "Tactus" vocal clarity and breath app; "Tactus" rhythm-mapping app (tactusrhythm.com); "Tactus: Feel Music" (haptic). None do ensemble management. | **Chosen.** Store listings will likely need a qualifier. |
+| **Khoregos** / Choregos | Greek *choregos*, the citizen who funded and organized the chorus. Unique, very on-brand. | Too close to **Khorikos** (khorikos.org), an NYC new-music vocal ensemble in Cantori's own scene. "Choregos" also reads as "choir"/"chore" and has no obvious abbreviation. | Loved, but rejected for the local confusion risk. |
+| **Callboard** | The backstage board where calls and notices are posted. Functionally perfect. | **Callboard (callboard.nz)** is a direct competitor (see below). Also VirtualCallboard (theatre PM since 2019) and "CallBoard: Crew Scheduling" (callboard.app). | Dead, even with a second word. |
+| **Stagedoor** | The performers' entrance; implies "insiders only." | Stagedoor Rewards (London Theatre Direct ticketing); "Stage Door" by Check In Pointe (dance-recital backstage check-in); "Stage Door" by James Everington ("venue management app for theatres," io.stagedoor.app, dormant since 2022); Stage Door Arts Academy; callboard.nz's "Stage Door" feature. | Crowded in the exact domain. |
+| **Rafters** | "Sing to the rafters"; also the beams that hold the roof up, like volunteers. | No "Rafters" app (only "Rafter" roofing calculators, Rafter Home, Rafter Access storage). github.com/Rafters is a dormant account. | Clearest in the niche. Rejected by the user because it sounds like people who go rafting. |
+
+Other names ruled out earlier: Ensemble, Harmony\*, Chorus\*, Choir\*, Concierge, Prelude, RoleCall, Places, Tessitura, Ghostlight (Ghostlight Chorus), and stage-hardware words like Riser, Loft, Rostrum and Podium (Riser is a friend's now-commercial app).
 
 ### Callboard (callboard.nz)
 This is a direct theater competitor found during naming.
