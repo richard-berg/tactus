@@ -236,7 +236,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - @mention autocomplete offers only people who can see the subject.
 - Mentions produce notifications.
 - A suggestion can be anonymous only if its category allows it.
-- The notification model is deferred to the research round.
+- The notification model is in §11 (ADR-026).
 
 ### Mail (ADR-023)
 
@@ -276,15 +276,43 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | **ImportRun** | profile, status (`fetching` / `awaiting_review` / `committed` / `failed`), started/finished, counts, preview (object storage key) |
 | **ExternalRef** | source, external type, external ID, Tactus entity type + id |
 | **ReportSchedule** | report kind (`rehearsal_debrief` / `pre_rehearsal` / `pipeline` / …), schedule, recipients (audience or position), send conditions, parameters (at-risk threshold, whether projected absences count) |
-| **CapturedMail** | origin (report / reminder / lifecycle / list), intended recipients, subject, body, `captured_at` |
+| **CapturedMail** | origin (report / reminder / list / notification), intended recipients, subject, body, `captured_at` |
 
-Reminder rules and lifecycle templates take their shape from the notification-model research.
+What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category.
 
 **Rules:**
 - `ExternalRef` is unique per `(org, source, external type, external ID)`. Re-imports and incremental refresh upsert through it.
 - Wipe-and-reimport is a tenant purge followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
 - While an org is in `evaluation`, mail to any address not on its allowlist becomes a CapturedMail row instead of being sent.
 - **Time travel** is a per-session pretend instant that every read sees through the injected `Clock`. Commands are rejected while it's set.
+
+## 11. Notifications (ADR-026)
+
+| Entity | Scope | Key fields |
+|---|---|---|
+| **NotificationSettings** | Global (person) | digest time, quiet hours (start/end, in the display zone) |
+| **NotificationPreference** | Org | org_person, category, channels (`push` / `email`) |
+| **NotificationCategoryPolicy** | Org | category, default channels, `mandatory_email` |
+| **PushDevice** | Global (person) | provider token, platform, `last_seen_at`, `revoked_at` |
+| **MessageTemplate** | Org | kind, subject and body (Liquid), merge-field catalog version |
+| **ReminderRule** | Org | trigger (`event_relative` / `production_start_relative` / `task_due_relative` / `recurring`), offset or schedule, audience (AST), template, category, urgency, Reply-To position (nullable = no-reply), frequency cap, `active` |
+| **Notification** | Org | recipient org_person, category, urgency, subject (entity type + id), source (domain event or rule run), payload (no `sensitive` values), `read_at`, `done_at`, `archived_at` |
+| **NotificationDelivery** | Org | notification, channel (`push` / `email` / `digest`), status (`queued` / `held` / `sent` / `captured` / `bounced` / `failed`), `sent_at`, `opened_at` (email only), provider message ID |
+
+**Rules:**
+- The inbox is per org: it lists that org's Notifications for the person.
+- Notifications are hard-deleted 1 year after creation. Their deliveries go with them.
+- An org's admins can see `read_at` and `opened_at` for notifications the org sent. Open tracking follows the org setting.
+
+## 12. Calendar feeds (ADR-025)
+
+| Entity | Scope | Key fields |
+|---|---|---|
+| **FeedToken** | Global (person) or org | kind (`my_schedule` / `org_feed`), person, org + CalendarFeed (for `org_feed`), token hash, `revoked_at` |
+
+- **My schedule** is one feed per person, spanning all of their orgs.
+- **Org feeds** are per person and per CalendarFeed, and contain what that person can see. Each event goes to its type's feed unless the event overrides it; tasks name their feed.
+- **The public feed** has one URL per org, needs no token, and contains only `public` events.
 
 ## Invariants (each one gets a test)
 1. A reference to another org's row fails at the database (composite foreign keys).
@@ -307,16 +335,9 @@ Reminder rules and lifecycle templates take their shape from the notification-mo
 18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
 19. Attendance can't be recorded for a cancelled event.
 20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.
-
-## Calendar feeds (ADR-025)
-
-| Entity | Scope | Key fields |
-|---|---|---|
-| **FeedToken** | Global (person) or org | kind (`my_schedule` / `org_feed`), person, org + CalendarFeed (for `org_feed`), token hash, `revoked_at` |
-
-- **My schedule** is one feed per person, spanning all of their orgs.
-- **Org feeds** are per person and per CalendarFeed, and contain what that person can see. Each event goes to its type's feed unless the event overrides it; tasks name their feed.
-- **The public feed** has one URL per org, needs no token, and contains only `public` events.
+21. No message template can reference a `sensitive` field.
+22. A reminder rule never messages a person on approved leave for the dates it covers, and never messages the same person twice in one run.
+23. Push is never delivered during a person's quiet hours unless the notification is urgent.
 
 ## Open questions
-Deferred to the research round: the notification model; the ledger.
+Deferred to the research round: the ledger.

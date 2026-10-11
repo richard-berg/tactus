@@ -482,7 +482,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
 - **The security controls in ADR-021** still have to be in place before the first import of real Cantori data.
 
 ## ADR-025 Time zones, recurring events, and calendar feeds (accepted 2026-10-11)
-Entities are in [domain-model.md](domain-model.md) §3 and "Calendar feeds".
+Entities are in [domain-model.md](domain-model.md) §3 and §12.
 
 - **Time representation:**
   - Every event stores UTC instants plus an IANA time zone, which defaults to the org's.
@@ -514,6 +514,56 @@ Entities are in [domain-model.md](domain-model.md) §3 and "Calendar feeds".
   - Calendar apps refresh subscribed feeds on their own schedule (Google can take most of a day), so the UI says so.
 - **Calendar invites by email are not in v1.** Emails carry "Add to calendar" links to `.ics` downloads instead. Rejected for v1: iTIP invites (`METHOD:REQUEST`) and mapping Accept/Decline replies to RSVPs, because of client quirks, update and cancel sequencing, and inbound parsing.
 - **Imports** bring in concrete events only; they don't try to detect series.
+
+## ADR-026 Notification model (accepted 2026-10-11)
+This covers everything except list mail, which follows ADR-023's per-list delivery options. Entities are in [domain-model.md](domain-model.md) §11.
+
+- **Channels:** the in-app inbox always gets the notification; push and email depend on preferences; SMS comes later.
+- **Categories:** Schedule changes, Reminders, Mentions & comments, Bulletins, Tasks, Admin reports, Account & security.
+  - Each person chooses channels per category, per org.
+  - The org sets the default channels for each category and can make some categories **mandatory by email**. Account & security is always mandatory.
+- **Urgency:**
+
+  | Level | Example | Delivery |
+  |---|---|---|
+  | Urgent | Cancellation or reschedule of an event starting within 48 hours | Every enabled channel immediately, ignoring quiet hours |
+  | Normal | Mention, new task, a reminder | Push and inbox, plus email per preference |
+  | Low | Bulletin, comment on a followed item | Inbox plus the daily digest |
+
+- **Members without the app:** if a person has no active push device, categories they set to push fall back to email automatically. There is no "unread after N hours, then email" escalation in v1.
+- **Daily digest:** one per person across all their orgs, at a time they choose in their display zone (default 7 AM).
+- **Quiet hours:** default 10 PM to 8 AM in the person's display zone. Push is held until quiet hours end, except for urgent notifications.
+- **Inbox:**
+  - One inbox **per org**.
+  - Items are grouped by subject (event, thread, task), have read, done, and archived states, and offer inline actions (RSVP, acknowledge, open).
+  - Items are kept for 1 year. The records they point to (RSVPs, comments) are kept as usual.
+- **Reminder rules** replace the Tuesday nags, the welcome emails, and ChoirGenius's attendance reminders. Each rule is org-defined:
+  - **Trigger:** relative to an event, a production's first event, or a task's due date; or recurring on a weekday at a time.
+  - **Audience:** an expression evaluated at send time (e.g., `NotResponded` for the current production).
+  - **Template, category, urgency, and Reply-To.**
+  - People on approved leave for the dates involved are skipped. A person gets at most one message per rule per run, and each rule has a frequency cap.
+  - Lifecycle emails (welcome, returner) are reminder rules triggered by a production's first event.
+- **Templates:**
+  - Org-authored templates use **sandboxed Liquid (LiquidJS)**. Each trigger has a typed catalog of merge fields, and fields classed `sensitive` are never in it.
+  - Previews render against a real recipient, and test sends go to the author.
+  - Built-in system notifications use templates owned by the code.
+- **Sender identity:**
+  - From: `"<Org> via Tactus" <notify@<org>.<platform-domain>>`, sent through the transactional configuration set (ADR-012).
+  - Reply-To is a position alias chosen per rule or template (e.g., attendance@), or no-reply.
+  - Personal notifications (mentions, comments) use signed `reply+<token>` addresses (ADR-023).
+- **Unsubscribe:** every email in a non-mandatory category carries one-click List-Unsubscribe, which turns off email for that category in that org. Mandatory categories carry only a "manage preferences" link.
+- **Read and open visibility:**
+  - Admins can see in-app read status for every notification their org sent.
+  - Email open tracking (a tracking pixel) is on, with no click tracking. Caveats:
+    - Apple Mail Privacy Protection pre-fetches images, so opens are overcounted.
+    - Under EU ePrivacy rules a tracking pixel may need consent, so it's an org setting.
+    - The privacy policy and the member's preferences page disclose it.
+- **Pipeline:**
+  1. Domain events (ADR-022) and the scheduled rule runs feed a **notification planner** job.
+  2. The planner resolves recipients, preferences, urgency, quiet hours, and leave. Then, in one transaction, it writes one Notification per recipient and enqueues one delivery job per channel.
+  3. Delivery jobs send push (Expo), email (`MailProvider`), or add the notification to the digest.
+  - **Evaluation orgs** send email only to allowlisted addresses and capture the rest as CapturedMail (ADR-024). Time-travel replays render with the pretend instant.
+  - Push payloads and email bodies never carry `sensitive` values.
 
 ---
 
@@ -547,7 +597,7 @@ Entities are in [domain-model.md](domain-model.md) §3 and "Calendar feeds".
    - **Phase 0:**
      - ~~Phase 0 scope and importers~~: done; see ADR-024.
      - ~~Time zones, recurring events, and ICS~~: done; see ADR-025.
-     - The notification model. Phase 0 needs it for reminder rules, lifecycle templates, and report schedules. Also a domain-model open question.
+     - ~~The notification model~~: done; see ADR-026.
    - **Phase 1 (cutover):**
      - Production ops spec: guest artists, players, venues, artistic planning. The Monday Players, Rolodex, Venues, and Artistic Planning importers depend on it.
      - Public API auth and webhooks.
