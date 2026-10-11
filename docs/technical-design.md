@@ -389,7 +389,7 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
 ## Open items
 1. Choose the platform domain (action items above).
 2. Product-side: all **[new]** items are decided.
-3. **Next:** consolidate the domain model into a spec (entities, relationships, which records are time-ranged, invariants) that agents can build from. The decisions are recorded in the "Domain model decisions" section of product-requirements.
+3. **Domain model:** drafted in [domain-model.md](domain-model.md). Resolve its open questions before building the affected tables.
 4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Product gap 5 is resolved; this is the remaining piece.
 5. **Research and interview round (deferred until the current round closes):**
    - **Mail system semantics:** copy Gaggle or another best-in-class list service for routing, threading, archives, and digests. *Decided:* recipients and allowed senders are independent audience expressions.

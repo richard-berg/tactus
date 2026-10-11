@@ -13,7 +13,7 @@
 2. Gig workflow is first-class: proposed Production + tentative events → availability poll → go/no-go → roster selection → per-date assignment → normal attendance.
 3. Events and Tasks are separate entities; tasks/deadlines render on calendars.
 4. Global person identity across orgs; org-scoped data with person-controlled sharing; unified in-app calendar. Multiple ICS feeds per org (e.g. events vs admin deadlines).
-5. Audience expressions are a core primitive. They are boolean set algebra (AND / OR / NOT) over roles, sections, roster states, labels, positions, and hand-picked sets of people, and each term can be time-qualified. They drive mailing lists, permissions, surveys, reminders, visibility, and policy bindings.
+5. Audience expressions are a core primitive. They are boolean set algebra (AND / OR / NOT) over roles, sections, roster states, groups, positions, and hand-picked sets of people, and each term can be time-qualified. They drive mailing lists, permissions, surveys, reminders, visibility, and policy bindings.
    - **There is no built-in "active" concept.** Orgs define their own vocabulary and criteria, starting from sane presets, for example:
      - "anyone on any event roster in the 26-27 season"
      - "anyone on the confirmed roster for the November cycle"
@@ -36,8 +36,8 @@
 
     Roster State records a person's standing on a production. **Admins control it.**
     - Other workflows can feed it, through one-click accept or tenant-configured automation: RSVPs, attendance, forms, auditions and feedback, dues and payment. None of them owns it.
-    - *Proposed detail:* per-event overrides for per-date casting.
-    - *Proposed detail:* orgs name their own states, and each maps to a small set of system meanings (e.g., candidate / on roster / off roster).
+    - Per-event overrides allow per-date casting.
+    - Orgs name their own states, and each maps to a fixed system category: candidate / on roster / off roster.
 
 ## Domain model decisions (interview, 2026-10-10)
 - **Ensembles:** an org can have several (main choir, chamber group, quartets), each with its own sections and productions. The data model supports this now; v1's UI assumes one ensemble.

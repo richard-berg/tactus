@@ -1,0 +1,255 @@
+# Tactus — domain model (v0, 2026-10-11)
+
+This is the spec agents build the schema from. Decisions come from "Domain model decisions" in [product-requirements.md](product-requirements.md) and from ADR-004, ADR-017, and ADR-022 in [technical-design.md](technical-design.md). Items marked **Open** need a decision before the affected tables are built.
+
+## Conventions (apply to every table)
+- **IDs and tenancy:**
+  - IDs are UUIDv7.
+  - Every tenant table has `org_id` leading its primary key: `(org_id, id)`.
+  - **Foreign keys between tenant tables are composite `(org_id, x_id)`**, so the database itself rejects a reference to another org's row.
+- **Time-ranged facts:**
+  - They carry `valid_during tstzrange`, half-open `[from, to)`. An open-ended fact has `to = NULL` (infinity).
+  - An edit closes the current range and inserts a new row. The only permitted update to `valid_during` is closing it.
+  - Ranges for the same key must not overlap (`WITHOUT OVERLAPS` on PG18, otherwise a `btree_gist` exclusion constraint).
+- **History:** every table has an audit trigger (ADR-022). The audit table is append-only.
+- **Data classes:** every column declares a data class (`directory` / `personal` / `sensitive`, per ADR-017) in Drizzle column metadata. Custom fields declare theirs in their definition.
+- **Commands:** all writes go through the command layer. In one transaction it writes the state change, the domain event, and (via trigger) the audit row.
+- **Configurable vocabularies:** wherever an org defines its own vocabulary that the system needs to understand, each org-defined value maps to a **fixed system category**. Workflows key off the category, never the org's label.
+
+## Map
+
+```mermaid
+erDiagram
+  PERSON ||--o{ ORG_PERSON : "linked (nullable)"
+  ORG ||--o{ ORG_PERSON : has
+  ORG ||--o{ ENSEMBLE : has
+  ENSEMBLE ||--o{ SECTION : has
+  ORG ||--o{ SEASON : has
+  SEASON ||--o{ PRODUCTION : groups
+  ENSEMBLE ||--o{ PRODUCTION : performs
+  PRODUCTION ||--o{ EVENT : has
+  ORG ||--o{ EVENT : "standalone"
+  ORG_PERSON ||--o{ SECTION_ASSIGNMENT : "time-ranged"
+  ORG_PERSON ||--o{ ROSTER_ENTRY : "time-ranged"
+  PRODUCTION ||--o{ ROSTER_ENTRY : has
+  ORG_PERSON ||--o{ RSVP : gives
+  EVENT ||--o{ RSVP : receives
+  ORG_PERSON ||--o{ ATTENDANCE : has
+  EVENT ||--o{ ATTENDANCE : records
+  ORG_PERSON ||--o{ GROUP_MEMBERSHIP : "time-ranged"
+  ORG_PERSON ||--o{ POSITION_HOLDER : "time-ranged"
+  ORG_PERSON ||--o{ ROLE_ASSIGNMENT : "time-ranged"
+  WORK ||--o{ EDITION : has
+  EDITION ||--o{ MUSIC_FILE : has
+  EDITION ||--o{ ASSET : "physical copies"
+  PRODUCTION ||--o{ SET_LIST_ITEM : has
+```
+
+## 1. People and orgs
+
+| Entity | Scope | Key fields | Notes |
+|---|---|---|---|
+| **Person** | Global | Login identity (Better Auth tables), shared core profile: name parts, pronouns, photo, email(s), phone, address, birthday, bio | Removed when the account is deleted. |
+| **Org** | Global row; tenant root | slug, name, `home_region`, settings (Partial/Virtual RSVP enabled, leave approval required) | |
+| **PolicyBinding** | Org | policy (`login_access`, `directory_listing`, `attendance_tracked`, `dues_payable`, …) → audience | Replaces any built-in member/alum/guest status. |
+| **OrgPerson** | Org | `person_id` (nullable), the org's copy of shared fields, a per-field `shared` flag, org-only fields | **The org's record of a person.** Every org-scoped relationship references OrgPerson, never Person. Applicants, alumni, hired players, and people who never had an account are all OrgPersons. |
+| **CustomFieldDef** | Org | entity (org_person, production, event, edition, asset…), key, label, type (text, number, date, select, multi-select, boolean, **person reference**, file), data class, visibility, member-editable, `retired_at` | Values are stored in a `custom` JSONB column on the owning row, with a GIN index. |
+
+**Rules:**
+- There is at most one OrgPerson per `(org, person)`.
+- **Syncing the shared profile:**
+  - While an OrgPerson is linked, the person's edits to shared fields propagate to that org's copy, but only for fields marked `shared`.
+  - Account deletion sets `person_id = NULL`. The org's copy stays as it is.
+  - *Proposed:* an admin's edit to a shared field writes only the org's copy and marks that field locally overridden, so the person's later edits don't overwrite it.
+- **Person-reference custom fields** (e.g., the "Buddies" preset) point to an OrgPerson in the same org.
+
+## 2. Structure: ensembles, sections, seasons
+
+| Entity | Key fields | Time-ranged? |
+|---|---|---|
+| **Ensemble** | name, `is_default` | No |
+| **Section** | ensemble, name, abbreviation, color, sort order, **`parent_section_id`** (e.g., S1/S2 under Soprano), `retired_at` | No (definition) |
+| **SectionAssignment** | org_person, ensemble, section | **Yes**; no overlap per `(org_person, ensemble)` |
+| **Season** | name, date range | No |
+
+- **Open:** can seasons overlap within an org? Proposed: no.
+- The section hierarchy lets "sopranos" match both S1 and S2.
+
+## 3. Productions, events, rosters
+
+| Entity | Key fields | Time-ranged? |
+|---|---|---|
+| **Production** | ensemble, season, name, **state**, invitation-mode override, section minimums (for go/no-go), custom fields | No (state history comes from the audit log and domain events) |
+| **EventType** | name, color, `tracks_attendance`, default weight, default invitation mode, ICS feed | No |
+| **Event** | production (nullable = standalone), event type, title, start/end, time zone, call time, venue, `tentative`, weight override, invitation-mode override | No |
+| **Invitation** | target (production or event), audience, mode (`calendar_only` / `rsvp` / `must_attend` / `may_apply`) | No |
+| **RosterStateDef** | name, color, order, **category** (`candidate` / `on_roster` / `off_roster`) | No |
+| **RosterEntry** | org_person, production, roster state | **Yes**; no overlap per `(org_person, production)` |
+| **RosterEventOverride** | org_person, event, category (`on_roster` / `off_roster`) | No (per-date casting; history in audit) |
+| **ProductionSectionOverride** | org_person, production, section | No; the section must belong to the production's ensemble |
+| **RosterSuggestion** | org_person, production, proposed state, source (`rsvp` / `form` / `audition` / `attendance` / `dues`), source reference, status (`pending` / `accepted` / `dismissed`) | No |
+| **AutomationRule** | trigger (domain event type), condition (audience expression plus parameters), action (e.g., set roster state, assign task) | No |
+
+**Rules:**
+- **Production state machine:**
+  - `proposed → polling → confirmed → completed`, with `cancelled` reachable from any non-terminal state.
+  - States may be skipped going forward, and a production can be created directly in `proposed`, `polling`, or `confirmed`.
+  - **Open:** whether an admin can move a production backward (e.g., un-cancel). Proposed: yes, admin-only, recorded as a domain event.
+- **Roster State exists only on productions.** Standalone events use invitations only.
+- **Invitation mode precedence:** event > production > event type.
+- **Effective roster status of a person for an event:** the RosterEventOverride if there is one, otherwise the category of the person's RosterEntry on that event's production.
+- **Effective section of a person in a production:** the ProductionSectionOverride if there is one, otherwise their SectionAssignment for the production's ensemble at the production's dates.
+- **Gig availability poll:** RSVPs on the `tentative` events of a production in `polling` state. There is no poll entity.
+- **Go/no-go coverage:** yes/maybe counts per section (using effective sections), compared with the production's section minimums. The decision itself is a manual state transition.
+
+## 4. Intent, attendance, leave
+
+| Entity | Key fields | Uniqueness |
+|---|---|---|
+| **Rsvp** | org_person, event, value (`yes` / `no` / `maybe` / `partial` / `virtual`), note | one per `(org_person, event)` |
+| **AttendanceValueDef** | name, color, **credit** (numeric; NULL means excluded from the count), `is_excused` | |
+| **Attendance** | org_person, event, value, source (`admin` / `kiosk` / `qr` / `leave` / `import`), note | one per `(org_person, event)` |
+| **Leave** | org_person, date range, reason (`sensitive`), status (`requested` / `approved` / `denied` / `withdrawn`), approver | |
+
+**Rules:**
+- `partial` and `virtual` RSVPs are accepted only if the org has enabled them.
+- **Open:** is a production-level RSVP its own record, or a bulk write to the production's events? Proposed: a bulk write (the "whole cycle" action), with the production-level state derived.
+- Attendance can only be recorded for events whose type has `tracks_attendance`.
+- **Weighted attendance** = Σ(credit × event weight) over counted values.
+- **When a leave is approved:**
+  - For each covered event that tracks attendance and has no non-leave attendance mark, write the org's `is_excused` value with `source = leave`. **A real mark always wins** over a leave mark.
+  - Suppress reminders for the covered dates.
+  - Create RosterSuggestions to move the person off roster for covered productions.
+- When a leave is withdrawn or denied after approval, remove the attendance rows it created (`source = leave`).
+
+## 5. Groups, positions, roles, audiences
+
+| Entity | Key fields | Time-ranged? |
+|---|---|---|
+| **Group** | name, kind (`manual` / `expression`), expression (AST, JSONB) when kind is `expression`, optional list address, allowed-senders audience | No (definition) |
+| **GroupMembership** | group (manual only), org_person | **Yes** |
+| **Position** | name, category, email alias, max holders (nullable) | No |
+| **PositionHolder** | position, org_person | **Yes** |
+| **RoleAssignment** | org_person, built-in role (`org_admin`, `member`, `section_leader`, `production_manager`, `librarian`, `membership_coordinator`), scope (audience; for `production_manager`, a production) | **Yes** |
+| **AudienceMember** (derived) | audience/group, org_person | Materialized; refreshed by jobs (ADR-007) |
+
+**Rules:**
+- **Expression groups must form a directed acyclic graph** (no cycles of references). Check this on save.
+- **Recipients and allowed senders are independent audiences.**
+- **Every sent message stores a snapshot of its resolved recipients** (detailed in the mail research round).
+
+### Audience-expression grammar (v1)
+
+```
+Expr     := And(Expr[]) | Or(Expr[]) | Not(Expr) | Operand
+TimeRef  := Now | AsOf(date) | During(range) | AtFact      // AtFact = time of the enclosing fact
+ProdRef  := id | Current | Next | Previous(n)              // relative refs roll forward
+SeasonRef:= id | Current | Next | Previous(n)
+Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
+```
+
+| Operand | Meaning |
+|---|---|
+| `People(ids)` | hand-picked set |
+| `InSection(section, at)` | includes child sections |
+| `InGroup(group, at)` | manual or expression group |
+| `HoldsPosition(position, at)` | |
+| `HasRole(role, at)` | |
+| `Roster(prod, category \| stateDef, at)` | |
+| `Rsvp(event \| prod, values[])` / `NotResponded(event \| prod)` | |
+| `Attended(event, values[])` | |
+| `AttendanceScore(scope: Range \| ProdRef, op, n, weighted?)` | counts and thresholds |
+| `Task(task, status: assigned \| done \| not_done \| overdue)` | covers form assignment and response |
+| `AuditionStage(stage category, season?)` | |
+| `CustomField(field, op, value)` | current values only (see Open) |
+| `Performed(within: Range, where?: Expr, count op n)` | **history count.** `where` is evaluated `AtFact`, i.e. at each production's dates |
+
+- **Time defaults:**
+  - Top-level operands default to `Now`.
+  - Operands nested inside a history operand (`Performed`, `AttendanceScore`) default to `AtFact`.
+  - So "sopranos who performed in the last 5 years" is `Performed(Last(5y), where: InSection(Soprano))`, which checks the section *at each performance*.
+  - "Sopranos now who performed in the last 5 years" is `And(InSection(Soprano), Performed(Last(5y)))`.
+- **Ledger status** joins the grammar when the ledger ships (v1.x).
+- **Compilation:** the compiler emits parameterized SQL from this AST only (ADR-021), never by concatenating strings.
+
+## 6. Tasks, forms, auditions
+
+| Entity | Key fields |
+|---|---|
+| **Task** | title, description, `due_at`, assignee kind (`person` / `audience_each` / `audience_any` / `position`), assignee reference, link (form / document / payment, nullable), visibility, ICS feed |
+| **TaskCompletion** | task, org_person, completed_at, evidence reference (e.g., form response) |
+| **Form** | fields (JSONB schema), public flag (embeddable), purpose tag (intake / permission / poll / waiver / tour-ID), purge-after rule |
+| **FormResponse** | form, org_person (nullable for public submissions until matched), answers (data class per field), `submitted_at` |
+| **AuditionStageDef** | name, order, category (`inquiry` / `scheduled` / `auditioned` / `accepted` / `waitlisted` / `declined` / `withdrawn`) |
+| **Audition** | org_person, ensemble, season, stage, scheduled_at, notes (`sensitive`) |
+
+**Rules:**
+- **Task status:**
+  - For `audience_each`, status is tracked per person.
+  - For `audience_any` and `position`, one completion completes the task.
+  - For `position`, the assignee follows whoever currently holds the office.
+- **Tour ID forms** have a purge-after rule. A job hard-deletes responses N days after the linked production completes (ADR-017).
+- **Public form submissions** create or match an OrgPerson (e.g., an audition inquiry creates an applicant).
+
+## 7. Music, assets, programs
+
+| Entity | Key fields |
+|---|---|
+| **Work** | title, alternate title, composer, lyricist, language, duration, notes |
+| **Edition** | work, arranger, publisher, voicing, key, catalog number, copyright holder/year, custom fields |
+| **MusicFile** | edition, kind (`score` / `part` / `track` / `recording`), **part tags** (sections or free labels), storage key, uploaded_by |
+| **SetListItem** | production, edition, order, notes |
+| **Register** | name (Music copies, Uniforms, Equipment, …), field definitions |
+| **Asset** | register, label/number, edition (nullable, for music copies), condition, value fields, custom fields |
+| **Loan** | asset, org_person, `valid_during` (out → returned), due date |
+| **Program** / **ProgramItem** / **ProgramTemplate** | event; items with order, category, duration, assignee (person or position), edition (nullable), notes |
+
+**Rules:**
+- Files are visible to org members only (copyright policy); access is via short-lived presigned URLs (ADR-013).
+- Members see files tagged with their effective section first.
+- An asset has at most one open loan at a time (no overlapping `valid_during` per asset).
+
+## 8. Social and comms
+
+| Entity | Key fields |
+|---|---|
+| **Comment** | subject (entity type + id), author, body (sanitized rich text), mentions (org_person ids), parent (for threads) |
+| **Post** (bulletin) | title, body, audience, `expires_at` |
+| **Suggestion** | category, body, author (nullable if anonymous), status, processor position |
+
+**Rules:**
+- A comment inherits its subject's visibility.
+- @mention autocomplete offers only people who can see the subject.
+- Mentions produce notifications.
+- Mail, message archives, and the notification model are deferred to the research round.
+
+## 9. Production ops and escalation (later in delivery; shape only)
+- **Venue:** capacity, rates, contacts, "good for".
+- **Engagement:** production, org_person, instrument/role, fee, contract status, W9 status. The W9 document itself is `sensitive`.
+  - **Open:** are hired players also on the production roster (RosterEntry) with an org-defined state? Proposed: yes, so rosters, the call sheet, and comms include them.
+- **EscalationLadder / EscalationCase:** org-defined steps, visibility audience, notification templates, retention. Case notes are `sensitive`.
+
+## Invariants (each one gets a test)
+1. A reference to another org's row fails at the database (composite foreign keys).
+2. An org-A request for an org-B resource returns 404 (cross-tenant tests, ADR-021).
+3. No overlapping `valid_during` ranges for the same key in any time-ranged table.
+4. One Rsvp and one Attendance per `(org_person, event)`.
+5. Attendance only on events whose type tracks attendance.
+6. A leave never overwrites a non-leave attendance mark.
+7. Production state transitions follow the state machine.
+8. Expression groups form a directed acyclic graph.
+9. Audience compilation emits only parameterized SQL; fuzz tests find no injection.
+10. `sensitive` values never appear in logs, Sentry events, emails, or push payloads (enforced with a redaction test over fixtures).
+11. A production section override belongs to the production's ensemble.
+12. Account deletion leaves every OrgPerson intact, with `person_id = NULL`.
+
+## Open questions
+1. Can seasons overlap within an org? (Proposed: no.)
+2. Production-level RSVP: a bulk write or its own record? (Proposed: bulk write.)
+3. Can a production move backward or be un-cancelled? (Proposed: admin-only, recorded as an event.)
+4. **Custom field history:** ADR-022 says anything an audience can reference is time-ranged, but custom field values are stored current-only. Options:
+   - (a) Make an exception: custom fields are current-only in expressions, and their history lives in the audit log. **Proposed.**
+   - (b) A per-field "track history" option that stores values as time-ranged facts.
+5. Hired players on the roster (proposed: yes, plus an Engagement record).
+6. Can suggestions be anonymous? (Proposed: the org chooses per category.)
+7. Deferred to the research round: event recurrence and time zones; mail and message archive entities; the notification model; the ledger.
