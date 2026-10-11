@@ -671,6 +671,57 @@ Entities are in [domain-model.md](domain-model.md) §13.
   - Rate limits per IP and per form.
   - Responses never reveal whether a person exists.
 
+## ADR-029 Org signup gate and abuse controls (accepted 2026-10-11)
+Entities are in [domain-model.md](domain-model.md) §14.
+
+- **Gate:**
+  - Until cutover, only the operator creates orgs.
+  - After cutover, an **org request form** (name, website, type, size, contact) feeds an operator approval queue. Approval may be automated later, once there are trust signals to base it on.
+- **Eligibility:** performing-arts groups (choirs, bands, orchestras, theater, dance) of any legal form, nonprofit or informal.
+  - The Acceptable Use Policy bans commercial marketing lists and any use outside an ensemble.
+  - Groups for minors are deferred (the beachhead decision).
+- **Probation tier for new orgs:**
+  - List and notification email is capped per day (e.g., at 3× the org's people count), and the storage quota is lower.
+  - Importers remain available.
+  - Probation lifts automatically after N weeks of healthy bounce and complaint rates, or by operator action.
+  - The per-org SES circuit breakers (ADR-012) apply on top.
+- **List consent:**
+  - Anyone added by import or by an admin gets a one-time **"You've been added to <Org> on Tactus"** notice, with one-click opt-out, before any list mail reaches them. For Cantori, this notice goes out at go-live.
+  - Public list signups (widgets) require double opt-in.
+  - During probation, bulk additions above a threshold are held for operator review.
+- **Storage abuse:**
+  - Per-org storage quotas by tier.
+  - No public file links (already decided).
+  - Only allowlisted file types can be uploaded.
+  - An alert fires when a file's downloads far exceed the org's people count.
+  - **DMCA:** a registered agent, plus takedown and counter-notice tooling in the operator console.
+- **Reports and enforcement:**
+  - Every email footer and every public page has a **"Report abuse"** link, which feeds an operator moderation queue.
+  - **Enforcement state per org:**
+
+    | State | Effect |
+    |---|---|
+    | `active` | Normal |
+    | `restricted` | No outbound mail and no public pages |
+    | `suspended` | Read-only for admins; export still works |
+
+  - Every enforcement action is audited and the org's admins are notified. They can appeal by email.
+- **Operator access to tenant data:**
+  - The operator console shows only org metadata, usage, and health.
+  - Seeing tenant data requires a **time-limited support grant** from an org admin (72 hours by default), and the org can see what was accessed.
+  - Without a grant, only break-glass access works (ADR-021). It is logged, and the org is told afterward unless the law prohibits it.
+- **Authentication abuse:**
+  - One-time code and magic-link requests are rate-limited per address and per IP, and a HumanCheck (ADR-028) kicks in after repeated requests.
+  - A code is locked out after 5 wrong attempts.
+  - Login responses never reveal whether an account exists.
+  - People can see their sessions and sign them out remotely.
+  - Passkeys are encouraged for admins.
+- **Abandoned orgs:**
+  - No logins for 12 months: warning emails at 12 and 15 months.
+  - `suspended` at 18 months.
+  - Purged at 24 months, after a final notice with an export link.
+  - Patron orgs are exempt.
+
 ---
 
 ## Delivery staging toward Sept 2027
@@ -707,7 +758,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
    - **Phase 1 (cutover):**
      - ~~Production ops spec~~: done; see ADR-027.
      - ~~Public API auth and webhooks~~: done; see ADR-028.
-     - Org signup gate and abuse controls (light while signup is gated).
+     - ~~Org signup gate and abuse controls~~: done; see ADR-029.
      - Mobile offline (before the native beta).
      - Metering and quotas.
      - Accessibility and i18n targets.

@@ -353,6 +353,25 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 - An audit row's actor is a person, a service account, or a credential acting for a person. `SET LOCAL` carries whichever it is.
 - A credential's effective permissions are its owner's permissions intersected with its scopes and data-class ceiling.
 
+## 14. Platform governance (ADR-029)
+
+| Entity | Scope | Key fields |
+|---|---|---|
+| **OrgRequest** | Global | org name, website, type, size, contact, status (`pending` / `approved` / `rejected`), reviewer, notes |
+| **AbuseReport** | Global | reporter (nullable), org, subject (message, file, public page), reason, status, resolution |
+| **EnforcementAction** | Global | org, from/to enforcement state, reason, operator, `notified_at` |
+| **DmcaNotice** | Global | org, file(s), claimant, status (`received` / `taken_down` / `countered` / `restored`), dates |
+| **SupportGrant** | Org | granted_by (org admin), `valid_during`, reason |
+| **SupportAccessLog** | Org | grant (nullable = break-glass), operator, resource accessed, timestamp |
+| **AddedNotice** | Org | org_person, `sent_at`, `opted_out_at` |
+
+Org gains `tier` (`probation` / `standard` / `patron`), `enforcement_state` (`active` / `restricted` / `suspended`), and `last_login_at`.
+
+**Rules:**
+- No list mail reaches an OrgPerson until their AddedNotice has been sent.
+- A `restricted` org sends no outbound mail and serves no public pages. A `suspended` org is read-only, except for export.
+- Operator reads of tenant data require an active SupportGrant or break-glass. Either way, every read writes a SupportAccessLog row, which the org can see.
+
 ## Invariants (each one gets a test)
 1. A reference to another org's row fails at the database (composite foreign keys).
 2. An org-A request for an org-B resource returns 404 (cross-tenant tests, ADR-021).
@@ -384,6 +403,9 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 28. A webhook URL that resolves to a private, link-local, or metadata address is rejected when subscribing and at delivery.
 29. Webhook payloads never include `sensitive` values.
 30. Reusing an Idempotency-Key with a different request body returns 422, not a second write.
+31. No list mail reaches a person before their AddedNotice was sent.
+32. A `restricted` or `suspended` org sends no outbound mail.
+33. Every operator read of tenant data has a SupportAccessLog row.
 
 ## Open questions
 Deferred to the research round: the ledger.

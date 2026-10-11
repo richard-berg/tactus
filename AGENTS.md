@@ -7,7 +7,7 @@ FOSS (AGPL) ensemble-management app: the "lichess to ChoirGenius's chess.com". *
 - Technical design v0 (stack, hosting, email, scope staging vs. the Sept 2027 deadline): **done** (2026-10-10).
 - Domain round 1 (audiences, roster state, retention, escalation, scope calls): **done** (2026-10-10).
 - Domain model v0: **done** (2026-10-11).
-- Research round: mail semantics **done** (ADR-023, 2026-10-11). Phase 0 scope and importers **done** (ADR-024, 2026-10-11): import-first evaluation with no live sync. Time zones, recurrence, and ICS **done** (ADR-025, 2026-10-11). Notification model **done** (ADR-026, 2026-10-11). Production ops **done** (ADR-027, 2026-10-11). Public API auth and webhooks **done** (ADR-028, 2026-10-11). Phase 0's research is complete. The rest is listed in technical-design "Open items" in phase order. Next: org signup gate and abuse controls.
+- Research round: mail semantics **done** (ADR-023, 2026-10-11). Phase 0 scope and importers **done** (ADR-024, 2026-10-11): import-first evaluation with no live sync. Time zones, recurrence, and ICS **done** (ADR-025, 2026-10-11). Notification model **done** (ADR-026, 2026-10-11). Production ops **done** (ADR-027, 2026-10-11). Public API auth and webhooks **done** (ADR-028, 2026-10-11). Org signup gate and abuse controls **done** (ADR-029, 2026-10-11). Phase 0's research is complete. The rest is listed in technical-design "Open items" in phase order. Next: mobile offline.
 
 ## Read first
 - [docs/product-requirements.md](docs/product-requirements.md) covers decisions, scope, differentiators, and **open design gaps**.
