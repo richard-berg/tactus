@@ -77,7 +77,7 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
   - No privacy/GDPR page; HTTPS is a paid add-on.
   - Support historically meant the founder personally (bus factor, partly mitigated by the nonprofit transfer).
   - Admin tools are not in the app.
-- **Design ideas worth taking:**
+- **Design ideas worth taking:** see **[harmonysite-teardown.md](harmonysite-teardown.md)** for the full demo-site teardown (ideas tagged by scope, barbershop pack, UX anti-patterns). Highlights:
   - Inline "edit where you see it" admin. There is no separate backend; the same page shows more to members and admins.
   - **Positions with auto-maintained role aliases** (treasurer@ follows whoever holds the office). This is a natural fit for our audience expressions + mail system.
   - Generic custom "Libraries" for physical assets (uniforms, equipment, music copies).
