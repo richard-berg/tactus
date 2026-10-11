@@ -1,6 +1,46 @@
-# Tactus — technical design (v0, 2026-10-10)
+# Tactus — technical design (v1, 2026-10-11)
 
-Decisions below are **settled unless reopened**, the same convention as the "Up-front architecture decisions" in [product-requirements.md](product-requirements.md). Items marked **Open** are pending. Prices and limits are order-of-magnitude estimates from 2026-10. Verify them before relying on them.
+Decisions below are **settled unless reopened**, the same convention as the "Up-front architecture decisions" in [product-requirements.md](product-requirements.md). New questions are filed as GitHub issues in the Tactus project (ADR-020), and the settled answers are added here as ADRs. Prices and limits are order-of-magnitude estimates from 2026-10. Verify them before relying on them.
+
+## ADR index
+
+| ADR | Decision |
+|---|---|
+| 001 | TypeScript (strict) everywhere |
+| 002 | Monorepo: pnpm + Turborepo |
+| 003 | API: Hono + zod-openapi, API-first |
+| 004 | Postgres, shared-schema multi-tenancy, RLS |
+| 005 | Jobs: graphile-worker, enqueued in the same transaction |
+| 006 | No message bus or cache tier in v1 |
+| 007 | Capacity model and tactics |
+| 008 | Postgres scale and HA path |
+| 009 | Auth: Better Auth |
+| 010 | Web: React + Vite SPA |
+| 011 | Native: Expo |
+| 012 | Email: SES with per-tenant isolation; platform domain `jointactus.com` |
+| 013 | Cloudflare: R2, CDN, DNS; account and token scoping |
+| 014 | Hosting: GCP Cloud Run + Cloud SQL |
+| 015 | Environments |
+| 016 | Self-host artifact |
+| 017 | Data classes and GDPR baseline |
+| 018 | Observability |
+| 019 | Infrastructure as code and CI/CD |
+| 020 | Testing, the agent workflow, and project tracking |
+| 021 | Security: prevent app-server compromise |
+| 022 | Time axis and change history |
+| 023 | Mail system semantics |
+| 024 | Phase 0: import-first evaluation, time travel |
+| 025 | Time zones, recurring events, calendar feeds |
+| 026 | Notification model |
+| 027 | Production ops |
+| 028 | Public API auth and webhooks |
+| 029 | Org signup gate and abuse controls |
+| 030 | Mobile offline |
+| 031 | Metering and quotas |
+| 032 | Accessibility and i18n |
+| 033 | Self-serve support |
+| 034 | Legal entity, GDPR roles, analytics |
+| 035 | Ledger (ships v1.x) |
 
 ## Guiding constraints
 - **One operator, ~5 hr/week.** About 90% of the code is written by AI agents working from specs without supervision. The operator brings platform/systems engineering, domain knowledge, and taste. He is not a front-end developer. Choose for **AI fluency, strict types, schema-first contracts, testability, and few moving parts**, not for the operator's personal comfort.
@@ -963,34 +1003,14 @@ Cantori doesn't track dues or balances in ChoirGenius, so the ledger can wait un
 | **1** | Sept 2027 (cutover) | RSVP, attendance, and check-in; outbound lists replacing Gaggle; music library; auditions; production ops; inbound mail and archives; the remaining importers. Native apps reach beta around summer 2027 and are in the stores at cutover. **Big-bang cutover:** a final import in Aug 2027, then members move to Tactus for the fall season, and ChoirGenius, Monday, and Gaggle become read-only. |
 | **Deferred past Sept 2027** | | Everything tagged "later" in the product requirements |
 
-## Accounts, grants, action items
-- [x] **Buy the platform domain:** `jointactus.com`, bought at Cloudflare Registrar on 2026-10-11. It was chosen over `usetactus.com` and `tactus.art` ($140, then $90/yr). No defensive registrations for now.
-- [ ] **Register Cantori with TechSoup and Goodstack** (requires 501(c)(3) status and the EIN).
-  - Then apply for: AWS nonprofit credits ($1k/yr after a $95 fee), the Apple Developer fee waiver, GitHub for Nonprofits, and Sentry's open-source sponsorship.
-  - Google for Nonprofits gives Workspace only; on GCP it's just the standard free tier.
-  - **Caveat:** Cantori's credits are clean for the testbed and Cantori's tenant. Using them to host other orgs is a gray area; the future Tactus entity or its fiscal sponsor should apply separately (e.g., NLnet for open-source grants).
-- [ ] **Get a D-U-N-S number and an Apple organization developer account.** This takes weeks. Publishing first under an individual account is fine; Apple supports transferring apps later.
-- [ ] **Google Play developer account** ($25, one-time).
-- [ ] **Open the AWS account for SES only,** then file the production-access request.
-- [ ] **Verify** the SES tenant limits and that SES inbound is available in the chosen region.
+Each phase is a GitHub milestone (ADR-020).
 
-## Open items
-1. ~~**Platform domain**~~: `jointactus.com` (ADR-012).
-2. Product-side: all **[new]** items are decided.
-3. **Domain model:** specified in [domain-model.md](domain-model.md). Its only open items are deferred to the research round below.
-4. ~~**GDPR roles**~~: done; see ADR-034.
-5. **Research and interview round: done** (ADR-023 through ADR-033). Ordered by the delivery phase that needed each answer first:
-   - ~~Mail system semantics~~: done; see ADR-023.
-   - **Phase 0:**
-     - ~~Phase 0 scope and importers~~: done; see ADR-024.
-     - ~~Time zones, recurring events, and ICS~~: done; see ADR-025.
-     - ~~The notification model~~: done; see ADR-026.
-   - **Phase 1 (cutover):**
-     - ~~Production ops spec~~: done; see ADR-027.
-     - ~~Public API auth and webhooks~~: done; see ADR-028.
-     - ~~Org signup gate and abuse controls~~: done; see ADR-029.
-     - ~~Mobile offline~~: done; see ADR-030.
-     - ~~Metering and quotas~~: done; see ADR-031.
-     - ~~Accessibility and i18n targets~~: done; see ADR-032.
-     - ~~Self-serve support~~: done; see ADR-033.
-   - **Post-cutover:** ~~the ledger~~: designed; see ADR-035. It ships in v1.x.
+## Operator work
+Accounts, grants, and vendor applications are tracked as `type:operator` issues in the Tactus project. Done so far: `jointactus.com`, registered on 2026-10-11 (ADR-012, ADR-013).
+
+**Funding notes:**
+- Google for Nonprofits gives Workspace only. On GCP it's just the standard free tier.
+- Cantori's nonprofit credits are clean for the testbed and Cantori's own tenant. Using them to host other orgs is a gray area, so the future Tactus entity (ADR-034) or its fiscal sponsor should apply separately (e.g., NLnet for open-source grants).
+
+## Open questions
+None. New questions are filed as issues in the Tactus project.

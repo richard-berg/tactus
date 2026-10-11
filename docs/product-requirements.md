@@ -141,18 +141,20 @@
 ## Risk policies
 - Copyrighted scores/tracks are visible to org members only, with no public links; DMCA process + registered agent; ToS puts licensing responsibility on the org.
 
-## Open design gaps (resolve in the technical phase)
+## Design gaps (all resolved in the technical design)
 1. **Ops burden vs. ambitions.** A solo-run free host + inbound mail system + native apps on day 1 + field-level-encrypted sensitive PII are each heavy commitments. Deliverability, app-store review, and key management are the riskiest. Something must be cut or staged against the Sept 2027 deadline.
+   *Resolved:* delivery is staged ("Delivery staging" in [technical-design.md](technical-design.md), and ADR-024). Field-level encryption was dropped (ADR-017).
 2. **Email deliverability is existential.** The AAD/O365 approach already failed on deliverability to guest/Gmail addresses. Multi-tenant sending needs SPF/DKIM/DMARC per tenant or a shared domain, bounce/complaint handling, suppression lists, and isolation so one bad tenant can't hurt the others.
+   *Resolved:* ADR-012, ADR-023, ADR-029.
 3. **Abuse on a free multi-tenant host.** Spammers can abuse lists; pirates can abuse file storage. This needs an org signup gate/verification, rate limits, and quotas.
-4. **Audience-expression semantics.** *Partly resolved 2026-10-10* (see decisions 5 and 13):
+   *Resolved:* ADR-028 (rate limits), ADR-029 (gate and enforcement), ADR-031 (quotas).
+4. **Audience-expression semantics.** *Resolved:*
    - There is no built-in "active" concept.
    - Roster State is first-class.
    - Overrides are just OR / AND NOT with hand-picked sets.
    - Sent messages snapshot their audience.
    - Explanations are nice-to-have.
-
-   Still open: the time model ([technical-design.md](technical-design.md) ADR-022, proposed), the catalog of operands, and performance.
+   - The time model is ADR-022. The operand catalog is in [domain-model.md](domain-model.md) §5. Performance comes from materialized audiences (ADR-007).
 5. **Retention vs. deletion.** *Resolved 2026-10-10:*
    - **Within a tenant, keep everything** (alumni, waitlists, returners).
    - **Tenant-level purge** is the standard deletion path.
@@ -164,8 +166,11 @@
    - whether and how the singer is notified (tenant-authored templates)
    - how long cases are kept
 7. **Bus factor and trust.** Orgs may hesitate to depend on one volunteer's host. A credible exit (full export + documented self-host) is part of the pitch, not optional.
+   *Resolved:* ADR-016 (self-host artifact), ADR-031 (public cost transparency), ADR-034 (a legal home before signup opens).
 8. **Support burden.** Chorus Connection's moat is hand-holding support (100% positive in reviews). A solo operator can't replicate that. Self-serve onboarding, importers, in-app docs, and a community forum are required, and so is a UX self-explanatory enough that low-tech members and first-time admins rarely need help.
+   *Resolved:* ADR-024 (importers), ADR-032 (usability for low-tech members), ADR-033 (self-serve support).
 9. **Web parity.** Native apps are decided, but every member flow must also work on the web, because some members can't or won't install apps.
+   *Resolved:* ADR-011. The web app is online-only (ADR-030).
 
 ## Competitive notes (detail in [competitor-landscape.md](competitor-landscape.md))
 - HarmonySite is the breadth benchmark: flat $250/yr, nonprofit-owned since 2025, and it bundles a CMS, dues, SMS, store, and Xero. It grew via umbrella-association distribution (Barbershop Harmony Australia, Making Music UK), which is a go-to-market lesson for us.

@@ -152,7 +152,7 @@ erDiagram
 **Rules:**
 - **Expression groups must form a directed acyclic graph** (no cycles of references). Check this on save.
 - **Recipients and allowed senders are independent audiences.**
-- **Every sent message stores a snapshot of its resolved recipients** (detailed in the mail research round).
+- **Every sent message stores a snapshot of its resolved recipients** (ADR-023).
 
 ### Audience-expression grammar (v1)
 
