@@ -1,0 +1,365 @@
+# Tactus — technical design (v0, 2026-10-10)
+
+Decisions below are **settled unless reopened**, the same convention as the "Up-front architecture decisions" in [product-requirements.md](product-requirements.md). Items marked **Open** are pending. Prices and limits are order-of-magnitude estimates from 2026-10. Verify them before relying on them.
+
+## Guiding constraints
+- **One operator, ~5 hr/week.** About 90% of the code is written by AI agents working from specs without supervision. The operator brings platform/systems engineering, domain knowledge, and taste. He is not a front-end developer. Choose for **AI fluency, strict types, schema-first contracts, testability, and few moving parts**, not for the operator's personal comfort.
+- **AGPL self-hosting is part of the pitch** (open gap 7). The core must not depend on any proprietary service. Every vendor sits behind an adapter that has an open default.
+- **A free host needs a low cost per tenant.** Media egress and email volume are the costs that grow with use.
+- **Cantori cuts over in Sept 2027, with store-listed native apps at cutover.**
+
+---
+
+## ADR-001 Language: TypeScript (strict) everywhere
+- **Why:** models are strongest in TS/React. The API, web, and native apps share one language and one set of types, and the type checker catches agent mistakes without a human reviewer.
+- **Rejected:**
+  - **Python/Django:** it would mean two languages, since native needs TS anyway. Django admin is also the generic-list-view anti-pattern we're avoiding.
+  - **Svelte:** models still write pre-runes (Svelte 4) syntax, and the ecosystem (grids, calendars, audio) is thinner. Its only route to native is a webview, and there React + Capacitor beats Svelte + Capacitor anyway.
+  - **Flutter:** weaker model fluency in Dart.
+
+## ADR-002 Monorepo
+- pnpm workspaces + Turborepo, hosted on GitHub.
+- Layout:
+  - `apps/api`: HTTP API. The worker uses the same image with a different entrypoint.
+  - `apps/web`: React SPA.
+  - `apps/mobile`: Expo app.
+  - `packages/domain`: Zod schemas and domain types.
+  - `packages/db`: Drizzle schema and migrations.
+  - `packages/audience`: the audience-expression engine.
+  - `packages/api-client`: generated from OpenAPI.
+  - `packages/ui-tokens`: shared design tokens.
+  - `infra/`: OpenTofu.
+  - `deploy/compose/`: the self-host and local-dev stack.
+
+## ADR-003 API: Hono + zod-openapi on Node LTS, API-first
+- Each Zod schema drives runtime validation, the OpenAPI spec, and a generated typed client.
+- **The web and native apps use the same public API** that third parties, Zapier, and webhooks use. Versioned under `/v1`.
+
+## ADR-004 Database: Postgres 17+, shared-schema multi-tenancy
+- **ORM:** Drizzle, plus raw SQL for the audience-expression compiler.
+- **Tenancy:** every tenant table has an `org_id` column.
+  - **Row-level security** is a second line of defense behind app-level checks.
+  - The tenant and actor are set with `SET LOCAL` inside each transaction. That still works through a pooler in transaction mode.
+  - The `person` table is global (cross-org identity) and sits outside tenant scope.
+- **Hard rules, from day 1:**
+  - Every tenant table has **`org_id` leading its primary key and indexes**.
+  - IDs are **UUIDv7**; there are no sequences.
+  - There are no cross-org joins on hot paths.
+
+  These rules keep tenant sharding (Citus) and per-region deployment possible later.
+- **Audit trail:** Postgres triggers write to an append-only audit table, so every write is caught. The actor and request ID come from `SET LOCAL`.
+- **Tenant addressing:** a path slug (`/o/<slug>/…`), not a subdomain per org. One origin and one cookie, and it suits the native apps and cross-org calendar views.
+
+## ADR-005 Jobs: graphile-worker (Postgres-backed)
+- **Jobs are enqueued in the same transaction as the data change** that triggers them. "Update RSVP + enqueue reminder + write audit row + queue webhook" commits or rolls back as one unit. No outbox relay is needed.
+- Built-in cron runs reminder rules, digests, and reports.
+- **Production:** a dedicated, always-on worker process.
+- **Testbed:** run-once mode as a scheduled container job.
+
+## ADR-006 No message bus or cache tier in v1
+- **Reasons:**
+  1. Enqueueing jobs inside the same transaction (ADR-005).
+  2. **Cross-tenant leak risk.** Access depends on audience expressions and per-field visibility. A shared cache key that leaves out the viewer or org can leak data across tenants, and RLS can't catch it. AI-written code is prone to this class of bug.
+  3. Load is small (ADR-007).
+  4. Self-hosting stays simple: Postgres, object storage, and one app image.
+- **Rules:**
+  - Memoize per request only.
+  - Never use a cross-request cache unless both the org and the viewer are part of its key.
+- **Interfaces kept separate from their users from day 1:** `JobQueue`, `PubSub`, `RateLimiter`, `Cache`.
+- **Add Valkey or NATS, behind those interfaces, when:**
+  1. Rate limiting under abuse would add write load to Postgres. Cloudflare's edge rules come first.
+  2. Live-update fan-out spans many pods or regions, or NOTIFY's commit lock shows up as contention.
+  3. Profiling shows hot aggregates that are worth caching.
+
+## ADR-007 Capacity model and tactics
+- **Load estimate:**
+
+  | Assumption | Value |
+  |---|---|
+  | Orgs × members | 1,000 × 100 = 100k users |
+  | Daily active | ~20% |
+  | Requests per session | ~50 |
+  | Evening window | ~4 hours |
+  | **Average peak** | **~70 QPS** |
+  | Bursts | ~500 QPS |
+  | At 10k orgs | low thousands of QPS |
+
+  Check-in is under 1 QPS per org.
+- **Capacity:**
+  - Excluding media, the working set (tens of GB at 1,000 orgs) fits in RAM, so **Postgres is effectively the cache**.
+  - A 4-vCPU Postgres handles roughly 10k+ indexed reads/sec.
+  - The API is stateless and scales horizontally.
+- **Tactics:**
+  - The SPA's static files are served from the CDN.
+  - Media goes directly to and from R2 via presigned URLs and never passes through the API.
+  - ICS feeds use per-user tokenized URLs with ETag/Cache-Control and are cached at the edge.
+  - Public widgets are cached at the edge.
+  - PgBouncer, or Cloud SQL's managed pooler, in transaction mode.
+  - Better Auth's signed cookie cache for sessions.
+  - Audience membership is precomputed into tables refreshed by jobs. Sends snapshot their recipients.
+  - Dashboards use materialized views; a read replica handles reports when needed.
+  - Live views (kiosk, roster, availability matrix) use server-sent events fanned out from Postgres LISTEN/NOTIFY, one listener per pod.
+- **SLO:** p95 < 200 ms on the RSVP, directory, and check-in paths.
+- **Verification:** k6 load tests against a synthetic 1,000-org dataset.
+
+## ADR-008 Postgres scale and HA path
+
+| Concern | Now | Later |
+|---|---|---|
+| Write scaling (one primary) | We need about 100× less than one large primary can handle | Partition by `org_id`, then shard by tenant with **Citus**; `person` becomes a reference table |
+| Single point of failure | Single instance for the shadow run; **Cloud SQL HA (synchronous standby) at cutover** | Cross-region replica for disaster recovery |
+| Major upgrades | Minutes of downtime in a maintenance window | Blue/green via logical replication |
+| Heavy tenants | Separate API and worker pools; statement timeouts; per-tenant quotas | Read replica for reports and exports |
+| Blast radius of migrations | Expand/contract migrations; rehearse on a prod-size synthetic snapshot in CI | Per-tenant feature flags |
+| Overseas latency | Single US region. One API call per screen, plus local caching and immediate UI updates on the client. The org has a `home_region` field. | Region-pinned deployments with a globally replicated `person` table (also helps with EU data residency) |
+| Search and analytics | Postgres full-text search; reports run on the live database | pg_duckdb or a separate search engine |
+
+## ADR-009 Auth: Better Auth, inside the app
+- Email one-time code or magic link as the **main login**, which suits low-tech members. Passkeys. Google sign-in, plus **Sign in with Apple** (required on iOS whenever social login is offered).
+- **In-app account deletion** (an App Store requirement). Its semantics must follow product open gap 5, retention vs. erasure.
+- Rejected: hosted identity services (Clerk, Auth0), because self-hosting must not depend on them.
+
+## ADR-010 Web: React + Vite SPA
+- TanStack Router and TanStack Query; Tailwind + shadcn/ui.
+- **Glide Data Grid** for admin bulk-edit grids. Everything else uses the purpose-built views listed in the product requirements.
+- The SPA is served from the CDN.
+- Rejected: Next.js and server components. SSR isn't needed behind a login, server components confuse agents, and a separate API keeps the public API honest.
+
+## ADR-011 Native: Expo (React Native)
+- Expo Router; EAS Build and Submit; `expo-notifications`, `expo-audio`, `expo-camera`.
+- **Native scope is member flows only**: calendar/RSVP, directory, music player with offline mode, check-in, push, recording capture.
+- Admin work happens on the web; the apps deep-link to it.
+- **Every member flow also works on the web** (product open gap 9).
+- **Push:** the Expo push service, which forwards to APNs/FCM. The adapter also allows calling APNs/FCM directly, for self-hosters.
+- **Timeline:** store-listed apps at cutover, with TestFlight and Play beta builds in the hands of Cantori members by about spring 2027.
+- **Apple requirements:** in-app account deletion, Sign in with Apple, privacy labels.
+- **Rejected:**
+  - **Capacitor:** it can pass review, but has a webview feel and weaker background audio.
+  - **Flutter:** see ADR-001.
+
+## ADR-012 Email: Amazon SES with per-tenant isolation from day 1
+- **Isolation:** one SES tenant per org, each with its own configuration set and reputation policy. Transactional and list mail go in separate configuration sets. Verify the limits of SES's 2025 tenant features.
+- **Adapter:** `MailProvider`, implemented by SES and by SMTP (the self-host default).
+- **Domains:**
+  - **Platform domain:** a domain we own. Org list addresses use per-org subdomains: `<list>@<org>.lists.<platform-domain>`.
+  - **Bring-your-own-domain** comes later. `lists.cantorinewyork.com` is the first dogfood. Never send from the root of `cantorinewyork.com`.
+  - **Testbed mail** goes only from the operator's personal-project domains, so experiments can't damage a reputation that matters.
+- **Compliance:**
+  - SPF, DKIM, and DMARC aligned.
+  - **From rewriting** ("Alice via Sopranos"). Passing members' Gmail From addresses through would fail DMARC.
+  - **One-click List-Unsubscribe** (Gmail/Yahoo bulk-sender rules).
+  - Bounce and complaint events feed a **suppression list**.
+  - **Per-org circuit breakers** trip well below SES's account-level limits (5% bounce, 0.1% complaint), so one bad tenant can't pause the whole account.
+- **Inbound:** SES receipt rules, then a webhook to the app, which handles list replies, threading, and archives. Check that inbound is available in the chosen region.
+- **Launch task:** SES production-access request. Describe confirmed opt-in, unsubscribe handling, and bounce processing; reviewers look closely at mailing lists.
+- **Cost estimates** (assuming ~50 messages per member per month):
+
+  | Provider | Cantori (~5k/mo) | 100 orgs (~400k/mo) | 1,000 orgs (~4M/mo) | Inbox placement (gut) |
+  |---|---|---|---|---|
+  | **SES** | <$1 | ~$40 | ~$400 | 90s%, a little noisier on shared IPs |
+  | Postmark | ~$15 | ~$300 | ~$2k | high 90s% |
+  | Mailgun / Resend | ~$20–35 | ~$300 | ~$2–3k | 80s–90s% |
+  | Self-hosted MTA | ~$10 | ~$50 | ~$200 | 50–90% while new IPs warm up |
+
+  Once SPF, DKIM, and DMARC are aligned, inbox placement mostly depends on *our domain's* reputation and complaint rate. **The real risk is account suspension and one tenant damaging the others**, not baseline placement.
+- **Alternatives:**
+  - **Postmark:** the runner-up. About 10× the cost, and it's unconfirmed whether its acceptable-use policy allows reply-all discussion lists.
+  - **Self-hosted MTA:** rejected.
+
+## ADR-013 Object storage, CDN, DNS: Cloudflare (R2 + CDN + DNS)
+- **Why R2: zero egress fees.**
+
+  | Assumption | Value |
+  |---|---|
+  | Downloads per member per production cycle (tracks, recordings, PDFs) | ~200 MB |
+  | 1,000 orgs | ~20 TB per cycle, ~5–7 TB/month |
+  | GCS/S3 egress for that | ~$1.6–2.4k per cycle |
+  | CloudFront beyond its free 1 TB/month | ~$400–500/month |
+  | R2 egress | **$0**; storage ~$0.015/GB-month plus per-operation fees |
+
+- **Why the hyperscalers don't match it:** egress is both lock-in and profit for them. Their answers are CloudFront's free 1 TB, negotiated private pricing, and free egress only when migrating out entirely. Oracle Cloud (10 TB/month free) is the outlier.
+- **DNS:** Cloudflare DNS (free). R2 custom domains require the zone to be on Cloudflare.
+- **Access:** the API talks to storage only through the **S3 API** adapter. Copyrighted, member-only files are served via **short-lived presigned URLs**; since egress is free either way, edge caching is only a speed optimization. A Cloudflare Worker that checks a signed token can add caching later.
+- **R2 credentials** are static API tokens, kept in Secret Manager and rotated.
+- **Self-host / local dev:** Garage or SeaweedFS. (MinIO's free edition has been scaled back; verify before using it.)
+
+## ADR-014 Hosting: GCP Cloud Run + Cloud SQL
+- **Production:**
+  - The API runs as a Cloud Run service with one instance always warm.
+  - The worker runs in a Cloud Run worker pool.
+  - Cloud SQL Postgres, with HA turned on at cutover.
+- **Why Cloud Run:** an HTTPS service is **one resource** with built-in TLS, autoscaling, revisions, and traffic splitting. **Revision tags** give each PR its own preview URL for free. It scales to zero, and it uses the open Knative service API.
+  - The ECS Fargate equivalent needs a cluster, task definition, service, load balancer + listener + target group, certificate, security groups, a VPC with subnets, and either a NAT gateway or public IPv4 addresses. That's more infrastructure code for agents to get wrong.
+- **Cloud Run caveats:**
+  - Cold starts: keep one instance warm in production.
+  - CPU is throttled between requests, so the worker belongs in a worker pool.
+  - Server-sent event connections count as long-running requests.
+- **Monthly cost:**
+
+  | | Testbed | Staging (from ~spring 2027) | Cantori production |
+  |---|---|---|---|
+  | GCP (Cloud Run + Cloud SQL) | **≈ $0** (Cloud Run free tier + Neon free + Cloudflare free + SES pennies) | ~$10 (Cloud SQL shared-core) | ~$50 |
+  | AWS (Fargate + RDS) | | | ~$70 |
+
+  Cloud SQL has no free tier. The $300 / 90-day new-account credit applies.
+- **Alternatives considered:**
+  - **AWS:** the close runner-up. Cantori's $1k/yr nonprofit credit roughly offsets AWS's ~$600/yr higher cost, but Cloud Run's much smaller footprint is worth more at 5 hr/week.
+  - **Others:** Azure (Blob has no S3 API), DigitalOcean, Fly.io, Render, Hetzner.
+- **Rejected for v1: Kubernetes.** It adds significant complexity, and it can't host the whole product anyway (outbound mail, push, and iOS builds stay external). Reopen only if multi-pod operations demand it.
+- **Lock-in check:**
+  - **App code:** essentially cloud-agnostic. The service listens on `$PORT`; storage uses the S3 API; the database is a plain Postgres connection string; logs go to stdout via OpenTelemetry. Only the mail adapter (SES tenants) is vendor-specific.
+  - **Infrastructure:** about 500–1,000 lines of OpenTofu plus CI workflows, rewritten if we change clouds. Moving to AWS later is roughly a weekend.
+
+## ADR-015 Environments
+
+| Env | Where | Data | Purpose |
+|---|---|---|---|
+| **Local** | Operator's homelab: a Proxmox VM running the Docker Compose file of ADR-016 (API, worker, web, Postgres, Garage, **Mailpit** to capture mail). Cloudflare Tunnel provides remote access. | Synthetic | Fast loop for the core app (not the whole product), self-host validation, k6 load tests |
+| **PR preview** | Cloud Run revision tag + a Neon branch or database per PR | Synthetic, Cantori-shaped | Agent PR review and screenshots |
+| **Staging** | Cloud Run + Cloud SQL | Synthetic plus a rehearsal of the anonymized import | Matches production; migration rehearsal |
+| **Production** | Cloud Run + Cloud SQL (HA at cutover) | Real | Cantori shadow run, then all tenants |
+
+- **Real member data only ever lives in the cloud environments.** It never goes to the homelab, previews, or agent environments.
+- Agents (e.g., the Copilot coding agent) build and test in their own environments, using Testcontainers. They don't need homelab access.
+
+## ADR-016 Self-host artifact
+- **Docker Compose stack:** app, worker, Postgres, Garage, Caddy. Built from the same images as production.
+- **Open defaults for each adapter:** SMTP for mail, S3 API for storage, and Expo push or direct APNs/FCM.
+- CI boots the Compose stack and runs smoke tests on every release, so the self-host exit can't quietly rot.
+- **Documented self-hosting** is part of the trust pitch (open gap 7).
+
+## ADR-017 Data classification and GDPR baseline (revised 2026-10-10)
+- **Principle:** do what GDPR requires and no more privacy engineering than that. Put the security effort into **preventing compromise of the app server** (ADR-021). A compromised app server exposes everything, field-level crypto or not.
+- **No application-level field encryption.**
+  - Rely on the default encryption at rest (Cloud SQL, backups, R2) plus TLS.
+  - GDPR Art. 32 is risk-based: it lists encryption as an *example* measure, not a mandate.
+  - Field-level encryption would also break queries, audience expressions, and RLS predicates.
+  - So there's no KMS, no per-org data keys, and no logging of individual decrypts. The change audit trail (product decision 8) stays.
+- **Data class on every field:** each column and custom field declares `directory`, `personal`, or `sensitive` in the schema metadata. That one setting drives default visibility, export, erasure, retention, and whether the value may appear in logs, error reports, or notification bodies.
+
+  | Class | Examples | Defaults |
+  |---|---|---|
+  | `directory` | name, section, photo, pronouns | Visible to org members; queryable |
+  | `personal` | email, phone, address, birthday | Per-field visibility set by the person; queryable |
+  | `sensitive` | emergency contacts, health/medical notes (GDPR Art. 9), government ID numbers, admin private notes, escalation-case notes | Visible to admins only; **never** in logs, Sentry, emails, or push notifications; excluded from search |
+
+- **GDPR must-haves (all cheap):**
+  - **Lawful basis for each purpose.** Health data (Art. 9) requires **explicit consent**, recorded with a timestamp.
+  - **Minimization and storage limitation:** passport and ID numbers are **never stored on the profile**. They're collected per tour through a tour-scoped form and **automatically purged** a set number of days after the tour.
+  - **Data-subject rights:**
+    - **Access and portability:** a self-service JSON export.
+    - **Rectification:** members edit their own data.
+    - **Erasure:** semantics per product open gap 5.
+  - **Processors:**
+    - Data processing agreements (DPAs) with GCP, Cloudflare, AWS, and Sentry.
+    - A published sub-processor list.
+    - A DPA that Tactus offers to orgs.
+  - **Paperwork:** records of processing, a privacy policy, and a **72-hour breach-notification runbook**.
+  - **Org purge:** hard-delete, then backups age out within the documented backup retention window (e.g., 35 days).
+- **Ships at cutover:** all three data classes, including medical notes and emergency contacts. The tour-scoped ID form ships with the forms feature.
+
+## ADR-021 Security: prevent app-server compromise
+The app server, and the credentials it holds, can read every tenant. It is the crown jewel.
+
+Likely attack vectors for this project, most likely first:
+1. **Supply chain:** npm packages, GitHub Actions, base images.
+2. **The CI/CD and agent pipeline:** a malicious or confused PR, or prompt injection reaching the coding agent through issue text or dependency content.
+3. **Bugs in AI-written code:**
+   - **Cross-tenant data access:** a request in one org reading another org's records.
+   - **SQL injection in the audience compiler.**
+   - **Server-side request forgery (SSRF):** tricking our outbound HTTP calls into hitting internal addresses, especially the cloud **metadata server**, which hands out service-account tokens.
+   - **Stored XSS** via rich text or inbound email HTML.
+4. **Parsers of untrusted files:** PDF, audio, and MIME email.
+5. **Theft of the operator's credentials.**
+
+**Controls:**
+- **Supply chain:**
+  - pnpm with a committed lockfile.
+  - Dependency install scripts disabled except for an allowlist.
+  - A `minimumReleaseAge` delay of several days on new package versions; Renovate uses the same delay.
+  - **New dependencies need written justification in the PR.**
+  - GitHub Actions pinned to commit SHAs.
+  - Minimal (distroless) container images, running as non-root with a read-only filesystem.
+  - Image scanning and an SBOM for each image.
+- **Pipeline:**
+  - `main` is protected and **only the operator merges**.
+  - CODEOWNERS require the operator's review on `.github/`, `infra/`, migrations, auth code, and the audience compiler.
+  - Agent environments hold no staging or production secrets.
+  - Production deploys go through a GitHub Environment that requires approval.
+  - Workload Identity Federation is scoped to `main` plus that environment.
+  - Secret scanning with push protection; CodeQL and Semgrep are required checks.
+- **Least privilege at runtime:**
+  - Separate service accounts for the API, worker, migrator, and media processor.
+  - Database roles:
+    - The `app` role owns no tables and doesn't have `BYPASSRLS`, so RLS always applies to it (`FORCE ROW LEVEL SECURITY` on every tenant table).
+    - The `migrator` role is used only by the deploy job.
+  - Secrets live in Secret Manager.
+- **App-level defenses:**
+  - Zod validation at every boundary.
+  - All queries use bound parameters. **The audience compiler emits SQL from a typed syntax tree, never by concatenating strings,** and is fuzz-tested.
+  - **Automated cross-tenant tests**, generated from the OpenAPI spec: every endpoint, called while signed in to org A for an org-B resource, must return 404.
+  - All outbound HTTP (webhooks, embeds, importers) goes through **one guarded client that blocks private, link-local, and metadata-server addresses**.
+  - Rich text and inbound HTML are sanitized on the server.
+  - Strict Content Security Policy; HttpOnly + SameSite cookies; CSRF protection.
+  - Rate limits on authentication.
+  - Every "view as" / impersonation session is audited.
+- **Isolate parsers of untrusted files:** transcoding, PDF processing, and attachment handling run as a separate job. It has its own service account, R2 access limited to specific paths, and **no database credentials**.
+- **Operator access:**
+  - Hardware security keys for MFA on Google, GitHub, AWS, and Cloudflare.
+  - No standing access to the production database. Break-glass access goes through Cloud SQL IAM auth and is recorded in Cloud Audit Logs.
+- **Detection and recovery:**
+  - Alerts on IAM changes and unusual database access.
+  - Sentry for errors.
+  - Point-in-time recovery, plus nightly logical dumps to a separate project or bucket **with object lock**, so the app's service accounts can't delete them.
+  - The breach runbook from ADR-017.
+- **Timing:** supply-chain, pipeline, least-privilege, and cross-tenant-test controls must be in place **before Phase 0 imports real Cantori data**.
+
+## ADR-018 Observability
+- OpenTelemetry; structured JSON logs to stdout.
+- Error tracking with Sentry (apply to its open-source sponsorship program). Self-hosters can use GlitchTip.
+
+## ADR-019 Infrastructure as code and CI/CD
+- **OpenTofu** manages GCP, Cloudflare (zone, R2, tunnels), and AWS SES (tenants and the DNS records they need).
+- **GitHub Actions** deploys using **Workload Identity Federation**, so there are no long-lived GCP keys.
+- All environments are created and deployed through automation; nothing is configured by hand.
+
+## ADR-020 Testing and the agent workflow
+- **Tests:**
+  - **Vitest** for unit tests.
+  - **Testcontainers** for integration tests against a real Postgres, including RLS checks.
+  - **Playwright** for web end-to-end tests.
+  - **Maestro** (YAML flows) for mobile end-to-end tests.
+  - **k6** for load tests.
+- **Issues are self-contained specs:** context links, acceptance criteria that can be tested, and the fixtures to use.
+- **Fixtures:** anonymized, Cantori-shaped data (sections, productions, RSVP histories, lists).
+- **Every UI PR includes screenshots.** The operator's taste review is the quality gate.
+- **Contracts come first:** Zod schemas and OpenAPI change before the implementations do.
+
+---
+
+## Delivery staging toward Sept 2027
+**The data model is multi-tenant from day 1, but public org signup stays gated until after Cantori's cutover.** That defers most of the abuse risk (open gap 3) and support load (open gap 8).
+
+| Phase | Scope |
+|---|---|
+| **0** | Core model, ChoirGenius and Monday importers, a read-only shadow sync, and the `cantori-attendance` reports rebuilt inside Tactus. This proves the model on real data early. |
+| **1** | RSVP, attendance, and check-in go live. Outbound lists replace Gaggle. |
+| **2** | Music library, auditions, production ops, inbound mail and archives. Native apps go to beta, then to the stores. |
+| **Deferred past Sept 2027** | Everything tagged "later" in the product requirements |
+
+## Accounts, grants, action items
+- [ ] **Buy a platform domain.** `gettactus.com`, `usetactus.com`, `tactus.so`, `tactus.community`, and `tactus.events` had no DNS records on 2026-10-10. `tactus.app/.org/.dev/.io` and `tactusapp.com` are taken. Confirm with a registrar.
+- [ ] **Register Cantori with TechSoup and Goodstack** (requires 501(c)(3) status and the EIN).
+  - Then apply for: AWS nonprofit credits ($1k/yr after a $95 fee), the Apple Developer fee waiver, GitHub for Nonprofits, and Sentry's open-source sponsorship.
+  - Google for Nonprofits gives Workspace only; on GCP it's just the standard free tier.
+  - **Caveat:** Cantori's credits are clean for the testbed and Cantori's tenant. Using them to host other orgs is a gray area; the future Tactus entity or its fiscal sponsor should apply separately (e.g., NLnet for open-source grants).
+- [ ] **Get a D-U-N-S number and an Apple organization developer account.** This takes weeks. Publishing first under an individual account is fine; Apple supports transferring apps later.
+- [ ] **Google Play developer account** ($25, one-time).
+- [ ] **Open the AWS account for SES only,** then file the production-access request.
+- [ ] **Verify** the SES tenant limits and that SES inbound is available in the chosen region.
+
+## Open items
+1. Choose the platform domain (action items above).
+2. Product-side: the **[new]** items in [harmonysite-teardown.md](harmonysite-teardown.md) still need decisions.
+3. Product open gaps 4–6 (audience-expression semantics, retention vs. deletion, escalation cases) must be specified before the schemas they affect are written. Gap 4 is first, because ADR-004 and ADR-007 depend on it.
+4. **GDPR roles.** Assumed: Tactus is the controller for the global `person` profile; each org is the controller for its own org data, with Tactus as processor. Settle this together with gap 5.

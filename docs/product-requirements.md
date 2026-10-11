@@ -17,7 +17,7 @@
 6. Permissions: built-in roles in v1; the model is ready for custom capability roles scoped by audience expressions.
 7. The app is the mail system: native list addresses, inbound replies, threading, archives (replaces Gaggle). Deliverability is critical.
 8. Audit trail on all data changes.
-9. Sensitive PII (passport, medical, emergency contact) is native with field-level encryption, per-field visibility, and access logging.
+9. Sensitive PII (medical, emergency contact) is native, with per-field visibility. Passport and ID numbers are collected per tour and automatically purged. *Revised 2026-10-10: no field-level encryption, only what GDPR requires; security effort goes to protecting the app server. See [technical-design.md](technical-design.md) ADR-017 and ADR-021.*
 10. Per-tenant metering/quotas from day 1.
 11. Full export at any time; first-class importers (ChoirGenius, Monday, CSV/Sheets, competitors where feasible).
 12. Native iOS/Android apps from day 1, alongside web.

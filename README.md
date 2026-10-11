@@ -6,11 +6,12 @@ The goal is to be the "lichess to ChoirGenius's chess.com": one free, donation-f
 
 ## Status
 
-Early design. No code yet. Product requirements are done; the technical design is next. The first target is Cantori New York, with a full migration planned for September 2027.
+Early design. No code yet. Product requirements and the v0 technical design are done. The first target is Cantori New York, with a full migration planned for September 2027.
 
 ## Docs
 
 - [Product requirements](docs/product-requirements.md)
+- [Technical design](docs/technical-design.md)
 - [Competitor landscape](docs/competitor-landscape.md)
 - [HarmonySite teardown](docs/harmonysite-teardown.md)
 - [Incumbent internals](docs/incumbent-internals.md)
