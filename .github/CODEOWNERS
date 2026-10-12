@@ -1,0 +1,21 @@
+# Paths that always need the operator's review (ADR-021, "Pipeline").
+# scripts/review-gates.test.ts checks this list.
+
+/.github/ @richard-berg
+/infra/ @richard-berg
+/scripts/ @richard-berg
+/packages/db/migrations/ @richard-berg
+/apps/api/src/auth/ @richard-berg
+/packages/audience/ @richard-berg
+
+# Hard-rule enforcement: exceptions live only here (AGENTS.md).
+/eslint.config.js @richard-berg
+/eslint.hard-rules.config.js @richard-berg
+/tooling/eslint-plugin-tactus/ @richard-berg
+
+# Supply chain.
+/pnpm-workspace.yaml @richard-berg
+/renovate.json @richard-berg
+
+# Agent instructions.
+/AGENTS.md @richard-berg

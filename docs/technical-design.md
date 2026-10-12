@@ -335,6 +335,8 @@ Likely attack vectors for this project, most likely first:
 - **Pipeline:**
   - `main` is protected and **only the operator merges**.
   - CODEOWNERS require the operator's review on `.github/`, `infra/`, migrations, auth code, and the audience compiler.
+    - **Paths (2026-10-11, #18):** `.github/`, `infra/`, `scripts/`, `packages/db/migrations/`, `apps/api/src/auth/`, `packages/audience/`, the hard-rule lint setup (`eslint.config.js`, `eslint.hard-rules.config.js`, `tooling/eslint-plugin-tactus/`), the supply-chain config (`pnpm-workspace.yaml`, `renovate.json`), and `AGENTS.md`.
+    - **Not enforced yet:** the repo is private on GitHub Free, which offers neither branch protection nor CODEOWNERS. Also, agent PRs are opened from the operator's own account, and GitHub never asks an author to review their own PR. Enforcement needs a public repo (or GitHub Pro) and a separate agent identity.
   - Agent environments hold no staging or production secrets.
   - Production deploys go through a GitHub Environment that requires approval.
   - Workload Identity Federation is scoped to `main` plus that environment.
@@ -392,6 +394,7 @@ Likely attack vectors for this project, most likely first:
     - `scripts/setup-project.ps1` creates the milestones, the project, and its fields. Run `gh auth refresh -s project` first.
     - Labels are kept as code in `.github/labels.json` and synced by `scripts/sync-labels.ps1` and the `Sync labels` workflow.
     - Issue forms are in `.github/ISSUE_TEMPLATE/`.
+    - The PR template, `.github/pull_request_template.md`, walks through the Definition of Done below.
   - **Phases are milestones:** Phase 0: Evaluation (due 2027-03-31), Phase 1: Cutover (due 2027-09-01), v1.x, v2, and Ongoing (ops and chores).
   - **Hierarchy:**
     - **Epics** are parent issues, roughly one per workstream per phase.
