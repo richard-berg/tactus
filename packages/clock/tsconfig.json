@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  // Node types are for the tests; the build drops them because the package also runs on Hermes.
+  "compilerOptions": { "types": ["node"] },
+  "include": ["src"]
+}
