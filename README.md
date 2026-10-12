@@ -13,10 +13,13 @@ Early design. No code yet. Product requirements and the v0 technical design are 
 - [Product requirements](docs/product-requirements.md)
 - [Technical design](docs/technical-design.md)
 - [Domain model](docs/domain-model.md)
-- [Competitor landscape](docs/competitor-landscape.md)
-- [HarmonySite teardown](docs/harmonysite-teardown.md)
-- [Incumbent internals](docs/incumbent-internals.md)
 - [Current stack (Cantori)](docs/current-stack.md)
+
+Research:
+
+- [Competitor landscape](docs/research/competitor-landscape.md)
+- [HarmonySite teardown](docs/research/harmonysite-teardown.md)
+- [Incumbent internals](docs/research/incumbent-internals.md)
 
 ## License
 

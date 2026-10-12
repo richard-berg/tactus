@@ -172,7 +172,7 @@
 9. **Web parity.** Native apps are decided, but every member flow must also work on the web, because some members can't or won't install apps.
    *Resolved:* ADR-011. The web app is online-only (ADR-030).
 
-## Competitive notes (detail in [competitor-landscape.md](competitor-landscape.md))
+## Competitive notes (detail in [competitor-landscape.md](research/competitor-landscape.md))
 - HarmonySite is the breadth benchmark: flat $250/yr, nonprofit-owned since 2025, and it bundles a CMS, dues, SMS, store, and Xero. It grew via umbrella-association distribution (Barbershop Harmony Australia, Making Music UK), which is a go-to-market lesson for us.
 - No credible FOSS incumbent (Choir Concierge has a public repo but no license; ChurchCRM is church-focused; syncope is brand new).
 - No competitor has a public API, webhooks, or Zapier support, or publishes GDPR/accessibility commitments.

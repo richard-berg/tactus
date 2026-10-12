@@ -474,7 +474,7 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
   The hybrid keeps the useful parts: audit, replayable history, and as-of queries on everything audiences touch.
 
 ## ADR-023 Mail system semantics (accepted 2026-10-11)
-Researched Gaggle Mail, groups.io, and Mailman 3, plus the ChoirGenius list types noted in [incumbent-internals.md](incumbent-internals.md). Entities are in [domain-model.md](domain-model.md) §8.
+Researched Gaggle Mail, groups.io, and Mailman 3, plus the ChoirGenius list types noted in [incumbent-internals.md](research/incumbent-internals.md). Entities are in [domain-model.md](domain-model.md) §8.
 
 - **A list is a Group with an address.** Recipients and allowed senders are independent audiences.
   - **Recipients:** the group's audience, minus that list's opt-outs, minus the platform suppression list.
