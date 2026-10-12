@@ -11,8 +11,8 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck && tsc --noEmit",
-    "lint": "turbo run lint && eslint --max-warnings 0 *.js *.ts",
-    "test": "turbo run test",
+    "lint": "turbo run lint && eslint --max-warnings 0 *.js *.ts scripts",
+    "test": "turbo run test && vitest run --dir scripts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
