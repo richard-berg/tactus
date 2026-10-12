@@ -327,7 +327,7 @@ Likely attack vectors for this project, most likely first:
 - **Supply chain:**
   - pnpm with a committed lockfile.
   - Dependency install scripts disabled except for an allowlist.
-  - A `minimumReleaseAge` delay of several days on new package versions; Renovate uses the same delay.
+  - A `minimumReleaseAge` delay of 7 days on new package versions; Renovate uses the same delay. Exemptions name exact versions, never whole packages.
   - **New dependencies need written justification in the PR.**
   - GitHub Actions pinned to commit SHAs.
   - Minimal (distroless) container images, running as non-root with a read-only filesystem.
