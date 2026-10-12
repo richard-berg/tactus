@@ -59,6 +59,11 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 
 ## ADR-002 Monorepo
 - pnpm workspaces + Turborepo, hosted on GitHub.
+- **Toolchain (2026-10-11, #11):**
+  - Node 26 (Active LTS from late Oct 2026), pinned in `.nvmrc` and `engines`. `packageManager` pins pnpm.
+  - TypeScript 6.0, not 7: typescript-eslint's type-checked rules need TypeScript < 6.1. Revisit when typescript-eslint supports 7.
+  - Package names are `@tactus/*`.
+  - Packages build to `dist/` with `tsc`. Their `exports` also have a `@tactus/source` condition that points at `src/`. tsc, ESLint, and Vitest resolve through it, so typecheck, lint, and test never wait for a build. Node uses `dist/` at runtime.
 - Layout:
   - `apps/api`: HTTP API. The worker uses the same image with a different entrypoint.
   - `apps/web`: React SPA.
@@ -70,6 +75,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `packages/ui-tokens`: shared design tokens.
   - `infra/`: OpenTofu.
   - `deploy/compose/`: the self-host and local-dev stack.
+- **Rejected:** pnpm 12's built-in `pnpm pipeline` instead of Turborepo (2026-10-11). It is experimental, and its cache key only covers files inside each package, so editing a root config such as `tsconfig.base.json` gives a stale cache hit.
 
 ## ADR-003 API: Hono + zod-openapi on Node LTS, API-first
 - Each Zod schema drives runtime validation, the OpenAPI spec, and a generated typed client.
