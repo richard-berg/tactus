@@ -3,7 +3,9 @@
   "compilerOptions": {
     "types": ["node"],
     "allowJs": true,
-    "checkJs": true
+    "checkJs": true,
+    // eslint.config.js pulls in tooling/eslint-plugin-tactus, which imports .ts files directly.
+    "rewriteRelativeImportExtensions": true
   },
   "include": ["*.ts", "*.js", "scripts/**/*.ts"]
 }

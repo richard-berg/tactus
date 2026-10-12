@@ -75,6 +75,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `packages/ui-tokens`: shared design tokens.
   - `infra/`: OpenTofu.
   - `deploy/compose/`: the self-host and local-dev stack.
+  - `tooling/eslint-plugin-tactus`: lint rules that enforce the hard rules (#13). It is not built; ESLint loads its TypeScript source directly.
 - **Rejected:** pnpm 12's built-in `pnpm pipeline` instead of Turborepo (2026-10-11). It is experimental, and its cache key only covers files inside each package, so editing a root config such as `tsconfig.base.json` gives a stale cache hit.
 
 ## ADR-003 API: Hono + zod-openapi on Node LTS, API-first
@@ -349,6 +350,7 @@ Likely attack vectors for this project, most likely first:
   - All queries use bound parameters. **The audience compiler emits SQL from a typed syntax tree, never by concatenating strings,** and is fuzz-tested.
   - **Automated cross-tenant tests**, generated from the OpenAPI spec: every endpoint, called while signed in to org A for an org-B resource, must return 404.
   - All outbound HTTP (webhooks, embeds, importers) goes through **one guarded client that blocks private, link-local, and metadata-server addresses**.
+  - **Lint enforces the hard rules (2026-10-11, #13):** `tactus/no-system-clock`, `no-date`, `no-raw-http`, and `no-raw-sql`. Path exceptions live only in the root `eslint.config.js`. A second lint pass runs with `--no-inline-config`, so no comment can turn these rules off, and `tactus/no-disable` reports every comment that tries.
   - Rich text and inbound HTML are sanitized on the server.
   - Strict Content Security Policy; HttpOnly + SameSite cookies; CSRF protection.
   - Rate limits on authentication.

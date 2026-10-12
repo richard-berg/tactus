@@ -19,7 +19,12 @@
       "dependsOn": ["transit"]
     },
     "lint": {
-      "dependsOn": ["transit"]
+      "dependsOn": ["transit"],
+      // The root ESLint config loads the local plugin from source.
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tooling/eslint-plugin-tactus/src/**"
+      ]
     },
     "test": {
       "dependsOn": ["transit"]
