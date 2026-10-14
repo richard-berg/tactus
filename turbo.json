@@ -27,7 +27,9 @@
       ]
     },
     "test": {
-      "dependsOn": ["transit"]
+      "dependsOn": ["transit"],
+      // How Testcontainers finds the container engine (packages/test-db).
+      "passThroughEnv": ["DOCKER_*", "TESTCONTAINERS_*"]
     }
   }
 }

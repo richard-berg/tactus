@@ -1,0 +1,45 @@
+# @tactus/test-db
+
+The Postgres harness for integration tests ([ADR-020](../../docs/technical-design.md#adr-020-testing-and-the-agent-workflow)). It runs one Testcontainers Postgres per Vitest run, builds a migrated template database, and gives each test a connection as the real least-privileged `tactus_app` role.
+
+Docker must be running. Without it, setup fails with a hint; database tests never skip.
+
+## Opt in
+
+Add it as a devDependency (`"@tactus/test-db": "workspace:*"`), then give the package its own `vitest.config.ts` and drop `--config ../../vitest.config.ts` from its `test` script:
+
+```ts
+import { defineConfig, mergeConfig } from 'vitest/config';
+import root, { testDbSetup } from '../../vitest.config.ts';
+
+export default mergeConfig(
+  root,
+  defineConfig({ test: { globalSetup: [testDbSetup] } }),
+);
+```
+
+The package's `tsconfig.json` needs `"rewriteRelativeImportExtensions": true` and must include `vitest.config.ts`. Packages without database tests keep the root config and don't need Docker.
+
+## Write tests
+
+```ts
+import { setSessionContext } from '@tactus/db';
+import { dbTest } from '@tactus/test-db';
+import { expect } from 'vitest';
+
+dbTest('reads as org A', async ({ db }) => {
+  await setSessionContext(db, { orgId, actor: { kind: 'person', id: personId } });
+  const { rows } = await db.query('select ...');
+  expect(rows).toEqual([...]);
+});
+```
+
+- `db`: a `pg` client logged in as `tactus_app` in the shared test database, inside a transaction that's rolled back after the test. Use it for most tests. Don't `commit`; other tests share this database.
+- `freshDb`: a database of its own, cloned from the template and dropped after the test. `freshDb.app()` and `freshDb.migrator()` open connections as each role and are closed for you. Use it when a test must commit, needs several connections (jobs, concurrency), or creates tables as the migrator (RLS tests).
+- Neither fixture can act as a superuser, so RLS always applies to `tactus_app`.
+
+## What's inside
+
+- The image is `postgres:17-alpine`, the oldest supported version ([ADR-004](../../docs/technical-design.md#adr-004-database-postgres-17-shared-schema-multi-tenancy)), pinned by digest in [src/global-setup.ts](src/global-setup.ts). Renovate updates the digest but never the major version.
+- `fsync`, `synchronous_commit`, and `full_page_writes` are off for speed. Every role gets a random password for each run.
+- Global setup creates `tactus_migrator` and `tactus_app` as stand-ins until #21 defines the real roles. It runs `migrate()` from `@tactus/db` as the migrator against `tactus_template`, then locks the template (`allow_connections false`) so it can be cloned concurrently.

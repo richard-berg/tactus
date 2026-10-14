@@ -23,9 +23,25 @@ function listItems(key: string): string[] {
     .filter((item) => item !== undefined);
 }
 
-test('dependency build scripts need an explicit, empty-by-default allowlist', () => {
+function mapEntries(key: string): [string, string][] {
+  const block = new RegExp(`^${key}:\\s*\\n((?:[ \\t]+.*\\r?\\n?)*)`, 'm').exec(
+    workspace,
+  )?.[1];
+  return (block ?? '')
+    .split(/\r?\n/)
+    .map((line) => /^\s+['"]?([^'":\s#]+)['"]?:\s*([^\s#]+)/.exec(line))
+    .filter((match) => match !== null)
+    .map(([, name, value]) => [name ?? '', value ?? '']);
+}
+
+test('dependency build scripts need an explicit allowlist that approves nothing', () => {
   expect(topLevel('strictDepBuilds')).toBe('true');
-  expect(topLevel('allowBuilds')).toBe('{}');
+  // Denials (`false`) silence strictDepBuilds; an approval must change this test in a reviewed PR.
+  const builds = mapEntries('allowBuilds');
+  if (builds.length === 0) expect(topLevel('allowBuilds')).toBe('{}');
+  for (const [name, value] of builds) {
+    expect(`${name}: ${value}`).toBe(`${name}: false`);
+  }
   expect(topLevel('dangerouslyAllowAllBuilds')).toBeUndefined();
   expect(topLevel('ignoreScripts')).toBeUndefined();
 });

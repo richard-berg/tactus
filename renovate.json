@@ -13,5 +13,26 @@
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": ["before 6am on the first day of the month"]
-  }
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Postgres image for database tests (packages/test-db)",
+      "managerFilePatterns": ["/^packages/test-db/src/global-setup\\.ts$/"],
+      "matchStrings": [
+        "'(?<depName>postgres):(?<currentValue>[^@']+)@(?<currentDigest>sha256:[a-f0-9]{64})'"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Tests run on the oldest supported Postgres (ADR-004); raising it is a decision, not an update",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["postgres"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
 }

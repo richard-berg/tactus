@@ -5,7 +5,11 @@ packages:
 
 # Supply-chain controls (ADR-021). Any build entry needs written justification in its PR.
 strictDepBuilds: true
-allowBuilds: {}
+allowBuilds:
+  # Testcontainers' Docker client (#15); each works without its script.
+  cpu-features: false # optional native build for ssh2
+  protobufjs: false # postinstall only prints a version warning
+  ssh2: false # optional native crypto; falls back to pure JS
 
 # 7 days, in minutes; renovate.json uses the same delay.
 minimumReleaseAge: 10080

@@ -70,6 +70,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `apps/mobile`: Expo app.
   - `packages/domain`: Zod schemas and domain types.
   - `packages/db`: Drizzle schema and migrations.
+  - `packages/test-db`: the Postgres test harness (ADR-020). Packages use it only as a devDependency.
   - `packages/audience`: the audience-expression engine.
   - `packages/api-client`: generated from OpenAPI.
   - `packages/ui-tokens`: shared design tokens.
@@ -84,9 +85,12 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 
 ## ADR-004 Database: Postgres 17+, shared-schema multi-tenancy
 - **ORM:** Drizzle, plus raw SQL for the audience-expression compiler.
+- **Driver (2026-10-12, #15):** `pg` (node-postgres). graphile-worker uses it, and so do the Cloud SQL connector and Neon.
 - **Tenancy:** every tenant table has an `org_id` column.
   - **Row-level security** is a second line of defense behind app-level checks.
   - The tenant and actor are set with `SET LOCAL` inside each transaction. That still works through a pooler in transaction mode.
+    - **Settings (2026-10-12, #15):** `tactus.org_id`, `tactus.actor_kind` (`person` / `service_account` / `credential`), `tactus.actor_id`, `tactus.request_id`. They're set by `setSessionContext()` in `@tactus/db` using `set_config(…, true)` with bound parameters.
+    - Role names are `tactus_app` and `tactus_migrator`. #21 defines them.
   - The `person` table is global (cross-org identity) and sits outside tenant scope.
 - **Hard rules, from day 1:**
   - Every tenant table has **`org_id` leading its primary key and indexes**.
@@ -381,6 +385,10 @@ Likely attack vectors for this project, most likely first:
 - **Tests:**
   - **Vitest** for unit tests.
   - **Testcontainers** for integration tests against a real Postgres, including RLS checks.
+    - **Harness (2026-10-12, #15):** `packages/test-db`. One `postgres:17-alpine` container (the supported floor, pinned by digest) per Vitest run. It builds a template database with `migrate()` from `@tactus/db`.
+    - Tests connect as the real `tactus_app` login role, never as a superuser using `SET ROLE`.
+    - `db` is a transaction that's rolled back after each test. `freshDb` is a database cloned from the template, for tests that must commit.
+    - Packages opt in through their own `vitest.config.ts`. Without Docker, setup fails; it never skips.
   - **Playwright** for web end-to-end tests.
   - **Maestro** (YAML flows) for mobile end-to-end tests.
   - **k6** for load tests.

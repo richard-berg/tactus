@@ -1,0 +1,72 @@
+import { randomBytes } from 'node:crypto';
+import { ROLES } from '@tactus/db';
+import { escapeIdentifier, type Client } from 'pg';
+import { inject, test } from 'vitest';
+import {
+  connect,
+  SHARED_DATABASE,
+  TEMPLATE_DATABASE,
+  type TestDbConfig,
+} from './config.ts';
+
+export type { TestDbConfig } from './config.ts';
+
+export interface FreshDb {
+  name: string;
+  /** A new connection logged in as the app role. */
+  app(): Promise<Client>;
+  /** A new connection logged in as the migrator role, which owns the schema. */
+  migrator(): Promise<Client>;
+}
+
+export const dbTest = test
+  .extend('tactusTestDb', { scope: 'worker' }, (): TestDbConfig =>
+    inject('tactusTestDb'),
+  )
+  /** The app role in the shared database, inside a transaction that's rolled back after the test. */
+  .extend('db', async ({ tactusTestDb: config }, { onCleanup }) => {
+    const client = await connect(config, config.app, SHARED_DATABASE);
+    onCleanup(async () => {
+      try {
+        await client.query('rollback');
+      } finally {
+        await client.end();
+      }
+    });
+    await client.query('begin');
+    return client;
+  })
+  /** A database of its own, cloned from the migrated template and dropped after the test. */
+  .extend('freshDb', async ({ tactusTestDb: config }, { onCleanup }) => {
+    const name = `test_${randomBytes(8).toString('hex')}`;
+    const clients: Client[] = [];
+    const admin = await connect(
+      config,
+      config.superuser,
+      config.superuser.database,
+    );
+    onCleanup(async () => {
+      try {
+        await Promise.allSettled(clients.map((client) => client.end()));
+        await admin.query(
+          `drop database if exists ${escapeIdentifier(name)} with (force)`,
+        );
+      } finally {
+        await admin.end();
+      }
+    });
+    await admin.query(
+      `create database ${escapeIdentifier(name)} template ${escapeIdentifier(TEMPLATE_DATABASE)} owner ${escapeIdentifier(ROLES.migrator)}`,
+    );
+    const open = async (role: 'app' | 'migrator') => {
+      const client = await connect(config, config[role], name);
+      clients.push(client);
+      return client;
+    };
+    const freshDb: FreshDb = {
+      name,
+      app: () => open('app'),
+      migrator: () => open('migrator'),
+    };
+    return freshDb;
+  });
