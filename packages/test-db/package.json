@@ -23,6 +23,8 @@
     "testcontainers": "^12.2.0"
   },
   "devDependencies": {
-    "@types/pg": "^8.23.1"
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
+    "drizzle-orm": "^0.45.3"
   }
 }

@@ -1,0 +1,4 @@
+// The production schema. Drizzle Kit generates migrations from every table exported here, and
+// schema.test.ts checks each one against the conventions in ../conventions.ts. Declare tables with
+// tenantTable() or globalTable(), and give every column a data class.
+export {};

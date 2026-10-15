@@ -1,0 +1,382 @@
+import {
+  getTableColumns,
+  getTableName,
+  is,
+  type BuildColumns,
+  type BuildExtraConfigColumns,
+} from 'drizzle-orm';
+import {
+  foreignKey,
+  getTableConfig,
+  index,
+  IndexedColumn,
+  PgTable,
+  pgTable,
+  primaryKey,
+  uniqueIndex,
+  uuid,
+  type AnyPgColumn,
+  type ForeignKeyBuilder,
+  type IndexBuilder,
+  type IndexBuilderOn,
+  type PgColumnBuilderBase,
+  type PgTableExtraConfigValue,
+  type PgTableWithColumns,
+} from 'drizzle-orm/pg-core';
+
+/** ADR-017. Every column declares one; nothing defaults. */
+export const DATA_CLASSES = ['directory', 'personal', 'sensitive'] as const;
+export type DataClass = (typeof DATA_CLASSES)[number];
+
+export type TableKind = 'tenant' | 'global';
+
+/** The column that leads every tenant table's primary key, indexes, and tenant foreign keys (ADR-004). */
+export const ORG_ID = 'org_id';
+
+declare const dataClassBrand: unique symbol;
+declare const tableKindBrand: unique symbol;
+
+/** A column builder whose data class has been declared with `dataClass()`. */
+export type Classified<
+  TBuilder extends PgColumnBuilderBase = PgColumnBuilderBase,
+  TClass extends DataClass = DataClass,
+> = TBuilder & { readonly [dataClassBrand]: TClass };
+
+type ClassifiedColumns = Record<string, Classified>;
+
+// Values are `unknown` so `checkSchema()` can report a class smuggled in by a cast.
+const builderClasses = new WeakMap<object, unknown>();
+
+interface Registration {
+  kind: TableKind;
+  /** Keyed by database column name. */
+  dataClasses: ReadonlyMap<string, unknown>;
+}
+
+const registry = new WeakMap<PgTable, Registration>();
+
+/** Declares a column's data class (ADR-017). Wrap the whole builder chain: `dataClass('personal', text('email').notNull())`. */
+export function dataClass<
+  TClass extends DataClass,
+  TBuilder extends PgColumnBuilderBase,
+>(cls: TClass, builder: TBuilder): Classified<TBuilder, TClass> {
+  builderClasses.set(builder, cls);
+  return builder as Classified<TBuilder, TClass>;
+}
+
+function globalKeyColumns() {
+  return { id: dataClass('directory', uuid('id').primaryKey()) };
+}
+
+function tenantKeyColumns() {
+  return {
+    orgId: dataClass('directory', uuid(ORG_ID).notNull()),
+    id: dataClass('directory', uuid('id').notNull()),
+  };
+}
+
+type GlobalKeyColumns = ReturnType<typeof globalKeyColumns>;
+type TenantKeyColumns = ReturnType<typeof tenantKeyColumns>;
+
+/** The helpers add these keys themselves. */
+type WithoutKeys<TColumns, TKeys> = TColumns & {
+  [K in keyof TKeys]?: never;
+};
+
+type TableOf<
+  TName extends string,
+  TColumns extends Record<string, PgColumnBuilderBase>,
+  TKind extends TableKind,
+> = PgTableWithColumns<{
+  name: TName;
+  schema: undefined;
+  columns: BuildColumns<TName, TColumns, 'pg'>;
+  dialect: 'pg';
+}> & { readonly [tableKindBrand]: TKind };
+
+export type TenantTable<
+  TName extends string = string,
+  TColumns extends ClassifiedColumns = ClassifiedColumns,
+> = TableOf<TName, TenantKeyColumns & TColumns, 'tenant'>;
+
+export type GlobalTable<
+  TName extends string = string,
+  TColumns extends ClassifiedColumns = ClassifiedColumns,
+> = TableOf<TName, GlobalKeyColumns & TColumns, 'global'>;
+
+/** Any table declared with `tenantTable()`. */
+export type AnyTenantTable = PgTable & {
+  readonly [tableKindBrand]: 'tenant';
+  orgId: AnyPgColumn;
+  id: AnyPgColumn;
+};
+
+/** Any table declared with `globalTable()`. */
+export type AnyGlobalTable = PgTable & {
+  readonly [tableKindBrand]: 'global';
+  id: AnyPgColumn;
+};
+
+type ExtraConfig<TName extends string, TColumns> = (
+  self: BuildExtraConfigColumns<
+    TName,
+    TColumns & Record<string, PgColumnBuilderBase>,
+    'pg'
+  >,
+) => PgTableExtraConfigValue[];
+
+function declare(
+  kind: TableKind,
+  name: string,
+  keys: Record<string, PgColumnBuilderBase>,
+  columns: Record<string, PgColumnBuilderBase>,
+  extraConfig: (self: Record<string, AnyPgColumn>) => PgTableExtraConfigValue[],
+): PgTable {
+  for (const key of Object.keys(keys)) {
+    if (Object.hasOwn(columns, key)) {
+      throw new Error(
+        `${name}: \`${key}\` is added by ${kind}Table(); don't declare it`,
+      );
+    }
+  }
+  const all = { ...keys, ...columns };
+  const table = pgTable(name, all, extraConfig as never) as PgTable;
+  const built = getTableColumns(table);
+  registry.set(table, {
+    kind,
+    dataClasses: new Map(
+      Object.entries(all).map(([key, builder]) => [
+        built[key]?.name ?? key,
+        builderClasses.get(builder),
+      ]),
+    ),
+  });
+  return table;
+}
+
+/**
+ * A table scoped to one org (ADR-004). Adds `org_id` and `id` (both `directory`) and the primary
+ * key `(org_id, id)`. Index it with `tenantIndex()`; reference other tenant tables with `tenantForeignKey()`.
+ */
+export function tenantTable<
+  TName extends string,
+  TColumns extends ClassifiedColumns,
+>(
+  name: TName,
+  columns: WithoutKeys<TColumns, TenantKeyColumns>,
+  extraConfig?: ExtraConfig<TName, TenantKeyColumns & TColumns>,
+): TenantTable<TName, TColumns> {
+  return declare('tenant', name, tenantKeyColumns(), columns, (self) => [
+    primaryKey({
+      columns: [self['orgId'] as AnyPgColumn, self['id'] as AnyPgColumn],
+    }),
+    ...(extraConfig?.(self as never) ?? []),
+  ]) as TenantTable<TName, TColumns>;
+}
+
+/** A table outside tenant scope, such as `person` (ADR-004). Adds `id` (`directory`) as its primary key. */
+export function globalTable<
+  TName extends string,
+  TColumns extends ClassifiedColumns,
+>(
+  name: TName,
+  columns: WithoutKeys<TColumns, GlobalKeyColumns>,
+  extraConfig?: ExtraConfig<TName, GlobalKeyColumns & TColumns>,
+): GlobalTable<TName, TColumns> {
+  return declare(
+    'global',
+    name,
+    globalKeyColumns(),
+    columns,
+    (self) => extraConfig?.(self as never) ?? [],
+  ) as GlobalTable<TName, TColumns>;
+}
+
+/** How a table was declared, or `undefined` if it bypassed `tenantTable()` and `globalTable()`. */
+export function tableKind(table: PgTable): TableKind | undefined {
+  return registry.get(table)?.kind;
+}
+
+/** A column's declared data class, or `undefined` if it has none (which `checkSchema()` reports). */
+export function dataClassOf(column: AnyPgColumn): DataClass | undefined {
+  const cls = registry.get(column.table)?.dataClasses.get(column.name);
+  return isDataClass(cls) ? cls : undefined;
+}
+
+function isDataClass(value: unknown): value is DataClass {
+  return (DATA_CLASSES as readonly unknown[]).includes(value);
+}
+
+type Columns = [AnyPgColumn, ...AnyPgColumn[]];
+
+interface ForeignKeyConfig<TTable> {
+  /** Defaults to `<table>_<columns>_fkey`, Postgres's own naming. */
+  name?: string;
+  columns: Columns;
+  foreignTable: TTable;
+  /** Defaults to the foreign table's `id`. */
+  foreignColumns?: Columns;
+}
+
+function fkName(columns: Columns, name: string | undefined) {
+  return (
+    name ??
+    `${getTableName(columns[0].table)}_${columns.map((c) => c.name).join('_')}_fkey`
+  );
+}
+
+/**
+ * A reference from a tenant table to another tenant table. The constraint is
+ * `(org_id, …columns) → (org_id, …foreignColumns)`, so Postgres rejects a reference to another org's row.
+ */
+export function tenantForeignKey(
+  self: { orgId: AnyPgColumn },
+  config: ForeignKeyConfig<AnyTenantTable>,
+): ForeignKeyBuilder {
+  const { foreignTable, columns } = config;
+  if (tableKind(foreignTable) !== 'tenant') {
+    throw new Error(
+      `tenantForeignKey(): ${getTableName(foreignTable)} isn't a tenant table; use globalForeignKey()`,
+    );
+  }
+  const foreignColumns = config.foreignColumns ?? [foreignTable.id];
+  return foreignKey({
+    name: fkName(columns, config.name),
+    columns: [self.orgId, ...columns],
+    foreignColumns: [foreignTable.orgId, ...foreignColumns],
+  } as never);
+}
+
+/** A reference to a global table, such as `person`. It doesn't include `org_id`. */
+export function globalForeignKey(
+  config: ForeignKeyConfig<AnyGlobalTable>,
+): ForeignKeyBuilder {
+  const { foreignTable, columns } = config;
+  if (tableKind(foreignTable) !== 'global') {
+    throw new Error(
+      `globalForeignKey(): ${getTableName(foreignTable)} isn't a global table; use tenantForeignKey()`,
+    );
+  }
+  return foreignKey({
+    name: fkName(columns, config.name),
+    columns,
+    foreignColumns: config.foreignColumns ?? [foreignTable.id],
+  } as never);
+}
+
+type IndexColumn = Parameters<IndexBuilderOn['on']>[number];
+
+function orgLed(self: { orgId: AnyPgColumn }, on: IndexBuilderOn) {
+  return {
+    on: (...columns: IndexColumn[]): IndexBuilder =>
+      on.on(self.orgId, ...columns),
+  };
+}
+
+/** An index on a tenant table, with `org_id` added as its first column. */
+export function tenantIndex(self: { orgId: AnyPgColumn }, name: string) {
+  return orgLed(self, index(name));
+}
+
+/** A unique index on a tenant table, with `org_id` added as its first column. */
+export function tenantUniqueIndex(self: { orgId: AnyPgColumn }, name: string) {
+  return orgLed(self, uniqueIndex(name));
+}
+
+function list(columns: readonly { name: string }[]) {
+  return `(${columns.map((c) => c.name).join(', ')})`;
+}
+
+/**
+ * Checks every table exported by a schema module against the conventions. Returns one message per
+ * violation; an empty array means the schema conforms.
+ */
+export function checkSchema(schema: Record<string, unknown>): string[] {
+  const violations: string[] = [];
+  for (const [exportName, value] of Object.entries(schema)) {
+    if (!is(value, PgTable)) continue;
+    const config = getTableConfig(value);
+    const table = config.name;
+    const report = (message: string) => violations.push(`${table}: ${message}`);
+    const registration = registry.get(value);
+    if (!registration) {
+      report(
+        `export \`${exportName}\` isn't declared with tenantTable() or globalTable()`,
+      );
+      continue;
+    }
+    const { kind } = registration;
+
+    for (const column of config.columns) {
+      const cls = registration.dataClasses.get(column.name);
+      if (!isDataClass(cls)) {
+        report(
+          `column ${column.name} must declare a data class (${DATA_CLASSES.join(', ')}); got ${String(cls)}`,
+        );
+      }
+    }
+
+    const primaryKeys = [
+      ...config.primaryKeys.map((pk) => pk.columns),
+      ...config.columns.filter((c) => c.primary).map((c) => [c]),
+    ];
+    if (primaryKeys.length !== 1) {
+      report(
+        `must have exactly one primary key; has ${String(primaryKeys.length)}`,
+      );
+    }
+
+    if (kind === 'global') {
+      if (config.columns.some((c) => c.name === ORG_ID)) {
+        report(
+          `global tables can't have ${ORG_ID}; declare it with tenantTable()`,
+        );
+      }
+    } else {
+      for (const columns of primaryKeys) {
+        if (columns[0]?.name !== ORG_ID) {
+          report(`primary key ${list(columns)} must begin with ${ORG_ID}`);
+        }
+      }
+      for (const { config: idx } of config.indexes) {
+        const first = idx.columns[0];
+        if (!is(first, IndexedColumn) || first.name !== ORG_ID) {
+          report(
+            `index ${String(idx.name)} must begin with ${ORG_ID}; use tenantIndex()`,
+          );
+        }
+      }
+      for (const unique of config.uniqueConstraints) {
+        if (unique.columns[0]?.name !== ORG_ID) {
+          report(
+            `unique constraint ${list(unique.columns)} must begin with ${ORG_ID}; use tenantUniqueIndex()`,
+          );
+        }
+      }
+      for (const column of config.columns) {
+        if (column.isUnique && column.name !== ORG_ID) {
+          report(
+            `unique constraint (${column.name}) must begin with ${ORG_ID}; use tenantUniqueIndex()`,
+          );
+        }
+      }
+    }
+
+    for (const fk of config.foreignKeys) {
+      const ref = fk.reference();
+      if (tableKind(ref.foreignTable) !== 'tenant') continue;
+      const target = getTableConfig(ref.foreignTable).name;
+      if (kind === 'global') {
+        report(`global tables can't reference tenant table ${target}`);
+      } else if (
+        ref.columns[0]?.name !== ORG_ID ||
+        ref.foreignColumns[0]?.name !== ORG_ID
+      ) {
+        report(
+          `foreign key ${list(ref.columns)} → ${target}${list(ref.foreignColumns)} must be composite on ${ORG_ID}; use tenantForeignKey()`,
+        );
+      }
+    }
+  }
+  return violations;
+}

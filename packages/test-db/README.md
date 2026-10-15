@@ -42,4 +42,5 @@ dbTest('reads as org A', async ({ db }) => {
 
 - The image is `postgres:17-alpine`, the oldest supported version ([ADR-004](../../docs/technical-design.md#adr-004-database-postgres-17-shared-schema-multi-tenancy)), pinned by digest in [src/global-setup.ts](src/global-setup.ts). Renovate updates the digest but never the major version.
 - `fsync`, `synchronous_commit`, and `full_page_writes` are off for speed. Every role gets a random password for each run.
-- Global setup creates `tactus_migrator` and `tactus_app` as stand-ins until #21 defines the real roles. It runs `migrate()` from `@tactus/db` as the migrator against `tactus_template`, then locks the template (`allow_connections false`) so it can be cloned concurrently.
+- Global setup creates `tactus_migrator` and `tactus_app` as stand-ins until #21 defines the real roles. It runs `migrate()` from `@tactus/db` as the migrator against `tactus_template`, applying the committed migrations, then locks the template (`allow_connections false`) so it can be cloned concurrently.
+- [src/fixtures/synthetic-schema.ts](src/fixtures/synthetic-schema.ts) is a synthetic schema, not product tables. The tests in [src/conventions.test.ts](src/conventions.test.ts) use it to check `@tactus/db`'s table conventions against real Postgres. [src/migrate.test.ts](src/migrate.test.ts) covers `migrate()` itself.

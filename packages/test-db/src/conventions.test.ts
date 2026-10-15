@@ -1,0 +1,110 @@
+import { checkSchema, dataClassOf } from '@tactus/db';
+import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
+import { getTableColumns } from 'drizzle-orm';
+import type { Client } from 'pg';
+import { describe, expect, test } from 'vitest';
+import * as synthetic from './fixtures/synthetic-schema.ts';
+import { dbTest } from './index.ts';
+
+// Fixed, synthetic UUIDv7 values.
+const ORG_A = '01920000-0000-7000-8000-00000000000a';
+const ORG_B = '01920000-0000-7000-8000-00000000000b';
+const PERSON = '01920000-0000-7000-8000-0000000000a1';
+const PARENT_A = '01920000-0000-7000-8000-0000000000b1';
+const CHILD_A = '01920000-0000-7000-8000-0000000000c1';
+const CHILD_B = '01920000-0000-7000-8000-0000000000c2';
+const MISSING = '01920000-0000-7000-8000-0000000000ff';
+
+const FOREIGN_KEY_VIOLATION = '23503';
+
+describe('the synthetic schema', () => {
+  test('follows the conventions', () => {
+    expect(checkSchema(synthetic)).toEqual([]);
+  });
+
+  test('uses every data class', () => {
+    const classes = Object.values(synthetic).flatMap((table) =>
+      Object.values(getTableColumns(table)).map(dataClassOf),
+    );
+    expect(new Set(classes)).toEqual(
+      new Set(['directory', 'personal', 'sensitive']),
+    );
+  });
+});
+
+/** Creates the synthetic tables with the same DDL generator that writes our migrations. */
+async function createSyntheticTables(migrator: Client) {
+  const statements = await generateMigration(
+    generateDrizzleJson({}),
+    generateDrizzleJson(synthetic),
+  );
+  for (const statement of statements) await migrator.query(statement);
+}
+
+async function foreignKeys(client: Client) {
+  const { rows } = await client.query<{ name: string; definition: string }>(
+    `select conname as name, pg_get_constraintdef(oid) as definition
+     from pg_constraint where contype = 'f' order by conname`,
+  );
+  return rows;
+}
+
+const insertChild = (
+  client: Client,
+  orgId: string,
+  id: string,
+  parentId: string,
+) =>
+  client.query(
+    `insert into synthetic_child (org_id, id, parent_id, phone, private_note)
+     values ($1, $2, $3, '555-0100', 'synthetic note')`,
+    [orgId, id, parentId],
+  );
+
+dbTest(
+  'Postgres enforces composite tenant references and plain global references',
+  async ({ freshDb }) => {
+    const migrator = await freshDb.migrator();
+    await createSyntheticTables(migrator);
+    expect(await foreignKeys(migrator)).toEqual([
+      {
+        name: 'synthetic_child_parent_id_fkey',
+        definition:
+          'FOREIGN KEY (org_id, parent_id) REFERENCES synthetic_parent(org_id, id)',
+      },
+      {
+        name: 'synthetic_parent_person_id_fkey',
+        definition: 'FOREIGN KEY (person_id) REFERENCES synthetic_person(id)',
+      },
+    ]);
+
+    await migrator.query(
+      `insert into synthetic_person (id, display_name, email)
+       values ($1, 'Synthetic Person', 'person@example.test')`,
+      [PERSON],
+    );
+    await migrator.query(
+      `insert into synthetic_parent (org_id, id, person_id, label) values ($1, $2, $3, 'parent A')`,
+      [ORG_A, PARENT_A, PERSON],
+    );
+    await expect(
+      migrator.query(
+        `insert into synthetic_parent (org_id, id, person_id, label) values ($1, $2, $3, 'orphan')`,
+        [ORG_B, MISSING, MISSING],
+      ),
+    ).rejects.toMatchObject({ code: FOREIGN_KEY_VIOLATION });
+
+    await insertChild(migrator, ORG_A, CHILD_A, PARENT_A);
+    await expect(
+      insertChild(migrator, ORG_B, CHILD_B, PARENT_A),
+    ).rejects.toMatchObject({
+      code: FOREIGN_KEY_VIOLATION,
+      constraint: 'synthetic_child_parent_id_fkey',
+    });
+
+    const { rows } = await migrator.query(
+      'select org_id, id, parent_id from synthetic_child',
+    );
+    expect(rows).toEqual([{ org_id: ORG_A, id: CHILD_A, parent_id: PARENT_A }]);
+  },
+);

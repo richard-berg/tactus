@@ -13,6 +13,11 @@ This is the spec agents build the schema from. Decisions come from "Domain model
   - Ranges for the same key must not overlap (`WITHOUT OVERLAPS` on PG18, otherwise a `btree_gist` exclusion constraint).
 - **History:** every table has an audit trigger (ADR-022). The audit table is append-only.
 - **Data classes:** every column declares a data class (`directory` / `personal` / `sensitive`, per ADR-017) in Drizzle column metadata. Custom fields declare theirs in their definition.
+- **Enforcement (2026-10-14, #26):** `@tactus/db` enforces the ID, tenancy, and data-class conventions above.
+  - Tables are declared with `tenantTable()` or `globalTable()`.
+  - Tenant references use `tenantForeignKey()`.
+  - Every column is wrapped in `dataClass()`.
+  - A schema test (`checkSchema()`) rejects any exported table that breaks the conventions. See [`packages/db/README.md`](../packages/db/README.md).
 - **Commands:** all writes go through the command layer. In one transaction it writes the state change, the domain event, and (via trigger) the audit row.
 - **Configurable vocabularies:** wherever an org defines its own vocabulary that the system needs to understand, each org-defined value maps to a **fixed system category**. Workflows key off the category, never the org's label.
 
