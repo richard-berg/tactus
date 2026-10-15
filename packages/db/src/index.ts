@@ -42,6 +42,6 @@ export async function setSessionContext(
   );
 }
 
-/** Applies pending migrations as the migrator role. A no-op until #26 adds migrations. */
-export const migrate: (client: ClientBase) => Promise<void> = () =>
-  Promise.resolve();
+export * from './conventions.ts';
+export { migrate, MIGRATIONS_FOLDER } from './migrate.ts';
+export * as schema from './schema/index.ts';

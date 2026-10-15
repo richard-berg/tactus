@@ -98,6 +98,18 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - There are no cross-org joins on hot paths.
 
   These rules keep tenant sharding (Citus) and per-region deployment possible later.
+- **Table conventions in code (2026-10-14, #26):** see [`packages/db/README.md`](../packages/db/README.md).
+  - Tables are declared with `tenantTable()` or `globalTable()`.
+    - `tenantTable()` adds `org_id` and `id`, keyed `(org_id, id)`.
+    - `globalTable()` adds `id`.
+  - Every column is wrapped in `dataClass()` (ADR-017). There's no default class.
+  - `tenantForeignKey()` creates the composite `(org_id, x_id)` reference.
+  - `globalForeignKey()` references global tables such as `person`.
+  - `tenantIndex()` and `tenantUniqueIndex()` lead with `org_id`.
+  - A schema test runs `checkSchema()` on every exported table. It also fails if the committed migrations are behind the schema.
+- **Migrations (2026-10-14, #26):** Drizzle Kit generates SQL into `packages/db/migrations/`, and the generated files are committed.
+  - `migrate(client)` applies them with Drizzle's migrator. It records them in `drizzle.__drizzle_migrations`.
+  - SQL that Drizzle can't express goes in custom migrations (`db:generate --custom`).
 - **Audit trail:** Postgres triggers write to an append-only audit table, so every write is caught. The actor and request ID come from `SET LOCAL`.
 - **Tenant addressing:** a path slug (`/o/<slug>/…`), not a subdomain per org. One origin and one cookie, and it suits the native apps and cross-org calendar views.
 

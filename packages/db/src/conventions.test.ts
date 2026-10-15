@@ -1,0 +1,318 @@
+import { getTableName } from 'drizzle-orm';
+import {
+  foreignKey,
+  getTableConfig,
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  unique,
+  uuid,
+  type AnyPgColumn,
+} from 'drizzle-orm/pg-core';
+import { describe, expect, test } from 'vitest';
+import {
+  checkSchema,
+  DATA_CLASSES,
+  dataClass,
+  dataClassOf,
+  globalForeignKey,
+  globalTable,
+  tableKind,
+  tenantForeignKey,
+  tenantIndex,
+  tenantTable,
+  tenantUniqueIndex,
+  type AnyGlobalTable,
+  type AnyTenantTable,
+} from './conventions.ts';
+
+const person = globalTable('person', {
+  displayName: dataClass('directory', text('display_name').notNull()),
+  email: dataClass('personal', text('email')),
+});
+
+const parent = tenantTable('parent', {
+  personId: dataClass('directory', uuid('person_id').notNull()),
+  label: dataClass('directory', text('label').notNull()),
+});
+
+const child = tenantTable(
+  'child',
+  {
+    parentId: dataClass('directory', uuid('parent_id').notNull()),
+    phone: dataClass('personal', text('phone')),
+    note: dataClass('sensitive', text('note')),
+  },
+  (t) => [
+    tenantForeignKey(t, { columns: [t.parentId], foreignTable: parent }),
+    tenantIndex(t, 'child_parent_idx').on(t.parentId),
+    tenantUniqueIndex(t, 'child_phone_key').on(t.phone),
+  ],
+);
+
+const linked = tenantTable(
+  'linked',
+  { personId: dataClass('directory', uuid('person_id').notNull()) },
+  (t) => [globalForeignKey({ columns: [t.personId], foreignTable: person })],
+);
+
+const names = (columns: readonly { name: string }[]) =>
+  columns.map((c) => c.name);
+
+function onlyForeignKey(table: Parameters<typeof getTableConfig>[0]) {
+  const [fk, ...rest] = getTableConfig(table).foreignKeys;
+  expect(rest).toEqual([]);
+  if (!fk) throw new Error('expected a foreign key');
+  return { name: fk.getName(), ...fk.reference() };
+}
+
+describe('declarations', () => {
+  test('tenantTable() adds org_id and id and keys the table on (org_id, id)', () => {
+    const config = getTableConfig(parent);
+    expect(tableKind(parent)).toBe('tenant');
+    expect(names(config.columns)).toEqual([
+      'org_id',
+      'id',
+      'person_id',
+      'label',
+    ]);
+    expect(config.primaryKeys.map((pk) => names(pk.columns))).toEqual([
+      ['org_id', 'id'],
+    ]);
+    expect(config.columns.filter((c) => c.primary)).toEqual([]);
+  });
+
+  test('globalTable() adds id as its primary key and no org_id', () => {
+    const config = getTableConfig(person);
+    expect(tableKind(person)).toBe('global');
+    expect(names(config.columns)).toEqual(['id', 'display_name', 'email']);
+    expect(names(config.columns.filter((c) => c.primary))).toEqual(['id']);
+    expect(config.primaryKeys).toEqual([]);
+  });
+
+  test('tables declared any other way have no kind', () => {
+    expect(
+      tableKind(pgTable('raw', { id: uuid('id').primaryKey() })),
+    ).toBeUndefined();
+  });
+
+  test('the helpers own the key columns', () => {
+    expect(() =>
+      tenantTable('clash', {
+        orgId: dataClass('directory', uuid('org_id')),
+      } as never),
+    ).toThrow('clash: `orgId` is added by tenantTable()');
+    expect(() =>
+      globalTable('clash', {
+        id: dataClass('directory', uuid('id')),
+      } as never),
+    ).toThrow('clash: `id` is added by globalTable()');
+  });
+
+  test('every column reports the data class it declared', () => {
+    const classes = (table: typeof person | typeof child) =>
+      Object.fromEntries(
+        getTableConfig(table).columns.map((c) => [c.name, dataClassOf(c)]),
+      );
+    expect(classes(person)).toEqual({
+      id: 'directory',
+      display_name: 'directory',
+      email: 'personal',
+    });
+    expect(classes(child)).toEqual({
+      org_id: 'directory',
+      id: 'directory',
+      parent_id: 'directory',
+      phone: 'personal',
+      note: 'sensitive',
+    });
+    expect(DATA_CLASSES).toEqual(['directory', 'personal', 'sensitive']);
+  });
+
+  test('the types require a data class on every column and a table of the right kind', () => {
+    // `tsc` checks each directive: if an expected error disappears, typecheck fails.
+    // @ts-expect-error: a column without dataClass()
+    const unclassified = tenantTable('typed', { note: text('note') });
+    // @ts-expect-error: not one of the three classes
+    dataClass('secret', text('note'));
+    const typed = tenantTable(
+      'typed_fk',
+      { personId: dataClass('directory', uuid('person_id')) },
+      (t) => [
+        // @ts-expect-error: a global table isn't a tenant reference target
+        tenantForeignKey(t, { columns: [t.personId], foreignTable: person }),
+        // @ts-expect-error: a tenant table isn't a global reference target
+        globalForeignKey({ columns: [t.personId], foreignTable: parent }),
+      ],
+    );
+    expect(tableKind(unclassified)).toBe('tenant');
+    expect(tableKind(typed)).toBe('tenant');
+  });
+});
+
+describe('foreign keys and indexes', () => {
+  test('tenantForeignKey() references (org_id, id) from (org_id, …columns)', () => {
+    const fk = onlyForeignKey(child);
+    expect(fk.name).toBe('child_parent_id_fkey');
+    expect(names(fk.columns)).toEqual(['org_id', 'parent_id']);
+    expect(getTableName(fk.foreignTable)).toBe('parent');
+    expect(names(fk.foreignColumns)).toEqual(['org_id', 'id']);
+  });
+
+  test('globalForeignKey() references a global table without org_id', () => {
+    const fk = onlyForeignKey(linked);
+    expect(fk.name).toBe('linked_person_id_fkey');
+    expect(names(fk.columns)).toEqual(['person_id']);
+    expect(getTableName(fk.foreignTable)).toBe('person');
+    expect(names(fk.foreignColumns)).toEqual(['id']);
+  });
+
+  test('each helper refuses the other kind of table', () => {
+    const toGlobal = tenantTable(
+      'to_global',
+      { personId: dataClass('directory', uuid('person_id')) },
+      (t) => [
+        tenantForeignKey(t, {
+          columns: [t.personId],
+          foreignTable: person as unknown as AnyTenantTable,
+        }),
+      ],
+    );
+    expect(() => getTableConfig(toGlobal)).toThrow(
+      "tenantForeignKey(): person isn't a tenant table; use globalForeignKey()",
+    );
+    const toTenant = tenantTable(
+      'to_tenant',
+      { parentId: dataClass('directory', uuid('parent_id')) },
+      (t) => [
+        globalForeignKey({
+          columns: [t.parentId],
+          foreignTable: parent as unknown as AnyGlobalTable,
+        }),
+      ],
+    );
+    expect(() => getTableConfig(toTenant)).toThrow(
+      "globalForeignKey(): parent isn't a global table; use tenantForeignKey()",
+    );
+  });
+
+  test('tenantIndex() and tenantUniqueIndex() lead with org_id', () => {
+    expect(
+      getTableConfig(child).indexes.map(({ config }) => ({
+        name: config.name,
+        unique: config.unique,
+        columns: names(config.columns as AnyPgColumn[]),
+      })),
+    ).toEqual([
+      {
+        name: 'child_parent_idx',
+        unique: false,
+        columns: ['org_id', 'parent_id'],
+      },
+      { name: 'child_phone_key', unique: true, columns: ['org_id', 'phone'] },
+    ]);
+  });
+});
+
+describe('checkSchema()', () => {
+  test('passes a schema that follows the conventions', () => {
+    expect(checkSchema({ person, parent, child, linked })).toEqual([]);
+  });
+
+  test('ignores exports that are not tables', () => {
+    expect(checkSchema({ DATA_CLASSES, checkSchema, nothing: null })).toEqual(
+      [],
+    );
+  });
+
+  test('rejects a table declared without tenantTable() or globalTable()', () => {
+    const raw = pgTable('raw', { id: uuid('id').primaryKey() });
+    expect(checkSchema({ raw })).toEqual([
+      "raw: export `raw` isn't declared with tenantTable() or globalTable()",
+    ]);
+  });
+
+  test('rejects a column without a data class', () => {
+    const unclassified = tenantTable('unclassified', {
+      note: text('note'),
+    } as never);
+    expect(checkSchema({ unclassified })).toEqual([
+      'unclassified: column note must declare a data class (directory, personal, sensitive); got undefined',
+    ]);
+  });
+
+  test('rejects an invalid data class', () => {
+    const invalid = globalTable('invalid', {
+      note: dataClass('secret' as never, text('note')),
+    });
+    expect(checkSchema({ invalid })).toEqual([
+      'invalid: column note must declare a data class (directory, personal, sensitive); got secret',
+    ]);
+  });
+
+  test('rejects a tenant primary key that does not begin with org_id', () => {
+    const misKeyed = tenantTable(
+      'mis_keyed',
+      { label: dataClass('directory', text('label').primaryKey()) },
+      (t) => [primaryKey({ columns: [t.id, t.orgId] })],
+    );
+    expect(checkSchema({ misKeyed })).toEqual([
+      'mis_keyed: must have exactly one primary key; has 3',
+      'mis_keyed: primary key (id, org_id) must begin with org_id',
+      'mis_keyed: primary key (label) must begin with org_id',
+    ]);
+  });
+
+  test('rejects a tenant index or unique constraint that does not begin with org_id', () => {
+    const unscoped = tenantTable(
+      'unscoped',
+      {
+        label: dataClass('directory', text('label')),
+        code: dataClass('directory', text('code').unique()),
+      },
+      (t) => [
+        index('unscoped_label_idx').on(t.label, t.orgId),
+        unique('unscoped_label_key').on(t.label),
+      ],
+    );
+    expect(checkSchema({ unscoped })).toEqual([
+      'unscoped: index unscoped_label_idx must begin with org_id; use tenantIndex()',
+      'unscoped: unique constraint (label) must begin with org_id; use tenantUniqueIndex()',
+      'unscoped: unique constraint (code) must begin with org_id; use tenantUniqueIndex()',
+    ]);
+  });
+
+  test('rejects a reference to a tenant table that is not composite on org_id', () => {
+    const leaky = tenantTable(
+      'leaky',
+      { parentId: dataClass('directory', uuid('parent_id')) },
+      (t) => [
+        foreignKey({ columns: [t.parentId], foreignColumns: [parent.id] }),
+      ],
+    );
+    expect(checkSchema({ leaky })).toEqual([
+      'leaky: foreign key (parent_id) → parent(id) must be composite on org_id; use tenantForeignKey()',
+    ]);
+  });
+
+  test('rejects a global table that has org_id or references a tenant table', () => {
+    const disguised = globalTable(
+      'disguised',
+      {
+        orgId: dataClass('directory', uuid('org_id')),
+        parentId: dataClass('directory', uuid('parent_id')),
+      },
+      (t) => [
+        foreignKey({
+          columns: [t.orgId, t.parentId],
+          foreignColumns: [parent.orgId, parent.id],
+        }),
+      ],
+    );
+    expect(checkSchema({ disguised })).toEqual([
+      "disguised: global tables can't have org_id; declare it with tenantTable()",
+      "disguised: global tables can't reference tenant table parent",
+    ]);
+  });
+});

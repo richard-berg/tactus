@@ -1,0 +1,2 @@
+-- Baseline (#26): starts the migration history. It has no statements because no product tables
+-- exist yet. Generate later migrations with `pnpm --filter @tactus/db db:generate`.

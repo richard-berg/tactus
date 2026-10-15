@@ -2,3 +2,5 @@ pnpm-lock.yaml
 # Hand-maintained prose and GitHub config keep their own layout.
 *.md
 .github/
+# Drizzle Kit output.
+packages/db/migrations/
