@@ -63,10 +63,10 @@ foreach ($f in $wantFields) {
 $statusOptions = @(
     @{ name = 'Backlog'; color = 'GRAY'; description = 'Captured; not yet specified' }
     @{ name = 'Needs spec'; color = 'YELLOW'; description = 'Being written up as a self-contained spec' }
-    @{ name = 'Ready'; color = 'BLUE'; description = 'Spec meets the Definition of Ready; only the operator sets this' }
+    @{ name = 'Ready'; color = 'BLUE'; description = 'Spec complete (Definition of Ready); blockers may still be open; only the operator sets this' }
     @{ name = 'In progress'; color = 'ORANGE'; description = 'Being built' }
     @{ name = 'In review'; color = 'PURPLE'; description = 'PR open; awaiting operator review' }
-    @{ name = 'Blocked'; color = 'RED'; description = 'Waiting on a blocked-by issue or an operator decision' }
+    @{ name = 'Blocked'; color = 'RED'; description = 'In-flight work stalled on a blocked-by issue or an operator decision' }
     @{ name = 'Done'; color = 'GREEN'; description = 'Meets the Definition of Done' }
 )
 $status = $fields | Where-Object name -eq 'Status' | Select-Object -First 1

@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        A task is **Ready** only when the operator sets Status = Ready in the project. Link it as a sub-issue of its epic, and add blocked-by links for its dependencies.
+        A task is **Ready** (spec complete) only when the operator sets Status = Ready in the project. Link it as a sub-issue of its epic, and add blocked-by links for its dependencies. A task can be Ready while its blockers are still open; agents wait for them to close.
         Never paste real member data. Use fixture names only.
   - type: textarea
     id: context

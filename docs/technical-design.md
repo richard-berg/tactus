@@ -441,13 +441,14 @@ Likely attack vectors for this project, most likely first:
   - **Agent gate (ADR-021, prompt injection):**
     - Only the operator sets Status = Ready. The public can't write project fields.
     - Agents are assigned only issues that are Ready and have Executor = Agent.
+    - An agent doesn't start a Ready issue until all its blocked-by issues are closed. GitHub shows the open ones on the issue.
     - Issues filed by outsiders get the `external` label. They are never assigned as-is: the operator rewrites them into a new task spec.
-  - **Definition of Ready:**
+  - **Definition of Ready** means "spec complete":
     - The task form is complete: context links, contracts, testable acceptance criteria, fixtures, data classes, and security notes.
     - Size is M or smaller.
-    - Blocked-by issues are Done.
-    - The fixtures it needs exist.
+    - The fixtures it needs exist, or a blocked-by issue creates them.
     - The operator has set it to Ready.
+    - **Blockers are a separate question (2026-10-23).** A spec can be Ready while its blocked-by issues are still open. When a blocker merges, the operator re-checks the spec against what actually landed. The `Blocked` status is only for work already in progress that stalls.
   - **Definition of Done:**
     - Every acceptance criterion is covered by a test or a screenshot.
     - Required CI checks pass.
