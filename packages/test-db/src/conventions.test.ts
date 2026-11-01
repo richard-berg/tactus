@@ -3,14 +3,15 @@ import { getTableColumns } from 'drizzle-orm';
 import type { Client } from 'pg';
 import { describe, expect, test } from 'vitest';
 import {
+  asTenant,
   createSyntheticTables,
+  ORG_A,
+  ORG_B,
   syntheticSchema as synthetic,
 } from './fixtures/index.ts';
 import { dbTest } from './index.ts';
 
 // Fixed, synthetic UUIDv7 values.
-const ORG_A = '01920000-0000-7000-8000-00000000000a';
-const ORG_B = '01920000-0000-7000-8000-00000000000b';
 const PERSON = '01920000-0000-7000-8000-0000000000a1';
 const PARENT_A = '01920000-0000-7000-8000-0000000000b1';
 const CHILD_A = '01920000-0000-7000-8000-0000000000c1';
@@ -55,7 +56,7 @@ const insertChild = (
   );
 
 dbTest(
-  'Postgres enforces composite tenant references and plain global references',
+  'Postgres enforces composite tenant references and plain global references, with RLS on',
   async ({ freshDb }) => {
     const migrator = await freshDb.migrator();
     await createSyntheticTables(migrator);
@@ -76,28 +77,43 @@ dbTest(
        values ($1, 'Synthetic Person', 'person@example.test')`,
       [PERSON],
     );
-    await migrator.query(
-      `insert into synthetic_parent (org_id, id, person_id, label) values ($1, $2, $3, 'parent A')`,
-      [ORG_A, PARENT_A, PERSON],
+    await asTenant(migrator, ORG_A, () =>
+      migrator.query(
+        `insert into synthetic_parent (org_id, id, person_id, label) values ($1, $2, $3, 'parent A')`,
+        [ORG_A, PARENT_A, PERSON],
+      ),
     );
     await expect(
-      migrator.query(
-        `insert into synthetic_parent (org_id, id, person_id, label) values ($1, $2, $3, 'orphan')`,
-        [ORG_B, MISSING, MISSING],
+      asTenant(migrator, ORG_B, () =>
+        migrator.query(
+          `insert into synthetic_parent (org_id, id, person_id, label) values ($1, $2, $3, 'orphan')`,
+          [ORG_B, MISSING, MISSING],
+        ),
       ),
     ).rejects.toMatchObject({ code: FOREIGN_KEY_VIOLATION });
 
-    await insertChild(migrator, ORG_A, CHILD_A, PARENT_A);
+    await asTenant(migrator, ORG_A, () =>
+      insertChild(migrator, ORG_A, CHILD_A, PARENT_A),
+    );
+    // Referential checks bypass RLS, so org B's tenant doesn't hide the parent: the composite key
+    // (org B, parent A) simply doesn't exist.
     await expect(
-      insertChild(migrator, ORG_B, CHILD_B, PARENT_A),
+      asTenant(migrator, ORG_B, () =>
+        insertChild(migrator, ORG_B, CHILD_B, PARENT_A),
+      ),
     ).rejects.toMatchObject({
       code: FOREIGN_KEY_VIOLATION,
       constraint: 'synthetic_child_parent_id_fkey',
     });
 
-    const { rows } = await migrator.query(
-      'select org_id, id, parent_id from synthetic_child',
-    );
-    expect(rows).toEqual([{ org_id: ORG_A, id: CHILD_A, parent_id: PARENT_A }]);
+    for (const [orgId, expected] of [
+      [ORG_A, [{ org_id: ORG_A, id: CHILD_A, parent_id: PARENT_A }]],
+      [ORG_B, []],
+    ] as const) {
+      const { rows } = await asTenant(migrator, orgId, () =>
+        migrator.query('select org_id, id, parent_id from synthetic_child'),
+      );
+      expect(rows).toEqual(expected);
+    }
   },
 );

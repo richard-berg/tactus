@@ -1,10 +1,11 @@
-import { getTableName } from 'drizzle-orm';
+import { getTableName, sql } from 'drizzle-orm';
 import {
   date,
   foreignKey,
   getTableConfig,
   index,
   interval,
+  pgPolicy,
   pgTable,
   primaryKey,
   text,
@@ -14,6 +15,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
 import { describe, expect, test } from 'vitest';
 import {
   checkSchema,
@@ -101,6 +103,25 @@ describe('declarations', () => {
     expect(names(config.columns)).toEqual(['id', 'display_name', 'email']);
     expect(names(config.columns.filter((c) => c.primary))).toEqual(['id']);
     expect(config.primaryKeys).toEqual([]);
+  });
+
+  test('Drizzle Kit enables RLS and creates tenant_isolation on tenant tables only', async () => {
+    const statements = await generateMigration(
+      generateDrizzleJson({}),
+      generateDrizzleJson({ person, parent, child }),
+    );
+    const rls = statements.filter((s) => /ROW LEVEL SECURITY|POLICY/.test(s));
+    // Exactly these: nothing for the global table.
+    expect(rls.sort()).toEqual(
+      ['parent', 'child']
+        .flatMap((table) => [
+          `ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY;`,
+          `CREATE POLICY "tenant_isolation" ON "${table}" AS PERMISSIVE FOR ALL TO public USING (org_id = tactus_org_id()) WITH CHECK (org_id = tactus_org_id());`,
+        ])
+        .sort(),
+    );
+    // Drizzle can't express FORCE; each table's custom migration adds it (README).
+    expect(statements.join('\n')).not.toContain('FORCE');
   });
 
   test('tables declared any other way have no kind', () => {
@@ -256,6 +277,20 @@ describe('foreign keys and indexes', () => {
 describe('checkSchema()', () => {
   test('passes a schema that follows the conventions', () => {
     expect(checkSchema({ person, parent, child, linked })).toEqual([]);
+  });
+
+  test('rejects another permissive policy on a tenant table, but not a restrictive one', () => {
+    const widened = tenantTable(
+      'widened',
+      { label: dataClass('directory', text('label')) },
+      () => [
+        pgPolicy('everyone', { using: sql`true` }),
+        pgPolicy('narrower', { as: 'restrictive', using: sql`label <> ''` }),
+      ],
+    );
+    expect(checkSchema({ widened })).toEqual([
+      'widened: policy everyone must be restrictive; only tenant_isolation may be permissive',
+    ]);
   });
 
   test('ignores exports that are not tables', () => {

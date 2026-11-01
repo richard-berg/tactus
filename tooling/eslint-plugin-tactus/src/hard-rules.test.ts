@@ -1,6 +1,6 @@
 import { ESLint } from 'eslint';
 import { resolve } from 'node:path';
-import { expect, test } from 'vitest';
+import { beforeAll, expect, test } from 'vitest';
 
 // The root `lint:hard-rules` pass: `eslint --no-inline-config --config eslint.hard-rules.config.js`.
 const eslint = new ESLint({
@@ -16,6 +16,12 @@ async function ruleIds(
   const [result] = await eslint.lintText(code, { filePath });
   return (result?.messages ?? []).map((m) => m.ruleId ?? m.message).sort();
 }
+
+// Loading the config and typed parser once takes seconds on a busy CI runner. Do it here, not
+// inside the first test's 5-second timeout.
+beforeAll(async () => {
+  await ruleIds('');
+}, 60_000);
 
 test.each([
   [

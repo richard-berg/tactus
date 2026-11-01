@@ -6,6 +6,7 @@ import {
   plainDate,
   plainDateTime,
   plainTime,
+  SESSION_SETTINGS,
   tenantTable,
   uuidv7,
   type InstantRange,
@@ -59,6 +60,11 @@ async function open(freshDb: FreshDb, timeZone: string) {
   const client = await freshDb.migrator();
   await createTables(client, { temporalProbe });
   await client.query(`select set_config('TimeZone', $1, false)`, [timeZone]);
+  // Forced RLS applies to the migrator too. A session-wide tenant is fine on this test-only connection.
+  await client.query('select set_config($1, $2, false)', [
+    SESSION_SETTINGS.orgId,
+    ORG,
+  ]);
   return { client, db: drizzle({ client }) };
 }
 

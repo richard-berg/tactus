@@ -18,6 +18,7 @@ This is the spec agents build the schema from. Decisions come from "Domain model
   - Tenant references use `tenantForeignKey()`.
   - Every column is wrapped in `dataClass()`.
   - A schema test (`checkSchema()`) rejects any exported table that breaks the conventions. See [`packages/db/README.md`](../packages/db/README.md).
+- **Row-level security (2026-10, #21):** every tenant table has the `tenant_isolation` policy (`org_id = tactus_org_id()`, the transaction's `tactus.org_id`), attached by `tenantTable()`, and `FORCE ROW LEVEL SECURITY` from a one-line custom migration. It binds every role, including the migrator that owns the tables. With no tenant set, reads return nothing and writes fail. Global tables have no RLS. `checkRlsCoverage()` fails CI for a tenant table that's missing any of this. See ["Row-level security"](../packages/db/README.md#row-level-security).
 - **Commands:** all writes go through the command layer. In one transaction it writes the state change, the domain event, and (via trigger) the audit row.
 - **Configurable vocabularies:** wherever an org defines its own vocabulary that the system needs to understand, each org-defined value maps to a **fixed system category**. Workflows key off the category, never the org's label.
 
@@ -439,6 +440,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 35. A `kiosk` credential can't read anything beyond the day's expected roster, or write anything but check-ins.
 36. Being over quota never blocks reads, exports, RSVPs, attendance, login codes, account and security mail, or urgent notifications.
 37. LedgerEntries are never updated or deleted, except by tenant purge or person purge. An entry can be reversed at most once.
+38. With a tenant set, the app role can't read or write another org's rows, even with a query that omits `org_id` (forced RLS).
+    - The test (2026-10, #21) is the isolation suite in [`packages/test-db/src/rls.test.ts`](../packages/test-db/src/rls.test.ts), which runs as `tactus_app` against synthetic tables created with the generated DDL plus FORCE.
 
 ## Open questions
 None. New ones get added here as they come up.

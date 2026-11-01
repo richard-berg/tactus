@@ -1,10 +1,8 @@
 import type { ClientBase } from 'pg';
 
-/** Postgres roles (ADR-021). #21 owns their definitions and grants. */
-export const ROLES = {
-  app: 'tactus_app',
-  migrator: 'tactus_migrator',
-} as const;
+export { bootstrapRoles, checkRolePosture, ROLES } from './roles.ts';
+export type { RoleKey } from './roles.ts';
+export { checkRlsCoverage } from './rls.ts';
 
 /** Settings that carry the tenant and actor through a transaction (ADR-004). */
 export const SESSION_SETTINGS = {

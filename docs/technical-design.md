@@ -91,6 +91,13 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - The tenant and actor are set with `SET LOCAL` inside each transaction. That still works through a pooler in transaction mode.
     - **Settings (2026-10-12, #15):** `tactus.org_id`, `tactus.actor_kind` (`person` / `service_account` / `credential`), `tactus.actor_id`, `tactus.request_id`. They're set by `setSessionContext()` in `@tactus/db` using `set_config(…, true)` with bound parameters.
     - Role names are `tactus_app` and `tactus_migrator`. #21 defines them.
+  - **Row-level security (2026-10, #21):** see "Row-level security" in [`packages/db/README.md`](../packages/db/README.md) and the matching note in ADR-021.
+    - `bootstrapRoles()` in `@tactus/db` creates both roles as `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`, or corrects them, idempotently. It runs as an admin before `migrate()`; the migrator owns the database and so `public`.
+    - `tenantTable()` attaches the `tenant_isolation` policy, `USING` and `WITH CHECK` `org_id = tactus_org_id()`, so Drizzle Kit enables RLS and creates it. Every tenant table also gets a one-line custom migration, `ALTER TABLE <table> FORCE ROW LEVEL SECURITY`.
+    - **Strict FORCE:** the policy applies to every role, including the migrator that owns the tables, and to `SECURITY DEFINER` functions. Backfills set the tenant per org. A migration that truly needs every org may lift FORCE and must restore it within the same migration.
+    - **Fail closed:** `tactus_org_id()` is `nullif(current_setting('tactus.org_id', true), '')::uuid`. With no tenant set, reads return no rows and writes fail the policy check. Nothing else raises, including on a pooled connection after the tenant's transaction ends.
+    - **Default privileges:** tables the migrator creates in `public` grant `tactus_app` only `SELECT, INSERT, UPDATE, DELETE`.
+    - `checkRolePosture()` and `checkRlsCoverage()` are the catalog checks. The harness runs the coverage check on the migrated template, so a tenant table without FORCE fails CI.
   - The `person` table is global (cross-org identity) and sits outside tenant scope.
 - **Hard rules, from day 1:**
   - Every tenant table has **`org_id` leading its primary key and indexes**.
@@ -367,6 +374,13 @@ Likely attack vectors for this project, most likely first:
   - Database roles:
     - The `app` role owns no tables and doesn't have `BYPASSRLS`, so RLS always applies to it (`FORCE ROW LEVEL SECURITY` on every tenant table).
     - The `migrator` role is used only by the deploy job.
+    - **Defined (2026-10, #21):** see [`packages/db/README.md`](../packages/db/README.md#row-level-security) and ADR-004.
+      - **Roles:** `bootstrapRoles()` creates `tactus_app` and `tactus_migrator`, or corrects them, as `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`, members of nothing. It sends only a SCRAM-SHA-256 verifier it computes itself, never the cleartext password, so passwords can't reach the server's statement or error logs. Role DDL can't take bound parameters, so it escapes the name and verifier with `pg`'s helpers. On Cloud SQL it runs over SQL, not through the Admin API or `google_sql_user`, which would make the roles members of `cloudsqlsuperuser` (#44).
+      - **Strict FORCE:** every tenant table forces RLS, so the policy also binds the migrator and its `SECURITY DEFINER` functions; the migrator gets no permissive policy. Backfills set the tenant per org. A migration that truly needs every org may turn FORCE off and back on within itself.
+      - **Fail closed:** with no tenant set, reads return no rows and writes fail with `42501`.
+      - **Default privileges:** `tactus_app` gets `SELECT, INSERT, UPDATE, DELETE` on tables the migrator creates in `public`, never `TRUNCATE` (which ignores RLS), `REFERENCES`, or `TRIGGER`. `CREATE` on `public` is revoked from `PUBLIC`, and the migration fails if the revoke didn't take, as in a database upgraded from before PG15.
+      - **Checks:** `checkRolePosture()` reports a connected role that's a superuser, has `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or `REPLICATION`, is a member of any role, isn't the expected role, or (for the app role) owns anything. The API (#16) and deploy (#44) wire it in. `checkRlsCoverage()` reports a tenant table without enabled and forced RLS and the exact `tenant_isolation` policy, any other permissive policy on one, any `TRUNCATE`, `REFERENCES`, `TRIGGER`, or `MAINTAIN` held by `tactus_app`, `CREATE` it holds on a schema or the database, and anything `tactus_app` owns. It runs in CI against the migrated template.
+      - **Limit:** RLS catches buggy queries, not a compromised app process, which could set a different `tactus.org_id` itself. App-level checks and the cross-tenant tests (#22) remain the first line.
   - Secrets live in Secret Manager.
 - **App-level defenses:**
   - Zod validation at every boundary.
