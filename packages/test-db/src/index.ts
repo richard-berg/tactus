@@ -50,6 +50,9 @@ export const dbTest = test
     );
     onCleanup(async () => {
       try {
+        // pg-pool's end() resolves before its idle clients finish disconnecting, so the forced drop
+        // below can terminate one mid-goodbye (57P01), which the pool re-emits as an 'error' event.
+        for (const pool of pools) pool.on('error', () => undefined);
         await Promise.allSettled([
           ...clients.map((client) => client.end()),
           ...pools.map((pool) => pool.end()),
