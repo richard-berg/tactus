@@ -70,4 +70,4 @@ export const note = tenantTable(
 - A foreign key to a tenant table that isn't composite on `org_id`, or one from a global table.
 - A global table with an `org_id` column.
 
-`dataClassOf(column)` and `tableKind(table)` read the declarations back, for code that needs a column's class.
+`dataClassOf(column)` and `tableKind(table)` read the declarations back, for code that needs a column's class. `sensitiveColumns(schema)` lists every `sensitive` column as `{ table, key, name }` (the TypeScript property and the SQL name) for the redacting logger in [`@tactus/observability`](../observability). It fails closed: a column without a valid class is listed too.

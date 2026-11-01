@@ -1,0 +1,71 @@
+# @tactus/observability
+
+The structured logger for the API and the worker, and the redaction layer that keeps `sensitive` values out of every sink ([ADR-017](../../docs/technical-design.md#adr-017-data-classification-and-gdpr-baseline-revised-2026-10-10), [ADR-018](../../docs/technical-design.md#adr-018-observability), [invariant 10](../../docs/domain-model.md#invariants-each-one-gets-a-test)).
+
+## Usage
+
+Build the policy once from the schema, and inject the `Clock`:
+
+```ts
+import { SystemClock } from '@tactus/clock';
+import { schema, sensitiveColumns } from '@tactus/db';
+import { createLogger, redactionPolicy } from '@tactus/observability';
+
+const log = createLogger({
+  clock: new SystemClock(),
+  policy: redactionPolicy(sensitiveColumns(schema)),
+  level: 'info', // the default; records below it are dropped
+});
+
+log.info('worker started');
+log.error({ err, row }, 'import row failed');
+const requestLog = log.child({ requestId });
+```
+
+Each record is one JSON line on stdout: `{ level, time, msg, ...bindings, ...fields }`. `level` is the label (`"error"`), and `time` is an ISO 8601 instant from the clock. There's no `pid` or `hostname`.
+
+Fields, `child()` bindings, and `err` all pass through `redact()` first. It returns a JSON-safe copy. It never mutates its input and never throws, so logging can't corrupt the caller's row or hide the original error.
+
+- **By key, at any depth:** a property is replaced with `'[redacted]'` when its key matches a `sensitive` column's TypeScript property or SQL name, ignoring case, `_`, and `-`. So `privateNote`, `private_note`, and `PRIVATE-NOTE` all match. This applies in objects, arrays, Map entries, bindings, and `Error` properties.
+- **Credentials** (ADR-021): `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `password`, `secret`, `token`, `api_key`, `access_token`, `refresh_token`, `id_token`, `client_secret`, and `private_key`.
+- **`custom`** is redacted wholesale until custom fields have data classes (#30).
+- Everything else, including `personal` and `directory` values, passes through. A non-sensitive key that normalizes to one of the keys above is redacted too, on purpose.
+- **Errors** become `{ type, message, stack, cause?, errors? }` plus their own enumerable properties, following `cause` chains and `AggregateError.errors`.
+- **Database errors** are scrubbed by shape, because their text echoes row values:
+  - A Drizzle query error (a string `query` and an array `params`) loses `params`, and its `message` and `stack` become `Failed query: <query>`, keeping the stack frames.
+  - Any other string with `Failed query: …\nparams:` loses everything from `\nparams:` on, except the stack-frame lines that end the string. Params are joined raw, so only lines shaped like real V8 frames are kept.
+  - A pg error (a five-character SQLSTATE `code` and a `severity`) keeps only `message`, `code`, `severity`, `constraint`, `table`, `column`, `schema`, `dataType`, and `routine`. `detail` (`Failing row contains (…)`), `where`, `hint`, and the rest are dropped.
+  - A pg data exception (SQLSTATE class `22`) also quotes the rejected input in its `message`, as in `invalid input syntax for type uuid: "<value>"`. The message is cut at the first `: `, any remaining quoted text becomes `"[redacted]"`, and the `stack` is rewritten to match, or dropped if it can't be.
+- **Hostile input:** circular references become `'[circular]'`, nesting deeper than 10 levels `'[truncated]'`, Buffers and typed arrays `'[binary <n> bytes]'`, BigInts strings, and throwing getters, `toJSON`s, and Proxies `'[unserializable]'`. Functions and symbols are omitted.
+
+## Rules for callers
+
+- **Messages are string literals.** `log.info('saved')` and `log.info({ count }, 'saved')` compile; `` log.info(`saved ${count}`) ``, `'saved ' + id`, and `log.info(someString)` don't. Redaction works on keys, so a value in the message would get past it. Put values in fields. There are no printf-style arguments.
+- **Don't interpolate field values into `Error` messages.** ``new Error(`no member ${email}`)`` puts the value in a string, where key-based redaction can't see it. Throw a literal message and attach the values as properties: `Object.assign(new Error('no member'), { email })`. #104 will enforce this; until then it's on review.
+- **Don't write to `console`.** `no-console` is a hard rule outside `scripts/` and `tooling/` (ADR-021).
+
+## Adding a sink to the invariant-10 test
+
+Invariant 10 says `sensitive` values never reach logs, Sentry, email, or push. [`src/invariant-10.test.ts`](src/invariant-10.test.ts) enforces it for logs, and each new sink adds its scenario there (Sentry #50, mail #66 and #68, push #88). The harness is in `@tactus/observability/testing`:
+
+- `canary(label)` returns a unique, recognizable stand-in for a sensitive value, such as `tactus-canary-private-note-1f3a9c2b`.
+- `expectNoCanaries(output, canaries)` searches strings, nested objects, Errors (including `stack` and `cause`), Maps, Sets, and Buffers, and fails naming each leaked canary with where it was found and the text around it.
+- `captureLogs()` is a logger `destination` that keeps the text and parses the records.
+
+The test makes one canary for every `sensitive` column of the synthetic fixture schema (`@tactus/test-db/fixtures`) and of the production schema (`sensitiveColumns(schema)`), so new tables are covered without editing it. For each canary it runs every entry of `scenarios` (Drizzle and raw `pg` rows, arrays, `Error` properties, `cause` chains, `child()` bindings, `custom`), then inserts the canary into real Postgres so that Drizzle and pg produce real errors.
+
+To add a sink:
+
+1. Capture what the sink emits: a Sentry transport, a mail outbox, a push payload.
+2. Feed it the same inputs: add an entry to `scenarios` if the sink takes a new input shape, and send the database errors through it too.
+3. Call `expectNoCanaries()` on everything captured.
+4. Extend the positive control so the test proves the sink's raw input really contained each canary. Without it, a test that captures nothing would pass.
+
+## Exports
+
+- `@tactus/observability`: `createLogger`, `redact`, `redactionPolicy`, `REDACTED`, and the types `Logger`, `LogFn`, `LogLevel`, `Message`, `LoggerOptions`, `RedactionPolicy`.
+- `@tactus/observability/testing`: `canary`, `expectNoCanaries`, `captureLogs`. For tests only.
+
+The package depends at runtime only on `@tactus/clock` and `pino`, not on `@tactus/db`, `drizzle-orm`, or `pg`. It recognizes database errors by shape.
+
+The tests need Docker for the database scenarios ([`@tactus/test-db`](../test-db/README.md)).

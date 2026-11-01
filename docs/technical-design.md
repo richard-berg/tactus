@@ -386,6 +386,13 @@ Likely attack vectors for this project, most likely first:
 
 ## ADR-018 Observability
 - OpenTelemetry; structured JSON logs to stdout.
+  - **Redaction (2026-10-23, #23):** the API and the worker log through `createLogger()` in [`@tactus/observability`](../packages/observability/README.md), a pino logger that writes one JSON line per record, `{ level, time, msg, ...bindings, ...fields }`, with `time` from the injected `Clock`.
+    - Every field, binding, and error passes through `redact()`, which replaces values by key at any depth: `sensitive` columns (from `sensitiveColumns(schema)` in `@tactus/db`, by property or SQL name, ignoring case, `_`, and `-`), credential keys (ADR-021), and `custom`, wholesale until custom fields have classes (#30).
+    - Errors become `{ type, message, stack, cause, errors }` plus their own properties. Database errors are scrubbed by shape, because their text echoes row values:
+      - Drizzle query errors lose their params (in `message`, `stack`, and `.params`). Any other string that contains Drizzle's query-failure text loses its params, keeping only the stack frames that end it.
+      - pg errors keep only `message`, `code`, `severity`, and the schema-object names. For data exceptions (SQLSTATE class 22), which quote the rejected input in the message, the value is also cut from `message` and `stack`.
+    - Messages must be string literals, a compile-time check, and `no-console` is a hard rule (ADR-021), so values can't bypass the key-based redaction. Values interpolated into our own `Error` messages remain a known gap until #104.
+    - `redact()` never throws or mutates its input. Sentry (#50), mail (#66, #68), and push (#88) reuse it, and each adds its scenario to the invariant-10 test.
 - Error tracking with Sentry (apply to its open-source sponsorship program). Self-hosters can use GlitchTip.
 
 ## ADR-019 Infrastructure as code and CI/CD

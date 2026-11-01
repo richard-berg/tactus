@@ -1,9 +1,11 @@
 import { checkSchema, dataClassOf } from '@tactus/db';
-import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
 import { getTableColumns } from 'drizzle-orm';
 import type { Client } from 'pg';
 import { describe, expect, test } from 'vitest';
-import * as synthetic from './fixtures/synthetic-schema.ts';
+import {
+  createSyntheticTables,
+  syntheticSchema as synthetic,
+} from './fixtures/index.ts';
 import { dbTest } from './index.ts';
 
 // Fixed, synthetic UUIDv7 values.
@@ -31,15 +33,6 @@ describe('the synthetic schema', () => {
     );
   });
 });
-
-/** Creates the synthetic tables with the same DDL generator that writes our migrations. */
-async function createSyntheticTables(migrator: Client) {
-  const statements = await generateMigration(
-    generateDrizzleJson({}),
-    generateDrizzleJson(synthetic),
-  );
-  for (const statement of statements) await migrator.query(statement);
-}
 
 async function foreignKeys(client: Client) {
   const { rows } = await client.query<{ name: string; definition: string }>(

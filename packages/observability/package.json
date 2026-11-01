@@ -1,0 +1,35 @@
+{
+  "name": "@tactus/observability",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@tactus/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "@tactus/source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tactus/clock": "workspace:*",
+    "pino": "^10.4.0"
+  },
+  "devDependencies": {
+    "@tactus/db": "workspace:*",
+    "@tactus/test-db": "workspace:*",
+    "@types/pg": "^8.23.1",
+    "drizzle-orm": "^0.45.3",
+    "pg": "^8.23.1"
+  }
+}
