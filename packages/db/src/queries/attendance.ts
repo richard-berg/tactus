@@ -1,0 +1,86 @@
+// SQL builders for RSVPs and attendance (#34): the exact absence-point and credit arithmetic (the SQL
+// twins of `absencePoints()` and `weightedCredit()` in @tactus/domain), the counted-marks subquery #62
+// and #119 sum, and `recordedAsOf()`, the one definition of "recorded by this instant" (K6). Built
+// only with the `sql` template; every value is a bound parameter.
+import type { Temporal } from '@tactus/clock';
+import type { AbsenceRounding } from '@tactus/domain';
+import { is, SQL, sql, type SQLWrapper } from 'drizzle-orm';
+import { attendance, attendanceValueDef, rsvp } from '../schema/attendance.ts';
+import { orgSettings } from '../schema/people.ts';
+import { event, eventType } from '../schema/schedule.ts';
+import { encodeInstant } from '../temporal.ts';
+
+const roundingOf = (rounding: AbsenceRounding | SQLWrapper) =>
+  typeof rounding === 'string' ? sql`${rounding}::text` : rounding;
+
+/**
+ * `(1 − credit) × weight` in `numeric`, floored when `rounding` is `'floor'`; 0 when credit is NULL.
+ * `rounding` is bound, or an SQL expression such as the org setting's column.
+ */
+export function absencePointsSql(
+  credit: SQLWrapper,
+  weight: SQLWrapper,
+  rounding: AbsenceRounding | SQLWrapper,
+): SQL<string> {
+  return sql<string>`(case when ${credit} is null then 0::numeric
+    when ${roundingOf(rounding)} = 'floor' then floor((1 - ${credit}) * ${weight})
+    else (1 - ${credit}) * ${weight} end)`;
+}
+
+/** `credit × weight` in `numeric`, NULL when credit is NULL (excluded from the count). */
+export function weightedCreditSql(
+  credit: SQLWrapper,
+  weight: SQLWrapper,
+): SQL<string | null> {
+  return sql<string | null>`(${credit} * ${weight})`;
+}
+
+/**
+ * A parenthesized subquery of the counted marks, one row per mark: `org_person_id`, `event_id`,
+ * `attendance_value_def_id`, `category`, `credit`, `weight` (the event's effective weight),
+ * `absence_points`, `weighted_credit`, `flag_in_debrief`, `source`, and `recorded_at`. Only marks on
+ * non-cancelled events whose type tracks attendance count (decision 6); an expected person with no mark
+ * isn't here (#62 adds the unmarked absences). `rounding` defaults to the tenant's
+ * `org_settings.absence_rounding`.
+ */
+export function countedAttendance(
+  opts: {
+    eventId?: string;
+    orgPersonId?: string;
+    rounding?: AbsenceRounding | SQLWrapper;
+  } = {},
+): SQL {
+  const weight = sql`coalesce(e.weight_override, t.default_weight)`;
+  const rounding =
+    opts.rounding ??
+    sql`(select s.absence_rounding from ${orgSettings} s where s.org_id = a.org_id)`;
+  const credit = sql`d.credit`;
+  return sql`(select a.org_person_id, a.event_id, a.attendance_value_def_id, d.category, d.credit,
+      ${weight} as weight,
+      ${absencePointsSql(credit, weight, rounding)} as absence_points,
+      ${weightedCreditSql(credit, weight)} as weighted_credit,
+      d.flag_in_debrief, a.source, a.recorded_at
+    from ${attendance} a
+    join ${event} e on e.org_id = a.org_id and e.id = a.event_id
+    join ${eventType} t on t.org_id = e.org_id and t.id = e.event_type_id
+    join ${attendanceValueDef} d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
+    where e.status <> 'cancelled' and t.tracks_attendance
+      ${opts.eventId === undefined ? sql`` : sql`and a.event_id = ${opts.eventId}`}
+      ${opts.orgPersonId === undefined ? sql`` : sql`and a.org_person_id = ${opts.orgPersonId}`})`;
+}
+
+/**
+ * The only definition of "recorded by `at`" (K6): `recorded_at <= at`, and for `rsvp` also every
+ * `import` row, which has no history and shows its final value at every instant (X1). #59's
+ * `timeTravelFilter()` wraps it. `at` may be an SQL expression.
+ */
+export function recordedAsOf(
+  table: typeof rsvp | typeof attendance,
+  at: Temporal.Instant | SQL,
+): SQL {
+  const instant = is(at, SQL) ? at : sql`${encodeInstant(at)}::timestamptz`;
+  const recorded = sql`${table.recordedAt} <= ${instant}`;
+  return table === rsvp
+    ? sql`(${recorded} or ${rsvp.source} = 'import')`
+    : sql`(${recorded})`;
+}

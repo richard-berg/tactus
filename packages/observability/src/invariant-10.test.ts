@@ -141,7 +141,7 @@ dbTest(
       key: 'newRow',
       name: 'new_row',
     });
-    // customColumn() on productions and events (#32).
+    // customColumn() on productions and events (#32), and the attendance note (#34).
     for (const table of ['production', 'event']) {
       expect(production).toContainEqual({
         table,
@@ -149,6 +149,11 @@ dbTest(
         name: 'custom',
       });
     }
+    expect(production).toContainEqual({
+      table: 'attendance',
+      key: 'attendanceNote',
+      name: 'attendance_note',
+    });
 
     const cases: Case[] = [...synthetic, ...production].map((column) => ({
       column,

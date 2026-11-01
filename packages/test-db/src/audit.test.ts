@@ -195,6 +195,8 @@ describe('schema and coverage', () => {
 
   test('old_row and new_row are sensitive, so the logger redacts them', () => {
     expect(sensitiveColumns(schema)).toEqual([
+      // An admin's private attendance note (#34).
+      { table: 'attendance', key: 'attendanceNote', name: 'attendance_note' },
       { table: 'audit_log', key: 'oldRow', name: 'old_row' },
       { table: 'audit_log', key: 'newRow', name: 'new_row' },
       { table: 'global_audit_log', key: 'oldRow', name: 'old_row' },

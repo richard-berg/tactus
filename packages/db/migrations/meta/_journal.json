@@ -274,6 +274,41 @@
       "when": 1793568934220,
       "tag": "0038_taxonomy_constraints",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1793570220129,
+      "tag": "0039_attendance",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1793570220992,
+      "tag": "0040_rsvp_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1793570221839,
+      "tag": "0041_attendance_value_def_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1793570222698,
+      "tag": "0042_attendance_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1793570223560,
+      "tag": "0043_attendance_guard",
+      "breakpoints": true
     }
   ]
 }

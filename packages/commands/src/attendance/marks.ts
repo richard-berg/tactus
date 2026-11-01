@@ -1,0 +1,261 @@
+// `attendance.record`, `importAttendance()`, and `writeLeaveMark()` (#34). One mark per (person,
+// event) (invariant 4); the latest `recorded_at` wins, except that a real mark always replaces a leave
+// mark and a leave mark never replaces a real one (decision 3, invariants 6 and 34). The
+// `attendance_guard` trigger enforces invariants 5, 6, and 19 for every writer; these give a friendly
+// `code` first. A losing write is kept as an `attendance.write_superseded` event (ADR-030).
+import type { Temporal } from '@tactus/clock';
+import { schema, truncateInstant, uuidv7 } from '@tactus/db';
+import {
+  RecordAttendanceInput,
+  resolveWrite,
+  type AttendanceSource,
+} from '@tactus/domain';
+import { and, eq } from 'drizzle-orm';
+import type { HandlerContext } from '../context.ts';
+import { defineCommand, type CommandTx } from '../define.ts';
+import { CommandRejected } from '../errors.ts';
+import { operatorOnly } from '../people/policies.ts';
+import { tenantOf } from '../people/profile.ts';
+import { findEvent, findEventType } from '../schedule/shared.ts';
+import { requireOrgPerson } from '../structure/shared.ts';
+import { clampRecordedAt, type WriteOutcome } from './rsvps.ts';
+import { asCategory, findAttendanceValueDef } from './values.ts';
+
+const { attendance } = schema;
+
+/**
+ * The tenant's event, checked for marking: its type must track attendance
+ * (`event_not_attendance_tracked`, invariant 5) and it mustn't be cancelled (`event_cancelled`,
+ * invariant 19). Both 409; another org's event is `CommandNotFound`.
+ */
+async function markableEvent(tx: CommandTx, orgId: string, eventId: string) {
+  const target = await findEvent(tx, orgId, eventId);
+  const type = await findEventType(tx, orgId, target.eventTypeId);
+  if (!type.tracksAttendance) {
+    throw new CommandRejected('event_not_attendance_tracked', { status: 409 });
+  }
+  if (target.status === 'cancelled') {
+    throw new CommandRejected('event_cancelled', { status: 409 });
+  }
+  return target;
+}
+
+interface MarkWrite {
+  orgId: string;
+  orgPersonId: string;
+  eventId: string;
+  attendanceValueDefId: string;
+  source: AttendanceSource;
+  attendanceNote: string | null;
+  recordedAt: Temporal.Instant;
+}
+
+type MarkRow = typeof attendance.$inferSelect;
+
+/** `{ attendanceValueDefId, category }` for an event payload. */
+async function markOf(
+  tx: CommandTx,
+  orgId: string,
+  attendanceValueDefId: string,
+) {
+  const def = await findAttendanceValueDef(tx, orgId, attendanceValueDefId);
+  return { attendanceValueDefId: def.id, category: asCategory(def.category) };
+}
+
+/**
+ * Writes a mark with last-writer-wins, as `writeRsvp()` does for RSVPs: an exact repeat does nothing;
+ * otherwise the row is locked and `resolveWrite()` decides, emitting `attendance.recorded` or
+ * `attendance.write_superseded`. `mayReplace` can refuse to replace a row, which counts as superseded.
+ */
+async function writeMark(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  write: MarkWrite,
+  mayReplace: (current: MarkRow) => boolean = () => true,
+): Promise<WriteOutcome> {
+  const where = and(
+    eq(attendance.orgId, write.orgId),
+    eq(attendance.orgPersonId, write.orgPersonId),
+    eq(attendance.eventId, write.eventId),
+  );
+  const same = (row: MarkRow) =>
+    row.attendanceValueDefId === write.attendanceValueDefId &&
+    row.attendanceNote === write.attendanceNote &&
+    row.source === write.source &&
+    row.recordedAt.equals(write.recordedAt);
+  const ids = { orgPersonId: write.orgPersonId, eventId: write.eventId };
+  const recordedAt = write.recordedAt.toString();
+  const superseded = async (): Promise<WriteOutcome> => {
+    await tx.emit({
+      type: 'attendance.write_superseded',
+      ...ids,
+      attendanceValueDefId: write.attendanceValueDefId,
+      source: write.source,
+      recordedAt,
+    });
+    return 'superseded';
+  };
+  const recorded = async (from: string | null): Promise<WriteOutcome> => {
+    await tx.emit({
+      type: 'attendance.recorded',
+      ...ids,
+      from: from === null ? null : await markOf(tx, write.orgId, from),
+      to: await markOf(tx, write.orgId, write.attendanceValueDefId),
+      source: write.source,
+      recordedAt,
+    });
+    return 'applied';
+  };
+  // Read without a lock first: an exact repeat must not take one (invariant 41).
+  const [existing] = await tx.select().from(attendance).where(where);
+  if (existing && same(existing)) return 'unchanged';
+  if (existing && !mayReplace(existing)) return superseded();
+  if (!existing) {
+    const inserted = await tx
+      .insert(attendance)
+      .values({
+        orgId: write.orgId,
+        id: uuidv7(ctx.clock),
+        ...ids,
+        attendanceValueDefId: write.attendanceValueDefId,
+        source: write.source,
+        attendanceNote: write.attendanceNote,
+        recordedAt: write.recordedAt,
+      })
+      .onConflictDoNothing()
+      .returning({ id: attendance.id });
+    if (inserted.length > 0) return recorded(null);
+  }
+  const [current] = await tx
+    .select()
+    .from(attendance)
+    .where(where)
+    .for('update');
+  if (!current)
+    throw new Error('attendance: the row vanished while locking it');
+  if (!mayReplace(current)) return superseded();
+  if (resolveWrite(current, write) === 'superseded') return superseded();
+  await tx
+    .update(attendance)
+    .set({
+      attendanceValueDefId: write.attendanceValueDefId,
+      source: write.source,
+      attendanceNote: write.attendanceNote,
+      recordedAt: write.recordedAt,
+    })
+    .where(where);
+  return recorded(current.attendanceValueDefId);
+}
+
+/**
+ * Records a mark (`source` `admin`, `kiosk`, or `qr`). `recordedAt` defaults to the command's instant
+ * and is clamped to it. A type that doesn't track attendance is `event_not_attendance_tracked`; a
+ * cancelled event is `event_cancelled`. Another org's person, event, or value is `CommandNotFound`.
+ */
+export async function recordAttendance(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: RecordAttendanceInput,
+): Promise<{ outcome: WriteOutcome }> {
+  const orgId = tenantOf(ctx);
+  await markableEvent(tx, orgId, input.eventId);
+  await requireOrgPerson(tx, orgId, input.orgPersonId);
+  await findAttendanceValueDef(tx, orgId, input.attendanceValueDefId);
+  const outcome = await writeMark(tx, ctx, {
+    orgId,
+    orgPersonId: input.orgPersonId,
+    eventId: input.eventId,
+    attendanceValueDefId: input.attendanceValueDefId,
+    source: input.source,
+    attendanceNote: input.attendanceNote ?? null,
+    recordedAt: clampRecordedAt(ctx, input.recordedAt),
+  });
+  return { outcome };
+}
+
+export const recordAttendanceCommand = defineCommand({
+  type: 'attendance.record',
+  scope: 'org',
+  input: RecordAttendanceInput,
+  system: ['seed.synthetic'],
+  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  handler: recordAttendance,
+});
+
+export interface ImportAttendanceInput {
+  orgPersonId: string;
+  eventId: string;
+  attendanceValueDefId: string;
+  attendanceNote?: string | null;
+}
+
+/**
+ * Writes an imported mark (#51, #132): `source = 'import'`, `recorded_at` = the event's end
+ * (ADR-024), clamped to the command's instant, with last-writer-wins. Checks as `attendance.record`.
+ */
+export async function importAttendance(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: ImportAttendanceInput,
+): Promise<{ outcome: WriteOutcome }> {
+  const orgId = tenantOf(ctx);
+  const target = await markableEvent(tx, orgId, input.eventId);
+  await requireOrgPerson(tx, orgId, input.orgPersonId);
+  await findAttendanceValueDef(tx, orgId, input.attendanceValueDefId);
+  const outcome = await writeMark(tx, ctx, {
+    orgId,
+    orgPersonId: input.orgPersonId,
+    eventId: input.eventId,
+    attendanceValueDefId: input.attendanceValueDefId,
+    source: 'import',
+    attendanceNote: input.attendanceNote ?? null,
+    recordedAt: clampRecordedAt(ctx, target.endsAt.toString()),
+  });
+  return { outcome };
+}
+
+export interface WriteLeaveMarkInput {
+  orgPersonId: string;
+  eventId: string;
+  attendanceValueDefId: string;
+}
+
+/**
+ * Writes a leave mark (`source = 'leave'`) at the command's instant, for #117, which adds a required
+ * `leaveId`. A real mark always wins, so with a non-leave mark present it's a no-op (`unchanged`, no
+ * event). Checks as `attendance.record`.
+ */
+export async function writeLeaveMark(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: WriteLeaveMarkInput,
+): Promise<{ outcome: WriteOutcome }> {
+  const orgId = tenantOf(ctx);
+  await markableEvent(tx, orgId, input.eventId);
+  await requireOrgPerson(tx, orgId, input.orgPersonId);
+  await findAttendanceValueDef(tx, orgId, input.attendanceValueDefId);
+  const [real] = await tx
+    .select({ source: attendance.source })
+    .from(attendance)
+    .where(
+      and(
+        eq(attendance.orgId, orgId),
+        eq(attendance.orgPersonId, input.orgPersonId),
+        eq(attendance.eventId, input.eventId),
+      ),
+    );
+  if (real && real.source !== 'leave') return { outcome: 'unchanged' };
+  const outcome = await writeMark(
+    tx,
+    ctx,
+    {
+      orgId,
+      ...input,
+      source: 'leave',
+      attendanceNote: null,
+      recordedAt: truncateInstant(ctx.now),
+    },
+    (current) => current.source === 'leave',
+  );
+  return { outcome };
+}

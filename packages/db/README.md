@@ -509,6 +509,29 @@ Groups, group memberships, positions, position holders, and role assignments ([d
 - **Migrations.** `0032_taxonomy` is generated (and adds `org_settings.help_position_id`). `0033` to `0037` are the `<table>_rls_audit` recipes. `0038_taxonomy_constraints` replaces `tactus_fact_guard()` to skip generated columns (see [The recipe](#the-recipe)) and adds the fact recipe to the three fact tables: `group_membership_no_overlap` on `(org_id, group_id, org_person_id, valid_during)`, `position_holder_no_overlap` on `(org_id, position_id, org_person_id, valid_during)`, and `role_assignment_no_overlap` on `(org_id, org_person_id, role, scope_key, valid_during)`. So one person may hold a role for two scopes at once, but not twice for one.
 - **Reads.** `activeAt()` on these tables answers who is in a group, holds a position, or has a role at any instant; #38 compiles `InGroup`, `HoldsPosition`, and `HasRole` to the same predicates.
 
+## Attendance
+
+RSVPs, attendance values, and attendance marks ([domain model §4](../../docs/domain-model.md#4-intent-attendance-leave), #34) are declared in [`src/schema/attendance.ts`](src/schema/attendance.ts). Their value lists (`RSVP_VALUES`, `RSVP_SOURCES`, `ATTENDANCE_CATEGORIES`, `ATTENDANCE_SOURCES`), `absencePoints()`, `weightedCredit()`, `resolveWrite()`, and input contracts are in `@tactus/domain`; the commands are in [`@tactus/commands`](../commands/README.md#attendance).
+
+### Tables
+
+| Table                  | What it holds                                                                                                                                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rsvp`                 | `org_person_id`, `event_id`, `value`, `note` (`personal`), `source` (`self`, `admin`, `import`, or `automation`), and `recorded_at`. One per `(org_person_id, event_id)` (`rsvp_key`, invariant 4).                                              |
+| `attendance_value_def` | `name` (unique per org), `color`, `sort_order`, `category` (`present`, `partial`, `absent`, `excused`), `credit` (`numeric(4,3)` in `[0, 1]`, string mode; NULL excludes the value from the count), and `flag_in_debrief`.                   |
+| `attendance`           | `org_person_id`, `event_id`, `attendance_value_def_id`, `source` (`admin`, `kiosk`, `qr`, `leave`, or `import`), `attendance_note` (`sensitive`; not `note`, so key redaction doesn't also catch the RSVP note), and `recorded_at`. One per `(org_person_id, event_id)` (`attendance_key`). |
+
+- **Migrations.** `0039_attendance` is generated. `0040` to `0042` are the `<table>_rls_audit` recipes. `0043_attendance_guard` adds `tactus_attendance_guard()` and its trigger.
+- **The guard.** `attendance_guard` (`BEFORE INSERT OR UPDATE ON attendance FOR EACH ROW`) locks the event row and its type row `FOR SHARE`, so a concurrent cancellation or type change either waits for the write or is seen by it, and raises `P0001` with a literal message for a type that doesn't track attendance (invariant 5), a cancelled event (invariant 19), or an update from a non-leave `source` to `leave` (invariant 6). It's `SECURITY INVOKER`, with `search_path = ''`, schema-qualified names, no dynamic SQL, and `EXECUTE` revoked from `PUBLIC`. A missing event is left to the foreign key.
+
+### SQL builders
+
+In [`src/queries/attendance.ts`](src/queries/attendance.ts), built with the `sql` template only.
+
+- `absencePointsSql(credit, weight, rounding)` is `(1 − credit) × weight` in `numeric`, floored when `rounding` (bound, or an SQL expression) is `'floor'`, and 0 for a NULL credit. `weightedCreditSql(credit, weight)` is `credit × weight`, NULL for a NULL credit. A property test checks both against `absencePoints()` and `weightedCredit()`.
+- `countedAttendance({ eventId?, orgPersonId?, rounding? })` is a parenthesized subquery of the counted marks: `org_person_id`, `event_id`, `attendance_value_def_id`, `category`, `credit`, `weight` (the effective weight), `absence_points`, `weighted_credit`, `flag_in_debrief`, `source`, and `recorded_at`. Only marks on non-cancelled events whose type tracks attendance count. `rounding` defaults to the tenant's `org_settings.absence_rounding`. Unmarked absences aren't here (#62).
+- `recordedAsOf(table, at)` is `recorded_at <= at` for `rsvp` or `attendance`, plus every `import` RSVP: the one definition (K6), which #59's `timeTravelFilter()` wraps. Pass the tables themselves, not aliases.
+
 ## Custom fields
 
 Custom fields ([domain model §1](../../docs/domain-model.md#1-people-and-orgs), #116) are declared in [`src/schema/custom-fields.ts`](src/schema/custom-fields.ts). Their value lists and contracts (`CUSTOM_FIELD_ENTITIES`, `CUSTOM_FIELD_TYPES`, `CUSTOM_FIELD_VISIBILITY`, `CUSTOM_FIELD_KEY_PATTERN`, `CustomFieldOption`, `CustomValuesPatch`) are in `@tactus/domain`; the commands and `validateCustomValues()` are in [`@tactus/commands`](../commands/README.md#custom-fields).

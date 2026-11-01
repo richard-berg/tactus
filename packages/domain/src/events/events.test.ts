@@ -235,6 +235,45 @@ describe('the product event union', () => {
         role: 'org_admin',
         at: '2027-09-01T04:00:00Z',
       },
+      'attendance_value_def.defined': {
+        attendanceValueDefId: ID,
+        name: 'Late',
+        category: 'partial',
+      },
+      'attendance_value_def.changed': {
+        attendanceValueDefId: ID,
+        changedFields: ['credit'],
+      },
+      'rsvp.changed': {
+        orgPersonId: ID,
+        eventId: ID,
+        from: null,
+        to: 'yes',
+        source: 'self',
+        recordedAt: '2026-10-30T12:00:00Z',
+      },
+      'rsvp.write_superseded': {
+        orgPersonId: ID,
+        eventId: ID,
+        value: 'no',
+        source: 'self',
+        recordedAt: '2026-10-29T12:00:00Z',
+      },
+      'attendance.recorded': {
+        orgPersonId: ID,
+        eventId: ID,
+        from: { attendanceValueDefId: ID, category: 'absent' },
+        to: { attendanceValueDefId: ID, category: 'present' },
+        source: 'admin',
+        recordedAt: '2026-10-30T12:00:00Z',
+      },
+      'attendance.write_superseded': {
+        orgPersonId: ID,
+        eventId: ID,
+        attendanceValueDefId: ID,
+        source: 'leave',
+        recordedAt: '2026-10-29T12:00:00Z',
+      },
     };
     expect(types).toEqual(Object.keys(examples));
     for (const [type, payload] of Object.entries(examples)) {

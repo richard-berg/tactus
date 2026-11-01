@@ -1,0 +1,225 @@
+// `rsvp.record` and `importRsvp()` (#34). One RSVP per (person, event) (invariant 4), and the latest
+// `recorded_at` wins (decision 3, invariant 34): a late offline write never overwrites a newer answer.
+// A losing write changes no row, so it's kept as an `rsvp.write_superseded` event (ADR-030).
+import { Temporal } from '@tactus/clock';
+import { getOrgSettings, schema, truncateInstant, uuidv7 } from '@tactus/db';
+import {
+  RecordRsvpInput,
+  resolveWrite,
+  type RsvpSource,
+  type RsvpValue,
+} from '@tactus/domain';
+import { and, eq } from 'drizzle-orm';
+import type { HandlerContext } from '../context.ts';
+import { defineCommand, type CommandTx } from '../define.ts';
+import { CommandRejected } from '../errors.ts';
+import { operatorOnly } from '../people/policies.ts';
+import { tenantOf } from '../people/profile.ts';
+import { findEvent } from '../schedule/shared.ts';
+import { requireOrgPerson } from '../structure/shared.ts';
+
+const { rsvp } = schema;
+
+/** What a write did: changed the row, lost to a newer one, or repeated it exactly. */
+export type WriteOutcome = 'applied' | 'superseded' | 'unchanged';
+
+/** `recordedAt`, or the command's instant, truncated to microseconds and clamped to no later than now. */
+export function clampRecordedAt(
+  ctx: HandlerContext,
+  recordedAt: string | undefined,
+): Temporal.Instant {
+  const at =
+    recordedAt === undefined ? ctx.now : Temporal.Instant.from(recordedAt);
+  return truncateInstant(
+    Temporal.Instant.compare(at, ctx.now) > 0 ? ctx.now : at,
+  );
+}
+
+interface RsvpWrite {
+  orgId: string;
+  orgPersonId: string;
+  eventId: string;
+  value: RsvpValue;
+  note: string | null;
+  source: RsvpSource;
+  recordedAt: Temporal.Instant;
+}
+
+type RsvpRow = typeof rsvp.$inferSelect;
+
+/**
+ * Writes an RSVP with last-writer-wins. An exact repeat (same value, note, source, and time) does
+ * nothing. Otherwise the row is locked, and `resolveWrite()` decides: applied rows emit `rsvp.changed`,
+ * losing writes `rsvp.write_superseded`. `mayReplace` can refuse to replace a row (an import never
+ * replaces a member's or an admin's answer), which also counts as superseded. Concurrency-safe: a
+ * first write inserts with `ON CONFLICT DO NOTHING`, and if another transaction inserted first, it
+ * locks that row and resolves against it.
+ */
+async function writeRsvp(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  write: RsvpWrite,
+  mayReplace: (current: RsvpRow) => boolean = () => true,
+): Promise<WriteOutcome> {
+  const where = and(
+    eq(rsvp.orgId, write.orgId),
+    eq(rsvp.orgPersonId, write.orgPersonId),
+    eq(rsvp.eventId, write.eventId),
+  );
+  const same = (row: RsvpRow) =>
+    row.value === write.value &&
+    row.note === write.note &&
+    row.source === write.source &&
+    row.recordedAt.equals(write.recordedAt);
+  const ids = { orgPersonId: write.orgPersonId, eventId: write.eventId };
+  const recordedAt = write.recordedAt.toString();
+  const superseded = async (): Promise<WriteOutcome> => {
+    await tx.emit({
+      type: 'rsvp.write_superseded',
+      ...ids,
+      value: write.value,
+      source: write.source,
+      recordedAt,
+    });
+    return 'superseded';
+  };
+  // Read without a lock first: a lock assigns a transaction ID, which an exact repeat must not
+  // (invariant 41).
+  const [existing] = await tx.select().from(rsvp).where(where);
+  if (existing && same(existing)) return 'unchanged';
+  if (existing && !mayReplace(existing)) return superseded();
+  if (!existing) {
+    const inserted = await tx
+      .insert(rsvp)
+      .values({
+        orgId: write.orgId,
+        id: uuidv7(ctx.clock),
+        ...ids,
+        value: write.value,
+        note: write.note,
+        source: write.source,
+        recordedAt: write.recordedAt,
+      })
+      .onConflictDoNothing()
+      .returning({ id: rsvp.id });
+    if (inserted.length > 0) {
+      await tx.emit({
+        type: 'rsvp.changed',
+        ...ids,
+        from: null,
+        to: write.value,
+        source: write.source,
+        recordedAt,
+      });
+      return 'applied';
+    }
+  }
+  const [current] = await tx.select().from(rsvp).where(where).for('update');
+  if (!current) throw new Error('rsvp: the row vanished while locking it');
+  if (!mayReplace(current)) return superseded();
+  if (resolveWrite(current, write) === 'superseded') return superseded();
+  await tx
+    .update(rsvp)
+    .set({
+      value: write.value,
+      note: write.note,
+      source: write.source,
+      recordedAt: write.recordedAt,
+    })
+    .where(where);
+  await tx.emit({
+    type: 'rsvp.changed',
+    ...ids,
+    from: current.value as RsvpValue,
+    to: write.value,
+    source: write.source,
+    recordedAt,
+  });
+  return 'applied';
+}
+
+/**
+ * Records a person's RSVP to an event. `source` is `self` (default), `admin`, or `automation`.
+ * `recordedAt` defaults to the command's instant and is clamped to it. A cancelled event is
+ * `event_cancelled`; `partial` or `virtual` while the org hasn't enabled it is `rsvp_value_disabled`.
+ * Another org's person or event is `CommandNotFound`.
+ */
+export async function recordRsvp(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: RecordRsvpInput,
+): Promise<{ outcome: WriteOutcome }> {
+  const orgId = tenantOf(ctx);
+  const target = await findEvent(tx, orgId, input.eventId);
+  await requireOrgPerson(tx, orgId, input.orgPersonId);
+  if (target.status === 'cancelled') {
+    throw new CommandRejected('event_cancelled', { status: 409 });
+  }
+  if (input.value === 'partial' || input.value === 'virtual') {
+    const settings = await getOrgSettings(tx);
+    const enabled =
+      input.value === 'partial'
+        ? settings.rsvpPartialEnabled
+        : settings.rsvpVirtualEnabled;
+    if (!enabled) {
+      throw new CommandRejected('rsvp_value_disabled', { status: 409 });
+    }
+  }
+  const outcome = await writeRsvp(tx, ctx, {
+    orgId,
+    orgPersonId: input.orgPersonId,
+    eventId: input.eventId,
+    value: input.value,
+    note: input.note ?? null,
+    source: input.source ?? 'self',
+    recordedAt: clampRecordedAt(ctx, input.recordedAt),
+  });
+  return { outcome };
+}
+
+export const recordRsvpCommand = defineCommand({
+  type: 'rsvp.record',
+  scope: 'org',
+  input: RecordRsvpInput,
+  system: ['seed.synthetic'],
+  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  handler: recordRsvp,
+});
+
+export interface ImportRsvpInput {
+  orgPersonId: string;
+  eventId: string;
+  value: RsvpValue;
+  note?: string | null;
+}
+
+/**
+ * Writes an imported RSVP (#51, #132): `source = 'import'`, `recorded_at` = the command's instant (X1).
+ * It skips the cancelled-event and org-setting checks (#56 enables Partial when it maps CG's 0.5),
+ * and never replaces a `self`, `admin`, or `automation` RSVP: that write is superseded. A member's
+ * later answer replaces an imported one.
+ */
+export async function importRsvp(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: ImportRsvpInput,
+): Promise<{ outcome: WriteOutcome }> {
+  const orgId = tenantOf(ctx);
+  await findEvent(tx, orgId, input.eventId);
+  await requireOrgPerson(tx, orgId, input.orgPersonId);
+  const outcome = await writeRsvp(
+    tx,
+    ctx,
+    {
+      orgId,
+      orgPersonId: input.orgPersonId,
+      eventId: input.eventId,
+      value: input.value,
+      note: input.note ?? null,
+      source: 'import',
+      recordedAt: truncateInstant(ctx.now),
+    },
+    (current) => current.source === 'import',
+  );
+  return { outcome };
+}

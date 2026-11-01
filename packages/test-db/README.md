@@ -105,6 +105,16 @@ dbTest('reads as org A', async ({ db }) => {
 - `SYNTHETIC_GROUPS`, `SYNTHETIC_GROUP_MEMBERSHIPS`, `SYNTHETIC_POSITIONS`, `SYNTHETIC_POSITION_HOLDERS`, and `SYNTHETIC_ROLE_ASSIGNMENTS` are the rows (role assignments without the generated `scope_key`).
 - [src/taxonomy.test.ts](src/taxonomy.test.ts) covers coverage, isolation, invariant 1, the checks and the manual-only reference, `scope_key`, invariant 3 for all three fact tables (with a concurrent grant), the `activeAt()` read shape, and `seedTaxonomy()` itself.
 
+## Product fixtures: attendance
+
+[src/fixtures/product/attendance.ts](src/fixtures/product/attendance.ts), exported from `@tactus/test-db/fixtures`, seeds RSVPs and attendance (#34) on top of `seedSchedule()`. Notes are synthetic.
+
+- `seedAttendance(migrator)` runs `seedSchedule()`, then writes each org's attendance values, RSVPs, and marks inside `asTenant()` at `SYNTHETIC_NOW`. It's idempotent within a database, and it writes directly.
+- **Values** (`ORG_A_ATTENDANCE_VALUES`, `ORG_B_ATTENDANCE_VALUES`): the reference preset (R2): Present (`present`, 1), Late (`partial`, 0.5, flagged), Partial (`partial`, 0.5), Absent (`absent`, 0), and Excused (`excused`, NULL).
+- **Org A's spring production** (completed) has imported RSVPs (`ATTENDANCE_IMPORTED_AT`) and imported marks at each event's end, using every value: the linked person said no to rehearsal 2 and was marked Absent, and was Partial at the weight-2 retreat; the tenor was Absent at rehearsal 2 without saying no (AWOL); the bass has no marks. **The winter production** has members' RSVPs only: yes, `maybe`, a `partial`, and a no. Org B has one Present, one Absent, and one RSVP.
+- `SYNTHETIC_ATTENDANCE_VALUES`, `SYNTHETIC_RSVPS`, and `SYNTHETIC_ATTENDANCE` are the rows as Drizzle reads them back.
+- [src/attendance.test.ts](src/attendance.test.ts) covers coverage, isolation, invariants 1, 4, 5, 6, and 19 (including a concurrent cancellation), the arithmetic property test, `countedAttendance()`, `recordedAsOf()`, and `seedAttendance()` itself.
+
 ## Product fixtures: custom fields
 
 [src/fixtures/product/custom-fields.ts](src/fixtures/product/custom-fields.ts), exported from `@tactus/test-db/fixtures`, seeds custom fields (#116) on top of `seedOrgs()`. Values are synthetic.

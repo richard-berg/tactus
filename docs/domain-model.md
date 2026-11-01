@@ -206,6 +206,13 @@ erDiagram
 - When a leave is withdrawn or denied after approval, remove the attendance rows it created (`source = leave`).
 - **As of an instant (interview, 2026-11-01):** a leave counts only if it was approved at or before that instant, so replays are faithful.
 
+**Built (2026-11, #34):** the tables are `rsvp`, `attendance_value_def`, and `attendance`, all forced-RLS tenant tables with the audit recipe; see "Attendance" in [`packages/db/README.md`](../packages/db/README.md#attendance) and [`packages/commands/README.md`](../packages/commands/README.md#attendance). Leave is #117.
+- **`rsvp.source`** is `self`, `admin`, `import`, or `automation` (X1, K12). Imports write `import` with the import's instant as `recorded_at`; `recordedAsOf()` in `@tactus/db`, the one definition of "recorded by this instant" (K6), shows `import` RSVPs at every instant.
+- **The guard trigger** `attendance_guard` (`tactus_attendance_guard()`, `SECURITY INVOKER`) enforces invariants 5, 19, and the database half of 6 for every writer: it locks the event and its type `FOR SHARE` and raises `P0001` with a literal message for a type that doesn't track attendance, a cancelled event, or an update that turns a real mark into a leave mark. The commands check first and reject with `event_not_attendance_tracked` or `event_cancelled`.
+- **Last writer wins** (invariant 34): the latest `recorded_at` wins, and a tie goes to the later arrival. A real mark always replaces a leave mark and a leave mark never replaces a real one, whatever the times. `recordedAt` from a client is clamped to no later than now. A losing write changes no row, so it's kept as an `rsvp.write_superseded` or `attendance.write_superseded` domain event (ADR-030). An exact repeat does nothing. `importRsvp()` never replaces a non-import RSVP.
+- **Exact arithmetic:** credits are `numeric(4,3)` in `[0, 1]` and weights `numeric(5,2)`, read as strings. `absencePoints()` and `weightedCredit()` in `@tactus/domain` compute in scaled integers, and `absencePointsSql()` and `weightedCreditSql()` in `numeric`; a property test keeps them equal.
+- **What scores count:** `countedAttendance()` covers marks only, on non-cancelled events whose type tracks attendance, with the effective weight; marks on events that later stop qualifying are kept and ignored. Unmarked absences are #62's.
+- The attendance note is the column `attendance_note`, so log redaction by key doesn't also catch the RSVP `note`.
 ## 5. Groups, positions, roles, audiences
 
 | Entity | Key fields | Time-ranged? |
@@ -519,9 +526,9 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 2. An org-A request for an org-B resource returns 404 (cross-tenant tests, ADR-021).
 3. No overlapping `valid_during` ranges for the same key in any time-ranged table.
    - Every time-ranged table proves it by calling `describeNoOverlap()` from `@tactus/test-db` (2026-11, #29). `section_assignment` does in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts) (#31).
-4. One Rsvp and one Attendance per `(org_person, event)`.
-5. Attendance only on events whose type tracks attendance.
-6. A leave never overwrites a non-leave attendance mark.
+4. One Rsvp and one Attendance per `(org_person, event)`. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
+5. Attendance only on events whose type tracks attendance. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
+6. A leave never overwrites a non-leave attendance mark. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
 7. Production state transitions follow the state machine.
 8. Expression groups form a directed acyclic graph.
 9. Audience compilation emits only parameterized SQL; fuzz tests find no injection.
@@ -538,7 +545,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock. The end-to-end tests are #59's.
 17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule). Better Auth's internal reads are a documented library exception (ADR-009).
 18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
-19. Attendance can't be recorded for a cancelled event.
+19. Attendance can't be recorded for a cancelled event. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
 20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.
 21. No message template can reference a `sensitive` field.
 22. A reminder rule never messages a person on approved leave on the day it fires, never lists an event their leave marked, and never messages the same person twice in one run (wording updated in the interview, 2026-11-01).
@@ -553,7 +560,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 31. No list mail reaches a person before their AddedNotice was sent.
 32. A `restricted` or `suspended` org sends no outbound mail.
 33. Every operator read of tenant data has a SupportAccessLog row.
-34. A late-arriving offline write never overwrites a value with a later `recorded_at`.
+34. A late-arriving offline write never overwrites a value with a later `recorded_at`. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
 35. A `kiosk` credential can't read anything beyond the day's expected roster, or write anything but check-ins.
 36. Being over quota never blocks reads, exports, RSVPs, attendance, login codes, account and security mail, or urgent notifications.
 37. LedgerEntries are never updated or deleted, except by tenant purge or person purge. An entry can be reversed at most once.

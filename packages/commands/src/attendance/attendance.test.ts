@@ -1,0 +1,738 @@
+// RSVP and attendance commands (#34), run through runCommand() as tactus_app after seedAttendance().
+import { Temporal } from '@tactus/clock';
+import { countedAttendance, type Actor } from '@tactus/db';
+import { canary } from '@tactus/observability/testing';
+import { dbTest, type FreshDb } from '@tactus/test-db';
+import {
+  asTenant,
+  ORG_A,
+  ORG_A_ATTENDANCE_VALUES,
+  ORG_A_EVENTS,
+  ORG_A_PEOPLE,
+  ORG_B,
+  ORG_B_ATTENDANCE_VALUES,
+  ORG_B_EVENTS,
+  ORG_B_PEOPLE,
+  PERSON_LINKED,
+  seedAttendance,
+  SYNTHETIC_EVENTS,
+  SYNTHETIC_NOW,
+  SYNTHETIC_OPERATOR,
+} from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import type { Client, Pool } from 'pg';
+import { describe, expect, test } from 'vitest';
+import { z } from 'zod';
+import type { CommandContext } from '../context.ts';
+import { defineCommand, type CommandDefinition } from '../define.ts';
+import {
+  CommandForbidden,
+  CommandNotFound,
+  CommandRejected,
+} from '../errors.ts';
+import { updateOrgSettingsCommand } from '../people/index.ts';
+import { commands } from '../registry.ts';
+import { runCommand } from '../run.ts';
+import { setEventStatusCommand } from '../schedule/index.ts';
+import { systemActor } from '../system.ts';
+import { context } from '../testing/fixtures.ts';
+import {
+  attendanceCommands,
+  createAttendanceValueDefCommand,
+  importAttendance,
+  importRsvp,
+  recordAttendanceCommand,
+  recordRsvpCommand,
+  updateAttendanceValueDefCommand,
+  writeLeaveMark,
+} from './index.ts';
+
+const OPERATOR: Actor = { kind: 'person', id: SYNTHETIC_OPERATOR };
+const NON_OPERATOR: Actor = { kind: 'person', id: PERSON_LINKED };
+const ANONYMOUS: Actor = { kind: 'anonymous' };
+const V = ORG_A_ATTENDANCE_VALUES;
+const SPRING = ORG_A_EVENTS.spring;
+const WINTER = ORG_A_EVENTS.winter;
+const NOW = SYNTHETIC_NOW;
+const [A_LIN, A_ALTO, , A_BASS] = ORG_A_PEOPLE.map((p) => p.id) as [
+  string,
+  string,
+  string,
+  string,
+];
+const [B_LIN] = ORG_B_PEOPLE.map((p) => p.id) as [string];
+
+const inOrg = (actor: Actor = OPERATOR, orgId = ORG_A): CommandContext =>
+  context({ orgId, actor });
+const asSystem = (purpose: string) =>
+  context({ orgId: ORG_A, actor: systemActor(purpose), source: 'system' });
+
+async function seeded(freshDb: FreshDb) {
+  const migrator = await freshDb.migrator();
+  await seedAttendance(migrator);
+  return { migrator, pool: freshDb.appPool() };
+}
+
+const rowsOf = <T>(
+  migrator: Client,
+  text: string,
+  params: unknown[] = [],
+  orgId = ORG_A,
+) =>
+  asTenant(migrator, orgId, async () => {
+    const { rows } = await migrator.query(text, params);
+    return rows as T[];
+  });
+
+interface EventRow {
+  type: string;
+  payload: Record<string, unknown>;
+  command: string;
+  xact_id: string;
+}
+
+const eventsOf = (migrator: Client, orgId = ORG_A) =>
+  rowsOf<EventRow>(
+    migrator,
+    `select type, payload, command, xact_id::text from domain_event
+     order by domain_event.xact_id, domain_event.seq`,
+    [],
+    orgId,
+  );
+
+const auditOf = (migrator: Client, table: string) =>
+  rowsOf<{ op: string; row_id: string; xact_id: string }>(
+    migrator,
+    `select op, row_id, xact_id::text from audit_log
+     where table_name = $1 order by audit_log.xact_id, audit_log.xact_seq`,
+    [table],
+  );
+
+const STATE_TABLES = [
+  'domain_event',
+  'audit_log',
+  'rsvp',
+  'attendance',
+  'attendance_value_def',
+] as const;
+
+const snapshot = (migrator: Client) =>
+  rowsOf<{ counts: Record<string, number> }>(
+    migrator,
+    `select json_build_object(${STATE_TABLES.map(
+      (t) => `'${t}', (select count(*) from ${t})`,
+    ).join(', ')}) as counts`,
+  ).then((rows) => rows[0]?.counts);
+
+const run = (pool: Pool, command: unknown, input: unknown, ctx = inOrg()) =>
+  runCommand(pool, ctx, command as CommandDefinition, input);
+
+const outcome = (pool: Pool, command: unknown, input: unknown, ctx = inOrg()) =>
+  (run(pool, command, input, ctx) as Promise<{ outcome: string }>).then(
+    (r) => r.outcome,
+  );
+
+const rejection = async (promise: Promise<unknown>) => {
+  const error: unknown = await promise.catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(CommandRejected);
+  return error as CommandRejected;
+};
+
+/** One row's value and `recorded_at`, as ISO text. */
+const rsvpOf = (migrator: Client, person: string, eventId: string) =>
+  rowsOf<{ value: string; source: string; recorded_at: string }>(
+    migrator,
+    `select value, source, to_char(recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') as recorded_at
+     from rsvp where org_person_id = $1 and event_id = $2`,
+    [person, eventId],
+  ).then((rows) => rows[0]);
+
+const markOf = (migrator: Client, person: string, eventId: string) =>
+  rowsOf<{ value: string; source: string; recorded_at: string }>(
+    migrator,
+    `select attendance_value_def_id as value, source,
+       to_char(recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') as recorded_at
+     from attendance where org_person_id = $1 and event_id = $2`,
+    [person, eventId],
+  ).then((rows) => rows[0]);
+
+/** An instant as `to_char()` above prints it. */
+const iso = (at: Temporal.Instant | string) =>
+  Temporal.Instant.from(at.toString())
+    .toZonedDateTimeISO('UTC')
+    .toPlainDateTime()
+    .toString({ fractionalSecondDigits: 6 });
+
+/** A synthetic command around an operation, for the operations with no command. */
+const wrap = <I extends z.ZodType>(
+  type: string,
+  input: I,
+  op: (
+    tx: Parameters<CommandDefinition['handler']>[0],
+    ctx: Parameters<CommandDefinition['handler']>[1],
+    input: z.infer<I>,
+  ) => Promise<unknown>,
+) =>
+  defineCommand({
+    type,
+    scope: 'org',
+    input,
+    authorize: () => Promise.resolve(),
+    handler: op,
+  });
+
+const ImportRsvp = z.object({
+  orgPersonId: z.uuid(),
+  eventId: z.uuid(),
+  value: z.enum(['yes', 'no', 'maybe', 'partial', 'virtual']),
+});
+const importRsvpCommand = wrap('synthetic.import_rsvp', ImportRsvp, importRsvp);
+const Mark = z.object({
+  orgPersonId: z.uuid(),
+  eventId: z.uuid(),
+  attendanceValueDefId: z.uuid(),
+});
+const importAttendanceCommand = wrap(
+  'synthetic.import_attendance',
+  Mark,
+  importAttendance,
+);
+const leaveCommand = wrap('synthetic.write_leave_mark', Mark, writeLeaveMark);
+
+interface Case {
+  command: CommandDefinition;
+  event: string;
+  table: string;
+  seeds: boolean;
+  input: (n: number) => unknown;
+  orgB: unknown;
+  created?: string;
+}
+
+const CASES: Case[] = [
+  {
+    command: createAttendanceValueDefCommand,
+    event: 'attendance_value_def.defined',
+    table: 'attendance_value_def',
+    seeds: true,
+    input: (n) => ({
+      name: `Synthetic value ${String(n)}`,
+      color: '#123456',
+      category: 'present',
+      credit: 1,
+    }),
+    orgB: undefined,
+    created: 'attendanceValueDefId',
+  },
+  {
+    command: updateAttendanceValueDefCommand,
+    event: 'attendance_value_def.changed',
+    table: 'attendance_value_def',
+    seeds: false,
+    input: (n) => ({ attendanceValueDefId: V.late, name: `Late ${String(n)}` }),
+    orgB: { attendanceValueDefId: ORG_B_ATTENDANCE_VALUES.late, name: 'X' },
+  },
+  {
+    command: recordRsvpCommand,
+    event: 'rsvp.changed',
+    table: 'rsvp',
+    seeds: true,
+    input: (n) => ({
+      orgPersonId: A_BASS,
+      eventId: WINTER.rehearsal2,
+      value: n % 2 === 1 ? 'yes' : 'no',
+    }),
+    orgB: { orgPersonId: B_LIN, eventId: WINTER.rehearsal2, value: 'yes' },
+  },
+  {
+    command: recordAttendanceCommand,
+    event: 'attendance.recorded',
+    table: 'attendance',
+    seeds: true,
+    input: (n) => ({
+      orgPersonId: A_BASS,
+      eventId: SPRING.rehearsal1,
+      attendanceValueDefId: n % 2 === 1 ? V.present : V.absent,
+      source: 'admin',
+    }),
+    orgB: {
+      orgPersonId: A_BASS,
+      eventId: ORG_B_EVENTS.spring.rehearsal1,
+      attendanceValueDefId: V.present,
+      source: 'admin',
+    },
+  },
+];
+
+describe('the registry', () => {
+  test('lists every attendance command; the seeded ones list only seed.synthetic', () => {
+    expect(commands).toEqual(expect.arrayContaining([...attendanceCommands]));
+    expect(CASES.map((c) => c.command)).toEqual([...attendanceCommands]);
+    expect(
+      attendanceCommands.filter((c) => c.system.length > 0).map((c) => c.type),
+    ).toEqual([
+      'attendance_value_def.create',
+      'rsvp.record',
+      'attendance.record',
+    ]);
+    for (const command of attendanceCommands) {
+      expect(command.system).toEqual(
+        command.system.length ? ['seed.synthetic'] : [],
+      );
+    }
+  });
+});
+
+describe.each(CASES)('$command.type', (c) => {
+  dbTest(
+    'authorization: the operator, and seed.synthetic if listed; nobody else; org-B IDs are not found',
+    async ({ freshDb }) => {
+      const { pool } = await seeded(freshDb);
+      await run(pool, c.command, c.input(1));
+      const refused = [
+        inOrg(NON_OPERATOR),
+        inOrg(ANONYMOUS),
+        asSystem('import.commit'),
+        ...(c.seeds ? [] : [asSystem('seed.synthetic')]),
+      ];
+      for (const ctx of refused) {
+        await expect(
+          run(pool, c.command, c.input(2), ctx),
+        ).rejects.toBeInstanceOf(CommandForbidden);
+      }
+      if (c.seeds) {
+        await run(pool, c.command, c.input(2), asSystem('seed.synthetic'));
+      }
+      if (c.orgB !== undefined) {
+        await expect(run(pool, c.command, c.orgB)).rejects.toBeInstanceOf(
+          CommandNotFound,
+        );
+      }
+    },
+  );
+
+  dbTest(
+    'emits exactly its event, in the same transaction as its audit rows; a create returns the new ID',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const output = (await run(pool, c.command, c.input(1))) as Record<
+        string,
+        unknown
+      >;
+      const events = await eventsOf(migrator);
+      expect(events.map((e) => [e.type, e.command])).toEqual([
+        [c.event, c.command.type],
+      ]);
+      const xact = events[0]?.xact_id;
+      const written = (await auditOf(migrator, c.table)).filter(
+        (r) => r.xact_id === xact,
+      );
+      expect(written.length).toBeGreaterThan(0);
+      if (c.created !== undefined) {
+        expect(written).toContainEqual(
+          expect.objectContaining({ op: 'insert', row_id: output[c.created] }),
+        );
+      }
+    },
+  );
+});
+
+describe('rejections', () => {
+  const cases: [string, CommandDefinition, Record<string, unknown>, string][] =
+    [
+      [
+        'attendance_value_def.create: a taken name',
+        createAttendanceValueDefCommand,
+        { name: 'Late', color: '#123456', category: 'partial', credit: 0.5 },
+        'name_taken',
+      ],
+      [
+        'attendance_value_def.update: a taken name',
+        updateAttendanceValueDefCommand,
+        { attendanceValueDefId: V.partial, name: 'Late' },
+        'name_taken',
+      ],
+      [
+        'attendance_value_def.update: the category of a used value',
+        updateAttendanceValueDefCommand,
+        { attendanceValueDefId: V.late, category: 'present' },
+        'attendance_value_in_use',
+      ],
+      [
+        'rsvp.record: virtual while disabled',
+        recordRsvpCommand,
+        { orgPersonId: A_BASS, eventId: WINTER.rehearsal4, value: 'virtual' },
+        'rsvp_value_disabled',
+      ],
+      [
+        'rsvp.record: a cancelled event',
+        recordRsvpCommand,
+        {
+          orgPersonId: A_BASS,
+          eventId: WINTER.cancelledRehearsal,
+          value: 'yes',
+        },
+        'event_cancelled',
+      ],
+      [
+        'attendance.record: a cancelled event',
+        recordAttendanceCommand,
+        {
+          orgPersonId: A_BASS,
+          eventId: WINTER.cancelledRehearsal,
+          attendanceValueDefId: V.present,
+          source: 'admin',
+        },
+        'event_cancelled',
+      ],
+      [
+        'attendance.record: a type that does not track attendance',
+        recordAttendanceCommand,
+        {
+          orgPersonId: A_BASS,
+          eventId: ORG_A_EVENTS.social,
+          attendanceValueDefId: V.present,
+          source: 'kiosk',
+        },
+        'event_not_attendance_tracked',
+      ],
+    ];
+
+  dbTest(
+    'each has its code, writes no state, event, or audit row, and quotes no input value',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const before = await snapshot(migrator);
+      for (const [label, command, input, code] of cases) {
+        const error = await rejection(run(pool, command, input));
+        expect({ code: error.code, status: error.status }, label).toEqual({
+          code,
+          status: 409,
+        });
+        const text = `${error.message} ${JSON.stringify(error)}`;
+        for (const value of Object.values(input)) {
+          if (typeof value === 'string' && value.length >= 8) {
+            expect(text, label).not.toContain(value);
+          }
+        }
+        expect(await snapshot(migrator), label).toEqual(before);
+      }
+    },
+  );
+});
+
+describe('last writer wins (invariant 34)', () => {
+  dbTest(
+    'RSVPs: later replaces, earlier is superseded with no audit row, equal replaces, the future is clamped, a repeat is a no-op',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const key = { orgPersonId: A_LIN, eventId: WINTER.rehearsal1 };
+      const write = (value: string, recordedAt?: string) =>
+        outcome(pool, recordRsvpCommand, { ...key, value, recordedAt });
+      const t = (day: string) => `2026-10-${day}T12:00:00Z`;
+      expect(await write('no', t('25'))).toBe('applied');
+      const auditBefore = (await auditOf(migrator, 'rsvp')).length;
+      const seen = (await eventsOf(migrator)).length;
+      expect(await write('maybe', t('23'))).toBe('superseded');
+      expect(await rsvpOf(migrator, key.orgPersonId, key.eventId)).toEqual({
+        value: 'no',
+        source: 'self',
+        recorded_at: iso(t('25')),
+      });
+      expect(await auditOf(migrator, 'rsvp')).toHaveLength(auditBefore);
+      expect(
+        (await eventsOf(migrator)).slice(seen).map((e) => [e.type, e.payload]),
+      ).toEqual([
+        [
+          'rsvp.write_superseded',
+          { ...key, value: 'maybe', source: 'self', recordedAt: t('23') },
+        ],
+      ]);
+      expect(await write('maybe', t('25'))).toBe('applied');
+      expect(
+        (await rsvpOf(migrator, key.orgPersonId, key.eventId))?.value,
+      ).toBe('maybe');
+      expect(await write('yes', '2027-01-01T00:00:00Z')).toBe('applied');
+      expect(
+        (await rsvpOf(migrator, key.orgPersonId, key.eventId))?.recorded_at,
+      ).toBe(iso(NOW));
+      const before = await snapshot(migrator);
+      expect(await write('yes', '2027-06-01T00:00:00Z')).toBe('unchanged');
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    'attendance: later replaces, earlier is superseded, equal replaces; a real mark beats a leave mark, never the reverse',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const key = { orgPersonId: A_LIN, eventId: SPRING.rehearsal1 };
+      const write = (attendanceValueDefId: string, recordedAt?: string) =>
+        outcome(pool, recordAttendanceCommand, {
+          ...key,
+          attendanceValueDefId,
+          source: 'admin',
+          recordedAt,
+        });
+      expect(await write(V.late, '2026-06-01T00:00:00Z')).toBe('applied');
+      const auditBefore = (await auditOf(migrator, 'attendance')).length;
+      expect(await write(V.absent, '2026-05-01T00:00:00Z')).toBe('superseded');
+      expect(await auditOf(migrator, 'attendance')).toHaveLength(auditBefore);
+      expect(
+        (await markOf(migrator, key.orgPersonId, key.eventId))?.value,
+      ).toBe(V.late);
+      expect(await write(V.present, '2026-06-01T00:00:00Z')).toBe('applied');
+      const [last] = (await eventsOf(migrator)).slice(-1);
+      expect(last?.payload).toEqual({
+        ...key,
+        from: { attendanceValueDefId: V.late, category: 'partial' },
+        to: { attendanceValueDefId: V.present, category: 'present' },
+        source: 'admin',
+        recordedAt: '2026-06-01T00:00:00Z',
+      });
+      // A leave mark never replaces it: no-op, no event.
+      const before = await snapshot(migrator);
+      expect(
+        await outcome(pool, leaveCommand, {
+          ...key,
+          attendanceValueDefId: V.excused,
+        }),
+      ).toBe('unchanged');
+      expect(await snapshot(migrator)).toEqual(before);
+      // A leave mark where there's none, then a real mark recorded earlier still replaces it.
+      const bass = { orgPersonId: A_BASS, eventId: SPRING.rehearsal2 };
+      expect(
+        await outcome(pool, leaveCommand, {
+          ...bass,
+          attendanceValueDefId: V.excused,
+        }),
+      ).toBe('applied');
+      expect((await markOf(migrator, A_BASS, SPRING.rehearsal2))?.source).toBe(
+        'leave',
+      );
+      expect(
+        await outcome(pool, recordAttendanceCommand, {
+          ...bass,
+          attendanceValueDefId: V.absent,
+          source: 'admin',
+          recordedAt: '2026-01-01T00:00:00Z',
+        }),
+      ).toBe('applied');
+      expect(await markOf(migrator, A_BASS, SPRING.rehearsal2)).toEqual({
+        value: V.absent,
+        source: 'admin',
+        recorded_at: iso('2026-01-01T00:00:00Z'),
+      });
+    },
+  );
+
+  dbTest(
+    'two concurrent writes end with the later recorded_at, with one changed event per applied write',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const key = { orgPersonId: A_BASS, eventId: WINTER.rehearsal1 };
+      const outcomes = await Promise.all(
+        (
+          [
+            ['no', '2026-10-20T00:00:00Z'],
+            ['yes', '2026-10-22T00:00:00Z'],
+          ] as const
+        ).map(([value, recordedAt]) =>
+          outcome(pool, recordRsvpCommand, { ...key, value, recordedAt }),
+        ),
+      );
+      expect(
+        await rsvpOf(migrator, key.orgPersonId, key.eventId),
+      ).toMatchObject({
+        value: 'yes',
+        recorded_at: iso('2026-10-22T00:00:00Z'),
+      });
+      const events = (await eventsOf(migrator)).map((e) => e.type);
+      expect(events.filter((t) => t === 'rsvp.changed')).toHaveLength(
+        outcomes.filter((o) => o === 'applied').length,
+      );
+      expect(events.filter((t) => t === 'rsvp.write_superseded')).toHaveLength(
+        outcomes.filter((o) => o === 'superseded').length,
+      );
+    },
+  );
+
+  dbTest(
+    "importRsvp() never replaces a member's or an admin's answer; a member's later answer replaces an import; importAttendance() records at the event's end",
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      expect(
+        await outcome(pool, importRsvpCommand, {
+          orgPersonId: A_LIN,
+          eventId: WINTER.rehearsal1,
+          value: 'no',
+        }),
+      ).toBe('superseded');
+      expect((await rsvpOf(migrator, A_LIN, WINTER.rehearsal1))?.source).toBe(
+        'self',
+      );
+      expect(
+        await outcome(pool, importRsvpCommand, {
+          orgPersonId: A_LIN,
+          eventId: SPRING.rehearsal1,
+          value: 'maybe',
+        }),
+      ).toBe('applied');
+      expect(
+        await outcome(pool, recordRsvpCommand, {
+          orgPersonId: A_LIN,
+          eventId: SPRING.rehearsal1,
+          value: 'yes',
+        }),
+      ).toBe('applied');
+      expect(await rsvpOf(migrator, A_LIN, SPRING.rehearsal1)).toMatchObject({
+        value: 'yes',
+        source: 'self',
+      });
+      expect(
+        await outcome(pool, importAttendanceCommand, {
+          orgPersonId: A_BASS,
+          eventId: SPRING.rehearsal4,
+          attendanceValueDefId: V.present,
+        }),
+      ).toBe('applied');
+      const end = SYNTHETIC_EVENTS.find(
+        (e) => e.id === SPRING.rehearsal4,
+      )?.endsAt;
+      expect(await markOf(migrator, A_BASS, SPRING.rehearsal4)).toEqual({
+        value: V.present,
+        source: 'import',
+        recorded_at: iso(end ?? ''),
+      });
+    },
+  );
+});
+
+describe('RSVP rules', () => {
+  dbTest(
+    "partial and virtual need the org's setting; RSVPs before a cancellation stay",
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const inB = inOrg(OPERATOR, ORG_B);
+      const answer = (value: string) =>
+        outcome(
+          pool,
+          recordRsvpCommand,
+          {
+            orgPersonId: B_LIN,
+            eventId: ORG_B_EVENTS.winter.rehearsal1,
+            value,
+          },
+          inB,
+        );
+      for (const value of ['partial', 'virtual']) {
+        expect((await rejection(answer(value))).code, value).toBe(
+          'rsvp_value_disabled',
+        );
+      }
+      await run(
+        pool,
+        updateOrgSettingsCommand,
+        { rsvpPartialEnabled: true, rsvpVirtualEnabled: true },
+        inB,
+      );
+      expect(await answer('partial')).toBe('applied');
+      expect(await answer('virtual')).toBe('applied');
+      await run(pool, recordRsvpCommand, {
+        orgPersonId: A_BASS,
+        eventId: WINTER.rehearsal4,
+        value: 'yes',
+      });
+      await run(pool, setEventStatusCommand, {
+        eventId: WINTER.rehearsal4,
+        status: 'cancelled',
+      });
+      expect((await rsvpOf(migrator, A_BASS, WINTER.rehearsal4))?.value).toBe(
+        'yes',
+      );
+      expect(
+        (
+          await rejection(
+            run(pool, recordRsvpCommand, {
+              orgPersonId: A_BASS,
+              eventId: WINTER.rehearsal4,
+              value: 'no',
+            }),
+          )
+        ).code,
+      ).toBe('event_cancelled');
+    },
+  );
+});
+
+describe('attendance values', () => {
+  dbTest(
+    "changing a used value's credit is allowed and re-scores countedAttendance()",
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const points = () =>
+        asTenant(migrator, ORG_A, async () => {
+          const { rows } = await drizzle({ client: migrator }).execute<{
+            points: string;
+          }>(
+            sql`select c.absence_points::text as points from ${countedAttendance(
+              {
+                eventId: SPRING.rehearsal1,
+                orgPersonId: A_ALTO,
+                rounding: 'none',
+              },
+            )} c`,
+          );
+          return rows.map((r) => Number(r.points));
+        });
+      expect(await points()).toEqual([0.5]);
+      expect(
+        await run(pool, updateAttendanceValueDefCommand, {
+          attendanceValueDefId: V.late,
+          credit: '0.25',
+        }),
+      ).toEqual({ changed: ['credit'] });
+      expect(await points()).toEqual([0.75]);
+    },
+  );
+});
+
+describe('leaks', () => {
+  dbTest(
+    'no domain event payload contains the RSVP note or the attendance note',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const rsvpNote = canary('rsvp-note');
+      const markNote = canary('attendance-note');
+      await run(pool, recordRsvpCommand, {
+        orgPersonId: A_BASS,
+        eventId: WINTER.concert,
+        value: 'maybe',
+        note: rsvpNote,
+      });
+      await run(pool, recordRsvpCommand, {
+        orgPersonId: A_BASS,
+        eventId: WINTER.concert,
+        value: 'no',
+        note: rsvpNote,
+        recordedAt: '2026-01-01T00:00:00Z',
+      });
+      for (const recordedAt of [undefined, '2026-01-01T00:00:00Z']) {
+        await run(pool, recordAttendanceCommand, {
+          orgPersonId: A_BASS,
+          eventId: SPRING.concert,
+          attendanceValueDefId: V.present,
+          source: 'qr',
+          attendanceNote: markNote,
+          recordedAt,
+        });
+      }
+      const text = JSON.stringify(await eventsOf(migrator));
+      expect(text).toContain('rsvp.write_superseded');
+      expect(text).toContain('attendance.write_superseded');
+      expect(text).not.toContain(rsvpNote);
+      expect(text).not.toContain(markNote);
+    },
+  );
+});

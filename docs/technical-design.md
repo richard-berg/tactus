@@ -1051,6 +1051,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
   - Each queued write carries the time it was made on the device as its `recorded_at`. On arrival it's clamped so it can't be later than the server's current time, or earlier than the start of the device's offline window.
   - **The write with the latest `recorded_at` wins.** Both versions are kept: the winner in the audit log, and the loser in the domain event log.
     - **Interview (2026-11-01):** a losing write changes no row, so it writes no audit row. Instead it emits a `*.write_superseded` domain event (e.g., `rsvp.write_superseded`) carrying its value and `recorded_at`.
+    - **Built (2026-11, #34):** `rsvp.record` and `attendance.record` keep a losing write as `rsvp.write_superseded` or `attendance.write_superseded`, not an audit row. A real mark beats a leave mark whatever the times, and `recordedAt` is clamped to no later than now. See "Attendance" in [`packages/commands/README.md`](../packages/commands/README.md#attendance).
   - Existing rules still apply; for example, a real attendance mark beats a leave mark.
   - If someone's write lost, the app shows them the final value.
 - **Kiosk devices:**
