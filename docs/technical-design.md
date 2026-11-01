@@ -61,7 +61,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - pnpm workspaces + Turborepo, hosted on GitHub.
 - **Toolchain (2026-10-11, #11):**
   - Node 26 (Active LTS from late Oct 2026), pinned in `.nvmrc` and `engines`. `packageManager` pins pnpm.
-  - TypeScript 6.0, not 7: typescript-eslint's type-checked rules need TypeScript < 6.1. Revisit when typescript-eslint supports 7.
+  - TypeScript 6.0, not 7: typescript-eslint's type-checked rules need TypeScript < 6.1. Revisit when typescript-eslint supports 7 (upstream targets 7.1). Until then a `renovate.json` rule holds `typescript` below 7.
   - Package names are `@tactus/*`.
   - Packages build to `dist/` with `tsc`. Their `exports` also have a `@tactus/source` condition that points at `src/`. tsc, ESLint, and Vitest resolve through it, so typecheck, lint, and test never wait for a build. Node uses `dist/` at runtime.
 - Layout:

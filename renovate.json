@@ -28,6 +28,11 @@
   ],
   "packageRules": [
     {
+      "description": "TypeScript stays on 6 until typescript-eslint supports 7.1 (ADR-002; typescript-eslint/typescript-eslint#10940)",
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<7"
+    },
+    {
       "description": "Tests run on the oldest supported Postgres (ADR-004); raising it is a decision, not an update",
       "matchDatasources": ["docker"],
       "matchDepNames": ["postgres"],
