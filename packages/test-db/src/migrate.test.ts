@@ -12,6 +12,7 @@ const journal = JSON.parse(
 ) as { entries: unknown[] };
 
 const INSUFFICIENT_PRIVILEGE = '42501';
+const RAISE_EXCEPTION = 'P0001';
 
 async function applied(client: Client) {
   const { rows } = await client.query<{ hash: string; created_at: string }>(
@@ -45,7 +46,7 @@ async function emptyDatabase(
   await admin.query(
     `create database ${escapeIdentifier(name)} template template0 owner ${escapeIdentifier(ROLES.migrator)}`,
   );
-  return async (role: 'app' | 'migrator') => {
+  return async (role: 'app' | 'migrator' | 'superuser') => {
     const client = await connect(config, config[role], name);
     clients.push(client);
     return client;
@@ -80,6 +81,27 @@ dbTest(
     // The app role can't create the migrations schema. Drizzle wraps the pg error as `cause`.
     await expect(migrate(await open('app'))).rejects.toMatchObject({
       cause: { code: INSUFFICIENT_PRIVILEGE },
+    });
+  },
+);
+
+dbTest(
+  "migrate() fails when it can't revoke CREATE on public, as in a database upgraded from before PG15",
+  async ({ tactusTestDb, onTestFinished }) => {
+    const open = await emptyDatabase(tactusTestDb, onTestFinished);
+    const admin = await open('superuser');
+    // The pre-PG15 ACL: the bootstrap superuser owns public, and PUBLIC may create in it.
+    await admin.query(
+      `alter schema public owner to ${escapeIdentifier(tactusTestDb.superuser.user)}`,
+    );
+    await admin.query('grant create on schema public to public');
+    await expect(migrate(await open('migrator'))).rejects.toMatchObject({
+      cause: {
+        code: RAISE_EXCEPTION,
+        message: expect.stringContaining(
+          'tactus_app can still CREATE in schema public',
+        ) as unknown,
+      },
     });
   },
 );

@@ -2,6 +2,7 @@ import {
   getTableColumns,
   getTableName,
   is,
+  sql,
   type BuildColumns,
   type BuildExtraConfigColumns,
 } from 'drizzle-orm';
@@ -18,6 +19,7 @@ import {
   PgTime,
   PgTimestamp,
   PgTimestampString,
+  pgPolicy,
   pgTable,
   primaryKey,
   uniqueIndex,
@@ -40,6 +42,24 @@ export type TableKind = 'tenant' | 'global';
 
 /** The column that leads every tenant table's primary key, indexes, and tenant foreign keys (ADR-004). */
 export const ORG_ID = 'org_id';
+
+/** The row-level security policy `tenantTable()` attaches (ADR-021). Migration 0001 defines `tactus_org_id()`. */
+export const TENANT_POLICY = {
+  name: 'tenant_isolation',
+  /** How Postgres prints the `USING` and `WITH CHECK` expressions back (`pg_get_expr`). */
+  expression: '(org_id = tactus_org_id())',
+} as const;
+
+function tenantPolicy() {
+  const predicate = sql`org_id = tactus_org_id()`;
+  return pgPolicy(TENANT_POLICY.name, {
+    as: 'permissive',
+    for: 'all',
+    to: 'public',
+    using: predicate,
+    withCheck: predicate,
+  });
+}
 
 declare const dataClassBrand: unique symbol;
 declare const tableKindBrand: unique symbol;
@@ -163,8 +183,10 @@ function declare(
 }
 
 /**
- * A table scoped to one org (ADR-004). Adds `org_id` and `id` (both `directory`) and the primary
- * key `(org_id, id)`. Index it with `tenantIndex()`; reference other tenant tables with `tenantForeignKey()`.
+ * A table scoped to one org (ADR-004). Adds `org_id` and `id` (both `directory`), the primary
+ * key `(org_id, id)`, and the `tenant_isolation` row-level security policy, which enables RLS.
+ * Its migration also needs `FORCE ROW LEVEL SECURITY` (see README). Index it with `tenantIndex()`;
+ * reference other tenant tables with `tenantForeignKey()`.
  */
 export function tenantTable<
   TName extends string,
@@ -178,6 +200,7 @@ export function tenantTable<
     primaryKey({
       columns: [self['orgId'] as AnyPgColumn, self['id'] as AnyPgColumn],
     }),
+    tenantPolicy(),
     ...(extraConfig?.(self as never) ?? []),
   ]) as TenantTable<TName, TColumns>;
 }
@@ -417,6 +440,14 @@ export function checkSchema(schema: Record<string, unknown>): string[] {
         if (column.isUnique && column.name !== ORG_ID) {
           report(
             `unique constraint (${column.name}) must begin with ${ORG_ID}; use tenantUniqueIndex()`,
+          );
+        }
+      }
+      // Permissive policies are OR'd together, so another one would widen tenant_isolation.
+      for (const policy of config.policies) {
+        if (policy.name !== TENANT_POLICY.name && policy.as !== 'restrictive') {
+          report(
+            `policy ${policy.name} must be restrictive; only ${TENANT_POLICY.name} may be permissive`,
           );
         }
       }

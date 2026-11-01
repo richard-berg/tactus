@@ -150,8 +150,12 @@ dbTest(
     if (!privateNote)
       throw new Error('synthetic_child.private_note is missing');
     // The owner sees the failing row in `detail`; RLS or a missing SELECT grant would hide it.
+    // Tenant tables force RLS even for their owner (#21), so lift that for this one table here.
     const migrator = await freshDb.migrator();
     await createSyntheticTables(migrator);
+    await migrator.query(
+      'alter table synthetic_child no force row level security',
+    );
     const viaDrizzle = (parentId: string | null) =>
       failure(
         drizzle({ client: migrator })

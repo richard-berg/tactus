@@ -9,7 +9,7 @@ Run these from the repo root.
 | Command                                                       | What it does                                                                                                                     |
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm --filter @tactus/db db:generate`                        | Writes a SQL migration to [`migrations/`](migrations) for whatever changed in [`src/schema`](src/schema). Commit what it writes. |
-| `pnpm --filter @tactus/db db:generate --custom --name <name>` | Writes an empty migration for SQL that Drizzle can't express, such as triggers or RLS policies.                                  |
+| `pnpm --filter @tactus/db db:generate --custom --name <name>` | Writes an empty migration for SQL that Drizzle can't express, such as triggers or `FORCE ROW LEVEL SECURITY`.                    |
 | `pnpm --filter @tactus/db db:check`                           | Checks the migration history for consistency.                                                                                    |
 | `DATABASE_URL=… pnpm --filter @tactus/db db:migrate`          | Applies pending migrations to `DATABASE_URL`. Connect as the migrator role.                                                      |
 
@@ -21,8 +21,8 @@ In code, `migrate(client)` applies pending migrations through the given `pg` cli
 
 Export every table from [`src/schema/index.ts`](src/schema/index.ts), declared with one of two helpers:
 
-- `tenantTable(name, columns, extraConfig?)` declares a table scoped to one org. It adds `org_id` and `id` and makes `(org_id, id)` the primary key.
-- `globalTable(name, columns, extraConfig?)` declares a table outside tenant scope, such as `person`. It adds `id` as the primary key.
+- `tenantTable(name, columns, extraConfig?)` declares a table scoped to one org. It adds `org_id` and `id`, makes `(org_id, id)` the primary key, and attaches the `tenant_isolation` row-level security policy. Its migration also needs FORCE; see [Row-level security](#row-level-security).
+- `globalTable(name, columns, extraConfig?)` declares a table outside tenant scope, such as `person`. It adds `id` as the primary key. Global tables get no RLS.
 
 Wrap every column in `dataClass()` with its ADR-017 class: `directory`, `personal`, or `sensitive`. Nothing has a default; an unclassified column is a type error. The keys the helpers add are `directory`.
 
@@ -113,6 +113,69 @@ export const note = tenantTable(
 - On a tenant table: a primary key, index, or unique constraint that doesn't begin with `org_id`.
 - A foreign key to a tenant table that isn't composite on `org_id`, or one from a global table.
 - A global table with an `org_id` column.
+- A permissive policy on a tenant table other than `tenant_isolation`. Permissive policies are OR'd, so another one would widen access; restrictive ones are fine.
 - A column made with Drizzle's built-in `timestamp()`, `date()`, `time()`, or `interval()`, in any mode. The message names the Temporal builder to use instead.
 
 `dataClassOf(column)` and `tableKind(table)` read the declarations back, for code that needs a column's class. `sensitiveColumns(schema)` lists every `sensitive` column as `{ table, key, name }` (the TypeScript property and the SQL name) for the redacting logger in [`@tactus/observability`](../observability). It fails closed: a column without a valid class is listed too.
+
+## Row-level security
+
+Row-level security (RLS) is the second line of defense against cross-tenant access, behind app-level checks and the cross-tenant API tests ([ADR-021](../../docs/technical-design.md#adr-021-security-prevent-app-server-compromise), invariant 38).
+
+### Roles
+
+| Role              | Attributes                                                                  | Owns                                                             | Member of |
+| ----------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------- | --------- |
+| `tactus_migrator` | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`       | The database (so `public`) and everything the migrations create | nothing   |
+| `tactus_app`      | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`       | nothing                                                          | nothing   |
+
+Roles are cluster-wide, so migrations can't create them. The order is:
+
+1. `bootstrapRoles(admin, { app, migrator })`, as an admin (a superuser locally, `cloudsqlsuperuser` on Cloud SQL). It creates each role if it's missing; otherwise it corrects whichever attributes differ and resets the password. It's idempotent. Passwords must be non-empty printable ASCII. It computes each password's SCRAM-SHA-256 verifier itself and sends only that, so the cleartext never reaches Postgres or its logs, even when a statement fails. Role DDL can't take bound parameters, so the name and verifier go through `pg`'s `escapeIdentifier` and `escapeLiteral`. Its errors never include a password. It doesn't create databases or change role memberships.
+2. Create the database `OWNER tactus_migrator`.
+3. `migrate()` as the migrator. Migration `0001_rls_framework` defines `tactus_org_id()` and the default privileges, and revokes `CREATE` on `public` from `PUBLIC`. A revoke by a non-owner only warns, so the migration fails if `tactus_app` can still create in `public`. That happens in a database upgraded from before PG15, where the bootstrap superuser may still own `public`; make `pg_database_owner` or the migrator own it, then migrate again.
+
+On Cloud SQL, users made through the Admin API or `google_sql_user` become members of `cloudsqlsuperuser`, so create these roles with `bootstrapRoles()` over SQL instead.
+
+### How tenant tables are protected
+
+- `tenantTable()` attaches `tenant_isolation`: `AS PERMISSIVE FOR ALL TO public USING (org_id = tactus_org_id()) WITH CHECK (org_id = tactus_org_id())`. Drizzle Kit emits it along with `ENABLE ROW LEVEL SECURITY`.
+- `tactus_org_id()` is `nullif(current_setting('tactus.org_id', true), '')::uuid`, the tenant `setSessionContext()` sets for the current transaction.
+- **Fail closed.** With no tenant set, including on a pooled connection after the transaction that set one has ended, `tactus_org_id()` is `NULL`. Reads return no rows and writes fail the policy check with `42501`. Nothing else raises.
+- **Strict FORCE.** Every tenant table has `FORCE ROW LEVEL SECURITY`, so the policy applies to the migrator that owns it too, and to `SECURITY DEFINER` functions it owns. There's no permissive policy for the migrator.
+- **Default privileges.** Tables the migrator creates in `public` grant `SELECT, INSERT, UPDATE, DELETE` to `tactus_app`, never `TRUNCATE` (which ignores RLS), `REFERENCES`, or `TRIGGER`. Append-only tables revoke what they don't need.
+- Foreign-key and unique checks bypass RLS. They stay inside the org because every tenant key and foreign key leads with `org_id`.
+- RLS catches buggy queries, not a malicious app process: compromised app code could set a different `tactus.org_id` itself.
+
+### Adding a tenant table
+
+1. Declare it with `tenantTable()` in [`src/schema`](src/schema).
+2. Run `pnpm --filter @tactus/db db:generate`. The migration enables RLS and creates `tenant_isolation`.
+3. Run `pnpm --filter @tactus/db db:generate --custom --name <table>_force_rls` and put one line in it:
+
+   ```sql
+   ALTER TABLE <table> FORCE ROW LEVEL SECURITY;
+   ```
+
+If you forget step 3, CI fails: the harness runs `checkRlsCoverage()` on the migrated template database.
+
+### Backfills
+
+A migration that changes rows sets the tenant for each org (`set_config('tactus.org_id', <org>, true)`) and works one org at a time. `migrate()` applies all pending migrations in one transaction, so a migration that sets a tenant must clear it before it ends (`set_config('tactus.org_id', '', true)`), or the next migration in the same run inherits it.
+
+One that truly needs every org at once may lift FORCE and must restore it in the same migration:
+
+```sql
+ALTER TABLE <table> NO FORCE ROW LEVEL SECURITY;
+UPDATE <table> SET …;
+ALTER TABLE <table> FORCE ROW LEVEL SECURITY;
+```
+
+It's all one transaction, so a failure rolls everything back and no other session ever sees the table unforced. If FORCE isn't restored, `checkRlsCoverage()` reports it.
+
+### Checks
+
+Both return one message per problem; an empty array means all is well.
+
+- `checkRolePosture(client, 'app' | 'migrator')` checks the connected `current_user`: that it's the expected role and isn't a superuser, doesn't have `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or `REPLICATION`, and isn't a member of any role. For `app` it also reports every object the role owns in the current database. The API (#16) and the deploy smoke test (#44) call it.
+- `checkRlsCoverage(client)` checks the connected database's catalog and runs as either role. For every table in `public` with an `org_id` column, it reports RLS that isn't enabled or forced, a missing `tenant_isolation` policy or one that differs from the expected policy, and any other permissive policy. It also reports `TRUNCATE`, `REFERENCES`, `TRIGGER`, or `MAINTAIN` held by `tactus_app` on any table, `CREATE` it holds on any schema or the database, and any object `tactus_app` owns.

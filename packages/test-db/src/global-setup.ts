@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { migrate, ROLES } from '@tactus/db';
+import { bootstrapRoles, migrate, ROLES } from '@tactus/db';
 import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
 } from '@testcontainers/postgresql';
-import { escapeIdentifier, escapeLiteral } from 'pg';
+import { escapeIdentifier } from 'pg';
 import type { TestProject } from 'vitest/node';
 import {
   connect,
@@ -70,13 +70,11 @@ async function bootstrap(
     config.superuser.database,
   );
   try {
-    // Stand-ins for #21's role definitions. The migrator owns the databases, so it owns `public` too.
-    await admin.query(
-      `create role ${migrator} login password ${escapeLiteral(config.migrator.password)}`,
-    );
-    await admin.query(
-      `create role ${escapeIdentifier(ROLES.app)} login nosuperuser nobypassrls nocreatedb nocreaterole password ${escapeLiteral(config.app.password)}`,
-    );
+    await bootstrapRoles(admin, {
+      app: config.app.password,
+      migrator: config.migrator.password,
+    });
+    // The migrator owns the databases, so it owns `public` too.
     await admin.query(`create database ${template} owner ${migrator}`);
 
     const client = await connect(config, config.migrator, TEMPLATE_DATABASE);

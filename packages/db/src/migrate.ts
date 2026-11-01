@@ -9,8 +9,8 @@ export const MIGRATIONS_FOLDER = fileURLToPath(
 );
 
 /**
- * Applies pending migrations, each in its own transaction, as whoever `client` is logged in as;
- * that should be the migrator role (ADR-021). Rejects if any migration fails.
+ * Applies pending migrations, all in one transaction, as whoever `client` is logged in as; that
+ * should be the migrator role (ADR-021). Rejects if any migration fails.
  */
 export async function migrate(client: Client | PoolClient): Promise<void> {
   await runMigrations(drizzle({ client }), {
