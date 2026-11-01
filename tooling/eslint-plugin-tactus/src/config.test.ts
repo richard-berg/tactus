@@ -1,6 +1,6 @@
 import { ESLint } from 'eslint';
 import { resolve } from 'node:path';
-import { describe, expect, test } from 'vitest';
+import { beforeAll, describe, expect, test } from 'vitest';
 
 const root = resolve(import.meta.dirname, '../../..');
 
@@ -25,6 +25,12 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
       };
       return RULES.filter((rule) => config.rules[rule]?.[0] !== 2);
     }
+
+    // Loading the config takes seconds on a busy CI runner. Do it here, not inside the first
+    // test's 5-second timeout.
+    beforeAll(async () => {
+      await offRules('packages/domain/src/index.ts');
+    }, 60_000);
 
     test.each([
       ['packages/domain/src/index.ts', []],
