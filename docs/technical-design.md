@@ -723,6 +723,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   | Monday Auditions board | Auditions; the result column maps to audition stages |
 
   - **Interview (2026-11-01):** imported seasons start on 1 September by default (editable). Events without times are imported as all-day events.
+  - **Built (2026-11, #31):** a season's inclusive dates become instants with `seasonRange(season, org.timeZone)` from `@tactus/domain`, and the importer writes "a SectionAssignment covering that season" with the operation `recordSectionHistory()` from `@tactus/commands`, which inserts that given range and refuses an overlap (`fact_overlap`). See "Structure" in [`packages/commands/README.md`](../packages/commands/README.md#structure).
 
 - **History:** import everything both systems have.
 - **Import scope by cutover:**

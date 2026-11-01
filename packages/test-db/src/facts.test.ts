@@ -682,10 +682,11 @@ describe('checkTimeRangeCoverage() reports', () => {
 
   dbTest('a missing btree_gist', async ({ freshDb }) => {
     const migrator = await freshDb.migrator();
-    await migrator.query('drop extension btree_gist');
-    expect(await checkTimeRangeCoverage(migrator)).toEqual([
+    // CASCADE: #31's exclusion constraints depend on it, so they go too (and are reported).
+    await migrator.query('drop extension btree_gist cascade');
+    expect(await checkTimeRangeCoverage(migrator)).toContain(
       'btree_gist is not installed; run the migrations',
-    ]);
+    );
   });
 });
 

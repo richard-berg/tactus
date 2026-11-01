@@ -32,8 +32,38 @@ In `extraConfig`:
 - `tenantForeignKey(t, { columns, foreignTable })` references another tenant table. The constraint is `(org_id, …columns) → (org_id, id)`, so Postgres rejects a reference to another org's row.
 - `globalForeignKey({ columns, foreignTable })` references a global table. It doesn't include `org_id`.
 - `tenantIndex(t, name).on(…)` and `tenantUniqueIndex(t, name).on(…)` add `org_id` as the first index column.
+- `tenantUnique(t, name).on(…)` is a unique constraint with `org_id` first. Use it for the target of a composite foreign key: Drizzle Kit writes foreign keys before indexes, but declares constraints with the table, so a unique index wouldn't exist yet when the foreign key is added.
 
 Each foreign-key helper refuses the other kind of table.
+
+### Same-parent references
+
+To require that a reference stays inside the same parent (the same ensemble, say), give the referenced table a unique constraint on `(org_id, id, parent_id)` and point a 3-column `tenantForeignKey()` at it, with `foreignColumns`. `section` (#31) does this twice: a section's parent, and a section assignment's section, must be in the same ensemble.
+
+```ts
+export const section = tenantTable(
+  'section',
+  {
+    ensembleId: dataClass('directory', uuid('ensemble_id').notNull()),
+    parentSectionId: dataClass('directory', uuid('parent_section_id')),
+    // …
+  },
+  // Annotated, because it refers to `section` itself.
+  (t): PgTableExtraConfigValue[] => [
+    tenantForeignKey(t, { columns: [t.ensembleId], foreignTable: ensemble }),
+    tenantUnique(t, 'section_ensemble_key').on(t.id, t.ensembleId),
+    // (org_id, parent_section_id, ensemble_id) → section (org_id, id, ensemble_id)
+    tenantForeignKey(t, {
+      name: 'section_parent_fkey',
+      columns: [t.parentSectionId, t.ensembleId],
+      foreignTable: section,
+      foreignColumns: [section.id, section.ensembleId],
+    }),
+  ],
+);
+```
+
+The foreign key is `MATCH SIMPLE`, so a NULL `parent_section_id` isn't checked. The child's own `ensemble_id` must be `NOT NULL` for the check to bite. #33's production section overrides reuse `section_ensemble_key` the same way.
 
 ## IDs: `uuidv7(clock)`
 
@@ -353,7 +383,7 @@ All take any Drizzle executor (`DbExecutor`: a database, a transaction, or a com
 - `openFact(db, table, row)` inserts a fact with an explicit range, such as an imported season's assignment.
 - `closeFact(db, table, { key, at })` locks the key's facts (`FOR UPDATE`) and ends its open fact at `at`: `[from, at)` if it started before `at`, or deleted if it starts at or after `at`, since it never took effect. Closed facts are untouched.
 - `replaceFact(db, table, { key, at, id, values })` makes `values` the key's fact from `at` onward. If the open fact started before `at` and already has `values`, it changes nothing (`changed: false`). Otherwise it closes the open fact, deletes the key's facts that start at or after `at` (a splice: "from now on" overrides a move scheduled for later), and inserts `[at,)`. A closed fact that contains `at` can't be shortened, so the insert then fails with `23P01`; fixing past history is a correction (delete and re-insert). It deletes only the facts it locked, so of two concurrent calls for one key, one succeeds and the other fails with `23P01`.
-- `isFactOverlap(error)` is true for a `23P01` on a `<table>_no_overlap` constraint, whether from `pg` or wrapped by Drizzle. The helpers don't wrap errors; `runCommand()` maps `23P01` to `CommandRejected('fact_overlap')`.
+- `isFactOverlap(error)` is true for a `23P01` on a `<table>_no_overlap` constraint, whether from `pg` or wrapped by Drizzle. The helpers don't wrap errors; `runCommand()` maps `23P01` to `CommandRejected('fact_overlap')`. `season_no_overlap` (#31) matches the name too, though `season` isn't a fact table; the season commands report it as `season_overlap` themselves.
 
 ### `checkTimeRangeCoverage()`
 
@@ -410,3 +440,27 @@ In [`src/people.ts`](src/people.ts). Each takes any Drizzle executor (`DbExecuto
 - `orgsOfPerson(db, personId)` lists a person's `{ orgId, orgPersonId }` from `person_org_link`, in org ID order, with no tenant needed. For #144's `listMyOrgs` and #115.
 - `actorOrgPersonId(db, { actor })` is the actor's own OrgPerson in the current tenant, or `null` for an unlinked person and any actor that isn't a person.
 - `isPlatformOperator(db, actor)` is true for a person with a `platform_operator` row.
+
+## Structure
+
+Ensembles, sections, section assignments, and seasons ([domain model §2](../../docs/domain-model.md#2-structure-ensembles-sections-seasons), #31) are declared in [`src/schema/structure.ts`](src/schema/structure.ts). Their input contracts, `seasonRange()`, and `dateRangeToInstants()` are in `@tactus/domain`; the commands that write them are in [`@tactus/commands`](../commands/README.md#structure). Every column is `directory`.
+
+### Tables
+
+| Table                | What it holds                                                                                                                                                                                                                                                        |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ensemble`           | `name` (unique per org, `ensemble_name_idx`) and `is_default` (default `false`; at most one `true` per org, the partial unique index `ensemble_default_idx`).                                                                                                    |
+| `section`            | `ensemble_id`, `name` (unique per ensemble, `section_name_idx`), `abbreviation`, `color` (lower-case `#rrggbb`, `section_color_check`), `sort_order` (among siblings), `parent_section_id` (NULL at the top; not itself, `section_parent_check`), and `retired_at`. |
+| `section_assignment` | A time-ranged fact: `org_person_id`, `ensemble_id`, `section_id`, and `valid_during`, keyed by `(org_person_id, ensemble_id)`.                                                                                                                                   |
+| `season`             | `name` (unique per org, `season_name_idx`), `starts_on`, and `ends_on`, the last day, inclusive (`season_dates_check`: `ends_on >= starts_on`).                                                                                                                   |
+
+- **Same ensemble.** `section_parent_fkey` and `section_assignment_section_id_ensemble_id_fkey` both reference `section_ensemble_key`, the unique constraint `(org_id, id, ensemble_id)`; see [Same-parent references](#same-parent-references).
+- **Migrations.** `0019_structure` is generated. `0020` to `0023` are the `<table>_rls_audit` recipes. `0024_structure_constraints` adds `season_no_overlap` (`EXCLUDE USING gist (org_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&)`, invariant 13), the fact recipe on `section_assignment` (`section_assignment_no_overlap` on `(org_id, org_person_id, ensemble_id, valid_during)`), and the cycle guard.
+- **The cycle guard.** `tactus_section_no_cycle()`, from the trigger `section_no_cycle` (`BEFORE INSERT OR UPDATE OF parent_section_id ON section FOR EACH ROW`), locks the ensemble row (`FOR NO KEY UPDATE`), then walks up from the new parent and raises `P0001` (`tactus_section: hierarchy cycle`) if it reaches the section itself. The lock serializes hierarchy changes within an ensemble, so two concurrent re-parentings (A under B, B under A) can't both commit. It's `SECURITY INVOKER`, so it reads only the caller's tenant, with `search_path = ''`, every name schema-qualified, no dynamic SQL, and `EXECUTE` revoked from `PUBLIC`. Self-parenting is left to `section_parent_check` (`23514`).
+
+### SQL builders
+
+In [`src/queries/structure.ts`](src/queries/structure.ts), built with the `sql` template only; values are bound parameters. Both return a parenthesized subquery over the current tenant's rows.
+
+- `sectionSubtree(sectionId)` returns `id` for the section and every section under it, retired ones included: `` sql`${t.sectionId} in ${sectionSubtree(id)}` ``. `sectionId` may be a bound ID or an SQL expression such as an outer query's column. It's a recursive CTE with `UNION`, so it ends even on bad data.
+- `seasonContaining(date)` returns the season (`id`, `starts_on`, `ends_on`) whose inclusive dates contain `date` (a `Temporal.PlainDate` or an SQL `date` expression), or no row. Relative references (`Current`, `Next`, `Previous(n)`) are #37's.

@@ -6,10 +6,12 @@ import {
   type EventOf,
 } from './define.ts';
 import { peopleEvents } from './people.ts';
+import { structureEvents } from './structure.ts';
 
 export * from './define.ts';
 export { assertPayloadShape, directoryText } from './payload.ts';
 export * from './people.ts';
+export * from './structure.ts';
 
 /**
  * Every product event. Each task that adds events defines them in `src/events/<area>.ts` and lists
@@ -17,6 +19,7 @@ export * from './people.ts';
  */
 const definitions = [
   ...peopleEvents,
+  ...structureEvents,
 ] as const satisfies readonly EventDefinition[];
 
 export const eventDefinitions: readonly EventDefinition[] = definitions;

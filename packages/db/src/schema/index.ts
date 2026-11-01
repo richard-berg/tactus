@@ -11,3 +11,4 @@ export {
   personOrgLink,
   platformOperator,
 } from './people.ts';
+export { ensemble, season, section, sectionAssignment } from './structure.ts';

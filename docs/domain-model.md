@@ -103,11 +103,19 @@ erDiagram
 | **Ensemble** | name, `is_default` | No |
 | **Section** | ensemble, name, abbreviation, color, sort order, **`parent_section_id`** (e.g., S1/S2 under Soprano), `retired_at` | No (definition) |
 | **SectionAssignment** | org_person, ensemble, section | **Yes**; no overlap per `(org_person, ensemble)` |
-| **Season** | name, `start_date`, `end_date` (inclusive local dates) | No |
+| **Season** | name, `starts_on`, `ends_on` (inclusive local dates) | No |
 
 - Seasons don't overlap within an org (exclusion constraint).
-- **Season dates (interview, 2026-11-01)** are inclusive local `date`s, converted to instants with the org's time zone: from the start of `start_date` to the start of the day after `end_date`.
+- **Season dates (interview, 2026-11-01)** are inclusive local `date`s, converted to instants with the org's time zone: from the start of `starts_on` to the start of the day after `ends_on`.
 - The section hierarchy lets "sopranos" match both S1 and S2.
+
+**Built (2026-11, #31):** the tables are `ensemble`, `section`, `section_assignment`, and `season`, all forced-RLS tenant tables with the audit recipe; see "Structure" in [`packages/db/README.md`](../packages/db/README.md#structure) and [`packages/commands/README.md`](../packages/commands/README.md#structure).
+- **Ensembles.** Names are unique per org. At most one is the default (the partial unique index `ensemble_default_idx`); the commands make the org's first ensemble the default and refuse to unset it, so there's always one once any ensemble exists.
+- **Sections.** Names are unique per ensemble; `color` is lower-case `#rrggbb`. The hierarchy may be any depth. A parent must be in the same ensemble: `section_parent_fkey` is the 3-column `(org_id, parent_section_id, ensemble_id) → section (org_id, id, ensemble_id)`, whose target is the unique constraint `section_ensemble_key`. A section can't be its own parent (`section_parent_check`), and the trigger `section_no_cycle` (`tactus_section_no_cycle()`, `SECURITY INVOKER`) refuses a cycle with `P0001` (`tactus_section: hierarchy cycle`). It locks the ensemble row first, so two concurrent re-parentings in one ensemble can't each miss the other's cycle. `sectionSubtree()` in `@tactus/db` is the one definition of "this section and everything under it".
+- **Retired sections** (`retired_at`) keep their assignments and still match historically. A new assignment can't start on or after `retired_at`.
+- **SectionAssignment** is a time-ranged fact keyed by `(org_person_id, ensemble_id)`. Its section must be in its ensemble: `(org_id, section_id, ensemble_id) → section (org_id, id, ensemble_id)`. It can point at a parent section, such as "Soprano" when a source has no S1/S2. `section.assign` replaces the current assignment at an instant (a splice, C6); `recordSectionHistory()` inserts a given range for imports.
+- **Seasons** are `starts_on` and `ends_on` (`ends_on >= starts_on`), with names unique per org. `season_no_overlap` is `EXCLUDE USING gist (org_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&)`, so adjacent seasons don't overlap (invariant 13). `seasonRange()` (and `dateRangeToInstants()`) in `@tactus/domain` converts the dates to `[from, to)` instants in the org's time zone; `seasonContaining()` in `@tactus/db` finds the season for a date. Relative season references are #37's.
+- Invariant 45 covers the same-ensemble references and the hierarchy.
 
 ## 3. Productions, events, rosters
 
@@ -484,7 +492,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 1. A reference to another org's row fails at the database (composite foreign keys).
 2. An org-A request for an org-B resource returns 404 (cross-tenant tests, ADR-021).
 3. No overlapping `valid_during` ranges for the same key in any time-ranged table.
-   - Every time-ranged table proves it by calling `describeNoOverlap()` from `@tactus/test-db` (2026-11, #29).
+   - Every time-ranged table proves it by calling `describeNoOverlap()` from `@tactus/test-db` (2026-11, #29). `section_assignment` does in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts) (#31).
 4. One Rsvp and one Attendance per `(org_person, event)`.
 5. Attendance only on events whose type tracks attendance.
 6. A leave never overwrites a non-leave attendance mark.
@@ -497,6 +505,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 11. A production section override belongs to the production's ensemble.
 12. Account deletion leaves every OrgPerson intact, with `person_id = NULL`.
 13. Seasons don't overlap within an org.
+    - The tests (2026-11, #31) are "invariant 13: seasons" in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts) (the `season_no_overlap` exclusion constraint) and the `season_overlap` rejections in [`packages/commands/src/structure/structure.test.ts`](../packages/commands/src/structure/structure.test.ts).
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
 15. Wipe-and-reimport is rejected for a `live` org.
 16. Every command fails while a time-travel instant is set.
@@ -536,6 +545,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The tests (2026-11, #114) are in [`packages/commands/src/system.test.ts`](../packages/commands/src/system.test.ts), the system cases of the fail-closed suite in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts), and "the system actor" in [`apps/api/src/structure.test.ts`](../apps/api/src/structure.test.ts), which keeps `@tactus/commands/system` and the literal `kind: 'system'` out of `apps/api/src/` except the worker entrypoint.
 44. There is at most one OrgPerson per `(org, person)`. (NEW-30-1 in #30's spec.)
     - The test (2026-11, #30) is "invariant 44" in [`packages/test-db/src/people.test.ts`](../packages/test-db/src/people.test.ts): a second OrgPerson with the same `person_id` in one org fails with `23505` (the partial unique index `org_person_person_key`); the same person in two orgs, and any number of unlinked OrgPersons, succeed.
+45. A section's parent, and a section assignment's section, belong to the same ensemble, and the section hierarchy has no cycles. (NEW-31-1 in #31's spec.)
+    - The tests (2026-11, #31) are "invariant 45" in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts): a parent or an assignment's section in another ensemble fails with `23503` (3-column composite foreign keys to `section_ensemble_key`); self-parenting fails with `23514`; two- and three-step cycles fail with `P0001` from `tactus_section_no_cycle()`, whose messages hold no values; and two concurrent re-parentings can't both commit. Through the commands, they're `ensemble_mismatch` and `section_cycle` ([`packages/commands/src/structure/structure.test.ts`](../packages/commands/src/structure/structure.test.ts)).
 
 ## Open questions
 None. New ones get added here as they come up.

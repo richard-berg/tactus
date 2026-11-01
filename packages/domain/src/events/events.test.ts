@@ -115,6 +115,41 @@ describe('the product event union', () => {
       'org_settings.updated': { changed: ['absence_rounding'] },
       'org_person.created': { orgPersonId: ID },
       'org_person.updated': { orgPersonId: ID, changed: ['name', 'email'] },
+      'ensemble.defined': {
+        ensembleId: ID,
+        name: 'Synthetic Chorus',
+        isDefault: true,
+        previousDefaultId: null,
+      },
+      'ensemble.changed': {
+        ensembleId: ID,
+        changedFields: ['is_default'],
+        previousDefaultId: ID,
+      },
+      'section.defined': {
+        sectionId: ID,
+        ensembleId: ID,
+        name: 'Soprano 1',
+        parentSectionId: ID,
+      },
+      'section.changed': {
+        sectionId: ID,
+        changedFields: ['color', 'retired_at'],
+      },
+      'section.assigned': {
+        orgPersonId: ID,
+        ensembleId: ID,
+        fromSectionId: null,
+        toSectionId: ID,
+        at: '2026-09-01T04:00:00Z',
+      },
+      'season.defined': {
+        seasonId: ID,
+        name: '2026-27',
+        startsOn: '2026-09-01',
+        endsOn: '2027-08-31',
+      },
+      'season.changed': { seasonId: ID, changedFields: ['ends_on'] },
     };
     expect(types).toEqual(Object.keys(examples));
     for (const [type, payload] of Object.entries(examples)) {

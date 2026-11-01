@@ -23,6 +23,7 @@ import {
   pgPolicy,
   pgTable,
   primaryKey,
+  unique,
   uniqueIndex,
   uuid,
   type AnyPgColumn,
@@ -344,6 +345,18 @@ export function tenantIndex(self: { orgId: AnyPgColumn }, name: string) {
 /** A unique index on a tenant table, with `org_id` added as its first column. */
 export function tenantUniqueIndex(self: { orgId: AnyPgColumn }, name: string) {
   return orgLed(self, uniqueIndex(name));
+}
+
+/**
+ * A unique constraint on a tenant table, with `org_id` added as its first column. Use it, not
+ * `tenantUniqueIndex()`, for the target of a composite foreign key: Drizzle Kit emits foreign keys
+ * before indexes but declares unique constraints with the table, so only a constraint exists in time.
+ */
+export function tenantUnique(self: { orgId: AnyPgColumn }, name: string) {
+  return {
+    on: (...columns: [AnyPgColumn, ...AnyPgColumn[]]) =>
+      unique(name).on(self.orgId, ...columns),
+  };
 }
 
 /** What to use instead of Drizzle's built-in temporal columns, which read and write `Date` or strings. */

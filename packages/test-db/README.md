@@ -70,3 +70,15 @@ dbTest('reads as org A', async ({ db }) => {
   - `ORG_B`: slug `org-b`, `Europe/London`, `en-GB`, the defaults otherwise.
 - **People:** `ORG_A_PEOPLE` (`…0004a1`–`…0004a4`) is four OrgPersons: the first is linked to `PERSON_LINKED`, sharing `name` and `email`; the other three are unlinked, with a mix of filled and empty fields, and one has `overridden_fields: ['phone']`. `ORG_B_PEOPLE` (`…0004b1`, `…0004b2`) is two, the first linked to `PERSON_LINKED`. The arrays are the rows as Drizzle reads them back.
 - [src/people.test.ts](src/people.test.ts) covers the tables' constraints and privileges, the link mirror, the read helpers, invariant 44, and `seedOrgs()` itself.
+
+## Product fixtures: structure
+
+[src/fixtures/product/structure.ts](src/fixtures/product/structure.ts), exported from `@tactus/test-db/fixtures`, seeds the structure tables (#31) on top of `seedOrgs()`. It's the base for #32 to #36 and #22's cross-tenant fixtures. Names are generic voice parts.
+
+- `seedStructure(migrator, { assignments? })` runs `seedOrgs()`, then writes each org's ensembles, sections (parents first), seasons, and, unless `assignments: false`, section assignments inside `asTenant()` at `SYNTHETIC_NOW`. It's idempotent within a database, and it writes directly, so tests can set up states the commands forbid.
+- **Ensembles:** each org has the default "Synthetic Chorus" (`ORG_A_ENSEMBLES.chorus`, `ORG_B_ENSEMBLES.chorus`); org A also has "Synthetic Chamber" (`ORG_A_ENSEMBLES.chamber`).
+- **Sections** (`ORG_A_SECTIONS`, `ORG_B_SECTIONS`): in each chorus, Soprano, Alto, Tenor, and Bass, with S1/S2, A1/A2, T1/T2, and B1/B2 under them (the ADR-024 shape), with generic colors. Org A's chorus also has Soprano 3 (`s3`) under Soprano, retired at `S3_RETIRED_AT`, and its chamber has two flat sections, Upper and Lower.
+- **Seasons** (`ORG_A_SEASONS`, `ORG_B_SEASONS`): "2025-26" (2025-09-01 to 2026-08-31) and "2026-27" (2026-09-01 to 2027-08-31) in each org. `ORG_A_SEASON_STARTS` and `ORG_B_SEASON_STARTS` are where `seasonRange()` puts their starts (and the end of 2026-27) in `America/New_York` and `Europe/London`.
+- **Section assignments** (`SYNTHETIC_SECTION_ASSIGNMENTS`), open from the start of 2025-26 unless noted: org A's linked person is in S1 for 2025-26 and moves to S2 at the 2026-27 boundary; the alto is in A1, and in the chamber's Upper from 2026-27; the tenor is in T2; the bass is in the parent section Bass. In org B, the linked person is in T1 and the soprano in S1.
+- `SYNTHETIC_ENSEMBLES`, `SYNTHETIC_SECTIONS`, and `SYNTHETIC_SEASONS` are the rows as Drizzle reads them back.
+- [src/structure.test.ts](src/structure.test.ts) covers the tables' isolation and constraints, invariants 1, 3, 13, 42, and 45, the cycle trigger (including two concurrent re-parentings), `sectionSubtree()`, `seasonContaining()`, and `seedStructure()` itself.

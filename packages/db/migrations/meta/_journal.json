@@ -134,6 +134,48 @@
       "when": 1793560935863,
       "tag": "0018_people_links",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1793562611602,
+      "tag": "0019_structure",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1793562619506,
+      "tag": "0020_ensemble_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1793562620267,
+      "tag": "0021_section_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1793562621034,
+      "tag": "0022_section_assignment_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1793562621788,
+      "tag": "0023_season_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1793562622540,
+      "tag": "0024_structure_constraints",
+      "breakpoints": true
     }
   ]
 }
