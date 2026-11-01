@@ -9,8 +9,9 @@ This is the spec agents build the schema from. Decisions come from "Domain model
   - **Foreign keys between tenant tables are composite `(org_id, x_id)`**, so the database itself rejects a reference to another org's row.
 - **Time-ranged facts:**
   - They carry `valid_during tstzrange`, half-open `[from, to)`. An open-ended fact has `to = NULL` (infinity).
-  - An edit closes the current range and inserts a new row. The only permitted update to `valid_during` is closing it.
-  - Ranges for the same key must not overlap (`WITHOUT OVERLAPS` on PG18, otherwise a `btree_gist` exclusion constraint).
+  - An edit closes the current range and inserts a new row. The only permitted update to `valid_during` is closing an open range, and a guard trigger enforces it (interview, 2026-11-01).
+  - **Corrections (interview, 2026-11-01):** a fact may be deleted, to correct a mistake. A new fact that starts before later facts for the same key overrides the future: those later facts are deleted. The audit log keeps them.
+  - Ranges for the same key must not overlap: a `btree_gist` exclusion constraint on every supported Postgres version (interview, 2026-11-01; this replaces "`WITHOUT OVERLAPS` on PG18").
 - **History:** every table has an audit trigger (ADR-022). The audit table is append-only.
   - **Built (2026-11, #27):** writes to tenant tables go to `audit_log` (a tenant table under forced RLS) and writes to global tables to `global_audit_log` (unreadable by the app). Each row records the whole old and new rows, the changed columns, the actor, request, transaction, and `tactus.now`.
   - The per-table recipe is one custom migration, `<table>_rls_audit` (tenant) or `<table>_audit` (global), that adds the `audit` and `audit_no_truncate` triggers, plus FORCE on a tenant table. `checkAuditCoverage()` fails CI for a table without it. See ["Audit trail"](../packages/db/README.md#audit-trail).
@@ -22,7 +23,11 @@ This is the spec agents build the schema from. Decisions come from "Domain model
   - Every column is wrapped in `dataClass()`.
   - A schema test (`checkSchema()`) rejects any exported table that breaks the conventions. See [`packages/db/README.md`](../packages/db/README.md).
 - **Row-level security (2026-10, #21):** every tenant table has the `tenant_isolation` policy (`org_id = tactus_org_id()`, the transaction's `tactus.org_id`), attached by `tenantTable()`, and `FORCE ROW LEVEL SECURITY` from a custom migration (since #27, the same one that adds its audit triggers). It binds every role, including the migrator that owns the tables. With no tenant set, reads return nothing and writes fail. Global tables have no RLS. `checkRlsCoverage()` fails CI for a tenant table that's missing any of this. See ["Row-level security"](../packages/db/README.md#row-level-security).
-- **Commands:** all writes go through the command layer. In one transaction it writes the state change, the domain event, and (via trigger) the audit row.
+- **Commands:** all writes go through the command layer (`@tactus/commands`). In one transaction it writes the state change, the domain event, and (via trigger) the audit row.
+  - **Interview (2026-11-01):**
+    - Imports, seeding, and jobs use it too, as the `system` actor (§13). There's no direct-write exception. Whether Better Auth's own writes are exempt is still open (technical-design, "Open questions").
+    - Domain event names are dotted lower case (`roster_entry.state_changed`). An event's `source` is `rsvp`, `form`, `admin`, `automation`, `self`, `import`, or `system` (ADR-022).
+    - Event and job payloads hold only IDs, enums, instants, and `directory` fields, checked when the event or job is defined.
 - **Configurable vocabularies:** wherever an org defines its own vocabulary that the system needs to understand, each org-defined value maps to a **fixed system category**. Workflows key off the category, never the org's label.
 
 ## Map
@@ -62,16 +67,21 @@ erDiagram
 | Entity | Scope | Key fields | Notes |
 |---|---|---|---|
 | **Person** | Global | Login identity (Better Auth tables), shared core profile: name parts, pronouns, photo, email(s), phone, address, birthday, bio; display time zone (defaults to the device's); UI locale (nullable; overrides the org's); calendar preference "hide events I declined" | Removed when the account is deleted. |
-| **Org** | Global row; tenant root | slug, name, `home_region`, time zone, locale, help position (where members' "Get help" goes), **`status`** (`evaluation` / `live`), mail allowlist (addresses), settings (Partial/Virtual RSVP enabled, leave approval required, leave attendance value, absence rounding `none` / `floor`) | `status` only moves from `evaluation` to `live` (ADR-024). |
+| **Org** | Global row; tenant root | slug, name, `home_region`, time zone, locale, **`status`** (`evaluation` / `live`) | `status` only moves from `evaluation` to `live` (ADR-024). Holds platform metadata, routing, and lifecycle only (interview, 2026-11-01). |
+| **OrgSettings** | Org; one row per org | Partial/Virtual RSVP enabled, leave approval required, leave attendance value, absence rounding (`none` / `floor`), help position (where members' "Get help" goes) | **Interview (2026-11-01):** org-controlled settings are a tenant table, not part of the global Org row, so they can reference tenant rows and keep their history in the org's own audit log. The mail allowlist is its own table (§10). |
+| **PersonOrgLink** | Global | person, org, OrgPerson | **Interview (2026-11-01):** a mirror of every linked OrgPerson, written only by a trigger on OrgPerson. It finds a person's orgs (the org list, account deletion) without reading other tenants' rows. |
+| **PlatformOperator** | Global | person, granted at | **Interview (2026-11-01):** who may act as the platform operator (ADR-029). Only the migrator writes it. |
 | **PolicyBinding** | Org | policy (`login_access`, `directory_listing`, `attendance_tracked`, `dues_payable`, …) → audience | Replaces any built-in member/alum/guest status. |
 | **OrgPerson** | Org | `person_id` (nullable), the org's copy of shared fields, a per-field `shared` flag, org-only fields | **The org's record of a person.** Every org-scoped relationship references OrgPerson, never Person. Applicants, alumni, hired players, and people who never had an account are all OrgPersons. |
-| **CustomFieldDef** | Org | entity (org_person, production, event, edition, asset…), key, label, type (text, number, date, select, multi-select, boolean, **person reference**, file), data class, visibility, member-editable, `retired_at` | Values are stored in a `custom` JSONB column on the owning row, with a GIN index. |
+| **CustomFieldDef** | Org | entity (org_person, production, event, edition, asset…), key (immutable), label, type (text, number, date, select, multi-select, boolean, **person reference**, file), data class, visibility (`members` / `admins`; a `sensitive` field is always `admins`), member-editable, `retired_at` | Values are stored in a `custom` JSONB column on the owning row, keyed by the field's `key`, with a GIN index. |
 
 **Rules:**
 - There is at most one OrgPerson per `(org, person)`.
+- **Org access (interview, 2026-11-01):** a person can use an org only if the org's `login_access` PolicyBinding includes their OrgPerson. This applies from Phase 0, and it's evaluated live for that one person through the audience compiler.
 - **Syncing the shared profile:**
-  - While an OrgPerson is linked, the person's edits to shared fields propagate to that org's copy, but only for fields marked `shared`.
-  - Account deletion sets `person_id = NULL`. The org's copy stays as it is.
+  - **Linking (interview, 2026-11-01):** when an account is linked to an OrgPerson, the person's values replace the org's copy, except for fields an admin has overridden.
+  - While an OrgPerson is linked, the person's edits to shared fields propagate to that org's copy, but only for fields marked `shared`. The sync runs in the same transaction as the edit, org by org (interview, 2026-11-01).
+  - Account deletion sets `person_id = NULL`. The org's copy stays as it is. Deleting the person's `global_audit_log` rows waits for the person-purge task (interview, 2026-11-01).
   - An admin's edit to a shared field writes only the org's copy and marks that field locally overridden, so the person's later edits don't overwrite it.
 - **Person-reference custom fields** (e.g., the "Buddies" preset) point to an OrgPerson in the same org.
 
@@ -82,18 +92,19 @@ erDiagram
 | **Ensemble** | name, `is_default` | No |
 | **Section** | ensemble, name, abbreviation, color, sort order, **`parent_section_id`** (e.g., S1/S2 under Soprano), `retired_at` | No (definition) |
 | **SectionAssignment** | org_person, ensemble, section | **Yes**; no overlap per `(org_person, ensemble)` |
-| **Season** | name, date range | No |
+| **Season** | name, `start_date`, `end_date` (inclusive local dates) | No |
 
 - Seasons don't overlap within an org (exclusion constraint).
+- **Season dates (interview, 2026-11-01)** are inclusive local `date`s, converted to instants with the org's time zone: from the start of `start_date` to the start of the day after `end_date`.
 - The section hierarchy lets "sopranos" match both S1 and S2.
 
 ## 3. Productions, events, rosters
 
 | Entity | Key fields | Time-ranged? |
 |---|---|---|
-| **Production** | ensemble, season, name, **state**, invitation-mode override, section minimums (for go/no-go), custom fields | No (state history comes from the audit log and domain events) |
+| **Production** | ensemble, season, name, **state**, invitation-mode override, section minimums (for go/no-go; deferred to Phase 1, interview 2026-11-01), custom fields | No (state history comes from the audit log and domain events) |
 | **EventType** | name, color, `tracks_attendance`, default weight, default invitation mode, calendar feed | No |
-| **Event** | production (nullable = standalone), event type, title, `starts_at` / `ends_at` (UTC), time zone (IANA), `all_day`, call time, venue, **status** (`scheduled` / `tentative` / `cancelled`), `public`, weight override, invitation-mode override, calendar-feed override, series (nullable), overridden fields (when it belongs to a series), `schedule_changed_at` | No |
+| **Event** | production (nullable = standalone), event type, title, `starts_at` / `ends_at` (UTC), time zone (IANA), `all_day`, call time, `location` (free text until the Venue entity ships with production ops, ADR-027; interview, 2026-11-01), **status** (`scheduled` / `tentative` / `cancelled`), `public`, weight override, invitation-mode override, calendar-feed override, series (nullable), overridden fields (when it belongs to a series), `schedule_changed_at` | No |
 | **EventSeries** | template fields (title, type, venue, wall-clock start/end/call time, time zone, production), rule (weekly on weekdays every N weeks / monthly by nth weekday / monthly by date), bound (production window, season, or end date), added dates, skipped dates | No |
 | **BlackoutDate** | date or date range, label (holiday, venue closure) | No |
 | **CalendarFeed** | name (e.g., Performances, Admin deadlines), org-defined | No |
@@ -109,67 +120,101 @@ erDiagram
 - **Production state machine:**
   - `proposed → polling → confirmed → completed`, with `cancelled` reachable from any non-terminal state.
   - States may be skipped going forward, and a production can be created directly in `proposed`, `polling`, or `confirmed`.
-  - Admins can also move a production backward (e.g., un-cancel, or confirmed back to polling). Each backward move is recorded as a domain event.
+  - Admins can also move a production backward (e.g., un-cancel, or confirmed back to polling): from any state back to `proposed`, `polling`, or `confirmed`, with an explicit flag on the transition (interview, 2026-11-01). Each backward move is recorded as a domain event.
+- **Production dates (interview, 2026-11-01)** are derived from its events, not stored:
+  - The **span** runs from the earliest event start to the latest event end, over all its events, cancelled ones included. Date-range matching uses it.
+  - The **anchor** ("the performance") is its last non-cancelled event. `Performed`, at-the-time facts (`AtFact`), and the relative references `Current` / `Next` use it.
 - **Roster State exists only on productions.** Standalone events use invitations only.
 - **Invitation mode precedence:** event > production > event type.
 - **Effective roster status of a person for an event:** the RosterEventOverride if there is one, otherwise the category of the person's RosterEntry on that event's production.
-- **Effective section of a person in a production:** the ProductionSectionOverride if there is one, otherwise their SectionAssignment for the production's ensemble at the production's dates.
+- **Effective section of a person in a production:** the ProductionSectionOverride if there is one, otherwise their SectionAssignment for the production's ensemble at the production's anchor. If they have none there, it's the assignment overlapping the production's span that started last (interview, 2026-11-01). A production with no events has no effective sections.
 - **Gig availability poll:** RSVPs on the `tentative` events of a production in `polling` state. There is no poll entity.
 - **Series (ADR-025):**
   - A series materializes real Event rows when it is saved. It must be bounded.
   - Occurrences on a BlackoutDate are skipped unless explicitly added.
   - Edits apply to "this event", "this and following" (which splits the series), or "all". An event that was edited on its own records which fields it overrides, and later "all" edits leave those fields alone.
   - Recurrence works in the series' wall-clock time, so 7 PM stays 7 PM across DST changes.
-- **Schedule changes:** changing an event's date or times sets `schedule_changed_at`. An RSVP recorded before that is shown as "changed since you answered". The admin can choose to reset the RSVPs instead; the audit log keeps the old ones.
+- **Schedule changes:** changing an event's start, end, or call time sets `schedule_changed_at` (call time added in the interview, 2026-11-01). An RSVP recorded before that is shown as "changed since you answered". The admin can choose to reset the RSVPs instead; the audit log keeps the old ones.
 - **Cancelled events** stay visible, take no attendance, and keep their RSVPs.
 - **All-day events** store dates in the event's time zone. Events may span several days. Attendance is per event, so a retreat that needs per-day attendance is several events.
-- **Go/no-go coverage:** yes/maybe counts per section (using effective sections), compared with the production's section minimums. The decision itself is a manual state transition.
+- **Go/no-go coverage** (Phase 1, with section minimums): yes/maybe counts per section (using effective sections), compared with the production's section minimums. The decision itself is a manual state transition.
 
 ## 4. Intent, attendance, leave
 
 | Entity | Key fields | Uniqueness |
 |---|---|---|
-| **Rsvp** | org_person, event, value (`yes` / `no` / `maybe` / `partial` / `virtual`), note, `recorded_at` | one per `(org_person, event)` |
+| **Rsvp** | org_person, event, value (`yes` / `no` / `maybe` / `partial` / `virtual`), note (`personal`), **`source`** (`self` / `admin` / `import` / `automation`, the same vocabulary as domain-event sources; interview, 2026-11-01), `recorded_at` | one per `(org_person, event)` |
 | **AttendanceValueDef** | name, color, **category** (`present` / `partial` / `absent` / `excused`), **credit** (numeric; NULL means excluded from the count), `flag_in_debrief` | |
-| **Attendance** | org_person, event, value, source (`admin` / `kiosk` / `qr` / `leave` / `import`), note, `recorded_at` | one per `(org_person, event)` |
+| **Attendance** | org_person, event, value, source (`admin` / `kiosk` / `qr` / `leave` / `import`), note (`sensitive`, an admin's private note; interview, 2026-11-01), `recorded_at` | one per `(org_person, event)` |
 | **Leave** | org_person, date range, reason (`sensitive`), status (`requested` / `approved` / `denied` / `withdrawn`), approver | |
 
 **Rules:**
+- **Data classes (interview, 2026-11-01):** RSVP and attendance values are `directory`, the RSVP note is `personal`, and the attendance note is `sensitive`, so the debrief email can't show it.
 - `partial` and `virtual` RSVPs are accepted only if the org has enabled them.
 - **A production-level ("whole cycle") RSVP is a bulk write** to the production's events. The production-level answer is derived, and there is no separate record.
 - Attendance can only be recorded for events whose type has `tracks_attendance`.
+  - **Interview (2026-11-01):** marks on an event that's later cancelled, or whose type stops tracking attendance, are kept, and every score ignores them.
 - **Weighted attendance** = Σ(credit × event weight) over counted values.
 - **Absence points** per event = (1 − credit) × event weight, rounded per the org's absence-rounding setting. Values with NULL credit score nothing. Escalation thresholds and at-risk counts use absence points.
+- **Unmarked (interview, 2026-11-01):** a person expected at a past event (effectively on its roster, §3) with no mark counts as absent, flagged `unmarked`. `AttendanceScore` (§5) and the reports use the same rule.
+- **Marked vs. AWOL (interview, 2026-11-01):** an absence counts as marked if the person's RSVP was `no` and was recorded before the event started; an imported RSVP always counts.
+- **Projected absences (interview, 2026-11-01):** a `partial` RSVP projects a credit of 0.5.
 - **`recorded_at`** is when the RSVP or mark was recorded. It defaults to now; imports set a best guess (ADR-024). Time travel hides rows recorded after the pretend instant.
+  - **Imported RSVPs (interview, 2026-11-01)** have `source = import` and are exempt from that hiding, so they show at every instant. They keep a real `recorded_at`, so last-writer-wins still applies (§13).
 - **When a leave is approved:**
   - For each covered event that tracks attendance and has no non-leave attendance mark, write the org's leave attendance value (an `excused`-category value) with `source = leave`. **A real mark always wins** over a leave mark.
-  - Suppress reminders for the covered dates.
+    - **Covered events (interview, 2026-11-01)** are only those where the person is effectively on roster (§3). An event created or rescheduled into an approved leave gets its leave mark in the same command.
+  - Suppress reminders for the covered dates (§11).
   - Create RosterSuggestions to move the person off roster for covered productions.
 - When a leave is withdrawn or denied after approval, remove the attendance rows it created (`source = leave`).
+- **As of an instant (interview, 2026-11-01):** a leave counts only if it was approved at or before that instant, so replays are faithful.
 
 ## 5. Groups, positions, roles, audiences
 
 | Entity | Key fields | Time-ranged? |
 |---|---|---|
-| **Group** | name, kind (`manual` / `expression`), expression (AST, JSONB) when kind is `expression`, optional list address, allowed-senders audience | No (definition) |
+| **Group** | name, kind (`manual` / `expression`), expression (AST, JSONB, class `directory`; interview, 2026-11-01) when kind is `expression`, optional list address, allowed-senders audience | No (definition) |
 | **GroupMembership** | group (manual only), org_person | **Yes** |
 | **Position** | name, category, email alias, max holders (nullable) | No |
 | **PositionHolder** | position, org_person | **Yes** |
-| **RoleAssignment** | org_person, built-in role (`org_admin`, `member`, `section_leader`, `production_manager`, `librarian`, `membership_coordinator`, and `treasurer` once the ledger ships), scope (audience; for `production_manager`, a production) | **Yes** |
-| **AudienceMember** (derived) | audience/group, org_person | Materialized; refreshed by jobs (ADR-007) |
+| **RoleAssignment** | org_person, built-in role (`org_admin`, `member`, `section_leader`, `production_manager`, `librarian`, `membership_coordinator`, and `treasurer` once the ledger ships), scope: a Group (manual or expression; NULL = the whole org), or for `production_manager`, a production | **Yes** |
+| **AudienceMember** (derived) | expression group, org_person | Materialized; refreshed by jobs (ADR-007). Answers only "now" (interview, 2026-11-01). |
 
 **Rules:**
 - **Expression groups must form a directed acyclic graph** (no cycles of references). Check this on save.
 - **Recipients and allowed senders are independent audiences.**
 - **Every sent message stores a snapshot of its resolved recipients** (ADR-023).
+- **Role scope (interview, 2026-11-01)** is a reference to a Group, not an inline audience AST, since groups and saved audiences are one concept.
+- **Materialized membership (interview, 2026-11-01):** AudienceMember answers only "who is in this expression group now"; every other instant re-evaluates the expression. It's refreshed when the group is saved, by a debounced per-org job about 10 seconds after any other change, and hourly. It's audited like every table, and a refresh writes only the difference. Permission checks never read it (below).
+
+### Roles and permissions (interview, 2026-11-01)
+- **Capabilities** are an area plus an access. The areas are ADR-028's: `people`, `schedule`, `attendance`, `rosters`, `auditions`, `music`, `mail`, `comms`, `production_ops`, `admin`. The accesses are `read`, `write`, and `read_sensitive`.
+- **Sensitive access is per area.** Every `sensitive` column belongs to one area, and reading or writing it needs that area's `read_sensitive`: audition notes → `auditions`; attendance notes and leave reasons → `attendance`; sensitive profile and custom fields → `people`; audit rows → `admin`.
+- **The approved role matrix** (R = read, W = write, S = read_sensitive; — = none):
+
+  | Role | Applies to | people | schedule | attendance | rosters | auditions | music | mail | comms | production_ops | admin |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | `org_admin` | the whole org | R W S | R W S | R W S | R W S | R W S | R W S | R W S | R W S | R W S | R W S |
+  | `member` | the whole org | R | R | — | — | — | R | — | — | — | — |
+  | `section_leader` | people in its scope group (whole org if unscoped) | R | R | R W S | R | — | — | — | — | — | — |
+  | `production_manager` | its production and that production's events | R | R W | R | R W | — | R | — | W | R W | — |
+  | `librarian` | the whole org, or its scope group's people | R | R | — | — | — | R W | — | — | — | — |
+  | `membership_coordinator` | the whole org, or its scope group's people | R W | R | R | R | R W S | — | — | — | — | — |
+
+  - A section leader's `attendance` S covers leave reasons as well as attendance notes.
+  - Only `org_admin` has `people` S (emergency contacts, medical notes).
+  - `people` R means directory data and the `personal` fields a person shares; per-field visibility still applies on top. Until per-field visibility exists, `personal` fields go only to holders of `admin:read` (ADR-017).
+- **Checks use the wall clock**, never the time-travel instant (ADR-024): a role assignment counts only if it's active now.
+- **A scope on an expression group is checked live,** by evaluating the group's expression for that person, never from AudienceMember. Anything the check can't answer counts as "no" (fail closed).
+- **Imports** need `admin:read` to view and `admin:write` to run or commit (interview, 2026-11-01).
 
 ### Audience-expression grammar (v1)
 
 ```
 Expr     := And(Expr[]) | Or(Expr[]) | Not(Expr) | Operand
 TimeRef  := Now | AsOf(date) | During(range) | AtFact      // AtFact = time of the enclosing fact
-ProdRef  := id | Current | Next | Previous(n)              // relative refs roll forward
-SeasonRef:= id | Current | Next | Previous(n)
+ProdRef  := id | Current | Next | Previous(n) | Subject | SubjectPrevious   // relative refs roll forward
+SeasonRef:= id | Current | Next | Previous(n) | Subject
 Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 ```
 
@@ -177,18 +222,18 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 |---|---|
 | `People(ids)` | hand-picked set |
 | `InSection(section, at)` | includes child sections |
-| `InGroup(group, at)` | manual or expression group |
+| `InGroup(group, at)` | manual or expression group. An expression group at any time other than now re-evaluates its expression at that time (interview, 2026-11-01). |
 | `HoldsPosition(position, at)` | |
 | `HasRole(role, at)` | |
 | `Roster(prod, category \| stateDef, at)` | volunteer roster only |
 | `Engaged(prod, stage category, role?)` | hired and contracted people (ADR-027) |
-| `Rsvp(event \| prod, values[])` / `NotResponded(event \| prod)` | |
+| `Rsvp(event \| prod, values[])` / `NotResponded(event \| prod)` | On a production, `match` (`all` / `any`) and `upcoming` are explicit, and cancelled and `calendar_only` events are skipped (interview, 2026-11-01). `upcoming` limits it to events whose start is after the evaluation instant. |
 | `Attended(event, values[])` | |
-| `AttendanceScore(scope: Range \| ProdRef, op, n, weighted?)` | counts and thresholds |
+| `AttendanceScore(scope: Range \| ProdRef, measure, op, n, weighted?)` | counts and thresholds. `measure` is `absencePoints`, `credit`, or `rate` (interview, 2026-11-01). Unmarked expected events count as absent (§4). |
 | `Task(task, status: assigned \| done \| not_done \| overdue)` | covers form assignment and response |
 | `AuditionStage(stage category, season?)` | |
-| `CustomField(field, op, value)` | current values only; history is in the audit log |
-| `Performed(within: Range, where?: Expr, count op n)` | **history count.** `where` is evaluated `AtFact`, i.e. at each production's dates |
+| `CustomField(field, op, value)` | current values only; history is in the audit log. A `sensitive` field is rejected (interview, 2026-11-01). |
+| `Performed(within: Range, where?: Expr, count op n)` | **history count** of non-cancelled productions whose anchor (§3) started within the range and before now, with the person on the roster at that anchor event (interview, 2026-11-01). `where` is evaluated `AtFact`, i.e. at each production's anchor. |
 | `LedgerStatus(paid \| owing \| overdue)` | v1.x, when the ledger ships (ADR-035) |
 
 - **Time defaults:**
@@ -196,6 +241,14 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
   - Operands nested inside a history operand (`Performed`, `AttendanceScore`) default to `AtFact`.
   - So "sopranos who performed in the last 5 years" is `Performed(Last(5y), where: InSection(Soprano))`, which checks the section *at each performance*.
   - "Sopranos now who performed in the last 5 years" is `And(InSection(Soprano), Performed(Last(5y)))`.
+- **Time semantics (interview, 2026-11-01):**
+  - `AsOf(date)` is the start of that local day, in the org's time zone. `During(range)` matches a fact that overlaps the range.
+  - Season ranges use the inclusive local dates of §2. A production used as a range means its span (§3).
+- **Relative references (interview, 2026-11-01):**
+  - `Current` / `Next` production count every non-cancelled production, ordered by anchor, so a polling gig can be `Next`.
+  - The current season is the latest one that has already started. It stays current through any gap before the next one starts.
+  - `Subject` and `SubjectPrevious` (productions) and `Subject` (season) serve lifecycle emails (ADR-026). In the stored AST JSON, keys are camelCase: `subject`, `subjectPrevious`. They're allowed only in a reminder rule that has a subject production: `Subject` is that production, `SubjectPrevious` the eligible production just before it in the same ensemble, and the `Subject` season is its season. They don't depend on now.
+- **Rejected combinations (interview, 2026-11-01):** `InGroup` on an expression group with `During(range)`, and relative references inside a group that `Performed` re-evaluates per production. The DAG check still applies to every re-evaluated group.
 - **Compilation:** the compiler emits parameterized SQL from this AST only (ADR-021), never by concatenating strings.
 
 ## 6. Tasks, forms, auditions
@@ -207,7 +260,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | **Form** | fields (JSONB schema), public flag (embeddable), purpose tag (intake / permission / poll / waiver / tour-ID), purge-after rule |
 | **FormResponse** | form, org_person (nullable for public submissions until matched), answers (data class per field), `submitted_at` |
 | **AuditionStageDef** | name, order, category (`inquiry` / `scheduled` / `auditioned` / `accepted` / `waitlisted` / `declined` / `withdrawn`) |
-| **Audition** | org_person, ensemble, season, stage, scheduled_at, notes (`sensitive`) |
+| **Audition** | org_person, ensemble, season, stage, voice part (`section_id`, in the audition's ensemble), `inquired_at`, scheduled_at, notes (`sensitive`) |
 
 **Rules:**
 - **Task status:**
@@ -216,6 +269,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
   - For `position`, the assignee follows whoever currently holds the office.
 - **Tour ID forms** have a purge-after rule. A job hard-deletes responses N days after the linked production completes (ADR-017).
 - **Public form submissions** create or match an OrgPerson (e.g., an audition inquiry creates an applicant).
+- **Auditions (interview, 2026-11-01):** the voice part and `inquired_at` come from the Monday board. The stage, voice part, and dates are `directory`; only the notes are `sensitive`, readable with `auditions:read_sensitive` (§5).
 
 ## 7. Music, assets, programs
 
@@ -299,6 +353,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 ### Escalation
 - **EscalationLadder / EscalationCase:** org-defined steps, visibility audience, notification templates, retention. Case notes are `sensitive`.
   - **The ladder ships in Phase 0, as guidance only.** Each step has an absence-point threshold, a name, and guidance text. The ladder also sets its counting scope: per production, per season, or a rolling window. Cases come later.
+  - **Interview (2026-11-01):** the ladder also holds the at-risk threshold and whether projected absences count. A report schedule may override both.
 
 ## 10. Import, evaluation, and reports (ADR-024)
 
@@ -306,18 +361,23 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 |---|---|
 | **ImportSource** | connector (`choirgenius` / `monday`), `secret_ref` (a SecretStore reference, never the secret itself), last fetched |
 | **ImportProfile** | sources, saved decisions: identity matches, taxonomy mapping, production boundaries, value mappings |
-| **ImportRun** | profile, status (`fetching` / `awaiting_review` / `committed` / `failed`), started/finished, counts, preview (object storage key) |
+| **ImportRun** | profile, status (`fetching` / `awaiting_review` / `committed` / `failed`), started/finished, counts, fetched source data and preview (object storage keys) |
 | **ExternalRef** | source, external type, external ID, Tactus entity type + id |
-| **ReportSchedule** | report kind (`rehearsal_debrief` / `pre_rehearsal` / `pipeline` / …), schedule, recipients (audience or position), send conditions, parameters (at-risk threshold, whether projected absences count) |
+| **ReportSchedule** | report kind (`rehearsal_debrief` / `pre_rehearsal` / `pipeline` / …), schedule, recipients (audience or position), send conditions, parameters (overrides of the ladder's at-risk threshold and whether projected absences count) |
 | **CapturedMail** | origin (report / reminder / list / notification), intended recipients, subject, body, `captured_at` |
+| **MailAllowlistEntry** | address. **Interview (2026-11-01):** a tenant table managed by org admins, at most 50 per org (revisit before public signup). It replaces the allowlist on Org. |
+| **PipelineSection** | a saved audience shown in the next-production pipeline view, and its order (interview, 2026-11-01) |
 
-What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category.
+What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category. Report emails carry no member email addresses; names link to the app (interview, 2026-11-01).
 
 **Rules:**
 - `ExternalRef` is unique per `(org, source, external type, external ID)`. Re-imports and incremental refresh upsert through it.
-- Wipe-and-reimport is a tenant purge followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
+- **Fetched source data** is stored in object storage and parsed in the worker. An import commits only while the org's `status` is `evaluation` (interview, 2026-11-01).
+- Wipe-and-reimport is a wipe followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
+  - **The wipe (interview, 2026-11-01)** keeps the import settings and the org admins linked to accounts, with their role assignments and external refs. Every other tenant table is purged unless it opts in to `keep` in the wipe policy. The org's audit rows are deleted too: a purge (ADR-022).
 - While an org is in `evaluation`, mail to any address not on its allowlist becomes a CapturedMail row instead of being sent.
-- **Time travel** is a per-session pretend instant that every read sees through the injected `Clock`. Commands are rejected while it's set.
+- **Time travel** is a pretend instant that every domain read sees through the injected `Clock`. Commands are rejected while it's set.
+  - **Interview (2026-11-01):** it's set per request, by the `Tactus-As-Of` header, and the web app keeps it per tab. Permission checks and role-assignment activity always use the wall clock (§5). A replay of a scheduled run is a command that takes its instant in the body, so it's never sent under time travel.
 
 ## 11. Notifications (ADR-026)
 
@@ -336,6 +396,8 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 - The inbox is per org: it lists that org's Notifications for the person.
 - Notifications are hard-deleted 1 year after creation. Their deliveries go with them.
 - An org's admins can see `read_at` and `opened_at` for notifications the org sent. Open tracking follows the org setting.
+- **Leave (interview, 2026-11-01):** a reminder rule skips a person on approved leave on the day it fires, and drops the events their leave marked from the list each person gets.
+- **Reply-To (interview, 2026-11-01)** carries the Reply-To position's current holders' addresses, at most 5.
 
 ## 12. Calendar feeds (ADR-025)
 
@@ -361,9 +423,11 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 **Rules:**
 - An audit row's actor is a person, a service account, or a credential acting for a person. `SET LOCAL` carries whichever it is.
   - **2026-11, #27:** a public, unauthenticated request (a form submission, upload link, or unsubscribe; ADR-028) is the `anonymous` actor kind, with no actor ID and a required request ID. Only migrations may write with no actor at all.
+  - **Interview (2026-11-01):** imports, seeding, and jobs write as the `system` actor kind, which names its job or purpose. A command admits it only if the command opts in.
 - A credential's effective permissions are its owner's permissions intersected with its scopes and data-class ceiling.
 - A `kiosk` credential can only read the expected roster for the day's events (names, photos, sections) and write check-ins, for one org (ADR-030).
 - **Offline writes** (ADR-030) arrive with the device's `recorded_at`, clamped to the server's current time. For RSVPs and attendance, the latest `recorded_at` wins.
+  - **Interview (2026-11-01):** a losing write changes nothing and emits a `rsvp.write_superseded` or `attendance.write_superseded` domain event with its value and `recorded_at`.
 
 ## 14. Platform governance (ADR-029)
 
@@ -423,17 +487,17 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
 15. Wipe-and-reimport is rejected for a `live` org.
 16. Every command fails while a time-travel instant is set.
-17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule).
+17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule). Better Auth's internal reads are a documented library exception (ADR-009).
 18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
 19. Attendance can't be recorded for a cancelled event.
 20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.
 21. No message template can reference a `sensitive` field.
-22. A reminder rule never messages a person on approved leave for the dates it covers, and never messages the same person twice in one run.
+22. A reminder rule never messages a person on approved leave on the day it fires, never lists an event their leave marked, and never messages the same person twice in one run (wording updated in the interview, 2026-11-01).
 23. Push is never delivered during a person's quiet hours unless the notification is urgent.
 24. An EngagementService's event belongs to the engagement's production.
 25. An UploadLink accepts exactly one upload, before it expires, for its one engagement and purpose.
 26. `Roster(...)` audiences never include a person only because they have an Engagement.
-27. An API credential never exceeds its owner's permissions, and reads `sensitive` values only with `sensitive:read`.
+27. An API credential never exceeds its owner's permissions, and reads an area's `sensitive` values only with that area's `read_sensitive` (per area since the interview, 2026-11-01).
 28. A webhook URL that resolves to a private, link-local, or metadata address is rejected when subscribing and at delivery.
 29. Webhook payloads never include `sensitive` values.
 30. Reusing an Idempotency-Key with a different request body returns 422, not a second write.

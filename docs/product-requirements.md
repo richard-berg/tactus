@@ -72,7 +72,7 @@
 - **Event types are org-defined** (Rehearsal, Concert, Gig, Board, Social…). Each type sets whether attendance is tracked, a default weight, and a default invitation mode.
 - **Groups and saved audiences are one concept.** A Group is either hand-picked (time-ranged membership) or defined by an expression, and either kind can have a list address.
   - Groups defined by expressions may reference other groups, but references must not form a cycle.
-- **Built-in permission roles (v1):** org admin, member, section leader (attendance and contact for their section), production manager (one production's roster, events, and comms), librarian, membership/auditions coordinator. A treasurer role arrives with the ledger (v1.x). Each role assignment is scoped by an audience expression.
+- **Built-in permission roles (v1):** org admin, member, section leader (attendance and contact for their section), production manager (one production's roster, events, and comms), librarian, membership/auditions coordinator. A treasurer role arrives with the ledger (v1.x). Each role assignment is scoped by an audience: a reference to a Group, hand-picked or expression-defined, or the whole org (interview, 2026-11-01; see [domain-model.md](domain-model.md) §5 for the role matrix).
 - **Invitation modes** are calendar-only, invited to RSVP, must attend, and may apply. The event type sets the default, a production can override it, and an individual event can override that.
 - **How RSVPs, applications, and form answers affect Roster State:**
   - **By default they produce suggestions,** which an admin accepts in one click, individually or in bulk.

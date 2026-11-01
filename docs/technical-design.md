@@ -69,9 +69,11 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `apps/web`: React SPA.
   - `apps/mobile`: Expo app.
   - `packages/domain`: Zod schemas and domain types.
+  - `packages/commands`: the command layer (ADR-022), server-only (interview, 2026-11-01).
   - `packages/db`: Drizzle schema and migrations.
   - `packages/test-db`: the Postgres test harness (ADR-020). Packages use it only as a devDependency.
   - `packages/audience`: the audience-expression engine.
+  - `packages/synthetic`: the synthetic data generator (ADR-024) (interview, 2026-11-01).
   - `packages/api-client`: generated from OpenAPI.
   - `packages/ui-tokens`: shared design tokens.
   - `infra/`: OpenTofu.
@@ -89,7 +91,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
      - 400 `malformed-request` for an unparseable body; 422 `validation-failed` for a schema failure in the body, query, path, or headers.
      - Validation problems carry `errors: [{ pointer, code, message }]`. `pointer` is a JSON Pointer under `/body`, `/query`, `/path`, or `/headers`, and `code` is the Zod 4 issue code. `message` is built from the schema side of the issue and never echoes input.
   4. **Request IDs:** a UUIDv7 from the app's clock for each request. Any inbound `X-Request-Id` is ignored. Every response has `X-Request-Id`, and every problem's `instance` is `urn:uuid:<requestId>`.
-  5. **Request context:** a plain `RequestContext { clock, requestId, actor: { kind: 'anonymous' }, log }`, read as `c.var.ctx`. `log` is the app's logger bound to `requestId`. #71, #35, and #59 widen it.
+  5. **Request context:** a plain `RequestContext { clock, requestId, actor: { kind: 'anonymous' }, log }`, read as `c.var.ctx`. `log` is the app's logger bound to `requestId`. #144 widens it with `ctx.org` and `ctx.actor`, and #59 adds `ctx.wallClock` (ADR-024) (interview, 2026-11-01).
   6. **Error logging:** through the injected `@tactus/observability` logger (ADR-018), since #23 landed first. Each 5xx logs one record with `requestId`, `method`, `route`, `status`, and `errorName`, never the error's message or stack. 4xx responses log nothing.
   7. **Generated client:** `openapi-typescript` (types only) plus `openapi-fetch`, in `packages/api-client`. Its `openapi.json` and generated types are committed, and a drift test fails if they're stale. The package is MIT, "Copyright (c) 2026 Richard Berg", and stays private (not published to npm).
      - openapi-typescript 7 declares a `typescript ^5` peer but generates correctly under TypeScript 6, so `pnpm-workspace.yaml` allows that one peer.
@@ -109,6 +111,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - The tenant and actor are set with `SET LOCAL` inside each transaction. That still works through a pooler in transaction mode.
     - **Settings (2026-10-12, #15):** `tactus.org_id`, `tactus.actor_kind` (`person` / `service_account` / `credential`), `tactus.actor_id`, `tactus.request_id`. They're set by `setSessionContext()` in `@tactus/db` using `set_config(…, true)` with bound parameters.
       - **2026-11, #27:** `setSessionContext()` also sets `tactus.now` from a required `Temporal.Instant`, from the injected `Clock` and truncated to microseconds. The audit trigger takes its time from it, never from the database clock. `tactus.actor_kind` may also be `anonymous`, for public, unauthenticated requests (ADR-028); it has no actor ID and needs a request ID. `tactus.request_id` is a UUID (the API's request IDs are UUIDv7s). Writes without these fail; see the audit trail note below.
+      - **Interview (2026-11-01):** a `system` actor kind joins them, for imports, seeding, and jobs. It names the job or purpose it runs for, and a command's `authorize` admits it only if that command opts in. The #27 audit trigger changes to accept it.
     - Role names are `tactus_app` and `tactus_migrator`. #21 defines them.
   - **Row-level security (2026-10, #21):** see "Row-level security" in [`packages/db/README.md`](../packages/db/README.md) and the matching note in ADR-021.
     - `bootstrapRoles()` in `@tactus/db` creates both roles as `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`, or corrects them, idempotently. It runs as an admin before `migrate()`; the migrator owns the database and so `public`.
@@ -144,12 +147,14 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - SQL that Drizzle can't express goes in custom migrations (`db:generate --custom`).
 - **Audit trail:** Postgres triggers write to an append-only audit table, so every write is caught. The actor and request ID come from `SET LOCAL`.
   - **Built (2026-11, #27):** see "Audit trail" in [`packages/db/README.md`](../packages/db/README.md#audit-trail) and the matching note in ADR-022. The settings are above, including `tactus.now`. `checkAuditCoverage()` runs in CI against the migrated template, alongside `checkRlsCoverage()`.
-- **Tenant addressing:** a path slug (`/o/<slug>/…`), not a subdomain per org. One origin and one cookie, and it suits the native apps and cross-org calendar views.
+- **Tenant addressing:** web URLs use a path slug (`/o/<slug>/…`), not a subdomain per org. One origin and one cookie, and it suits the native apps and cross-org calendar views.
+  - **API (interview, 2026-11-01):** the API addresses an org by its UUID, `/api/v1/orgs/{orgId}/…`. Slugs are for web URLs only.
 
 ## ADR-005 Jobs: graphile-worker (Postgres-backed)
 - **Jobs are enqueued in the same transaction as the data change** that triggers them. "Update RSVP + enqueue reminder + write audit row + queue webhook" commits or rolls back as one unit. No outbox relay is needed.
 - Built-in cron runs reminder rules, digests, and reports.
 - **Production:** a dedicated, always-on worker process.
+  - **Interview (2026-11-01):** commands enqueue jobs in their own transaction (#28). The worker runs them with its own database role, `tactus_worker`, and jobs write as the `system` actor (ADR-004).
 - **Testbed:** run-once mode as a scheduled container job.
 
 ## ADR-006 No message bus or cache tier in v1
@@ -193,6 +198,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - PgBouncer, or Cloud SQL's managed pooler, in transaction mode.
   - Better Auth's signed cookie cache for sessions.
   - Audience membership is precomputed into tables refreshed by jobs. Sends snapshot their recipients.
+    - **Interview (2026-11-01):** the materialized membership answers only "now"; other instants are evaluated live. It's refreshed when a group is saved, by a debounced per-org job about 10 seconds after any other change, and hourly (domain model §5).
   - Dashboards use materialized views; a read replica handles reports when needed.
   - Live views (kiosk, roster, availability matrix) use server-sent events fanned out from Postgres LISTEN/NOTIFY, one listener per pod.
 - **SLO:** p95 < 200 ms on the RSVP, directory, and check-in paths.
@@ -214,12 +220,24 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - Email one-time code or magic link as the **main login**, which suits low-tech members. Passkeys. Google sign-in, plus **Sign in with Apple** (required on iOS whenever social login is offered).
 - **In-app account deletion** (an App Store requirement). Its semantics must follow product open gap 5, retention vs. erasure.
 - Rejected: hosted identity services (Clerk, Auth0), because self-hosting must not depend on them.
+- **Interview (2026-11-01, #71):**
+  - Better Auth is wrapped as our own `/api/v1` operations. Its tables live in `public` and are audited like every other table.
+  - Its internal system-clock reads are a documented library exception to the `Clock` rule (ADR-024).
+  - **Phase 0 accounts** are limited to the addresses in the `TACTUS_BOOTSTRAP_EMAILS` deployment setting.
+  - Login codes are sent inline, in the request. The response-timing difference between known and unknown addresses is an accepted Phase 0 gap (ADR-029).
+  - HumanCheck (ADR-028) on login waits for Phase 1.
+  - **Org access needs the `login_access` PolicyBinding from Phase 0 on**, evaluated live for the one person through the audience compiler (domain model §1).
+  - Whether Better Auth's own writes are exempt from the command layer is still open (see "Open questions").
 
 ## ADR-010 Web: React + Vite SPA
 - TanStack Router and TanStack Query; Tailwind + shadcn/ui.
 - **Glide Data Grid** for admin bulk-edit grids. Everything else uses the purpose-built views listed in the product requirements.
 - The SPA is served from the CDN.
 - Rejected: Next.js and server components. SSR isn't needed behind a login, server components confuse agents, and a separate API keeps the public API honest.
+- **Interview (2026-11-01, #70, #73):**
+  - Light and dark themes, following the OS setting.
+  - The attendance grid is a semantic HTML table, not Glide.
+  - Lists page with ID-ordered cursors (ADR-028) and sort on the client.
 
 ## ADR-011 Native: Expo (React Native)
 - Expo Router; EAS Build and Submit; `expo-notifications`, `expo-audio`, `expo-camera`.
@@ -236,8 +254,11 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 ## ADR-012 Email: Amazon SES with per-tenant isolation from day 1
 - **Isolation:** one SES tenant per org, each with its own configuration set and reputation policy. Transactional and list mail go in separate configuration sets. Verify the limits of SES's 2025 tenant features.
 - **Adapter:** `MailProvider`, implemented by SES and by SMTP (the self-host default).
+  - **SES adapter (interview, 2026-11-01, #66):** it signs requests with `aws4fetch` and builds raw MIME itself. It authenticates with a static IAM key limited to `ses:SendEmail`, read from Secret Manager. SES tenants and configuration sets are named by convention and created by OpenTofu (ADR-019). Revisit both before self-serve signup.
+  - **SES infrastructure (interview, 2026-11-01):** OpenTofu manages the domain identity, DKIM, SPF, and DMARC on the mail subdomain, the per-org tenants and configuration sets, and the event destinations. Real sending in staging and production depends on it; the adapter's code doesn't.
 - **Domains:**
   - **Platform domain:** `jointactus.com`, registered at Cloudflare Registrar on 2026-10-11 (its zone is on Cloudflare, per ADR-013). It serves both the app and all mail. Org list addresses use per-org subdomains: `<list>@<org>.lists.jointactus.com`.
+    - **Locked down now (interview, 2026-11-01):** until it sends mail, it publishes a null MX, SPF `-all`, and DMARC `p=reject`.
   - **Bring-your-own-domain** comes later. `lists.cantorinewyork.com` is the first dogfood. Never send from the root of `cantorinewyork.com`.
   - **Testbed mail** goes only from the operator's personal-project domains, so experiments can't damage a reputation that matters.
 - **Compliance:**
@@ -277,6 +298,8 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **DNS:** Cloudflare DNS (free). R2 custom domains require the zone to be on Cloudflare.
 - **Access:** the API talks to storage only through the **S3 API** adapter. Copyrighted, member-only files are served via **short-lived presigned URLs**; since egress is free either way, edge caching is only a speed optimization. A Cloudflare Worker that checks a signed token can add caching later.
 - **R2 credentials** are static API tokens, kept in Secret Manager and rotated.
+  - **Interview (2026-11-01):** the operator mints the app's R2 tokens by hand, following a runbook. A separate R2 admin token is held only by the OpenTofu apply environments (ADR-019).
+- **Edge (interview, 2026-11-01):** a Cloudflare Worker serves the SPA and routes `/api` to Cloud Run (ADR-028).
 - **Account (2026-10-11):** Tactus shares the operator's existing personal Cloudflare account (which has MFA on) with his personal domains. Separation comes from token scoping, not separate accounts:
   - Every API token (OpenTofu, CI, the app's R2 access) is scoped to the `jointactus.com` zone and the specific Tactus resources it needs. The Global API Key is never used.
   - Billing is shared for now. The platform cost page (ADR-031) separates out the Tactus line items.
@@ -288,7 +311,8 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - The API runs as a Cloud Run service with one instance always warm.
   - The worker runs in a Cloud Run worker pool.
   - Cloud SQL Postgres, with HA turned on at cutover.
-- **Why Cloud Run:** an HTTPS service is **one resource** with built-in TLS, autoscaling, revisions, and traffic splitting. **Revision tags** give each PR its own preview URL for free. It scales to zero, and it uses the open Knative service API.
+  - **Interview (2026-11-01):** the region is `us-east1`, and Cloud SQL's logging is hardened (#44).
+- **Why Cloud Run:** an HTTPS service is **one resource** with built-in TLS, autoscaling, revisions, and traffic splitting. It scales to zero, and it uses the open Knative service API.
   - The ECS Fargate equivalent needs a cluster, task definition, service, load balancer + listener + target group, certificate, security groups, a VPC with subnets, and either a NAT gateway or public IPv4 addresses. That's more infrastructure code for agents to get wrong.
 - **Cloud Run caveats:**
   - Cold starts: keep one instance warm in production.
@@ -315,15 +339,18 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 | Env | Where | Data | Purpose |
 |---|---|---|---|
 | **Local** | Operator's homelab: a Proxmox VM running the Docker Compose file of ADR-016 (API, worker, web, Postgres, Garage, **Mailpit** to capture mail). Cloudflare Tunnel provides remote access. | Synthetic | Fast loop for the core app (not the whole product), self-host validation, k6 load tests |
-| **PR preview** | Cloud Run revision tag + a Neon branch or database per PR | Synthetic, Cantori-shaped | Agent PR review and screenshots |
+| **PR preview** | A separate Cloud Run service per PR in the staging project + a Neon branch per PR | Synthetic, Cantori-shaped | Agent PR review and screenshots |
 | **Staging** | Cloud Run + Cloud SQL | Synthetic plus a rehearsal of the anonymized import | Matches production; migration rehearsal |
 | **Production** | Cloud Run + Cloud SQL (HA at cutover) | Real | Cantori's `evaluation` org (Phase 0), then all tenants |
 
 - **Real member data only ever lives in the cloud environments.** It never goes to the homelab, previews, or agent environments.
 - Agents (e.g., the Copilot coding agent) build and test in their own environments, using Testcontainers. They don't need homelab access.
+- **PR previews (interview, 2026-11-01):** a separate service rather than a revision tag of the staging service, so it runs as a service account with no permissions. Preview URLs are public, capped at 3 instances. The seed CLI ships in the production image behind its guard, and previews seed through it.
+  - **Dev mail (interview, 2026-11-01):** previews send no real mail. A preview-only transport stores platform mail (e.g., sign-in codes) in a preview-only table, shown at `/dev/mail`. It's enabled only when `TACTUS_ENV=preview`, and in that mode the app refuses to start if the database holds any non-synthetic or `live` org.
 
 ## ADR-016 Self-host artifact
 - **Docker Compose stack:** app, worker, Postgres, Garage, Caddy. Built from the same images as production.
+  - Until the web app exists (#70), Caddy serves a placeholder page (interview, 2026-11-01).
 - **Open defaults for each adapter:** SMTP for mail, S3 API for storage, and Expo push or direct APNs/FCM.
 - CI boots the Compose stack and runs smoke tests on every release, so the self-host exit can't quietly rot.
 - **Documented self-hosting** is part of the trust pitch (open gap 7).
@@ -341,8 +368,11 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   |---|---|---|
   | `directory` | name, section, photo, pronouns | Visible to org members; queryable |
   | `personal` | email, phone, address, birthday | Per-field visibility set by the person; queryable |
-  | `sensitive` | emergency contacts, health/medical notes (GDPR Art. 9), government ID numbers, admin private notes, escalation-case notes | Visible to admins only; **never** in logs, Sentry, emails, or push notifications; excluded from search |
+  | `sensitive` | emergency contacts, health/medical notes (GDPR Art. 9), government ID numbers, admin private notes, escalation-case notes | Visible only to roles with the field's area's `read_sensitive` (`org_admin` by default; see below); **never** in logs, Sentry, emails, or push notifications; excluded from search |
 
+  - **Interview (2026-11-01):**
+    - "Admins only" is refined to **per area, by role**: each `sensitive` column belongs to one area (ADR-028), and reading or writing it needs that area's `read_sensitive`. `org_admin` holds it for every area. The role matrix is in domain model §5.
+    - Until per-field visibility exists, `personal` fields go only to holders of `admin:read`.
 - **GDPR must-haves (all cheap):**
   - **Lawful basis for each purpose.** Health data (Art. 9) requires **explicit consent**, recorded with a timestamp.
   - **Minimization and storage limitation:** passport and ID numbers are **never stored on the profile**. They're collected per tour through a tour-scoped form and **automatically purged** a set number of days after the tour.
@@ -378,14 +408,17 @@ Likely attack vectors for this project, most likely first:
   - Dependency install scripts disabled except for an allowlist.
   - A `minimumReleaseAge` delay of 7 days on new package versions; Renovate uses the same delay. Exemptions name exact versions, never whole packages.
   - **New dependencies need written justification in the PR.**
+  - **License allowlist (interview, 2026-11-01):** dependencies must be permissive, MPL, LGPL, GPL-3, or AGPL-3 licensed.
   - GitHub Actions pinned to commit SHAs.
   - Minimal (distroless) container images, running as non-root with a read-only filesystem.
   - Image scanning and an SBOM for each image.
+    - **Interview (2026-11-01):** Grype fails the build on **every** High-or-above finding, fixable or not. Unfixable base-image CVEs go in a documented exceptions file that the operator reviews. Provenance and SBOM attestations start once the repo is public (#98).
 - **Pipeline:**
   - `main` is protected and **only the operator merges**.
   - CODEOWNERS require the operator's review on `.github/`, `infra/`, migrations, auth code, and the audience compiler.
     - **Paths (2026-10-11, #18):** `.github/`, `infra/`, `scripts/`, `packages/db/migrations/`, `apps/api/src/auth/`, `packages/audience/`, the hard-rule lint setup (`eslint.config.js`, `eslint.hard-rules.config.js`, `tooling/eslint-plugin-tactus/`), the supply-chain config (`pnpm-workspace.yaml`, `renovate.json`), and `AGENTS.md`.
-    - **Not enforced yet:** the repo is private on GitHub Free, which offers neither branch protection nor CODEOWNERS. Also, agent PRs are opened from the operator's own account, and GitHub never asks an author to review their own PR. Enforcement needs a public repo (or GitHub Pro) and a separate agent identity.
+    - **Not enforced yet:** the repo is private on GitHub Free, which offers neither branch protection nor CODEOWNERS. Also, agent PRs are opened from the operator's own account, and GitHub never asks an author to review their own PR. Enforcement needs a public repo and a separate agent identity.
+      - **Interview (2026-11-01):** #98 makes the repo public, which code scanning needs too. GitHub Pro is dropped as an option: it adds neither code scanning nor dependency review.
   - Agent environments hold no staging or production secrets.
   - Production deploys go through a GitHub Environment that requires approval.
   - Workload Identity Federation is scoped to `main` plus that environment.
@@ -395,6 +428,7 @@ Likely attack vectors for this project, most likely first:
   - Database roles:
     - The `app` role owns no tables and doesn't have `BYPASSRLS`, so RLS always applies to it (`FORCE ROW LEVEL SECURITY` on every tenant table).
     - The `migrator` role is used only by the deploy job.
+    - **Interview (2026-11-01):** the worker gets its own database role, `tactus_worker` (ADR-005). Only the migrator writes `platform_operator` (domain model §1), and only the migrator can delete `audit_log` rows, for the wipe of an evaluation org (ADR-022).
     - **Defined (2026-10, #21):** see [`packages/db/README.md`](../packages/db/README.md#row-level-security) and ADR-004.
       - **Roles:** `bootstrapRoles()` creates `tactus_app` and `tactus_migrator`, or corrects them, as `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`, members of nothing. It sends only a SCRAM-SHA-256 verifier it computes itself, never the cleartext password, so passwords can't reach the server's statement or error logs. Role DDL can't take bound parameters, so it escapes the name and verifier with `pg`'s helpers. On Cloud SQL it runs over SQL, not through the Admin API or `google_sql_user`, which would make the roles members of `cloudsqlsuperuser` (#44).
       - **Strict FORCE:** every tenant table forces RLS, so the policy also binds the migrator and its `SECURITY DEFINER` functions; the migrator gets no permissive policy. Backfills set the tenant per org. A migration that truly needs every org may turn FORCE off and back on within itself.
@@ -407,11 +441,15 @@ Likely attack vectors for this project, most likely first:
 - **App-level defenses:**
   - Zod validation at every boundary.
   - All queries use bound parameters. **The audience compiler emits SQL from a typed syntax tree, never by concatenating strings,** and is fuzz-tested.
-  - **Automated cross-tenant tests**, generated from the OpenAPI spec: every endpoint, called while signed in to org A for an org-B resource, must return 404.
-  - All outbound HTTP (webhooks, embeds, importers) goes through **one guarded client that blocks private, link-local, and metadata-server addresses**.
+  - **Automated cross-tenant tests**, generated from the OpenAPI spec: every endpoint, called while signed in to org A for an org-B resource, must return 404. That includes an org-B ID in the request body (interview, 2026-11-01).
+  - Outbound HTTP to any URL that comes from a tenant, a third party, or an import (webhooks, embeds, importers) goes through **one guarded client that blocks private, link-local, and metadata-server addresses**.
+    - **Interview (2026-11-01):** this narrows the earlier "all outbound HTTP". Endpoints the operator configures for infrastructure (SES, S3/R2, SMTP, the Secret Manager SDK) are exempt. The guard (`packages/http-guard`) is built on `undici`.
+    - **Lint side:** `tactus/no-raw-http` gets an allowlist of the operator-configured infrastructure SDK modules. #20 makes that change to `eslint.config.js` and the rule doc, for the operator's review (CODEOWNERS).
   - **Lint enforces the hard rules (2026-10-11, #13):** `tactus/no-system-clock`, `no-date`, `no-raw-http`, and `no-raw-sql`. Since 2026-10-31 (#23), core `no-console` is also a hard rule, so runtime output goes through the redacting logger (ADR-017). It's off only for `scripts/` and `tooling/`. Path exceptions live only in the root `eslint.config.js`. A second lint pass runs with `--no-inline-config`, so no comment can turn these rules off, and `tactus/no-disable` reports every comment that tries.
+    - **Interview (2026-11-01):** the `packages/audience` exemption from `no-raw-sql` is removed (#38), since the compiler builds bound Drizzle `SQL` and never needs `sql.raw()`.
   - Rich text and inbound HTML are sanitized on the server.
   - Strict Content Security Policy; HttpOnly + SameSite cookies; CSRF protection.
+    - **Interview (2026-11-01):** the CSP enforces Trusted Types from the start, with a strict `style-src 'self'`. The SPA's headers are a `_headers` file generated from one module. The session cookie uses the `__Host-` prefix.
   - Rate limits on authentication.
   - Every "view as" / impersonation session is audited.
 - **Isolate parsers of untrusted files:** transcoding, PDF processing, and attachment handling run as a separate job. It has its own service account, R2 access limited to specific paths, and **no database credentials**.
@@ -421,26 +459,33 @@ Likely attack vectors for this project, most likely first:
 - **Detection and recovery:**
   - Alerts on IAM changes and unusual database access.
   - Sentry for errors.
-  - Point-in-time recovery, plus nightly logical dumps to a separate project or bucket **with object lock**, so the app's service accounts can't delete them.
+  - Point-in-time recovery, plus nightly backups that the app's service accounts can't delete.
+    - **Interview (2026-11-01):** backups are Cloud SQL managed exports, provided the restore drill's row counts confirm them; per-org dumps are the fallback. They go to a bucket in the same project with a 35-day retention lock, matching ADR-017's backup window. This replaces "logical dumps to a separate project or bucket".
   - The breach runbook from ADR-017.
 - **Timing:** supply-chain, pipeline, least-privilege, and cross-tenant-test controls must be in place **before Phase 0 imports real Cantori data**.
 
 ## ADR-018 Observability
 - OpenTelemetry; structured JSON logs to stdout.
   - **Redaction (2026-10-23, #23):** the API and the worker log through `createLogger()` in [`@tactus/observability`](../packages/observability/README.md), a pino logger that writes one JSON line per record, `{ level, time, msg, ...bindings, ...fields }`, with `time` from the injected `Clock`.
-    - Every field, binding, and error passes through `redact()`, which replaces values by key at any depth: `sensitive` columns (from `sensitiveColumns(schema)` in `@tactus/db`, by property or SQL name, ignoring case, `_`, and `-`), credential keys (ADR-021), and `custom`, wholesale until custom fields have classes (#30).
+    - Every field, binding, and error passes through `redact()`, which replaces values by key at any depth: `sensitive` columns (from `sensitiveColumns(schema)` in `@tactus/db`, by property or SQL name, ignoring case, `_`, and `-`), credential keys (ADR-021), and `custom`, wholesale until custom fields have classes (#116).
     - Errors become `{ type, message, stack, cause, errors }` plus their own properties. Database errors are scrubbed by shape, because their text echoes row values:
       - Drizzle query errors lose their params (in `message`, `stack`, and `.params`). Any other string that contains Drizzle's query-failure text loses its params, keeping only the stack frames that end it.
       - pg errors keep only `message`, `code`, `severity`, and the schema-object names. For data exceptions (SQLSTATE class 22), which quote the rejected input in the message, the value is also cut from `message` and `stack`.
-    - Messages must be string literals, a compile-time check, and `no-console` is a hard rule (ADR-021), so values can't bypass the key-based redaction. Values interpolated into our own `Error` messages remain a known gap until #104.
+    - Messages must be string literals, a compile-time check, and `no-console` is a hard rule (ADR-021), so values can't bypass the key-based redaction.
+      - **Interview (2026-11-01, #104):** the same literal-only rule covers our own `Error` messages, closing the gap #23 left. It applies everywhere except tests, fixtures, `scripts/`, `tooling/`, and `packages/test-db`, and every existing violation is rewritten rather than exempted. `AppError` details are redacted by key, under a documented key convention.
     - `redact()` never throws or mutates its input. Sentry (#50), mail (#66, #68), and push (#88) reuse it, and each adds its scenario to the invariant-10 test.
   - **In the API (2026-10, #16):** `createApp()` takes the logger, and each request's context carries `ctx.log`, a child bound to `requestId`. Unhandled errors log fixed fields only (ADR-003).
 - Error tracking with Sentry (apply to its open-source sponsorship program). Self-hosters can use GlitchTip.
+  - **Interview (2026-11-01):** traces use Sentry's built-in OpenTelemetry support, with a sample rate of 0 by default. Browser error tracking follows once the web app exists (#70).
 
 ## ADR-019 Infrastructure as code and CI/CD
 - **OpenTofu** manages GCP, Cloudflare (zone, R2, tunnels), and AWS SES (tenants and the DNS records they need).
 - **GitHub Actions** deploys using **Workload Identity Federation**, so there are no long-lived GCP keys.
-- All environments are created and deployed through automation; nothing is configured by hand.
+- All environments are created and deployed through automation; nothing is configured by hand, with two documented exceptions (interview, 2026-11-01):
+  - The bootstrap roots are applied once by hand, following a runbook.
+  - The operator mints the app's R2 tokens by hand (ADR-013).
+- **State (interview, 2026-11-01):** OpenTofu state lives in a GCS bucket in each GCP project.
+- **Promotion (interview, 2026-11-01):** CI builds one OCI archive, and the same archive is promoted by digest to each project's registry.
 
 ## ADR-020 Testing and the agent workflow
 - **Tests:**
@@ -450,7 +495,7 @@ Likely attack vectors for this project, most likely first:
     - Tests connect as the real `tactus_app` login role, never as a superuser using `SET ROLE`.
     - `db` is a transaction that's rolled back after each test. `freshDb` is a database cloned from the template, for tests that must commit.
     - Packages opt in through their own `vitest.config.ts`. Without Docker, setup fails; it never skips.
-  - **Playwright** for web end-to-end tests.
+  - **Playwright** for web end-to-end tests. Chromium only in Phase 0; WebKit joins before the member flows (interview, 2026-11-01).
   - **Maestro** (YAML flows) for mobile end-to-end tests.
   - **k6** for load tests.
 - **Issues are self-contained specs:** context links, acceptance criteria that can be tested, and the fixtures to use.
@@ -529,15 +574,18 @@ Likely attack vectors for this project, most likely first:
 Goal: make it look as if *everything* supports "as of" queries, without full event sourcing.
 
 - **Relationships are time-ranged.** Anything an audience expression can reference is stored as a fact with a `valid_during` range: a person's section, role, label, position, membership, and roster state.
-  - An edit closes the old range and opens a new one. Nothing is overwritten.
+  - An edit closes the old range and opens a new one. Nothing is overwritten in place.
+    - **Interview (2026-11-01):** an update may only close an open range; the database enforces it. A fact may be deleted, to correct a mistake. A new fact that starts before later facts overrides the future: the later facts are deleted. The audit log keeps everything deleted.
   - An as-of query is just a range predicate.
   - Expressions can say either "soprano at the time" or "soprano now".
-  - Overlap rules use Postgres 18's temporal constraints (`WITHOUT OVERLAPS`) if Cloud SQL offers PG18 by then; otherwise exclusion constraints with `btree_gist`.
+  - Overlap rules are exclusion constraints with `btree_gist`, on every supported Postgres version (interview, 2026-11-01). The floor is PG17, and PG18's `WITHOUT OVERLAPS` would need `btree_gist` for the `uuid` key columns anyway.
   - **The one exception is custom field values.** They're stored as current values only, so audience expressions can filter on them only as they are now. Their history lives in the audit log.
 - **Entity definitions are not time-ranged.** A section's name, color, and order, or an event's details, keep their history in the audit log only. Renaming a section doesn't change who was in it.
 - **Every single-state record has an append-only history.** This covers entity definitions, and also per-person records such as one person's RSVP to one event, an attendance mark, or a form response.
   - Each change writes an audit row (old value, new value, actor, source, timestamp) via trigger.
   - **The audit table is append-only:** the `app` and `migrator` roles have no `UPDATE` or `DELETE` on it. Rows are removed only by tenant purge, an admin's person purge (product gap 5), or a purge-after rule such as ADR-017's tour-ID forms, since audit rows hold those values too (2026-11, #27).
+    - **The wipe of an evaluation org (ADR-024) is a purge too (interview, 2026-11-01).** The migrator holds `DELETE` on `audit_log` for it alone. The append-only guard allows the delete only for an org carrying a per-org wipe marker, which one evaluation-only `SECURITY DEFINER` function sets.
+    - Deleting a purged person's `global_audit_log` rows waits for the person-purge task (interview, 2026-11-01).
   - So questions like "when did Alice change her RSVP from yes to no?" can always be answered, even for records that aren't time-ranged.
   - **Built (2026-11, #27):** see "Audit trail" in [`packages/db/README.md`](../packages/db/README.md#audit-trail).
     - **Tables:** `audit_log`, a tenant table under forced RLS, gets writes to tenant tables under the written row's org. `global_audit_log` gets writes to global tables, and the app can't read it.
@@ -545,16 +593,21 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
     - **A row records** the table, the row's `id`, the operation, the whole old and new rows as `jsonb`, the changed columns (sorted, on update), the actor kind and ID, the request ID, the login role, the transaction ID (`pg_current_xact_id()`), its order within the transaction (`xact_seq`), and `recorded_at`. Its ID is a UUIDv7 from `tactus_uuidv7()`, which matches `uuidv7()`.
     - **Decision 1, store everything:** audit rows hold `sensitive` values, so `old_row` and `new_row` are classified `sensitive` and never logged. RLS isolates tenants but doesn't decide which history a user may see, so **every reader of the audit tables must filter by each column's data class and per-field visibility**. That filtering, and every purge path's deletion of audit rows, are later tasks.
     - **Decision 2, the app's clock:** `recorded_at` and the ID's timestamp come from `tactus.now`, which `setSessionContext()` sets from the injected `Clock` (ADR-024). The trigger never reads the database clock and accepts only `encodeInstant()`'s canonical UTC form (interview, 2026-11): a plain cast would accept `now`, which reads the database clock. `migrate()` sets `tactus.now` from its own clock for each run (interview, 2026-11).
-    - **Decision 3, source is a link:** there's no source column. The domain event (#28) carries `rsvp` / `form` / `admin` / `automation` and joins to audit rows on the transaction ID.
+    - **Decision 3, source is a link:** there's no source column. The domain event (#28) carries `rsvp` / `form` / `admin` / `automation` / `self` / `import` / `system` (the last three added in the interview, 2026-11-01) and joins to audit rows on the transaction ID.
     - **Decision 4, fail closed:** a write raises `P0001` if `tactus.now` is missing or malformed, or if the actor is unset and the login role isn't the migrator. Migrator writes may have no actor. Interview outcomes (2026-11): public, unauthenticated requests use an explicit `anonymous` actor kind, with no actor ID and a required request ID; `request_id` is a `uuid`, and a malformed one fails. The error messages never include values.
+      - **Interview (2026-11-01):** imports, seeding, and jobs write as a new `system` actor kind, which names its job or purpose (ADR-004). The trigger changes to accept it.
     - **Append-only, twice over:** the app has only `SELECT` on `audit_log` and nothing on `global_audit_log`; the migrator has revoked its own `UPDATE`, `DELETE`, and `TRUNCATE`; and `audit_immutable` triggers raise even if those are granted back. `checkAuditCoverage()` reports a table missing the triggers, a missing guard, a widened privilege, or a weakened `tactus_audit()`, and it runs in CI.
     - **Limit:** like RLS, this catches buggy code, not a compromised app process, which could set a false actor or time. The trail is complete and append-only, not authenticated.
-- **Domain event log.** All writes go through a command layer that does three things in the same transaction:
+- **Domain event log.** All writes go through a command layer (`@tactus/commands`) that does three things in the same transaction:
   1. Updates the state tables.
-  2. Appends a typed domain event, e.g. `RosterStateChanged { person, production, from, to, source: rsvp | form | admin | automation }`.
+  2. Appends a typed domain event, e.g. `roster_entry.state_changed { person, production, from, to, source: rsvp | form | admin | automation | self | import | system }`.
   3. Writes the audit row, via trigger.
 
   The event log serves as the outbox for webhooks, notifications, activity feeds, the @mention inbox, and jobs.
+  - **Interview (2026-11-01):**
+    - Domain event names are dotted lower case (`roster_entry.state_changed`) everywhere.
+    - Event and job payloads hold only IDs, enums, and instants, plus fields classed `directory`. That's checked when the event or job is defined.
+    - Imports and seeding go through commands too, with no direct-write exception, so they emit domain events.
 - **Rejected: full event sourcing** (state rebuilt from an event stream):
   - Every event type becomes a permanent schema contract that must be upgraded forever.
   - Rebuilding state from events needs tooling. It's either eventually consistent, which means read-your-writes bugs, or synchronous, which is just this design.
@@ -615,14 +668,19 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
 - **Goal:** by about March 2027, prove the model on Cantori's real data the way a migrating customer would: import, browse, and run reports.
 - **Users:** the operator only. Cantori's Azure Functions keep sending the real reports, still reading from ChoirGenius and Monday, until cutover.
 - **Import, not sync:**
-  - Imports are one-way and in bulk. To re-run one, wipe the org (tenant purge) and import again. This is allowed until the final cutover import.
+  - Imports are one-way and in bulk. To re-run one, wipe the org and import again. This is allowed until the final cutover import.
+    - **Wipe (interview, 2026-11-01):** it keeps the import settings and the org admins who are linked to accounts (their OrgPersons, roles, and references). Every other tenant table is purged, unless it opts in to `keep` in a per-table wipe policy. The wipe deletes the org's audit rows too (ADR-022).
+  - **Fetch and commit (interview, 2026-11-01):** fetched source data is stored in object storage (R2). The worker parses it in pure TypeScript, with size caps and Zod validation. An import commits only while the org is in `evaluation`.
   - **The in-app wizard exists from day 1**, because it is the customer migration flow. Its steps: connect the sources, fetch, map, preview, commit.
   - **Import profile:** the wizard saves its decisions (identity matches, taxonomy mapping, production boundaries, value mappings). A re-import replays the profile and asks only about items that are new or changed.
   - **External IDs:** every imported row records its source and external ID. Profile replay and any later incremental refresh depend on them.
   - **Identity matching:** by normalized email first, then by normalized name. The preview lists proposed matches, conflicts, and unmatched people for the admin to confirm.
+    - **Interview (2026-11-01):** email matches are accepted automatically, but shown and reversible. Name-only matches need the admin. When both sources have a person, CG wins for names and profile fields, and the emails are combined, Monday's latest first.
 - **Connectors** run in the worker, written in TypeScript. All their HTTP goes through the guarded client (ADR-021).
   - **ChoirGenius:** a product feature for any CG customer. It scrapes using the org's stored admin credentials.
-  - **Monday:** Cantori-only and disposable, since no other org will migrate from Monday. It uses a personal API token, sits behind a per-org flag, and is deleted after cutover.
+    - **Interview (2026-11-01):** the site URL must be `https://<site>.choirgenius.com`. It fetches every account the admin can see.
+  - **Monday:** Cantori-only and disposable, since no other org will migrate from Monday. It uses a personal API token and is deleted after cutover.
+    - **Interview (2026-11-01):** the per-org flag is the deployment setting `TACTUS_MONDAY_IMPORT_ORGS`. Boards are found by name pattern, then reviewed in the wizard.
   - **Stored credentials** go through a `SecretStore` adapter: GCP Secret Manager in the cloud, an encrypted local file for self-hosters. The database holds only a reference, and only the worker's service account can read the secret.
   - **Stretch goal, after Phase 0:** incremental CG refresh of attendance and RSVPs into an evaluation org. Upsert-only, keyed by external ID.
 - **Default mappings** (each one can be changed in the wizard):
@@ -641,6 +699,8 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   | Event title containing "retreat" (a Cantori preset) | Per-event weight 2. The event type stays Rehearsal. |
   | Monday Auditions board | Auditions; the result column maps to audition stages |
 
+  - **Interview (2026-11-01):** imported seasons start on 1 September by default (editable). Events without times are imported as all-day events.
+
 - **History:** import everything both systems have.
 - **Import scope by cutover:**
   - Phase 0 needs people, profiles, sections, events, productions, roster states, RSVPs, attendance, the taxonomy, and auditions.
@@ -651,11 +711,16 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
     - Monday's Players, Rolodex, Venues, and Artistic Planning boards, mapped per ADR-027.
 - **Reports are rebuilt as org-configurable features, with Cantori's setup as presets.** Nothing is hard-coded to Cantori's policies.
   - **Attendance values** are org-defined. Each maps to a fixed category (`present`, `partial`, `absent`, `excused`) and has a credit and a `flag_in_debrief` toggle, which is how Cantori's "Late" gets called out.
+    - **The Cantori preset's "Late"** is category `partial`, credit 0.5, with `flag_in_debrief` on (interview, 2026-11-01).
   - **Absence points** per event = (1 − credit) × event weight, rounded per an org setting (`none`, or `floor` per event). Cantori uses `floor`: a late arrival costs nothing at a normal rehearsal, and a partial at a retreat counts as one absence.
+  - **Unmarked (interview, 2026-11-01):** an expected person with no mark at a past event counts as absent, flagged "unmarked".
   - **AWOL vs. marked absent:** absent without a prior "no" RSVP, vs. absent after one.
+    - **Interview (2026-11-01):** the "no" counts only if it was recorded before the event started. Imported RSVPs always count.
   - **Escalation ladder, as guidance only:** each step has a point threshold, a name, and guidance text. Points are counted per production, per season, or over a rolling window. Tracked cases come later.
   - **At-risk threshold,** which can include projected absences.
+    - **Interview (2026-11-01):** the threshold and whether projected absences count are set on the ladder, and a report schedule may override them. A `partial` RSVP projects a credit of 0.5.
   - **Report schedules,** with recipients given as audiences or positions.
+    - **Interview (2026-11-01):** report emails contain no member email addresses; names link to the app. There are no staff CC copies: the recipients are recorded in the app.
   - **What each Cantori report becomes:**
 
     | Today | In Tactus |
@@ -667,18 +732,29 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
     | Tuesday nags | A reminder rule on unanswered RSVPs |
     | Consistency report | Dropped |
 
+  - **Pipeline (interview, 2026-11-01):** the audiences keep the Python reports' definitions. Returners are people sitting out the current production and back for the next; auditionees are those accepted for the current season. Phase 0 has no API for editing groups: the presets are installed by a command, and editing them comes in Phase 1.
+
 - **Time travel ("pretend now"):**
-  - Any org admin can set a per-session instant. The whole UI and all reports then render as of that instant, read-only, under a banner.
+  - Any org admin can set a pretend instant. The whole UI and all reports then render as of that instant, read-only, under a banner.
+    - **Interview (2026-11-01):** the instant travels in a `Tactus-As-Of` request header, which the web app keeps per tab (not per session).
+    - **Two clocks:** `ctx.clock` is the pretend instant, for domain reads and rendering. `ctx.wallClock` is always real: authentication, role-assignment and permission checks, rate limits, tokens, and `tactus.now` use it, so time travel can't revive an ended role.
   - Scheduled reports and jobs can be replayed for a chosen instant. Their mail goes to the captured outbox.
+    - **Interview (2026-11-01):** a replay runs within the request, and it is a command. The instant goes in the request body, so invariant 16 (no command while time travel is set) stays absolute.
   - **Hard rule: no code reads the system clock directly.** Everything gets the time from an injected `Clock`, enforced by lint. This also makes tests deterministic.
+    - Better Auth's internal clock reads are a documented library exception (ADR-009).
   - Rsvp and Attendance carry a `recorded_at`, and rows recorded after the pretend instant are hidden.
     - Imports set attendance's `recorded_at` to the event's end.
     - Imported RSVPs have no history, so they show their final values at every instant.
-- **Org lifecycle:** an org's `status` goes from `evaluation` to `live`, one way only, confirmed by the operator or an org admin.
+      - **Interview (2026-11-01):** they're marked `rsvp.source = 'import'` and exempt from the hiding, but keep a real `recorded_at` (the import's), so a later member answer still wins (ADR-030).
+- **Org lifecycle:** an org's `status` goes from `evaluation` to `live`, one way only.
+  - **Who confirms it (interview, 2026-11-01):** the operator for now; org admins too once the permission checker lands.
+  - **Go-live gate (interview, 2026-11-01):** notification preferences, one-click unsubscribe, and open tracking (ADR-026) are deferred to #88, but must ship before any org goes live.
   - Only an `evaluation` org can be wiped and re-imported.
   - **Mail allowlist:** while an org is in `evaluation`, outbound mail goes only to allowlisted addresses. Everything else is captured in an in-app outbox. The operator tests real sending from personal subdomains (ADR-012).
+    - **Interview (2026-11-01):** the allowlist is a tenant table that org admins manage, capped at 50 addresses; revisit the cap before public signup. The outbox viewer shows a captured message's text part plus its HTML source, escaped; it never renders the HTML.
   - Native betas use a separate throwaway org seeded from an import.
 - **Fixtures:** a synthetic generator, calibrated by hand to Cantori's aggregate shape: counts, section sizes, RSVP and attendance rates, cycle structure. Nothing is derived from real data.
+  - **Seeding (interview, 2026-11-01):** the generator lives in `packages/synthetic` and seeds through the command layer, as the `system` actor, so domain events are emitted. Each connector renders its own source format from a generated org, for a round-trip test.
 - **The security controls in ADR-021** still have to be in place before the first import of real Cantori data.
 
 ## ADR-025 Time zones, recurring events, and calendar feeds (accepted 2026-10-11)
@@ -741,17 +817,21 @@ This covers everything except list mail, which follows ADR-023's per-list delive
   - **Trigger:** relative to an event, a production's first event, or a task's due date; or recurring on a weekday at a time.
   - **Audience:** an expression evaluated at send time (e.g., `NotResponded` for the current production).
   - **Template, category, urgency, and Reply-To.**
-  - People on approved leave for the dates involved are skipped. A person gets at most one message per rule per run, and each rule has a frequency cap.
+  - People on approved leave on the day the rule fires are skipped, and events their leave marked are removed from the event list each person gets (interview, 2026-11-01). A person gets at most one message per rule per run, and each rule has a frequency cap.
   - Lifecycle emails (welcome, returner) are reminder rules triggered by a production's first event.
+    - **Interview (2026-11-01):** their audiences refer to the rule's subject production, its previous production, and its season (domain model §5).
 - **Templates:**
   - Org-authored templates use **sandboxed Liquid (LiquidJS)**. Each trigger has a typed catalog of merge fields, and fields classed `sensitive` are never in it.
   - Previews render against a real recipient, and test sends go to the author.
   - Built-in system notifications use templates owned by the code.
+  - **Rendering (interview, 2026-11-01):** Liquid renders Markdown, which markdown-it turns into HTML with raw HTML off. Strings owned by the code are ICU messages (`intl-messageformat`), reached through a `t` filter.
 - **Sender identity:**
   - From: `"<Org> via Tactus" <notify@<org>.jointactus.com>`, sent through the transactional configuration set (ADR-012).
-  - Reply-To is a position alias chosen per rule or template (e.g., attendance@), or no-reply.
+  - Reply-To is a position chosen per rule or template (e.g., attendance@), or no-reply.
+    - **Interview (2026-11-01):** Reply-To carries the position's current holders' own addresses, at most 5.
   - Personal notifications (mentions, comments) use signed `reply+<token>` addresses (ADR-023).
 - **Unsubscribe:** every email in a non-mandatory category carries one-click List-Unsubscribe, which turns off email for that category in that org. Mandatory categories carry only a "manage preferences" link.
+  - **Interview (2026-11-01):** preferences, one-click unsubscribe, and open tracking are deferred to #88, which must ship before any org goes live (ADR-024).
 - **Read and open visibility:**
   - Admins can see in-app read status for every notification their org sent.
   - Email open tracking (a tracking pixel) is on, with no click tracking. Caveats:
@@ -826,7 +906,7 @@ It ships at cutover. Entities are in [domain-model.md](domain-model.md) §7 and 
 Entities are in [domain-model.md](domain-model.md) §13.
 
 - **Our own apps:**
-  - **Web:** the SPA and the API share one host. Cloudflare serves the SPA from the CDN at `/` and routes `/api` to Cloud Run. Sessions use Better Auth's HttpOnly, `SameSite=Lax` cookie, plus CSRF protection.
+  - **Web:** the SPA and the API share one host. Cloudflare serves the SPA from the CDN at `/` and routes `/api` to Cloud Run, through an edge Worker (ADR-013). Sessions use Better Auth's HttpOnly, `SameSite=Lax` cookie with the `__Host-` prefix (interview, 2026-11-01), plus CSRF protection.
   - **Native:** Better Auth bearer session tokens, kept in the OS secure store.
   - Both use the same endpoints and the same permission checks as third parties.
 - **Third-party credentials:**
@@ -839,8 +919,9 @@ Entities are in [domain-model.md](domain-model.md) §13.
 
   - Tokens are shown once and stored hashed. Each has a visible prefix, a last-used time, an optional expiry, and can be revoked.
 - **Scopes:**
-  - Each scope is a resource area plus `read` or `write`. The areas: people, schedule, attendance, rosters, music, mail, comms, production ops, admin.
-  - Each credential also has a data-class ceiling. Reading `sensitive` requires an explicit `sensitive:read` scope, and only org admins can grant it.
+  - Each scope is a resource area plus `read` or `write`. The areas: people, schedule, attendance, rosters, auditions (added in the interview, 2026-11-01), music, mail, comms, production ops, admin.
+  - Each credential also has a data-class ceiling. Reading an area's `sensitive` values requires that area's `read_sensitive` scope, and only org admins can grant it.
+    - **Interview (2026-11-01):** this replaces a single `sensitive:read` scope. Sensitive reads are granted per area for roles as well as credentials, not only to org admins; e.g., an auditions role can read audition notes. The role matrix is in domain model §5. A credential's data-class ceiling intersects with it once credentials ship.
   - **A credential never exceeds its owner's permissions.**
 - **Conventions:**
   - Versioned under `/v1`. Only additive changes within a version. A breaking change means a new version, with at least 12 months of overlap and `Deprecation` / `Sunset` headers.
@@ -851,6 +932,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
 - **Rate limits:**
   - Cloudflare rules limit each IP at the edge.
   - In the app, a Postgres-backed token bucket (the `RateLimiter` interface, ADR-006) limits each credential and each org.
+    - **Interview (2026-11-01, #142):** the buckets live in a global table, audited like every other.
   - Over the limit, the API returns 429 with `Retry-After` and `RateLimit` headers.
   - Limits are generous; patron tiers can raise them once metering exists.
 - **Webhooks:**
@@ -911,7 +993,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
   - Seeing tenant data requires a **time-limited support grant** from an org admin (72 hours by default), and the org can see what was accessed.
   - Without a grant, only break-glass access works (ADR-021). It is logged, and the org is told afterward unless the law prohibits it.
 - **Authentication abuse:**
-  - One-time code and magic-link requests are rate-limited per address and per IP, and a HumanCheck (ADR-028) kicks in after repeated requests.
+  - One-time code and magic-link requests are rate-limited per address and per IP, and a HumanCheck (ADR-028) kicks in after repeated requests. The HumanCheck waits for Phase 1 (interview, 2026-11-01).
   - A code is locked out after 5 wrong attempts.
   - Login responses never reveal whether an account exists.
   - People can see their sessions and sign them out remotely.
@@ -940,7 +1022,8 @@ Entities are in [domain-model.md](domain-model.md) §14.
   - Recording capture. Recordings upload later through resumable S3 multipart upload with presigned parts.
 - **Conflicts:**
   - Each queued write carries the time it was made on the device as its `recorded_at`. On arrival it's clamped so it can't be later than the server's current time, or earlier than the start of the device's offline window.
-  - **The write with the latest `recorded_at` wins.** Both versions stay in the audit log.
+  - **The write with the latest `recorded_at` wins.** Both versions are kept: the winner in the audit log, and the loser in the domain event log.
+    - **Interview (2026-11-01):** a losing write changes no row, so it writes no audit row. Instead it emits a `*.write_superseded` domain event (e.g., `rsvp.write_superseded`) carrying its value and `recorded_at`.
   - Existing rules still apply; for example, a real attendance mark beats a leave mark.
   - If someone's write lost, the app shows them the final value.
 - **Kiosk devices:**
@@ -1008,7 +1091,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
   - Plain-language copy, reviewed against a readability target of about grade 8.
 - **i18n:**
   - English only at cutover, but the code is **ready to translate from day 1**:
-    - Every UI string goes through ICU MessageFormat (FormatJS or Lingui).
+    - Every UI string goes through ICU MessageFormat, with FormatJS (chosen in the interview, 2026-11-01).
     - Dates, numbers, and currency are formatted for the locale via Intl and Temporal.
     - Sentences are never assembled by concatenation.
     - Layouts are RTL-safe (CSS logical properties).
@@ -1104,4 +1187,6 @@ Accounts, grants, and vendor applications are tracked as `type:operator` issues 
 - Cantori's nonprofit credits are clean for the testbed and Cantori's own tenant. Using them to host other orgs is a gray area, so the future Tactus entity (ADR-034) or its fiscal sponsor should apply separately (e.g., NLnet for open-source grants).
 
 ## Open questions
-None. New questions are filed as issues in the Tactus project.
+New questions are filed as issues in the Tactus project.
+
+- **OQ-71-7, pending (interview, 2026-11-01):** are Better Auth's own writes (users, sessions, verification codes) exempt from the command layer (ADR-022), or wrapped in it? The operator will decide before #71 is built, and #71 stays out of Ready until then.

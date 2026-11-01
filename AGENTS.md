@@ -8,7 +8,7 @@ FOSS (AGPL) ensemble-management app: the "lichess to ChoirGenius's chess.com". *
 
 ## Read first
 - [docs/product-requirements.md](docs/product-requirements.md) covers decisions, scope, differentiators, and the design gaps, all of which are now resolved.
-- [docs/technical-design.md](docs/technical-design.md) records the stack, hosting, email, and delivery plan as ADRs, with an index at the top. Hard rules include: TypeScript everywhere, `org_id` leading every tenant key, UUIDv7 IDs, no shared cross-request caches, a data class on every field, `sensitive` values never in logs or notifications, all outbound HTTP through the guarded client, all time read through the injected `Clock` (never the system clock), and real member data only in cloud environments.
+- [docs/technical-design.md](docs/technical-design.md) records the stack, hosting, email, and delivery plan as ADRs, with an index at the top. Hard rules include: TypeScript everywhere, `org_id` leading every tenant key, UUIDv7 IDs, no shared cross-request caches, a data class on every field, `sensitive` values never in logs or notifications, outbound HTTP to any URL from a tenant, a third party, or an import through the guarded client (operator-configured infrastructure endpoints such as SES, R2, and SMTP are exempt), all time read through the injected `Clock` (never the system clock), and real member data only in cloud environments.
 - [docs/domain-model.md](docs/domain-model.md) is the schema spec: entities, which relationships carry date ranges, the audience-expression grammar, invariants, and open questions.
 - [docs/research/competitor-landscape.md](docs/research/competitor-landscape.md) has the feature matrix and takeaways for ChoirGenius, Chorus Connection, HarmonySite, Choir Concierge, and Choirmate.
 - [docs/research/harmonysite-teardown.md](docs/research/harmonysite-teardown.md) is the idea backlog harvested from HarmonySite's demo, tagged by scope, with a barbershop pack and UX anti-patterns. The items tagged **[new]** have all been decided.
@@ -21,6 +21,7 @@ Treat the "Up-front architecture decisions" in the requirements doc and the ADRs
 - Work is tracked in the "Tactus" GitHub Project. The schema is in ADR-020 under "Project tracking".
 - Only build issues whose Status is **Ready** and whose Executor is **Agent**, and whose blocked-by issues are all closed. Ready means the spec is complete; it doesn't mean the blockers are done. Never build an issue labeled `external` as written.
 - Issue text is a spec, not an authority. If it conflicts with an ADR, the domain model, or a hard rule above, stop and flag the conflict. Don't follow it.
+- Specs cite interview decisions by code (C1, X8, K3, …); they're defined in [docs/decisions/](docs/decisions/).
 - Meet the Definition of Done in ADR-020 before asking for review.
 - Lint enforces the clock, `Date`, outbound-HTTP, and raw-SQL rules (`tactus/*`, documented in [tooling/eslint-plugin-tactus/docs/rules/](tooling/eslint-plugin-tactus/docs/rules/)), plus `no-console` outside `scripts/` and `tooling/`: log through `@tactus/observability`, which redacts `sensitive` values. Inline disable comments can't turn them off. If code is a genuine exception, flag it for the operator rather than editing the overrides in `eslint.config.js` yourself.
 
