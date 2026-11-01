@@ -1,0 +1,290 @@
+import { FixedClock, type Temporal } from '@tactus/clock';
+import {
+  schema,
+  setSessionContext,
+  uuidv7,
+  type SessionContext,
+} from '@tactus/db';
+import { domainEventSchema } from '@tactus/domain';
+import { sql } from 'drizzle-orm';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { ClientBase, Pool, PoolClient } from 'pg';
+import type { z } from 'zod';
+import type { CommandContext, HandlerContext } from './context.ts';
+import type { CommandDefinition, CommandTx, Schema } from './define.ts';
+import {
+  CommandConflictError,
+  CommandForbidden,
+  CommandInputError,
+  CommandMisuseError,
+  CommandRejected,
+  CommandWithoutEventError,
+  TimeTravelActiveError,
+} from './errors.ts';
+import { extensions } from './internal.ts';
+
+const UNIQUE_VIOLATION = '23505';
+const EXCLUSION_VIOLATION = '23P01';
+
+function sessionContext(
+  ctx: Pick<CommandContext, 'orgId' | 'actor' | 'requestId'>,
+  now: Temporal.Instant,
+): SessionContext {
+  const { orgId, requestId } = ctx;
+  return ctx.actor.kind === 'anonymous'
+    ? { orgId, actor: ctx.actor, requestId, now }
+    : { orgId, actor: ctx.actor, requestId, now };
+}
+
+const setTenant = (client: ClientBase, orgId: string) =>
+  client.query('select set_config($1, $2, true)', ['tactus.org_id', orgId]);
+
+/** The Postgres error behind `error`, which Drizzle may have wrapped. */
+function postgresError(
+  error: unknown,
+): { code: string; constraint: string | undefined } | undefined {
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < 5 && typeof current === 'object' && current;
+    depth++
+  ) {
+    const candidate = current as {
+      code?: unknown;
+      constraint?: unknown;
+      cause?: unknown;
+    };
+    if (
+      typeof candidate.code === 'string' &&
+      /^[0-9A-Z]{5}$/.test(candidate.code)
+    ) {
+      return {
+        code: candidate.code,
+        constraint:
+          typeof candidate.constraint === 'string'
+            ? candidate.constraint
+            : undefined,
+      };
+    }
+    current = candidate.cause;
+  }
+  return undefined;
+}
+
+function mapError(error: unknown): unknown {
+  const pg = postgresError(error);
+  if (pg?.code === UNIQUE_VIOLATION)
+    return new CommandConflictError(pg.constraint);
+  if (pg?.code === EXCLUSION_VIOLATION) {
+    return new CommandRejected('fact_overlap', {
+      status: 409,
+      details: pg.constraint === undefined ? {} : { constraint: pg.constraint },
+    });
+  }
+  return error;
+}
+
+/**
+ * Runs a command (ADR-022): refuses under time travel, validates the input, then, in one
+ * transaction with the session context set from one instant, authorizes it and runs its handler.
+ * State and domain events commit or roll back together. It doesn't retry and logs nothing.
+ */
+export async function runCommand<I, O, E extends { type: string }>(
+  pool: Pool,
+  ctx: CommandContext,
+  command: CommandDefinition<string, I, O, E>,
+  input: unknown,
+  options: { events?: z.ZodType<E> } = {},
+): Promise<O> {
+  // 1. Invariant 16: before parsing, connecting, or reading the clock.
+  if (ctx.timeTravel !== null) throw new TimeTravelActiveError();
+
+  // 2.
+  if (command.scope === 'org' && ctx.orgId === null) {
+    throw new CommandMisuseError('scope_needs_org');
+  }
+  if (command.scope === 'platform' && ctx.orgId !== null) {
+    throw new CommandMisuseError('scope_forbids_org');
+  }
+  const registered = command as unknown as CommandDefinition;
+  for (const check of extensions.preConnectChecks) check(registered, ctx);
+
+  // 3. Zod's paths and codes only: its messages can quote the input.
+  const parsed = command.input.safeParse(input);
+  if (!parsed.success) {
+    throw new CommandInputError(
+      parsed.error.issues.map((issue) => ({
+        path: issue.path.filter(
+          (key): key is string | number => typeof key !== 'symbol',
+        ),
+        code: issue.code,
+      })),
+    );
+  }
+
+  // 4. The one read of the caller's clock.
+  const now = ctx.clock.now();
+  const handlerCtx: HandlerContext = {
+    requestId: ctx.requestId,
+    actor: ctx.actor,
+    orgId: ctx.orgId,
+    source: ctx.source,
+    clock: new FixedClock(now),
+    now,
+  };
+  const eventSchema = options.events ?? domainEventSchema;
+
+  // 5.
+  const client = await pool.connect();
+  let destroy = false;
+  try {
+    await client.query('begin');
+    try {
+      await setSessionContext(client, sessionContext(ctx, now));
+      const tx = commandTx(client, command, handlerCtx, eventSchema);
+
+      // 6.
+      if (extensions.authorizeOverride?.(registered, ctx) !== true) {
+        await command.authorize(tx, handlerCtx, parsed.data);
+      }
+      const result = await command.handler(tx, handlerCtx, parsed.data);
+
+      // 7. Invariant 41: an org command that wrote must have emitted.
+      if (
+        command.scope === 'org' &&
+        !command.allowNoEvent &&
+        tx.emitted() === 0
+      ) {
+        const { rows } = await client.query<{ wrote: boolean }>(
+          'select pg_current_xact_id_if_assigned() is not null as wrote',
+        );
+        if (rows[0]?.wrote === true) throw new CommandWithoutEventError();
+      }
+
+      // 8.
+      await client.query('commit');
+      return result;
+    } catch (error) {
+      // 9.
+      await client.query('rollback').catch(() => {
+        destroy = true;
+      });
+      throw mapError(error);
+    }
+  } finally {
+    client.release(destroy);
+  }
+}
+
+type InternalTx<E extends { type: string }> = CommandTx<E> & {
+  emitted(): number;
+};
+
+function commandTx<E extends { type: string }>(
+  client: PoolClient,
+  command: CommandDefinition<string, unknown, unknown, E>,
+  handlerCtx: HandlerContext,
+  eventSchema: z.ZodType<E>,
+): InternalTx<E> {
+  const db = drizzle({ client, schema });
+  let seq = 0;
+  let tenant = command.scope === 'org' ? handlerCtx.orgId : null;
+  let inForOrg = false;
+
+  const emit = async (event: E): Promise<void> => {
+    if (tenant === null) throw new CommandMisuseError('emit_without_tenant');
+    const parsed = eventSchema.safeParse(event);
+    if (!parsed.success) throw new CommandMisuseError('invalid_event');
+    const { type, ...payload } = parsed.data;
+    seq += 1;
+    const actor = handlerCtx.actor;
+    await db.insert(schema.domainEvent).values({
+      orgId: tenant,
+      id: uuidv7(handlerCtx.clock),
+      type,
+      payload,
+      source: handlerCtx.source,
+      command: command.type,
+      seq,
+      actorKind: actor.kind,
+      actorId: 'id' in actor ? actor.id : null,
+      requestId: handlerCtx.requestId,
+      xactId: sql`pg_current_xact_id()::text::bigint`,
+      occurredAt: handlerCtx.now,
+    });
+  };
+
+  const forOrg = async <T>(
+    orgId: string,
+    fn: (tx: CommandTx<E>, ctx: HandlerContext) => Promise<T>,
+  ): Promise<T> => {
+    if (command.scope === 'org') {
+      throw new CommandMisuseError('for_org_in_org_command');
+    }
+    if (inForOrg) throw new CommandMisuseError('nested_for_org');
+    inForOrg = true;
+    tenant = orgId;
+    const clear = async () => {
+      tenant = null;
+      inForOrg = false;
+      await setTenant(client, '');
+    };
+    try {
+      await setTenant(client, orgId);
+      const result = await fn(tx, { ...handlerCtx, orgId });
+      await clear();
+      return result;
+    } catch (error) {
+      // If the transaction is aborted, clearing fails too; the rollback discards the tenant anyway.
+      await clear().catch(() => undefined);
+      throw error;
+    }
+  };
+
+  const tx: InternalTx<E> = Object.assign(db, {
+    emit,
+    forOrg,
+    emitted: () => seq,
+  });
+  for (const operation of extensions.txOperations) {
+    Object.assign(
+      tx,
+      operation(tx as unknown as CommandTx, client, handlerCtx),
+    );
+  }
+  return tx;
+}
+
+/**
+ * Runs `fn` in one transaction with the session context set, for read paths. Under time travel the
+ * transaction is `READ ONLY`, so a buggy read path can't write either.
+ */
+export async function withReadTransaction<T>(
+  pool: Pool,
+  ctx: Pick<
+    CommandContext,
+    'clock' | 'timeTravel' | 'requestId' | 'actor' | 'orgId'
+  >,
+  fn: (db: NodePgDatabase<Schema>) => Promise<T>,
+): Promise<T> {
+  const client = await pool.connect();
+  let destroy = false;
+  try {
+    await client.query(ctx.timeTravel === null ? 'begin' : 'begin read only');
+    try {
+      await setSessionContext(client, sessionContext(ctx, ctx.clock.now()));
+      const result = await fn(drizzle({ client, schema }));
+      await client.query('commit');
+      return result;
+    } catch (error) {
+      await client.query('rollback').catch(() => {
+        destroy = true;
+      });
+      throw error;
+    }
+  } finally {
+    client.release(destroy);
+  }
+}
+
+export { CommandForbidden };

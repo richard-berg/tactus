@@ -29,6 +29,27 @@
       "when": 1793512033822,
       "tag": "0003_audit_trail",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793535695916,
+      "tag": "0004_domain_event",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793535696796,
+      "tag": "0005_domain_event_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793535697621,
+      "tag": "0006_command_layer",
+      "breakpoints": true
     }
   ]
 }

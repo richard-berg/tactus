@@ -44,6 +44,12 @@ export interface components {
         /** @description English, for debugging only. Never echoes input values. */
         message: string;
       }[];
+      /** @description Only on command-rejected: a stable snake_case domain code, such as conflict. Clients localize from it. */
+      code?: string;
+      /** @description Only on command-rejected, and optional: directory data about the refusal, such as IDs. */
+      details?: {
+        [key: string]: unknown;
+      };
     };
     Health: {
       /** @enum {string} */

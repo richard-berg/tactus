@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { ROLES } from '@tactus/db';
-import { escapeIdentifier, type Client } from 'pg';
+import { escapeIdentifier, Pool, type Client } from 'pg';
 import { inject, test } from 'vitest';
 import {
   connect,
@@ -17,6 +17,8 @@ export interface FreshDb {
   app(): Promise<Client>;
   /** A new connection logged in as the migrator role, which owns the schema. */
   migrator(): Promise<Client>;
+  /** A new pool of app-role connections (`max` defaults to 10), ended after the test. */
+  appPool(options?: { max?: number }): Pool;
 }
 
 export const dbTest = test
@@ -40,6 +42,7 @@ export const dbTest = test
   .extend('freshDb', async ({ tactusTestDb: config }, { onCleanup }) => {
     const name = `test_${randomBytes(8).toString('hex')}`;
     const clients: Client[] = [];
+    const pools: Pool[] = [];
     const admin = await connect(
       config,
       config.superuser,
@@ -47,7 +50,10 @@ export const dbTest = test
     );
     onCleanup(async () => {
       try {
-        await Promise.allSettled(clients.map((client) => client.end()));
+        await Promise.allSettled([
+          ...clients.map((client) => client.end()),
+          ...pools.map((pool) => pool.end()),
+        ]);
         await admin.query(
           `drop database if exists ${escapeIdentifier(name)} with (force)`,
         );
@@ -67,6 +73,18 @@ export const dbTest = test
       name,
       app: () => open('app'),
       migrator: () => open('migrator'),
+      appPool: ({ max = 10 } = {}) => {
+        const pool = new Pool({
+          host: config.host,
+          port: config.port,
+          user: config.app.user,
+          password: config.app.password,
+          database: name,
+          max,
+        });
+        pools.push(pool);
+        return pool;
+      },
     };
     return freshDb;
   });

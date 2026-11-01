@@ -9,10 +9,18 @@ import type { AppEnv } from './context.ts';
  */
 export const problemTypes = {
   'malformed-request': { status: 400, title: 'Malformed request' },
+  forbidden: { status: 403, title: 'Forbidden' },
   'not-found': { status: 404, title: 'Not found' },
   'payload-too-large': { status: 413, title: 'Payload too large' },
   'unsupported-media-type': { status: 415, title: 'Unsupported media type' },
   'validation-failed': { status: 422, title: 'Validation failed' },
+  /** A domain rule refused a command. 409 by default; a rule may choose 422. Carries `code`. */
+  'command-rejected': { status: 409, title: 'Command rejected' },
+  /** A write was attempted while viewing the org as of a past instant (ADR-024, invariant 16). */
+  'time-travel-read-only': {
+    status: 409,
+    title: 'Read-only while time travelling',
+  },
   'internal-error': { status: 500, title: 'Internal error' },
 } as const satisfies Record<string, { status: number; title: string }>;
 
@@ -58,6 +66,14 @@ export const ProblemSchema = z
       .array(ValidationErrorSchema)
       .optional()
       .openapi({ description: 'Only on validation-failed.' }),
+    code: z.string().optional().openapi({
+      description:
+        'Only on command-rejected: a stable snake_case domain code, such as conflict. Clients localize from it.',
+    }),
+    details: z.record(z.string(), z.unknown()).optional().openapi({
+      description:
+        'Only on command-rejected, and optional: directory data about the refusal, such as IDs.',
+    }),
   })
   .openapi('Problem');
 
@@ -78,9 +94,17 @@ export const problemResponses = {
 export function problem(
   c: Context<AppEnv>,
   slug: ProblemSlug,
-  extra: { detail?: string; errors?: ValidationError[] } = {},
+  extra: {
+    detail?: string;
+    errors?: ValidationError[];
+    /** command-rejected only: 409 (the default) or 422. */
+    status?: 409 | 422;
+    code?: string;
+    details?: Readonly<Record<string, unknown>>;
+  } = {},
 ): Response {
-  const { status, title } = problemTypes[slug];
+  const { title } = problemTypes[slug];
+  const status = extra.status ?? problemTypes[slug].status;
   const body: Problem = {
     type: problemTypeUri(slug),
     title,
@@ -88,6 +112,8 @@ export function problem(
     ...(extra.detail === undefined ? {} : { detail: extra.detail }),
     instance: `urn:uuid:${c.var.ctx.requestId}`,
     ...(extra.errors === undefined ? {} : { errors: extra.errors }),
+    ...(extra.code === undefined ? {} : { code: extra.code }),
+    ...(extra.details === undefined ? {} : { details: { ...extra.details } }),
   };
   return c.body(JSON.stringify(body), status, {
     'Content-Type': PROBLEM_CONTENT_TYPE,
@@ -115,12 +141,34 @@ export function toValidationErrors(
 ): ValidationError[] {
   const root = `/${LOCATIONS[target] ?? target}`;
   return error.issues.map((issue) => ({
-    pointer:
-      root +
-      issue.path.map((key) => `/${escapePointerToken(String(key))}`).join(''),
+    pointer: pointerFor(root, issue.path),
     code: issue.code,
     message: issueMessage(issue),
   }));
+}
+
+/** For errors that kept only the issue code, such as a command's `CommandInputError`. */
+const CODE_MESSAGES: Readonly<Record<string, string>> = {
+  invalid_type: 'Invalid type',
+  too_small: 'Too small',
+  too_big: 'Too big',
+  invalid_format: 'Invalid format',
+  not_multiple_of: 'Not an allowed multiple',
+  unrecognized_keys: 'Unrecognized key',
+  invalid_union: 'Matches none of the allowed shapes',
+  invalid_key: 'Invalid key',
+  invalid_element: 'Invalid element',
+};
+
+export function issueCodeMessage(code: string): string {
+  return CODE_MESSAGES[code] ?? 'Invalid value';
+}
+
+/** A pointer under `root` (such as `/body`) for an issue path. */
+export function pointerFor(root: string, path: readonly PropertyKey[]): string {
+  return (
+    root + path.map((key) => `/${escapePointerToken(String(key))}`).join('')
+  );
 }
 
 /**

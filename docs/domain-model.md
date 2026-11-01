@@ -23,7 +23,7 @@ This is the spec agents build the schema from. Decisions come from "Domain model
   - Every column is wrapped in `dataClass()`.
   - A schema test (`checkSchema()`) rejects any exported table that breaks the conventions. See [`packages/db/README.md`](../packages/db/README.md).
 - **Row-level security (2026-10, #21):** every tenant table has the `tenant_isolation` policy (`org_id = tactus_org_id()`, the transaction's `tactus.org_id`), attached by `tenantTable()`, and `FORCE ROW LEVEL SECURITY` from a custom migration (since #27, the same one that adds its audit triggers). It binds every role, including the migrator that owns the tables. With no tenant set, reads return nothing and writes fail. Global tables have no RLS. `checkRlsCoverage()` fails CI for a tenant table that's missing any of this. See ["Row-level security"](../packages/db/README.md#row-level-security).
-- **Commands:** all writes go through the command layer (`@tactus/commands`). In one transaction it writes the state change, the domain event, and (via trigger) the audit row.
+- **Commands:** all writes go through the command layer (`@tactus/commands`). In one transaction it writes the state change, the domain event, and (via trigger) the audit row. See [`packages/commands/README.md`](../packages/commands/README.md) (2026-11, #28).
   - **Interview (2026-11-01):**
     - Imports, seeding, and jobs use it too, as the `system` actor (§13). There's no direct-write exception. Whether Better Auth's own writes are exempt is still open (technical-design, "Open questions").
     - Domain event names are dotted lower case (`roster_entry.state_changed`). An event's `source` is `rsvp`, `form`, `admin`, `automation`, `self`, `import`, or `system` (ADR-022).
@@ -487,6 +487,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
 15. Wipe-and-reimport is rejected for a `live` org.
 16. Every command fails while a time-travel instant is set.
+    - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock. The end-to-end tests are #59's.
 17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule). Better Auth's internal reads are a documented library exception (ADR-009).
 18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
 19. Attendance can't be recorded for a cancelled event.
@@ -514,6 +515,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The tests (2026-11, #27) are the capture and append-only suites in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts), plus `checkAuditCoverage()` on the migrated template.
 40. A write without `tactus.now`, or an app-role write without an actor, fails.
     - The test (2026-11, #27) is the fail-closed suite in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts).
+41. Every org-scoped command that writes appends at least one domain event in the same transaction, and each event records that transaction's ID.
+    - The tests (2026-11, #28) are "running a command" in [`packages/commands/src/run.test.ts`](../packages/commands/src/run.test.ts).
 
 ## Open questions
 None. New ones get added here as they come up.

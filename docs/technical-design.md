@@ -111,6 +111,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - The tenant and actor are set with `SET LOCAL` inside each transaction. That still works through a pooler in transaction mode.
     - **Settings (2026-10-12, #15):** `tactus.org_id`, `tactus.actor_kind` (`person` / `service_account` / `credential`), `tactus.actor_id`, `tactus.request_id`. They're set by `setSessionContext()` in `@tactus/db` using `set_config(…, true)` with bound parameters.
       - **2026-11, #27:** `setSessionContext()` also sets `tactus.now` from a required `Temporal.Instant`, from the injected `Clock` and truncated to microseconds. The audit trigger takes its time from it, never from the database clock. `tactus.actor_kind` may also be `anonymous`, for public, unauthenticated requests (ADR-028); it has no actor ID and needs a request ID. `tactus.request_id` is a UUID (the API's request IDs are UUIDv7s). Writes without these fail; see the audit trail note below.
+      - **2026-11, #28:** `orgId` may be `null`, for platform commands that write only global rows. It sets `''`, so tenant reads return nothing and tenant writes fail, exactly as with no tenant.
       - **Interview (2026-11-01):** a `system` actor kind joins them, for imports, seeding, and jobs. It names the job or purpose it runs for, and a command's `authorize` admits it only if that command opts in. The #27 audit trigger changes to accept it.
     - Role names are `tactus_app` and `tactus_migrator`. #21 defines them.
   - **Row-level security (2026-10, #21):** see "Row-level security" in [`packages/db/README.md`](../packages/db/README.md) and the matching note in ADR-021.
@@ -608,6 +609,15 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
     - Domain event names are dotted lower case (`roster_entry.state_changed`) everywhere.
     - Event and job payloads hold only IDs, enums, and instants, plus fields classed `directory`. That's checked when the event or job is defined.
     - Imports and seeding go through commands too, with no direct-write exception, so they emit domain events.
+  - **Built (2026-11, #28):** see [`packages/commands/README.md`](../packages/commands/README.md) and "Domain events" in [`packages/db/README.md`](../packages/db/README.md#domain-events).
+    - **`domain_event`**, a tenant table under forced RLS that the app may only read and append to. A row records the event type, its payload, the source, the command, its order within the command (`seq`), the actor, the request ID, the transaction ID, and the command's instant. Its `xact_id` is `pg_current_xact_id()`, computed in the insert, so events join to the audit rows of the same transaction. It's audited like every other table.
+    - **Sources** are the seven of C3: `admin`, `self`, `rsvp`, `form`, `automation`, `import`, `system`.
+    - **Payload rule:** `defineEvent()` rejects, when the event is defined, any field that could hold more than IDs, enums, literals, flags, numbers, instants, dates, or text marked `directoryText()`.
+    - **No version column.** Payloads may only gain optional fields; a breaking change gets a new type name. Events are never replayed to rebuild state.
+    - **One instant per command.** `runCommand()` reads the caller's clock once. The handler's clock, `tactus.now`, event times, and new IDs all use that instant.
+    - **Every org command that writes emits** (invariant 41), unless it sets `allowNoEvent` for derived or bookkeeping writes.
+    - **Platform commands** (scope `platform`) run with no tenant, write global rows, and use `tx.forOrg(orgId, fn)` to write and emit in one org at a time, all in one transaction.
+    - The `source` and `actor_kind` check constraints are in a migration rather than the Drizzle schema, because Drizzle Kit can't inline values from a list into a CHECK. `checkCommandLayer()` reports drift from `EVENT_SOURCES` and `ACTOR_KINDS`.
 - **Rejected: full event sourcing** (state rebuilt from an event stream):
   - Every event type becomes a permanent schema contract that must be upgraded forever.
   - Rebuilding state from events needs tooling. It's either eventually consistent, which means read-your-writes bugs, or synchronous, which is just this design.

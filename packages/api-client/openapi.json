@@ -49,6 +49,15 @@
               "required": ["pointer", "code", "message"]
             },
             "description": "Only on validation-failed."
+          },
+          "code": {
+            "type": "string",
+            "description": "Only on command-rejected: a stable snake_case domain code, such as conflict. Clients localize from it."
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Only on command-rejected, and optional: directory data about the refusal, such as IDs."
           }
         },
         "required": ["type", "title", "status", "instance"]

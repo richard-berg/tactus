@@ -13,14 +13,24 @@ export const SESSION_SETTINGS = {
 } as const;
 
 /** Who an audit row names (domain model §13). `anonymous` is a public, unauthenticated request. */
-export type ActorKind =
-  'person' | 'service_account' | 'credential' | 'anonymous';
+export const ACTOR_KINDS = [
+  'person',
+  'service_account',
+  'credential',
+  'anonymous',
+] as const;
+export type ActorKind = (typeof ACTOR_KINDS)[number];
 
 export type Actor =
   { kind: Exclude<ActorKind, 'anonymous'>; id: string } | { kind: 'anonymous' };
 
 interface BaseSessionContext {
-  orgId: string;
+  /**
+   * The tenant, or `null` for a platform command (#28) that writes only global rows outside
+   * `forOrg()`. `null` sets `''`, so `tactus_org_id()` is NULL: tenant reads return nothing and
+   * tenant writes fail with `42501`, exactly as with no tenant.
+   */
+  orgId: string | null;
   /** From the injected `Clock`. Truncated to microseconds. */
   now: Temporal.Instant;
 }
@@ -45,7 +55,7 @@ export async function setSessionContext(
        set_config($7, $8, true), set_config($9, $10, true)`,
     [
       SESSION_SETTINGS.orgId,
-      ctx.orgId,
+      ctx.orgId ?? '',
       SESSION_SETTINGS.actorKind,
       ctx.actor.kind,
       SESSION_SETTINGS.actorId,

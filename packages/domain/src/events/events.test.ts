@@ -1,0 +1,163 @@
+import { describe, expect, test } from 'vitest';
+import { z } from 'zod';
+import {
+  assertPayloadShape,
+  defineEvent,
+  directoryText,
+  DomainEventEnvelope,
+  domainEventSchema,
+  EVENT_SOURCES,
+  eventDefinitions,
+  eventSchemaOf,
+} from './index.ts';
+
+const ID = '01920000-0000-7000-8000-0000000000b1';
+
+describe('the payload rule', () => {
+  test('accepts every allowed leaf and wrapper', () => {
+    expect(() => {
+      assertPayloadShape({
+        id: z.uuid(),
+        state: z.enum(['a', 'b']),
+        kind: z.literal('x'),
+        flag: z.boolean(),
+        count: z.int(),
+        weight: z.number(),
+        nothing: z.null(),
+        at: z.iso.datetime(),
+        on: z.iso.date(),
+        name: directoryText(),
+        title: directoryText({ max: 50 }).optional(),
+        maybe: z.uuid().nullable(),
+        nested: z.object({ ids: z.array(z.uuid()), label: directoryText() }),
+        list: z.array(z.object({ at: z.iso.datetime().optional() })),
+      });
+    }).not.toThrow();
+  });
+
+  test.each([
+    ['a plain string', { note: z.string() }, 'note'],
+    ['z.any()', { value: z.any() }, 'value'],
+    ['z.unknown()', { value: z.unknown() }, 'value'],
+    ['z.record()', { map: z.record(z.string(), z.uuid()) }, 'map'],
+    ['a transform', { id: z.uuid().transform((s) => s) }, 'id'],
+    ['z.custom()', { thing: z.custom(() => true) }, 'thing'],
+    ['an email', { email: z.email() }, 'email'],
+    ['a local datetime', { at: z.iso.datetime({ local: true }) }, 'at'],
+    ['a default', { name: directoryText().default('x') }, 'name'],
+    [
+      'a plain string inside an array of objects',
+      { items: z.array(z.object({ id: z.uuid(), note: z.string() })) },
+      'items[].note',
+    ],
+    ['a loose object', { o: z.looseObject({ id: z.uuid() }) }, 'o'],
+  ])('rejects %s, naming the field path', (_, shape, path) => {
+    expect(() => {
+      assertPayloadShape(shape);
+    }).toThrow(new RegExp(`field ${path.replaceAll(/[[\].]/g, '\\$&')} `));
+  });
+
+  test('a directoryText() schema is only allowed as itself, not as an equal z.string()', () => {
+    expect(() => {
+      assertPayloadShape({ name: z.string().max(200) });
+    }).toThrow(TypeError);
+  });
+});
+
+describe('defineEvent()', () => {
+  test('builds a schema that adds the type and strips unknown keys', () => {
+    const added = defineEvent('synthetic.parent_added', {
+      parentId: z.uuid(),
+      label: directoryText(),
+    });
+    expect(
+      added.schema.parse({
+        type: 'synthetic.parent_added',
+        parentId: ID,
+        label: 'x',
+        extra: 'dropped',
+      }),
+    ).toEqual({ type: 'synthetic.parent_added', parentId: ID, label: 'x' });
+  });
+
+  test.each([
+    'Synthetic.added',
+    'synthetic',
+    'synthetic.Added',
+    'synthetic.added.twice',
+    'synthetic-x.added',
+    `synthetic.${'a'.repeat(60)}`,
+  ])('rejects the type name %s', (name) => {
+    expect(() => defineEvent(name, {})).toThrow(TypeError);
+  });
+
+  test('rejects a payload that declares type', () => {
+    expect(() =>
+      defineEvent('synthetic.added', { type: z.literal('x') }),
+    ).toThrow(TypeError);
+  });
+
+  test('rejects a payload that breaks the payload rule', () => {
+    expect(() => defineEvent('synthetic.added', { note: z.string() })).toThrow(
+      /field note /,
+    );
+  });
+});
+
+describe('the product event union', () => {
+  test('has no duplicate types, and accepts an example of each', () => {
+    const types = eventDefinitions.map((d) => d.type);
+    expect(new Set(types).size).toBe(types.length);
+    // No product events yet; later tasks add an example per definition here.
+    expect(types).toEqual([]);
+    expect(
+      domainEventSchema.safeParse({ type: 'anything.at_all' }).success,
+    ).toBe(false);
+  });
+
+  test('eventSchemaOf() discriminates on type', () => {
+    const a = defineEvent('synthetic.a_happened', { id: z.uuid() });
+    const b = defineEvent('synthetic.b_happened', { flag: z.boolean() });
+    const schema = eventSchemaOf([a, b]);
+    expect(schema.parse({ type: 'synthetic.b_happened', flag: true })).toEqual({
+      type: 'synthetic.b_happened',
+      flag: true,
+    });
+    expect(
+      schema.safeParse({ type: 'synthetic.a_happened', flag: true }).success,
+    ).toBe(false);
+    expect(
+      eventSchemaOf([a]).parse({ type: 'synthetic.a_happened', id: ID }),
+    ).toEqual({ type: 'synthetic.a_happened', id: ID });
+  });
+});
+
+test('EVENT_SOURCES is the amended ADR-022 list (C3)', () => {
+  expect(EVENT_SOURCES).toEqual([
+    'admin',
+    'self',
+    'rsvp',
+    'form',
+    'automation',
+    'import',
+    'system',
+  ]);
+});
+
+test('DomainEventEnvelope parses a stored row', () => {
+  expect(
+    DomainEventEnvelope.parse({
+      id: ID,
+      orgId: ID,
+      type: 'synthetic.parent_added',
+      payload: { parentId: ID },
+      source: 'admin',
+      command: 'synthetic.add_parent',
+      seq: 1,
+      actor: { kind: 'person', id: ID },
+      requestId: ID,
+      xactId: '1234',
+      occurredAt: '2026-10-31T12:34:56.123456+00:00',
+    }).xactId,
+  ).toBe('1234');
+});

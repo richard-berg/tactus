@@ -1,0 +1,41 @@
+import { z } from 'zod';
+import {
+  EVENT_SOURCES,
+  eventSchemaOf,
+  type EventDefinition,
+  type EventOf,
+} from './define.ts';
+
+export * from './define.ts';
+export { assertPayloadShape, directoryText } from './payload.ts';
+
+/**
+ * Every product event. Each task that adds events defines them in `src/events/<area>.ts` and lists
+ * them here, so the union, the uniqueness test, and readers all see them.
+ */
+const definitions = [] as const satisfies readonly EventDefinition[];
+
+export const eventDefinitions: readonly EventDefinition[] = definitions;
+
+/** The discriminated union (on `type`) of every product event. */
+export type DomainEvent = EventOf<(typeof definitions)[number]>;
+
+export const domainEventSchema: z.ZodType<DomainEvent> =
+  eventSchemaOf(definitions);
+
+/** A stored `domain_event` row, as readers see it. #114 adds `actor.purpose`. */
+export const DomainEventEnvelope = z.object({
+  id: z.uuid(),
+  orgId: z.uuid(),
+  type: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+  source: z.enum(EVENT_SOURCES),
+  command: z.string(),
+  seq: z.int().positive(),
+  actor: z.object({ kind: z.string(), id: z.uuid().nullable() }).nullable(),
+  requestId: z.uuid().nullable(),
+  /** A bigint transaction ID, as a decimal string. */
+  xactId: z.string().regex(/^[0-9]+$/),
+  occurredAt: z.iso.datetime({ offset: true }),
+});
+export type DomainEventEnvelope = z.infer<typeof DomainEventEnvelope>;

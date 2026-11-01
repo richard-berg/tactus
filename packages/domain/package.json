@@ -15,5 +15,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 .",
     "test": "vitest run --config ../../vitest.config.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }

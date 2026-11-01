@@ -205,6 +205,9 @@ importers:
       '@tactus/clock':
         specifier: workspace:*
         version: link:../../packages/clock
+      '@tactus/commands':
+        specifier: workspace:*
+        version: link:../../packages/commands
       '@tactus/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -247,11 +250,45 @@ importers:
         specifier: ^1.0.5
         version: 1.0.6
 
+  packages/commands:
+    dependencies:
+      '@tactus/clock':
+        specifier: workspace:*
+        version: link:../clock
+      '@tactus/db':
+        specifier: workspace:*
+        version: link:../db
+      '@tactus/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@tactus/observability':
+        specifier: workspace:*
+        version: link:../observability
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@tactus/test-db':
+        specifier: workspace:*
+        version: link:../test-db
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
   packages/db:
     dependencies:
       '@tactus/clock':
         specifier: workspace:*
         version: link:../clock
+      '@tactus/domain':
+        specifier: workspace:*
+        version: link:../domain
       drizzle-orm:
         specifier: ^0.45.3
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
@@ -266,7 +303,11 @@ importers:
         specifier: ^0.31.11
         version: 0.31.11
 
-  packages/domain: {}
+  packages/domain:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/observability:
     dependencies:
@@ -317,6 +358,9 @@ importers:
         specifier: ^12.2.0
         version: 12.2.1(supports-color@10.2.2)
     devDependencies:
+      '@tactus/domain':
+        specifier: workspace:*
+        version: link:../domain
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1

@@ -1,0 +1,5 @@
+// Every product command. Each area exports its commands from src/<area>/, and they're listed here,
+// so the invariant-16 test and the structure test see them all.
+import type { CommandDefinition } from './define.ts';
+
+export const commands: readonly CommandDefinition[] = [];

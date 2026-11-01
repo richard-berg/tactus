@@ -1,6 +1,16 @@
 // Test-only: a FixedClock app with a capturing logger, and routes that exercise every problem type.
 // Never mounted in the production app or the committed spec.
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
+import {
+  CommandConflictError,
+  CommandForbidden,
+  CommandInputError,
+  CommandMisuseError,
+  CommandNotFound,
+  CommandRejected,
+  CommandWithoutEventError,
+  TimeTravelActiveError,
+} from '@tactus/commands';
 import { FixedClock, Temporal } from '@tactus/clock';
 import { createLogger, redactionPolicy } from '@tactus/observability';
 import { captureLogs } from '@tactus/observability/testing';
@@ -81,6 +91,27 @@ const thing = createRoute({
 
 export class FixtureFailure extends Error {}
 
+/** Each command error (#28), keyed by the fixture route that throws it. */
+export const COMMAND_ERRORS = {
+  'time-travel': () => new TimeTravelActiveError(),
+  input: () =>
+    new CommandInputError([
+      { path: ['a', 'b'], code: 'invalid_type' },
+      { path: ['odd/key~name', 0], code: 'too_big' },
+    ]),
+  forbidden: () => new CommandForbidden(),
+  'not-found': () => new CommandNotFound(),
+  rejected: () =>
+    new CommandRejected('group_cycle', {
+      details: { groupId: '0192f3a1-0000-7000-8000-0000000000aa' },
+    }),
+  'rejected-422': () =>
+    new CommandRejected('invalid_initial_state', { status: 422 }),
+  conflict: () => new CommandConflictError('synthetic_parent_label_key'),
+  'without-event': () => new CommandWithoutEventError(),
+  misuse: () => new CommandMisuseError('nested_for_org'),
+} as const;
+
 /** Mounts the test-only routes on an app from `setup()`. */
 export function mountFixtures(
   app: OpenAPIHono<AppEnv>,
@@ -98,6 +129,11 @@ export function mountFixtures(
     const notAnError: unknown = SENTINEL;
     throw notAnError;
   });
+  for (const [kind, make] of Object.entries(COMMAND_ERRORS)) {
+    app.get(`/api/v1/fixtures/command-error/${kind}`, () => {
+      throw make();
+    });
+  }
   app.get('/api/v1/fixtures/context', (c) => {
     hooks.onContext?.(c.var.ctx);
     return c.json({ requestId: c.var.ctx.requestId });

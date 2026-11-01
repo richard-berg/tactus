@@ -185,11 +185,12 @@ It's all one transaction, so a failure rolls everything back and no other sessio
 
 ### Checks
 
-All three return one message per problem; an empty array means all is well.
+All four return one message per problem; an empty array means all is well.
 
 - `checkRolePosture(client, 'app' | 'migrator')` checks the connected `current_user`: that it's the expected role and isn't a superuser, doesn't have `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or `REPLICATION`, and isn't a member of any role. For `app` it also reports every object the role owns in the current database. The API (with its first DB-backed endpoint) and the deploy smoke test (#44) call it.
 - `checkRlsCoverage(client)` checks the connected database's catalog and runs as either role. For every table in `public` with an `org_id` column, it reports RLS that isn't enabled or forced, a missing `tenant_isolation` policy or one that differs from the expected policy, and any other permissive policy. It also reports `TRUNCATE`, `REFERENCES`, `TRIGGER`, or `MAINTAIN` held by `tactus_app` on any table, `CREATE` it holds on any schema or the database, and any object `tactus_app` owns.
 - `checkAuditCoverage(client)` checks the audit trail; see [Audit trail](#audit-trail).
+- `checkCommandLayer(client)` checks the command layer's catalog; see [Domain events](#domain-events).
 
 ## Audit trail
 
@@ -258,3 +259,29 @@ The purge paths, history reads, and per-table exemptions are later tasks.
 - An audit table missing either enabled guard.
 - Any privilege `tactus_app` holds on the audit tables beyond `SELECT` on `audit_log`, including column privileges, and `UPDATE`, `DELETE`, or `TRUNCATE` held by `tactus_migrator`.
 - A `tactus_audit()` that isn't `SECURITY DEFINER`, isn't owned by `tactus_migrator`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC` or `tactus_app`.
+
+## Domain events
+
+`domain_event` ([`src/schema/domain-event.ts`](src/schema/domain-event.ts)) is the domain event log ([ADR-022](../../docs/technical-design.md#adr-022-time-axis-and-change-history-accepted-2026-10-10), #28). Only `tx.emit()` in [`@tactus/commands`](../commands) writes it.
+
+- **One row per event.** It records the type, the payload (the event minus `type`), the source (`EVENT_SOURCES` from `@tactus/domain`), the command's type, `seq` (1, 2, 3, … within one command, across orgs), the actor, the request ID, `xact_id`, and `occurred_at`, the command's instant. Every column is `directory`: the payload rule keeps other classes out.
+- **It joins to the audit trail.** `xact_id` is `pg_current_xact_id()`, computed in the insert, so it equals the `audit_log.xact_id` of every write in the same command. `occurred_at` equals their `recorded_at`.
+- **It's a tenant table**, with `tenant_isolation`, FORCE, and the audit triggers (migration `0005_domain_event_rls_audit`).
+- **Append-only for the app.** The same migration revokes `UPDATE` and `DELETE` from `tactus_app`. Purges run as the migrator.
+- **Value lists.** The `source` and `actor_kind` checks are in migration `0006_command_layer`, not the Drizzle schema, because Drizzle Kit leaves bound parameters in a CHECK and the list must come from code. To widen a list, change `EVENT_SOURCES` or `ACTOR_KINDS` and add a migration that replaces the constraint; `checkCommandLayer()` reports any drift.
+
+### `tactus_now()`
+
+`public.tactus_now()` returns the transaction's `tactus.now` as a `timestamptz`. It accepts exactly the canonical form `tactus_audit()` accepts and raises `P0001` (`tactus_now: tactus.now is not set` or `… is malformed`) otherwise, so it never reads the database clock. It's `STABLE`, pins `search_path` to `''`, and isn't executable by `PUBLIC`: only `SECURITY DEFINER` functions the migrator owns call it (#30's link trigger and #114's job enqueueing).
+
+### `setSessionContext()` with no tenant
+
+A platform command passes `orgId: null`, which sets `tactus.org_id` to `''`. `tactus_org_id()` is then `NULL`, so tenant reads return no rows and tenant writes fail with `42501`. Global writes still work and are audited in `global_audit_log`.
+
+### `checkCommandLayer()`
+
+It runs as either role, and the harness runs it on the migrated template alongside `checkRlsCoverage()` and `checkAuditCoverage()`. It's a list of named checks (`COMMAND_LAYER_CHECKS`), so later tasks (#114, #156) append theirs. It reports:
+
+- Any privilege `tactus_app` holds on `domain_event` beyond `SELECT` and `INSERT`, including column privileges.
+- A `tactus_now()` that's missing, isn't `STABLE`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC`.
+- A `domain_event_source_check` or `domain_event_actor_kind_check` that's missing or doesn't allow exactly `EVENT_SOURCES` or `ACTOR_KINDS`.

@@ -1,4 +1,12 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
+import {
+  CommandConflictError,
+  CommandForbidden,
+  CommandInputError,
+  CommandNotFound,
+  CommandRejected,
+  TimeTravelActiveError,
+} from '@tactus/commands';
 import { uuidv7 } from '@tactus/db';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -8,6 +16,8 @@ import type { AppDeps, AppEnv, RequestContext } from './context.ts';
 import { registerDocs } from './docs.ts';
 import { openApiDocument } from './openapi.ts';
 import {
+  issueCodeMessage,
+  pointerFor,
   problem,
   ProblemSchema,
   problemTypes,
@@ -73,6 +83,8 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   app.notFound((c) => problem(c, 'not-found'));
 
   app.onError((err, c) => {
+    const fromCommand = commandProblem(c, err);
+    if (fromCommand !== undefined) return fromCommand;
     if (err instanceof HTTPException) {
       const slug = slugForStatus(err.status);
       if (slug !== undefined) return problem(c, slug, details[slug] ?? {});
@@ -112,6 +124,48 @@ const details: Partial<Record<ProblemSlug, { detail: string }>> = {
   'malformed-request': { detail: 'The request body could not be parsed.' },
   'unsupported-media-type': { detail: 'Send the body as application/json.' },
 };
+
+/**
+ * The problem for a command error (#28). Each `detail` is a fixed literal; nothing echoes input.
+ * `CommandWithoutEventError` and `CommandMisuseError` are bugs, so they fall through to a 500.
+ */
+function commandProblem(c: Context<AppEnv>, err: Error): Response | undefined {
+  if (err instanceof TimeTravelActiveError) {
+    return problem(c, 'time-travel-read-only', {
+      detail: 'Changes are refused while viewing the org as of another time.',
+    });
+  }
+  if (err instanceof CommandInputError) {
+    return problem(c, 'validation-failed', {
+      errors: err.issues.map((issue) => ({
+        pointer: pointerFor('/body', issue.path),
+        code: issue.code,
+        message: issueCodeMessage(issue.code),
+      })),
+    });
+  }
+  if (err instanceof CommandForbidden) {
+    return problem(c, 'forbidden', {
+      detail: 'You do not have permission to do this.',
+    });
+  }
+  if (err instanceof CommandNotFound) return problem(c, 'not-found');
+  if (err instanceof CommandRejected) {
+    return problem(c, 'command-rejected', {
+      detail: 'The change was refused.',
+      status: err.status,
+      code: err.code,
+      ...(err.details === undefined ? {} : { details: err.details }),
+    });
+  }
+  if (err instanceof CommandConflictError) {
+    return problem(c, 'command-rejected', {
+      detail: 'The change conflicts with existing data.',
+      code: err.code,
+    });
+  }
+  return undefined;
+}
 
 /** Logs fixed fields only: never the message, stack, cause, headers, or body (ADR-017). */
 function internalError(c: Context<AppEnv>, thrown: unknown): Response {
