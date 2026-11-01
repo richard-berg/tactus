@@ -23,6 +23,7 @@
     "@tactus/clock": "workspace:*",
     "@tactus/domain": "workspace:*",
     "drizzle-orm": "^0.45.3",
+    "graphile-worker": "^0.18.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {

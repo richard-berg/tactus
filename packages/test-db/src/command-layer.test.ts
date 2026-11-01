@@ -22,6 +22,8 @@ const PERSON = '01920000-0000-7000-8000-0000000000a9';
 const PARENT = '01920000-0000-7000-8000-0000000000b9';
 const RLS_VIOLATION = '42501';
 const RAISE_EXCEPTION = 'P0001';
+const ENQUEUE_JOB =
+  'public.tactus_enqueue_job(text, jsonb, timestamptz, text, text, text, int2, int2)';
 
 async function inTransaction<T>(client: Client, fn: () => Promise<T>) {
   await client.query('begin');
@@ -95,6 +97,75 @@ describe('checkCommandLayer()', () => {
         'domain_event: constraint domain_event_actor_kind_check is missing',
       ],
     },
+    // #114
+    {
+      name: 'an audit actor-kind check that drifted from ACTOR_KINDS',
+      ddl: [
+        'alter table audit_log drop constraint audit_log_actor_kind_check',
+        "alter table audit_log add constraint audit_log_actor_kind_check check (actor_kind in ('person'))",
+      ],
+      expected: [
+        `audit_log: constraint audit_log_actor_kind_check must allow exactly ${ACTOR_KINDS.join(', ')}`,
+      ],
+    },
+    {
+      name: 'the actor_purpose check dropped from audit_log',
+      ddl: [
+        'alter table audit_log drop constraint audit_log_actor_purpose_check',
+      ],
+      expected: [
+        'audit_log: constraint audit_log_actor_purpose_check is missing',
+      ],
+    },
+    {
+      name: 'tactus_enqueue_job() recreated without SECURITY DEFINER',
+      ddl: [`alter function ${ENQUEUE_JOB} security invoker`],
+      expected: ['public.tactus_enqueue_job() must be SECURITY DEFINER'],
+    },
+    {
+      name: 'a tactus_enqueue_job() without a pinned search_path',
+      ddl: [`alter function ${ENQUEUE_JOB} reset search_path`],
+      expected: ["public.tactus_enqueue_job() must pin search_path = ''"],
+    },
+    {
+      name: 'EXECUTE on tactus_enqueue_job() granted to PUBLIC',
+      ddl: [`grant execute on function ${ENQUEUE_JOB} to public`],
+      expected: ['public.tactus_enqueue_job(): PUBLIC has EXECUTE'],
+    },
+    {
+      name: 'a missing tactus_enqueue_job()',
+      ddl: [`drop function ${ENQUEUE_JOB}`],
+      expected: ['public.tactus_enqueue_job() is missing; run the migrations'],
+    },
+    {
+      name: 'USAGE on graphile_worker granted to the app',
+      ddl: ['grant usage on schema graphile_worker to tactus_app'],
+      expected: ['schema graphile_worker: tactus_app has USAGE'],
+    },
+    {
+      name: 'SELECT on a graphile-worker table granted to the app',
+      ddl: ['grant select on graphile_worker._private_jobs to tactus_app'],
+      expected: ['graphile_worker._private_jobs: tactus_app has SELECT'],
+    },
+    {
+      name: 'a graphile-worker sequence granted to the app',
+      ddl: [
+        'grant usage on sequence graphile_worker.tasks_id_seq to tactus_app',
+      ],
+      expected: ['graphile_worker.tasks_id_seq: tactus_app has USAGE'],
+    },
+    {
+      name: 'EXECUTE on a graphile-worker function granted back to PUBLIC',
+      ddl: [
+        'grant execute on function graphile_worker.remove_job(text) to public',
+      ],
+      expected: ['graphile_worker.remove_job(text): tactus_app has EXECUTE'],
+    },
+    {
+      name: 'a missing graphile_worker schema',
+      ddl: ['drop schema graphile_worker cascade'],
+      expected: ['schema graphile_worker is missing; run the migrations'],
+    },
   ]) {
     dbTest(`reports ${name}`, async ({ freshDb }) => {
       const migrator = await freshDb.migrator();
@@ -107,7 +178,7 @@ describe('checkCommandLayer()', () => {
 
 describe('domain_event check constraints', () => {
   dbTest(
-    'allow exactly EVENT_SOURCES and ACTOR_KINDS, in order',
+    'allow exactly EVENT_SOURCES and ACTOR_KINDS, in order, and a purpose only for system',
     async ({ db }) => {
       const { rows } = await db.query<{ name: string; definition: string }>(
         `select conname as name, pg_get_constraintdef(oid) as definition from pg_constraint
@@ -119,6 +190,11 @@ describe('domain_event check constraints', () => {
         {
           name: 'domain_event_actor_kind_check',
           definition: `CHECK ((actor_kind = ANY (ARRAY[${values(ACTOR_KINDS)}])))`,
+        },
+        {
+          name: 'domain_event_actor_purpose_check',
+          definition:
+            "CHECK (((NOT (actor_kind IS DISTINCT FROM 'system'::text)) = (actor_purpose IS NOT NULL)))",
         },
         {
           name: 'domain_event_source_check',

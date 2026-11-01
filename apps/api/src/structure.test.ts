@@ -67,3 +67,56 @@ describe('module-level state', () => {
     ).toHaveLength(1);
   });
 });
+
+/** Only the worker entrypoint (#156) may build a `system` actor (#114, C5). */
+const SYSTEM_ACTOR_ENTRYPOINT = 'worker.ts';
+
+/**
+ * Files that import `@tactus/commands/system` other than the worker entrypoint, or that write the
+ * literal `kind: 'system'` anywhere. Paths are relative to apps/api/src/.
+ */
+export function systemActorViolations(
+  files: { file: string; text: string }[],
+): string[] {
+  return files
+    .filter(
+      ({ file, text }) =>
+        (file !== SYSTEM_ACTOR_ENTRYPOINT &&
+          /['"`]@tactus\/commands\/system['"`]/.test(text)) ||
+        /\bkind['"`]?\s*:\s*['"`]system['"`]/.test(text),
+    )
+    .map(({ file }) => file);
+}
+
+describe('the system actor (#114)', () => {
+  test('no request path can build a system actor', async () => {
+    expect(systemActorViolations(await sources())).toEqual([]);
+  });
+
+  test('the check accepts only the worker entrypoint, and no literal anywhere', () => {
+    const importIt = "import { systemActor } from '@tactus/commands/system';";
+    expect(
+      systemActorViolations([
+        { file: 'worker.ts', text: importIt },
+        { file: 'routes/x.ts', text: importIt },
+        { file: 'jobs/x.ts', text: importIt },
+        {
+          file: 'routes/y.ts',
+          text: "const actor = { kind: 'system', purpose: 'seed.synthetic' };",
+        },
+        { file: 'routes/z.ts', text: 'const a = { "kind": "system" };' },
+        {
+          file: 'routes/dynamic.ts',
+          text: "const m = await import('@tactus/commands/system');",
+        },
+        { file: 'routes/fine.ts', text: "const a = { kind: 'person' };" },
+      ]),
+    ).toEqual([
+      'routes/x.ts',
+      'jobs/x.ts',
+      'routes/y.ts',
+      'routes/z.ts',
+      'routes/dynamic.ts',
+    ]);
+  });
+});

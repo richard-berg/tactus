@@ -215,8 +215,9 @@ Both are declared in [`src/schema/audit.ts`](src/schema/audit.ts) and have the s
 | `old_row`         | `jsonb`                                 | `sensitive` | The whole row before (`to_jsonb(OLD)`); NULL on insert                                              |
 | `new_row`         | `jsonb`                                 | `sensitive` | The whole row after; NULL on delete                                                                 |
 | `changed_columns` | `text[]`                                | `directory` | On update, the columns whose values differ, sorted; NULL otherwise                                  |
-| `actor_kind`      | `text`                                  | `directory` | `person`, `service_account`, `credential`, or `anonymous`; NULL only for migrator writes            |
-| `actor_id`        | `uuid`                                  | `directory` | NULL for `anonymous` and migrator writes                                                            |
+| `actor_kind`      | `text`                                  | `directory` | `person`, `service_account`, `credential`, `anonymous`, or `system`; NULL only for migrator writes  |
+| `actor_id`        | `uuid`                                  | `directory` | NULL for `anonymous`, `system`, and migrator writes                                                 |
+| `actor_purpose`   | `text`                                  | `directory` | A `system` actor's purpose, such as `seed.synthetic` (#114); NULL for every other kind              |
 | `request_id`      | `uuid`                                  | `directory` | `tactus.request_id`, or NULL                                                                        |
 | `db_role`         | `text`                                  | `directory` | The login role (`session_user`): `tactus_app` or `tactus_migrator`                                  |
 | `xact_id`         | `bigint`                                | `directory` | `pg_current_xact_id()`. The domain event (#28) records it too, and they join on it.                 |
@@ -236,8 +237,10 @@ The rules:
 
 - `tactus.now` is unset or `''`, or isn't in `encodeInstant()`'s canonical UTC form within UUIDv7's range (1970 to 10889). Plain casts would accept `now`, `today`, `epoch`, and `infinity`; the first reads the database clock.
 - The login role isn't `tactus_migrator` and `tactus.actor_kind` is unset. Migrator writes, such as backfills, may have no actor, but still need `tactus.now`.
-- The actor kind isn't one of the four, the actor ID is missing or not a UUID for `person`, `service_account`, or `credential`, or an actor ID is set without a kind.
+- The actor kind isn't one of the five, the actor ID is missing or not a UUID for `person`, `service_account`, or `credential`, or an actor ID is set without a kind.
 - The actor is `anonymous` (a public, unauthenticated request, such as a form submission) and has an actor ID, or has no request ID.
+- The actor is `system` (#114) and has an actor ID, has no request ID, or has no `tactus.actor_purpose` or one that isn't dot-separated lower snake case of at most 64 characters (`SYSTEM_PURPOSE_PATTERN`).
+- `tactus.actor_purpose` is set and the actor isn't `system`, including when no actor is set.
 - `tactus.request_id` is set but isn't a UUID. The API's request IDs are lowercase UUIDv7s.
 
 ### Append-only
@@ -271,7 +274,8 @@ The purge paths, history reads, and per-table exemptions are later tasks.
 - **It joins to the audit trail.** `xact_id` is `pg_current_xact_id()`, computed in the insert, so it equals the `audit_log.xact_id` of every write in the same command. `occurred_at` equals their `recorded_at`.
 - **It's a tenant table**, with `tenant_isolation`, FORCE, and the audit triggers (migration `0005_domain_event_rls_audit`).
 - **Append-only for the app.** The same migration revokes `UPDATE` and `DELETE` from `tactus_app`. Purges run as the migrator.
-- **Value lists.** The `source` and `actor_kind` checks are in migration `0006_command_layer`, not the Drizzle schema, because Drizzle Kit leaves bound parameters in a CHECK and the list must come from code. To widen a list, change `EVENT_SOURCES` or `ACTOR_KINDS` and add a migration that replaces the constraint; `checkCommandLayer()` reports any drift.
+- **Value lists.** The `source` and `actor_kind` checks are in migrations (`0006_command_layer`; `0009_system_actor` widened `actor_kind` with `system`), not the Drizzle schema, because Drizzle Kit leaves bound parameters in a CHECK and the list must come from code. To widen a list, change `EVENT_SOURCES` or `ACTOR_KINDS` and add a migration that replaces the constraint; `checkCommandLayer()` reports any drift. The audit tables' `actor_kind` checks are literals in `src/schema/audit.ts`, checked against `ACTOR_KINDS` the same way.
+- **The actor's purpose.** `actor_purpose` holds a `system` actor's purpose (#114). `domain_event_actor_purpose_check`, like the audit tables' `*_actor_purpose_check`, requires it exactly when `actor_kind` is `system`.
 
 ### `tactus_now()`
 
@@ -283,11 +287,26 @@ A platform command passes `orgId: null`, which sets `tactus.org_id` to `''`. `ta
 
 ### `checkCommandLayer()`
 
-It runs as either role, and the harness runs it on the migrated template alongside `checkRlsCoverage()` and `checkAuditCoverage()`. It's a list of named checks (`COMMAND_LAYER_CHECKS`), so later tasks (#114, #156) append theirs. It reports:
+It runs as either role, and the harness runs it on the migrated template alongside `checkRlsCoverage()` and `checkAuditCoverage()`. It's a list of named checks (`COMMAND_LAYER_CHECKS`), so later tasks (#156) append theirs. It reports:
 
 - Any privilege `tactus_app` holds on `domain_event` beyond `SELECT` and `INSERT`, including column privileges.
 - A `tactus_now()` that's missing, isn't `STABLE`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC`.
-- A `domain_event_source_check` or `domain_event_actor_kind_check` that's missing or doesn't allow exactly `EVENT_SOURCES` or `ACTOR_KINDS`.
+- A `domain_event_source_check` that's missing or doesn't allow exactly `EVENT_SOURCES`, or an `actor_kind` check on `domain_event`, `audit_log`, or `global_audit_log` that's missing or doesn't allow exactly `ACTOR_KINDS`.
+- Any of those three tables without its `<table>_actor_purpose_check` (#114).
+- A `tactus_enqueue_job()` that's missing, isn't `SECURITY DEFINER`, isn't owned by `tactus_migrator`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC` or any role but `tactus_app` (#114).
+- A missing `graphile_worker` schema, one not owned by `tactus_migrator`, or any privilege `tactus_app` holds in it, directly or through `PUBLIC`: `USAGE` or `CREATE` on the schema, or anything on a table, view, sequence, or function in it (#114).
+
+## Jobs
+
+Jobs run on graphile-worker ([ADR-005](../../docs/technical-design.md#adr-005-jobs-graphile-worker-postgres-backed), #114). This package installs its schema and the one way in; [`@tactus/commands`](../commands/README.md#jobs) has `defineTask()` and `tx.enqueue()`, and #156 runs the jobs.
+
+- **The schema.** `migrate()` brings `graphile_worker` (`WORKER_SCHEMA`) up to date with graphile-worker's own migrations before it applies ours, as the same login, through a single-client pool shim, so a migration can refer to it. graphile-worker runs each of its migrations in a transaction of its own, separately from ours; both are idempotent, so a second run changes nothing. `migrate()` then revokes every routine in the schema from `PUBLIC`, which Postgres grants `EXECUTE` by default. #21's default privileges cover only `public`, so `tactus_app` gets nothing in `graphile_worker`. graphile-worker is imported lazily, only when `migrate()` runs.
+- **`public.tactus_enqueue_job(task, payload, run_at, job_key, job_key_mode, queue_name, max_attempts, priority)`** (migration `0010_job_enqueue`) is the app's only door into the queue. graphile-worker's `add_job()` needs its owner's privileges, so the wrapper is `SECURITY DEFINER`, owned by `tactus_migrator`, with `search_path = ''` and every name schema-qualified. `EXECUTE` is revoked from `PUBLIC` and granted to `tactus_app` only. It:
+  1. Calls `tactus_now()`, so it raises `P0001` outside a command, where `tactus.now` is unset.
+  2. Raises `P0001` (`tactus_enqueue_job: …`, never including values) if the task name isn't dot-separated lower snake case with at least two parts and at most 128 characters, if the payload isn't a JSON object, or if the job-key mode isn't NULL, `replace`, `preserve_run_at`, or `unsafe_dedupe`.
+  3. Calls `graphile_worker.add_job()`, with `run_at` defaulting to `tactus_now()` (the app's instant, never the database clock), `max_attempts` to 25, `priority` to 0, and the job-key mode to `replace`.
+- **Reading jobs.** Only the migrator can. graphile-worker's `jobs` view leaves out the payload; it's in `_private_jobs`.
+- **No values in jobs.** graphile-worker's tables have no RLS or audit trail, so job payloads follow the event payload rule, checked when each task is defined.
 
 ## Time-ranged facts
 

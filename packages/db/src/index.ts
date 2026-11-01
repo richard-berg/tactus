@@ -4,12 +4,25 @@ export type { CommandLayerCheck } from './command-layer.ts';
 export { bootstrapRoles, checkRolePosture, ROLES } from './roles.ts';
 export type { RoleKey } from './roles.ts';
 export { checkRlsCoverage } from './rls.ts';
-export { ACTOR_KINDS, SESSION_SETTINGS, setSessionContext } from './session.ts';
-export type { Actor, ActorKind, SessionContext } from './session.ts';
+export {
+  ACTOR_KINDS,
+  isSystemPurpose,
+  MAX_SYSTEM_PURPOSE_LENGTH,
+  SESSION_SETTINGS,
+  setSessionContext,
+  SYSTEM_PURPOSE_PATTERN,
+} from './session.ts';
+export type {
+  Actor,
+  ActorKind,
+  SessionContext,
+  SystemActor,
+  SystemPurpose,
+} from './session.ts';
 
 export * from './conventions.ts';
 export * from './facts.ts';
-export { migrate, MIGRATIONS_FOLDER } from './migrate.ts';
+export { migrate, MIGRATIONS_FOLDER, WORKER_SCHEMA } from './migrate.ts';
 export * as schema from './schema/index.ts';
 export * from './temporal.ts';
 export { uuidv7 } from './uuid.ts';

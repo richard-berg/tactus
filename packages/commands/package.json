@@ -8,6 +8,11 @@
       "@tactus/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./system": {
+      "@tactus/source": "./src/system.ts",
+      "types": "./dist/system.d.ts",
+      "default": "./dist/system.js"
     }
   },
   "scripts": {

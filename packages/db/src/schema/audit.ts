@@ -31,6 +31,8 @@ function auditColumns() {
     changedColumns: dataClass('directory', text('changed_columns').array()),
     actorKind: dataClass('directory', text('actor_kind')),
     actorId: dataClass('directory', uuid('actor_id')),
+    /** A `system` actor's purpose (#114); NULL for every other kind. */
+    actorPurpose: dataClass('directory', text('actor_purpose')),
     requestId: dataClass('directory', uuid('request_id')),
     dbRole: dataClass('directory', text('db_role').notNull()),
     xactId: dataClass(
@@ -44,15 +46,28 @@ function auditColumns() {
 
 function auditChecks(
   name: string,
-  t: { op: AnyPgColumn; actorKind: AnyPgColumn },
+  t: { op: AnyPgColumn; actorKind: AnyPgColumn; actorPurpose: AnyPgColumn },
 ) {
   return [
     check(`${name}_op_check`, sql`${t.op} in ('insert', 'update', 'delete')`),
+    // Mirrors ACTOR_KINDS; checkCommandLayer() reports drift.
     check(
       `${name}_actor_kind_check`,
-      sql`${t.actorKind} in ('person', 'service_account', 'credential', 'anonymous')`,
+      sql`${t.actorKind} in ('person', 'service_account', 'credential', 'anonymous', 'system')`,
     ),
+    actorPurposeCheck(name, t),
   ];
+}
+
+/** A purpose exactly when the actor is `system` (#114). Shared with `domain_event`. */
+export function actorPurposeCheck(
+  name: string,
+  t: { actorKind: AnyPgColumn; actorPurpose: AnyPgColumn },
+) {
+  return check(
+    `${name}_actor_purpose_check`,
+    sql`(${t.actorKind} is not distinct from 'system') = (${t.actorPurpose} is not null)`,
+  );
 }
 
 /** Writes to tenant tables, scoped to the written row's org by `tenant_isolation`. */

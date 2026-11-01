@@ -81,6 +81,7 @@ describe('extension points (#114)', () => {
     async ({ freshDb }) => {
       const { pool } = await seeded(freshDb);
       const overrides: string[] = [];
+      const previous = extensions.authorizeOverride;
       extensions.authorizeOverride = (command) => {
         overrides.push(command.type);
         return true;
@@ -100,7 +101,7 @@ describe('extension points (#114)', () => {
         expect(await runCommand(pool, ctx, noop, {})).toBe(ctx.orgId);
         expect(overrides).toEqual(['synthetic.extended']);
       } finally {
-        extensions.authorizeOverride = null;
+        extensions.authorizeOverride = previous;
         extensions.txOperations.pop();
       }
     },

@@ -29,13 +29,15 @@ async function readSettings(client: ClientBase) {
        coalesce(current_setting($2, true), '') as "actorKind",
        coalesce(current_setting($3, true), '') as "actorId",
        coalesce(current_setting($4, true), '') as "requestId",
-       coalesce(current_setting($5, true), '') as "now"`,
+       coalesce(current_setting($5, true), '') as "now",
+       coalesce(current_setting($6, true), '') as "actorPurpose"`,
     [
       SESSION_SETTINGS.orgId,
       SESSION_SETTINGS.actorKind,
       SESSION_SETTINGS.actorId,
       SESSION_SETTINGS.requestId,
       SESSION_SETTINGS.now,
+      SESSION_SETTINGS.actorPurpose,
     ],
   );
   return rows[0] as Record<string, string>;
@@ -47,6 +49,7 @@ const unset = {
   actorId: '',
   requestId: '',
   now: '',
+  actorPurpose: '',
 };
 
 for (const end of ['commit', 'rollback']) {
@@ -60,6 +63,7 @@ for (const end of ['commit', 'rollback']) {
       actorId: PERSON,
       requestId: REQUEST,
       now: NOW_SETTING,
+      actorPurpose: '',
     });
     await app.query(end);
     expect(await readSettings(app)).toEqual(unset);
@@ -80,6 +84,7 @@ dbTest('setSessionContext sends values as bound parameters', async ({ db }) => {
     actorId: hostile,
     requestId: hostile,
     now: NOW_SETTING,
+    actorPurpose: '',
   });
 });
 
@@ -124,6 +129,7 @@ dbTest(
       actorId: '',
       requestId: REQUEST,
       now: NOW_SETTING,
+      actorPurpose: '',
     });
   },
 );

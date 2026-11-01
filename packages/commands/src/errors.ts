@@ -105,7 +105,9 @@ export type MisuseReason =
   | 'emit_without_tenant'
   | 'invalid_event'
   | 'for_org_in_org_command'
-  | 'nested_for_org';
+  | 'nested_for_org'
+  | 'invalid_job_payload'
+  | 'invalid_enqueue_options';
 
 /** The command layer was used incorrectly (a bug). */
 export class CommandMisuseError extends CommandError {

@@ -22,6 +22,10 @@ import {
   TimeTravelActiveError,
 } from './errors.ts';
 import { extensions } from './internal.ts';
+// #114's extensions: the `system` opt-in and `tx.enqueue()`. Loaded with the runner, so every
+// `runCommand()` applies them.
+import './jobs.ts';
+import './system-purposes.ts';
 
 const UNIQUE_VIOLATION = '23505';
 const EXCLUSION_VIOLATION = '23P01';
@@ -31,7 +35,7 @@ function sessionContext(
   now: Temporal.Instant,
 ): SessionContext {
   const { orgId, requestId } = ctx;
-  return ctx.actor.kind === 'anonymous'
+  return ctx.actor.kind === 'anonymous' || ctx.actor.kind === 'system'
     ? { orgId, actor: ctx.actor, requestId, now }
     : { orgId, actor: ctx.actor, requestId, now };
 }
@@ -208,6 +212,7 @@ function commandTx<E extends { type: string }>(
       seq,
       actorKind: actor.kind,
       actorId: 'id' in actor ? actor.id : null,
+      actorPurpose: actor.kind === 'system' ? actor.purpose : null,
       requestId: handlerCtx.requestId,
       xactId: sql`pg_current_xact_id()::text::bigint`,
       occurredAt: handlerCtx.now,
@@ -241,11 +246,12 @@ function commandTx<E extends { type: string }>(
     }
   };
 
-  const tx: InternalTx<E> = Object.assign(db, {
+  // `enqueue()` comes from #114's tx operation (jobs.ts), mixed in below.
+  const tx = Object.assign(db, {
     emit,
     forOrg,
     emitted: () => seq,
-  });
+  }) as unknown as InternalTx<E>;
   for (const operation of extensions.txOperations) {
     Object.assign(
       tx,

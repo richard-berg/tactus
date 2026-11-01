@@ -7,6 +7,7 @@ import {
   MIGRATIONS_FOLDER,
   ROLES,
   SESSION_SETTINGS,
+  WORKER_SCHEMA,
 } from '@tactus/db';
 import { escapeIdentifier, type Client } from 'pg';
 import { expect } from 'vitest';
@@ -36,6 +37,28 @@ async function applied(client: Client) {
   );
   return rows;
 }
+
+const workerSchema = async (client: Client) =>
+  (
+    await client.query<{ owner: string }>(
+      'select nspowner::regrole::text as owner from pg_namespace where nspname = $1',
+      [WORKER_SCHEMA],
+    )
+  ).rows;
+
+/** Everything a second migrate() could touch: graphile-worker's migrations, and ACLs in its schema. */
+const workerState = async (client: Client) =>
+  (
+    await client.query<{ state: string }>(
+      `select jsonb_build_object(
+         'migrations', (select jsonb_agg(id order by id) from graphile_worker.migrations),
+         'acls', (select jsonb_agg(jsonb_build_array(p.oid::regprocedure::text, p.proacl::text)
+                                   order by p.oid::regprocedure::text)
+                  from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1),
+         'schema_acl', (select nspacl::text from pg_namespace where nspname = $1))::text as state`,
+      [WORKER_SCHEMA],
+    )
+  ).rows[0]?.state;
 
 /** A database with nothing in it, owned by the migrator like the real ones. */
 async function emptyDatabase(
@@ -77,6 +100,7 @@ dbTest(
     await migrate(migrator, clock);
     const first = await applied(migrator);
     expect(first).toHaveLength(journal.entries.length);
+    expect(await workerSchema(migrator)).toEqual([{ owner: ROLES.migrator }]);
     // migrate() clears the session's tactus.now when it's done.
     expect(await sessionNow(migrator)).toBe('');
 
@@ -96,10 +120,23 @@ dbTest(
   'migrate() rejects when migrating fails',
   async ({ tactusTestDb, onTestFinished }) => {
     const open = await emptyDatabase(tactusTestDb, onTestFinished);
-    // The app role can't create the migrations schema. Drizzle wraps the pg error as `cause`.
+    // The app role can't create graphile-worker's schema, the first thing migrate() does.
     await expect(migrate(await open('app'), clock)).rejects.toMatchObject({
-      cause: { code: INSUFFICIENT_PRIVILEGE },
+      code: INSUFFICIENT_PRIVILEGE,
     });
+  },
+);
+
+dbTest(
+  "migrate() installs graphile-worker's schema as the migrator, and a second run changes nothing",
+  async ({ freshDb }) => {
+    const migrator = await freshDb.migrator();
+    expect(await workerSchema(migrator)).toEqual([{ owner: ROLES.migrator }]);
+    const before = await workerState(migrator);
+    expect(before).toBeDefined();
+    await migrate(migrator, clock);
+    expect(await workerState(migrator)).toBe(before);
+    expect(await sessionNow(migrator)).toBe('');
   },
 );
 

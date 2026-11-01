@@ -244,6 +244,7 @@ describe('capture', () => {
           changedColumns: null,
           actorKind: 'person',
           actorId: SYNTHETIC_ACTOR,
+          actorPurpose: null,
           requestId: REQUEST,
           dbRole: ROLES.app,
           xactId: xact,
@@ -404,6 +405,7 @@ describe('capture', () => {
           changedColumns: null,
           actorKind: 'person',
           actorId: SYNTHETIC_ACTOR,
+          actorPurpose: null,
           requestId: REQUEST,
           dbRole: ROLES.app,
           xactId: expect.any(BigInt) as unknown,
@@ -552,6 +554,11 @@ describe('fail closed (decision 4, invariant 40)', () => {
     '1969-12-31 23:59:59.999999+00',
   ];
   const ANONYMOUS = { [SESSION_SETTINGS.actorKind]: 'anonymous' };
+  const SYSTEM = {
+    [SESSION_SETTINGS.actorKind]: 'system',
+    [SESSION_SETTINGS.actorPurpose]: 'seed.synthetic',
+  };
+  const system = without(SESSION_SETTINGS.actorId);
 
   for (const [label, settings, message] of [
     [
@@ -615,6 +622,47 @@ describe('fail closed (decision 4, invariant 40)', () => {
       },
       'tactus.request_id is not set; an anonymous actor needs one',
     ],
+    // #114: the system actor.
+    [
+      'a system actor has an actor ID',
+      { ...complete, ...SYSTEM },
+      'tactus.actor_id must be unset for a system actor',
+    ],
+    [
+      'a system actor has no request ID',
+      {
+        ...without(SESSION_SETTINGS.actorId, SESSION_SETTINGS.requestId),
+        ...SYSTEM,
+      },
+      'tactus.request_id is not set; a system actor needs one',
+    ],
+    [
+      'a system actor has no purpose',
+      { ...system, [SESSION_SETTINGS.actorKind]: 'system' },
+      'tactus.actor_purpose is not set; a system actor needs one',
+    ],
+    ...['Seed', 'seed..x', '.seed', 'seed.', 'seed-x', 'a'.repeat(65)].map(
+      (purpose) =>
+        [
+          `a system actor's purpose is ${JSON.stringify(purpose)}`,
+          { ...system, ...SYSTEM, [SESSION_SETTINGS.actorPurpose]: purpose },
+          'tactus.actor_purpose is malformed',
+        ] as const,
+    ),
+    [
+      'a person actor has a purpose',
+      withSetting(SESSION_SETTINGS.actorPurpose, 'seed.synthetic'),
+      'tactus.actor_purpose must be unset unless the actor is system',
+    ],
+    [
+      'an anonymous actor has a purpose',
+      {
+        ...without(SESSION_SETTINGS.actorId),
+        ...ANONYMOUS,
+        [SESSION_SETTINGS.actorPurpose]: 'seed.synthetic',
+      },
+      'tactus.actor_purpose must be unset unless the actor is system',
+    ],
   ] as const) {
     dbTest(
       `as tactus_app, a write fails when ${label}`,
@@ -662,6 +710,52 @@ describe('fail closed (decision 4, invariant 40)', () => {
       expect(await tenantAudit(app, ORG_A)).toMatchObject([
         { actorKind: 'anonymous', actorId: null, requestId: REQUEST },
       ]);
+    },
+  );
+
+  dbTest(
+    'a system actor with a request ID is recorded with its purpose and no actor ID',
+    async ({ freshDb }) => {
+      const { app } = await seeded(freshDb);
+      await app.query('begin');
+      await setSessionContext(app, {
+        orgId: ORG_A,
+        actor: { kind: 'system', purpose: 'seed.synthetic' },
+        requestId: REQUEST,
+        now: NOW,
+      });
+      await insertNewChild(app);
+      await app.query('commit');
+      expect(await tenantAudit(app, ORG_A)).toMatchObject([
+        {
+          actorKind: 'system',
+          actorId: null,
+          actorPurpose: 'seed.synthetic',
+          requestId: REQUEST,
+        },
+      ]);
+    },
+  );
+
+  dbTest(
+    'the actor_purpose checks refuse a purpose without a system actor, and the reverse',
+    async ({ freshDb }) => {
+      const migrator = await freshDb.migrator();
+      const row = `(id, table_name, row_id, op, db_role, xact_id, xact_seq, recorded_at, actor_kind, actor_purpose)
+        values ('${NEW_CHILD}', 'x', '${NEW_CHILD}', 'insert', 'x', 1, 1, '2026-11-01 00:00:00+00'`;
+      // The append-only guard is for UPDATE and DELETE; the migrator owns the table and may insert.
+      for (const values of [
+        `'person', 'seed.synthetic')`,
+        `null, 'seed.synthetic')`,
+        `'system', null)`,
+      ]) {
+        await expect(
+          migrator.query(`insert into global_audit_log ${row}, ${values}`),
+        ).rejects.toMatchObject({
+          code: '23514',
+          constraint: 'global_audit_log_actor_purpose_check',
+        });
+      }
     },
   );
 

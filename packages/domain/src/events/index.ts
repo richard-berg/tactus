@@ -23,7 +23,7 @@ export type DomainEvent = EventOf<(typeof definitions)[number]>;
 export const domainEventSchema: z.ZodType<DomainEvent> =
   eventSchemaOf(definitions);
 
-/** A stored `domain_event` row, as readers see it. #114 adds `actor.purpose`. */
+/** A stored `domain_event` row, as readers see it. A `system` actor has a purpose and no ID (#114). */
 export const DomainEventEnvelope = z.object({
   id: z.uuid(),
   orgId: z.uuid(),
@@ -32,7 +32,13 @@ export const DomainEventEnvelope = z.object({
   source: z.enum(EVENT_SOURCES),
   command: z.string(),
   seq: z.int().positive(),
-  actor: z.object({ kind: z.string(), id: z.uuid().nullable() }).nullable(),
+  actor: z
+    .object({
+      kind: z.string(),
+      id: z.uuid().nullable(),
+      purpose: z.string().nullable(),
+    })
+    .nullable(),
   requestId: z.uuid().nullable(),
   /** A bigint transaction ID, as a decimal string. */
   xactId: z.string().regex(/^[0-9]+$/),

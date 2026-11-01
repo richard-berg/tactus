@@ -154,10 +154,35 @@ test('DomainEventEnvelope parses a stored row', () => {
       source: 'admin',
       command: 'synthetic.add_parent',
       seq: 1,
-      actor: { kind: 'person', id: ID },
+      actor: { kind: 'person', id: ID, purpose: null },
       requestId: ID,
       xactId: '1234',
       occurredAt: '2026-10-31T12:34:56.123456+00:00',
     }).xactId,
   ).toBe('1234');
+});
+
+test('DomainEventEnvelope parses a system actor with its purpose, and requires the field', () => {
+  const row = {
+    id: ID,
+    orgId: ID,
+    type: 'synthetic.parent_added',
+    payload: { parentId: ID },
+    source: 'system',
+    command: 'synthetic.add_parent',
+    seq: 1,
+    actor: { kind: 'system', id: null, purpose: 'seed.synthetic' },
+    requestId: ID,
+    xactId: '1234',
+    occurredAt: '2026-10-31T12:34:56.123456+00:00',
+  };
+  expect(DomainEventEnvelope.parse(row).actor).toEqual({
+    kind: 'system',
+    id: null,
+    purpose: 'seed.synthetic',
+  });
+  expect(
+    DomainEventEnvelope.safeParse({ ...row, actor: { kind: 'person', id: ID } })
+      .success,
+  ).toBe(false);
 });

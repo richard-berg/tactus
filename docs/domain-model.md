@@ -425,6 +425,7 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 - An audit row's actor is a person, a service account, or a credential acting for a person. `SET LOCAL` carries whichever it is.
   - **2026-11, #27:** a public, unauthenticated request (a form submission, upload link, or unsubscribe; ADR-028) is the `anonymous` actor kind, with no actor ID and a required request ID. Only migrations may write with no actor at all.
   - **Interview (2026-11-01):** imports, seeding, and jobs write as the `system` actor kind, which names its job or purpose. A command admits it only if the command opts in.
+    - **2026-11, #114:** a `system` actor has a named purpose (such as `seed.synthetic`, `import.commit`, or `job.<task>`), no ID, and a required request ID. It's accepted only by commands that list its purpose, which skip `authorize` for it, and every audit row and domain event it writes records the purpose (`actor_purpose`). Only the worker entrypoint may build one, so no request carries it (invariant 43).
 - A credential's effective permissions are its owner's permissions intersected with its scopes and data-class ceiling.
 - A `kiosk` credential can only read the expected roster for the day's events (names, photos, sections) and write check-ins, for one org (ADR-030).
 - **Offline writes** (ADR-030) arrive with the device's `recorded_at`, clamped to the server's current time. For RSVPs and attendance, the latest `recorded_at` wins.
@@ -521,6 +522,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The tests (2026-11, #28) are "running a command" in [`packages/commands/src/run.test.ts`](../packages/commands/src/run.test.ts).
 42. A time-ranged fact changes only by closing its open range; its start and its other columns never change.
     - The tests (2026-11, #29) are the guard suite that `describeNoOverlap()` generates, run for `synthetic_membership` in [`packages/test-db/src/facts.test.ts`](../packages/test-db/src/facts.test.ts) and by each product fact table.
+43. A `system` actor writes only through commands that list its purpose; no request carries one. (NEW-28-system-jobs-1 in #114's spec.)
+    - The tests (2026-11, #114) are in [`packages/commands/src/system.test.ts`](../packages/commands/src/system.test.ts), the system cases of the fail-closed suite in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts), and "the system actor" in [`apps/api/src/structure.test.ts`](../apps/api/src/structure.test.ts), which keeps `@tactus/commands/system` and the literal `kind: 'system'` out of `apps/api/src/` except the worker entrypoint.
 
 ## Open questions
 None. New ones get added here as they come up.

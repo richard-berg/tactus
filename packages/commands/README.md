@@ -24,21 +24,22 @@ export const createThing = defineCommand({
 ```
 
 - **`authorize` is required.** Until the permission checker (#118) lands, product commands use the interim policy their task names, such as #30's `operatorOnly`.
-- **The handler** gets a `CommandTx`: a Drizzle database on the command's connection, plus `emit()` and `forOrg()`. `ctx.clock` is a `FixedClock` at `ctx.now`, the command's one instant, so `uuidv7(ctx.clock)`, `tactus.now`, and event times all agree. Never read another clock.
+- **The handler** gets a `CommandTx`: a Drizzle database on the command's connection, plus `emit()`, `forOrg()`, and `enqueue()`. `ctx.clock` is a `FixedClock` at `ctx.now`, the command's one instant, so `uuidv7(ctx.clock)`, `tactus.now`, and event times all agree. Never read another clock.
 - **`emit(event)`** parses the event with the event union and inserts a `domain_event` row in the current tenant, with the next `seq`.
 - **Scopes.** An `org` command runs with `ctx.orgId` as the tenant. A `platform` command runs with no tenant: it may write global rows, and `tx.forOrg(orgId, fn)` runs `fn` with `orgId` as the tenant, then clears it. `forOrg` isn't nestable and isn't allowed in an `org` command. A platform command emits in each org it touches, inside `forOrg`, because `domain_event` is a tenant table.
 - **`allowNoEvent: true`** is only for derived or bookkeeping writes, such as #40's refresh status. Otherwise an `org` command that writes must emit (invariant 41).
 - **Register it.** Each area exports its commands from `src/<area>/`, and [`src/registry.ts`](src/registry.ts) lists them all in `commands`. A structure test fails if an exported definition is missing, and the invariant-16 test runs over the list.
-- **`system` purposes and `tx.enqueue()`** come with #114.
+- **`system: [purposes]`** lists the `system` actor purposes the command accepts; see [System purposes](#system-purposes). Most commands have none.
+- **`tx.enqueue(task, payload, options)`** enqueues a job in the command's transaction; see [Jobs](#jobs).
 
 ## What `runCommand(pool, ctx, command, input)` does
 
 1. If `ctx.timeTravel` is set, it throws `TimeTravelActiveError` (invariant 16), before parsing the input, taking a connection, or reading the clock.
-2. It checks the scope against `ctx.orgId` (`CommandMisuseError`), then runs any internal pre-connect checks.
+2. It checks the scope against `ctx.orgId` (`CommandMisuseError`), then runs the pre-connect checks: a `system` actor whose purpose the command doesn't list gets `CommandForbidden`.
 3. It parses the input. On failure it throws `CommandInputError` with Zod's paths and codes, never its messages, which can quote the input.
 4. It reads `ctx.clock` exactly once.
 5. It takes a connection, begins a transaction, and calls `setSessionContext()` with the tenant, actor, request ID, and that instant.
-6. It runs `authorize`, then `handler`.
+6. It runs `authorize` (skipped for a `system` actor whose purpose the command lists), then `handler`.
 7. If an `org` command wrote anything but emitted nothing, and doesn't set `allowNoEvent`, it throws `CommandWithoutEventError`.
 8. It commits and returns the handler's result.
 9. On any error it rolls back (destroying the connection if the rollback fails) and rethrows. A unique violation becomes `CommandConflictError` (constraint name only); an exclusion violation becomes `CommandRejected('fact_overlap')`.
@@ -74,6 +75,52 @@ Events are defined in `@tactus/domain` (`src/events/`) with `defineEvent(type, s
 - **No version column.** A payload may only gain optional fields. A breaking change gets a new type name.
 - List the definition in `src/events/index.ts`, so `domainEventSchema` and the uniqueness test include it.
 
+## System purposes
+
+A `system` actor (#114, C5) is a process that isn't a signed-in person: the seeder, an import's commit, a job. It has no ID; it names a **purpose** instead, and every audit row and domain event it writes records it (`actor_purpose`).
+
+```ts
+import { systemActor } from '@tactus/commands/system';
+
+const actor = systemActor('seed.synthetic'); // { kind: 'system', purpose: 'seed.synthetic' }
+await runCommand(pool, { ...ctx, actor, source: 'system' }, createThing, input);
+```
+
+- **Purposes** are dot-separated lower snake case, at most 64 characters: `seed.synthetic` (#41), `import.commit` (#51), and `job.<task name>` for jobs (#156), such as `job.audience.refresh_org`. `systemActor()` and `defineCommand()` throw a `TypeError` on anything else, and the audit trigger refuses it too.
+- **Opt in per command.** `defineCommand({ …, system: ['seed.synthetic', 'import.commit'] })`. If the actor is `system` and its purpose isn't listed, `runCommand()` throws `CommandForbidden` before connecting; a command without a list accepts no `system` actor. A listed purpose skips `authorize`: the list is the authorization.
+- **Who may build one.** Only `@tactus/commands/system` exports `systemActor()`. In `apps/api/src/`, only the worker entrypoint (`worker.ts`, #156) may import that subpath, and no file may write the literal `kind: 'system'`; a structure test there enforces both. Job handlers get their actor from #156's job context. A request can never carry a `system` actor (invariant 43).
+- **A system actor needs a request ID**, like `anonymous`; `SessionContext` makes leaving it out a type error. Jobs and scripts mint one per run.
+- **Limit.** The structure test stops bugs, not a compromised app process, which could call `systemActor()` from anywhere in its own code. The audit trail still records every write's purpose.
+
+## Jobs
+
+Commands enqueue jobs in their own transaction (ADR-005, C4), so a job exists exactly when the change that caused it commits. Running them is #156's.
+
+```ts
+import { defineTask } from '@tactus/commands';
+
+export const refreshOrg = defineTask('audience.refresh_org', { groupId: z.uuid() });
+
+// In a handler:
+await tx.enqueue(refreshOrg, { groupId }, { jobKey: `refresh:${orgId}`, runAt: ctx.now.add({ seconds: 10 }) });
+```
+
+- **`defineTask(name, shape)`.** Names are dot-separated lower snake case with at least two parts, at most 128 characters. The payload follows the event payload rule (see [Adding an event type](#adding-an-event-type)), checked when the task is defined, because graphile-worker's tables have no RLS or audit trail. Unknown keys are stripped.
+- **`tx.enqueue(task, payload, options?)`** parses the payload with the task's schema, then calls `tactus_enqueue_job()` (see "Jobs" in [`@tactus/db`](../db/README.md#jobs)) on the command's connection with bound parameters. A payload that fails the schema, or an invalid option, throws `CommandMisuseError` (`invalid_job_payload`, `invalid_enqueue_options`), and nothing is enqueued.
+- **Options** (`EnqueueOptions`):
+
+  | Option        | Default               | Rule                                                        |
+  | ------------- | --------------------- | ----------------------------------------------------------- |
+  | `runAt`       | the command's instant | a `Temporal.Instant`; never the database clock              |
+  | `jobKey`      | none                  | at most 512 printable ASCII characters                      |
+  | `jobKeyMode`  | `replace`             | `replace`, `preserve_run_at`, or `unsafe_dedupe`            |
+  | `queueName`   | none                  | at most 128 printable ASCII characters; keep the set small  |
+  | `maxAttempts` | 25                    | 1 to 32767                                                  |
+  | `priority`    | 0                     | -32768 to 32767; lower runs first                           |
+
+- **The envelope.** The job's stored payload is a `JobEnvelope`: `{ orgId, actor, requestId, source, payload }`. `orgId` is the current tenant (an `org` command's org, or `forOrg()`'s inside it; `null` for a platform command outside `forOrg()`). #156 restores the command context from it, so a job runs with exactly its command's actor.
+- **Enqueueing is a write.** An `org` command that only enqueues still has to emit an event, or set `allowNoEvent` (invariant 41).
+
 ## Extension points
 
-[`src/internal.ts`](src/internal.ts) lets #114 add pre-connect checks, an authorization override (for `system` purposes), and `CommandTx` operations (`enqueue()`). The package root doesn't export it, and a structure test fails if anything outside `packages/commands/src/` imports it.
+[`src/internal.ts`](src/internal.ts) holds the pre-connect checks, the authorization override, and the `CommandTx` operations. #114 registers the `system` opt-in ([`src/system-purposes.ts`](src/system-purposes.ts)) and `enqueue()` ([`src/jobs.ts`](src/jobs.ts)) there, and `run.ts` loads both. The package root doesn't export it, and a structure test fails if anything outside `packages/commands/src/` imports it.
