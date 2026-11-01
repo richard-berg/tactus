@@ -12,7 +12,6 @@ export default createRule({
       date: 'Use Temporal instead of Date (ADR-025). Only the adapters listed in DATE_ADAPTERS in eslint.config.js may convert to or from Date.',
     },
   },
-  defaultOptions: [],
   create(context) {
     return {
       Program() {
