@@ -34,6 +34,50 @@ In `extraConfig`:
 
 Each foreign-key helper refuses the other kind of table.
 
+## IDs: `uuidv7(clock)`
+
+IDs are UUIDv7 and there are no sequences ([ADR-004](../../docs/technical-design.md#adr-004-database-postgres-17-shared-schema-multi-tenancy)). `uuidv7(clock)` returns a lowercase, hyphenated RFC 9562 UUIDv7:
+
+- The first 48 bits are `clock.now().epochMilliseconds`, from the injected `Clock` in [`@tactus/clock`](../clock). It never reads the system clock, so a `FixedClock` gives deterministic timestamps in tests.
+- The other 74 bits (all but the version and variant) come from `crypto.getRandomValues`.
+- There's no monotonic counter or module state, so IDs made in the same millisecond aren't ordered among themselves. IDs from later milliseconds sort after earlier ones, as `uuid` in Postgres too, which is what cursor pagination relies on (ADR-028).
+- It throws `RangeError` for a millisecond below 0 or above 2^48 − 1.
+
+Assign IDs explicitly on the server. There's no Drizzle `$defaultFn` and no SQL default. A UUIDv7 reveals when it was made: it's an identifier, not a secret.
+
+## Dates and times: Temporal column builders
+
+Temporal columns are declared with these builders, never with Drizzle's built-in `timestamp()`, `date()`, `time()`, or `interval()`, which deal in `Date` or strings. Each builder is a Drizzle `customType`, so `.notNull()` and the other modifiers work, and it still goes inside `dataClass()`.
+
+| Builder               | Postgres type                   | TypeScript type          |
+| --------------------- | ------------------------------- | ------------------------ |
+| `instant(name)`       | `timestamptz`                   | `Temporal.Instant`       |
+| `plainDateTime(name)` | `timestamp` (without time zone) | `Temporal.PlainDateTime` |
+| `plainDate(name)`     | `date`                          | `Temporal.PlainDate`     |
+| `plainTime(name)`     | `time` (without time zone)      | `Temporal.PlainTime`     |
+| `instantRange(name)`  | `tstzrange`                     | `InstantRange`           |
+
+`InstantRange` is `{ from: Temporal.Instant; to: Temporal.Instant | null }`, the half-open `[from, to)` of the domain model's `valid_during` columns. `to: null` is an open upper bound.
+
+```ts
+import { dataClass, tenantTable } from '../conventions.ts';
+import { instantRange, plainDate } from '../temporal.ts';
+
+export const enrollment = tenantTable('enrollment', {
+  joinedOn: dataClass('personal', plainDate('joined_on').notNull()),
+  validDuring: dataClass('directory', instantRange('valid_during').notNull()),
+});
+```
+
+The rules:
+
+- **Microseconds.** Postgres stores microseconds. Finer values are truncated toward the past before they're written (`…56.123456789` is stored as `…56.123456`), so a round trip is deterministic and a range bound never moves later.
+- **Strict ranges.** Only `[from,to)` and `[from,)` are written or read. Writing throws `RangeError` if `to <= from` after truncation. Reading throws on `empty`, any other bound types, and `±infinity` bounds.
+- **No coercion.** Decoding throws on `infinity` and `-infinity` and on anything that isn't Postgres's canonical ISO output (the default `DateStyle`). Error messages don't include the value.
+- **Time zones.** Instants are written in UTC and read correctly in any session time zone, including historical offsets with seconds such as `-04:56:02`.
+
+The builders use exported codecs, which are pure string ⇄ Temporal functions: `encodeInstant` / `decodeInstant`, `encodePlainDateTime` / `decodePlainDateTime`, `encodePlainDate` / `decodePlainDate`, `encodePlainTime` / `decodePlainTime`, and `encodeInstantRange` / `decodeInstantRange`. Raw-SQL callers, such as the audience compiler, use them for bound parameters and results; `pg`'s own parsers for raw `client.query` results aren't changed. `interval`, `daterange`, `tsrange`, and zoned date-times don't have builders yet; add one when a table needs it.
+
 ```ts
 import { text, uuid } from 'drizzle-orm/pg-core';
 import {
@@ -69,5 +113,6 @@ export const note = tenantTable(
 - On a tenant table: a primary key, index, or unique constraint that doesn't begin with `org_id`.
 - A foreign key to a tenant table that isn't composite on `org_id`, or one from a global table.
 - A global table with an `org_id` column.
+- A column made with Drizzle's built-in `timestamp()`, `date()`, `time()`, or `interval()`, in any mode. The message names the Temporal builder to use instead.
 
 `dataClassOf(column)` and `tableKind(table)` read the declarations back, for code that needs a column's class. `sensitiveColumns(schema)` lists every `sensitive` column as `{ table, key, name }` (the TypeScript property and the SQL name) for the redacting logger in [`@tactus/observability`](../observability). It fails closed: a column without a valid class is listed too.

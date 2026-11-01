@@ -1,11 +1,15 @@
 import { getTableName } from 'drizzle-orm';
 import {
+  date,
   foreignKey,
   getTableConfig,
   index,
+  interval,
   pgTable,
   primaryKey,
   text,
+  time,
+  timestamp,
   unique,
   uuid,
   type AnyPgColumn,
@@ -27,6 +31,13 @@ import {
   type AnyGlobalTable,
   type AnyTenantTable,
 } from './conventions.ts';
+import {
+  instant,
+  instantRange,
+  plainDate,
+  plainDateTime,
+  plainTime,
+} from './temporal.ts';
 
 const person = globalTable('person', {
   displayName: dataClass('directory', text('display_name').notNull()),
@@ -341,5 +352,56 @@ describe('checkSchema()', () => {
       "disguised: global tables can't have org_id; declare it with tenantTable()",
       "disguised: global tables can't reference tenant table parent",
     ]);
+  });
+
+  test("rejects Drizzle's built-in temporal columns in every mode", () => {
+    const builtIn = tenantTable('built_in', {
+      a: dataClass('directory', timestamp('a')),
+      b: dataClass('directory', timestamp('b', { mode: 'string' })),
+      c: dataClass('directory', timestamp('c', { withTimezone: true })),
+      d: dataClass(
+        'directory',
+        timestamp('d', { withTimezone: true, mode: 'string', precision: 3 }),
+      ),
+      e: dataClass('directory', date('e')),
+      f: dataClass('directory', date('f', { mode: 'date' })),
+      g: dataClass('directory', time('g')),
+      h: dataClass('directory', time('h', { withTimezone: true })),
+      i: dataClass('directory', interval('i')),
+      j: dataClass('directory', interval('j', { fields: 'day' })),
+      k: dataClass(
+        'directory',
+        timestamp('k', { withTimezone: true }).array().array(),
+      ),
+      l: dataClass('directory', date('l').array()),
+    });
+    expect(checkSchema({ builtIn })).toEqual([
+      "built_in: column a uses Drizzle's built-in timestamp column; use plainDateTime()",
+      "built_in: column b uses Drizzle's built-in timestamp column; use plainDateTime()",
+      "built_in: column c uses Drizzle's built-in timestamp with time zone column; use instant()",
+      "built_in: column d uses Drizzle's built-in timestamp(3) with time zone column; use instant()",
+      "built_in: column e uses Drizzle's built-in date column; use plainDate()",
+      "built_in: column f uses Drizzle's built-in date column; use plainDate()",
+      "built_in: column g uses Drizzle's built-in time column; use plainTime()",
+      "built_in: column h uses Drizzle's built-in time with time zone column; use plainTime()",
+      "built_in: column i uses Drizzle's built-in interval column; use a Temporal builder in @tactus/db (there is no interval builder yet; add one)",
+      "built_in: column j uses Drizzle's built-in interval day column; use a Temporal builder in @tactus/db (there is no interval builder yet; add one)",
+      "built_in: column k uses Drizzle's built-in timestamp with time zone[][] column; use instant()",
+      "built_in: column l uses Drizzle's built-in date[] column; use plainDate()",
+    ]);
+  });
+
+  test('accepts the Temporal builders', () => {
+    const temporal = tenantTable('temporal', {
+      at: dataClass('directory', instant('at').notNull()),
+      localAt: dataClass('directory', plainDateTime('local_at')),
+      on: dataClass('personal', plainDate('on')),
+      callTime: dataClass('directory', plainTime('call_time')),
+      validDuring: dataClass(
+        'directory',
+        instantRange('valid_during').notNull(),
+      ),
+    });
+    expect(checkSchema({ temporal })).toEqual([]);
   });
 });

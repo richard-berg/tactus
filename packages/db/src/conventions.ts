@@ -10,7 +10,14 @@ import {
   getTableConfig,
   index,
   IndexedColumn,
+  PgArray,
+  PgDate,
+  PgDateString,
+  PgInterval,
   PgTable,
+  PgTime,
+  PgTimestamp,
+  PgTimestampString,
   pgTable,
   primaryKey,
   uniqueIndex,
@@ -19,6 +26,7 @@ import {
   type ForeignKeyBuilder,
   type IndexBuilder,
   type IndexBuilderOn,
+  type PgColumn,
   type PgColumnBuilderBase,
   type PgTableExtraConfigValue,
   type PgTableWithColumns,
@@ -313,6 +321,22 @@ export function tenantUniqueIndex(self: { orgId: AnyPgColumn }, name: string) {
   return orgLed(self, uniqueIndex(name));
 }
 
+/** What to use instead of Drizzle's built-in temporal columns, which read and write `Date` or strings. */
+function temporalReplacement(column: PgColumn): string | undefined {
+  if (is(column, PgArray)) return temporalReplacement(column.baseColumn);
+  if (is(column, PgTimestamp) || is(column, PgTimestampString)) {
+    return column.getSQLType().endsWith('with time zone')
+      ? 'instant()'
+      : 'plainDateTime()';
+  }
+  if (is(column, PgDate) || is(column, PgDateString)) return 'plainDate()';
+  if (is(column, PgTime)) return 'plainTime()';
+  if (is(column, PgInterval)) {
+    return 'a Temporal builder in @tactus/db (there is no interval builder yet; add one)';
+  }
+  return undefined;
+}
+
 function list(columns: readonly { name: string }[]) {
   return `(${columns.map((c) => c.name).join(', ')})`;
 }
@@ -342,6 +366,12 @@ export function checkSchema(schema: Record<string, unknown>): string[] {
       if (!isDataClass(cls)) {
         report(
           `column ${column.name} must declare a data class (${DATA_CLASSES.join(', ')}); got ${String(cls)}`,
+        );
+      }
+      const replacement = temporalReplacement(column);
+      if (replacement) {
+        report(
+          `column ${column.name} uses Drizzle's built-in ${column.getSQLType()} column; use ${replacement}`,
         );
       }
     }
