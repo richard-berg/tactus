@@ -38,6 +38,8 @@ test.each([
     '/* eslint tactus/no-system-clock: off, tactus/no-disable: off */\nTemporal.Now.instant();',
     ['tactus/no-disable', 'tactus/no-system-clock'],
   ],
+  ['console.log(x); // eslint-disable-line no-console', ['no-console']],
+  ['/* eslint no-console: off */\nconsole.error(x);', ['no-console']],
 ])(
   'inline comments cannot turn off the hard rules: %j',
   async (code, expected) => {
@@ -61,4 +63,6 @@ test('path exceptions still apply', async () => {
   expect(await ruleIds('sql.raw(s);', 'packages/audience/src/x.ts')).toEqual(
     [],
   );
+  expect(await ruleIds('console.log(x);', 'scripts/x.ts')).toEqual([]);
+  expect(await ruleIds('console.log(x);', 'tooling/x/src/x.ts')).toEqual([]);
 });
