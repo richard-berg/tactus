@@ -295,6 +295,9 @@ importers:
 
   packages/test-db:
     dependencies:
+      '@tactus/clock':
+        specifier: workspace:*
+        version: link:../clock
       '@tactus/db':
         specifier: workspace:*
         version: link:../db
@@ -314,9 +317,6 @@ importers:
         specifier: ^12.2.0
         version: 12.2.1(supports-color@10.2.2)
     devDependencies:
-      '@tactus/clock':
-        specifier: workspace:*
-        version: link:../clock
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1

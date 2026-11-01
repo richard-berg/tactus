@@ -15,6 +15,20 @@
       "when": 1793498350830,
       "tag": "0001_rls_framework",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793512028618,
+      "tag": "0002_audit_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793512033822,
+      "tag": "0003_audit_trail",
+      "breakpoints": true
     }
   ]
 }

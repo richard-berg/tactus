@@ -1,7 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { migrate, MIGRATIONS_FOLDER, ROLES } from '@tactus/db';
+import { FixedClock, Temporal } from '@tactus/clock';
+import {
+  migrate,
+  MIGRATIONS_FOLDER,
+  ROLES,
+  SESSION_SETTINGS,
+} from '@tactus/db';
 import { escapeIdentifier, type Client } from 'pg';
 import { expect } from 'vitest';
 import { connect, type TestDbConfig } from './config.ts';
@@ -13,6 +19,16 @@ const journal = JSON.parse(
 
 const INSUFFICIENT_PRIVILEGE = '42501';
 const RAISE_EXCEPTION = 'P0001';
+
+const clock = new FixedClock(Temporal.Instant.from('2026-11-01T09:00:00Z'));
+
+const sessionNow = async (client: Client) =>
+  (
+    await client.query<{ now: string | null }>(
+      'select current_setting($1, true) as now',
+      [SESSION_SETTINGS.now],
+    )
+  ).rows[0]?.now ?? null;
 
 async function applied(client: Client) {
   const { rows } = await client.query<{ hash: string; created_at: string }>(
@@ -58,11 +74,13 @@ dbTest(
   async ({ tactusTestDb, onTestFinished }) => {
     const open = await emptyDatabase(tactusTestDb, onTestFinished);
     const migrator = await open('migrator');
-    await migrate(migrator);
+    await migrate(migrator, clock);
     const first = await applied(migrator);
     expect(first).toHaveLength(journal.entries.length);
+    // migrate() clears the session's tactus.now when it's done.
+    expect(await sessionNow(migrator)).toBe('');
 
-    await migrate(migrator);
+    await migrate(migrator, clock);
     expect(await applied(migrator)).toEqual(first);
   },
 );
@@ -70,7 +88,7 @@ dbTest(
 dbTest('the harness template is fully migrated', async ({ freshDb }) => {
   const migrator = await freshDb.migrator();
   expect(await applied(migrator)).toHaveLength(journal.entries.length);
-  await migrate(migrator);
+  await migrate(migrator, clock);
   expect(await applied(migrator)).toHaveLength(journal.entries.length);
 });
 
@@ -79,7 +97,7 @@ dbTest(
   async ({ tactusTestDb, onTestFinished }) => {
     const open = await emptyDatabase(tactusTestDb, onTestFinished);
     // The app role can't create the migrations schema. Drizzle wraps the pg error as `cause`.
-    await expect(migrate(await open('app'))).rejects.toMatchObject({
+    await expect(migrate(await open('app'), clock)).rejects.toMatchObject({
       cause: { code: INSUFFICIENT_PRIVILEGE },
     });
   },
@@ -95,7 +113,8 @@ dbTest(
       `alter schema public owner to ${escapeIdentifier(tactusTestDb.superuser.user)}`,
     );
     await admin.query('grant create on schema public to public');
-    await expect(migrate(await open('migrator'))).rejects.toMatchObject({
+    const migrator = await open('migrator');
+    await expect(migrate(migrator, clock)).rejects.toMatchObject({
       cause: {
         code: RAISE_EXCEPTION,
         message: expect.stringContaining(
@@ -103,5 +122,7 @@ dbTest(
         ) as unknown,
       },
     });
+    // It clears the session's tactus.now on failure too.
+    expect(await sessionNow(migrator)).toBe('');
   },
 );

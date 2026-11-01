@@ -12,13 +12,16 @@ This is the spec agents build the schema from. Decisions come from "Domain model
   - An edit closes the current range and inserts a new row. The only permitted update to `valid_during` is closing it.
   - Ranges for the same key must not overlap (`WITHOUT OVERLAPS` on PG18, otherwise a `btree_gist` exclusion constraint).
 - **History:** every table has an audit trigger (ADR-022). The audit table is append-only.
+  - **Built (2026-11, #27):** writes to tenant tables go to `audit_log` (a tenant table under forced RLS) and writes to global tables to `global_audit_log` (unreadable by the app). Each row records the whole old and new rows, the changed columns, the actor, request, transaction, and `tactus.now`.
+  - The per-table recipe is one custom migration, `<table>_rls_audit` (tenant) or `<table>_audit` (global), that adds the `audit` and `audit_no_truncate` triggers, plus FORCE on a tenant table. `checkAuditCoverage()` fails CI for a table without it. See ["Audit trail"](../packages/db/README.md#audit-trail).
+  - Audit rows hold values of every class, `sensitive` included, so readers must filter by data class and per-field visibility, and purges delete the matching audit rows.
 - **Data classes:** every column declares a data class (`directory` / `personal` / `sensitive`, per ADR-017) in Drizzle column metadata. Custom fields declare theirs in their definition.
 - **Enforcement (2026-10-14, #26):** `@tactus/db` enforces the ID, tenancy, and data-class conventions above.
   - Tables are declared with `tenantTable()` or `globalTable()`.
   - Tenant references use `tenantForeignKey()`.
   - Every column is wrapped in `dataClass()`.
   - A schema test (`checkSchema()`) rejects any exported table that breaks the conventions. See [`packages/db/README.md`](../packages/db/README.md).
-- **Row-level security (2026-10, #21):** every tenant table has the `tenant_isolation` policy (`org_id = tactus_org_id()`, the transaction's `tactus.org_id`), attached by `tenantTable()`, and `FORCE ROW LEVEL SECURITY` from a one-line custom migration. It binds every role, including the migrator that owns the tables. With no tenant set, reads return nothing and writes fail. Global tables have no RLS. `checkRlsCoverage()` fails CI for a tenant table that's missing any of this. See ["Row-level security"](../packages/db/README.md#row-level-security).
+- **Row-level security (2026-10, #21):** every tenant table has the `tenant_isolation` policy (`org_id = tactus_org_id()`, the transaction's `tactus.org_id`), attached by `tenantTable()`, and `FORCE ROW LEVEL SECURITY` from a custom migration (since #27, the same one that adds its audit triggers). It binds every role, including the migrator that owns the tables. With no tenant set, reads return nothing and writes fail. Global tables have no RLS. `checkRlsCoverage()` fails CI for a tenant table that's missing any of this. See ["Row-level security"](../packages/db/README.md#row-level-security).
 - **Commands:** all writes go through the command layer. In one transaction it writes the state change, the domain event, and (via trigger) the audit row.
 - **Configurable vocabularies:** wherever an org defines its own vocabulary that the system needs to understand, each org-defined value maps to a **fixed system category**. Workflows key off the category, never the org's label.
 
@@ -357,6 +360,7 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 
 **Rules:**
 - An audit row's actor is a person, a service account, or a credential acting for a person. `SET LOCAL` carries whichever it is.
+  - **2026-11, #27:** a public, unauthenticated request (a form submission, upload link, or unsubscribe; ADR-028) is the `anonymous` actor kind, with no actor ID and a required request ID. Only migrations may write with no actor at all.
 - A credential's effective permissions are its owner's permissions intersected with its scopes and data-class ceiling.
 - A `kiosk` credential can only read the expected roster for the day's events (names, photos, sections) and write check-ins, for one org (ADR-030).
 - **Offline writes** (ADR-030) arrive with the device's `recorded_at`, clamped to the server's current time. For RSVPs and attendance, the latest `recorded_at` wins.
@@ -442,6 +446,10 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 37. LedgerEntries are never updated or deleted, except by tenant purge or person purge. An entry can be reversed at most once.
 38. With a tenant set, the app role can't read or write another org's rows, even with a query that omits `org_id` (forced RLS).
     - The test (2026-10, #21) is the isolation suite in [`packages/test-db/src/rls.test.ts`](../packages/test-db/src/rls.test.ts), which runs as `tactus_app` against synthetic tables created with the generated DDL plus FORCE.
+39. Every insert, update, or delete of a row in a `public` table writes exactly one audit row in the same transaction. Audit rows are never updated or deleted except by purge.
+    - The tests (2026-11, #27) are the capture and append-only suites in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts), plus `checkAuditCoverage()` on the migrated template.
+40. A write without `tactus.now`, or an app-role write without an actor, fails.
+    - The test (2026-11, #27) is the fail-closed suite in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts).
 
 ## Open questions
 None. New ones get added here as they come up.

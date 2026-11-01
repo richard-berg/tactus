@@ -1,15 +1,27 @@
 // Invariant 10 (docs/domain-model.md): `sensitive` values never appear in logs, Sentry events,
 // emails, or push payloads. This test covers logs. Each sink adds its scenario here (README.md).
 import { FixedClock, Temporal } from '@tactus/clock';
-import { schema, sensitiveColumns, type SensitiveColumn } from '@tactus/db';
+import {
+  encodeInstant,
+  schema,
+  sensitiveColumns,
+  SESSION_SETTINGS,
+  type SensitiveColumn,
+} from '@tactus/db';
 import { dbTest } from '@tactus/test-db';
 import {
+  asTenant,
   createSyntheticTables,
+  SYNTHETIC_ACTOR,
+  SYNTHETIC_REQUEST_ID,
+  seedSyntheticRows,
   syntheticChild,
+  syntheticRows,
   syntheticSchema,
 } from '@tactus/test-db/fixtures';
-import { DrizzleQueryError } from 'drizzle-orm';
+import { DrizzleQueryError, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import type { Client } from 'pg';
 import { expect } from 'vitest';
 import { createLogger, redactionPolicy, type Logger } from './index.ts';
 import { canary, captureLogs, expectNoCanaries } from './testing.ts';
@@ -119,6 +131,12 @@ dbTest(
       table: 'synthetic_child',
       key: 'privateNote',
       name: 'private_note',
+    });
+    // The audit tables copy whole rows, so their row columns are sensitive (#27).
+    expect(production).toContainEqual({
+      table: 'audit_log',
+      key: 'newRow',
+      name: 'new_row',
     });
 
     const cases: Case[] = [...synthetic, ...production].map((column) => ({
@@ -252,5 +270,143 @@ dbTest(
         message: 'invalid input syntax for type uuid',
       }),
     ]);
+  },
+);
+
+// Scenario 4 (#27): the audit trigger's fail-closed errors, and audit rows read back from Postgres.
+// The trigger's errors must not carry the written value in any field, even before redaction, and
+// audit rows copy whole rows, `sensitive` values included.
+dbTest(
+  'invariant 10: audit trigger errors and audit rows never leak sensitive values',
+  async ({ freshDb }) => {
+    const capture = captureLogs();
+    const log = createLogger({
+      clock: new FixedClock(Temporal.Instant.from('2026-11-01T12:00:00Z')),
+      policy: redactionPolicy([
+        ...sensitiveColumns(syntheticSchema),
+        ...sensitiveColumns(schema),
+      ]),
+      level: 'trace',
+      destination: capture.destination,
+    });
+    const migrator = await freshDb.migrator();
+    await createSyntheticTables(migrator);
+    await seedSyntheticRows(migrator);
+    const app = await freshDb.app();
+    const parent = syntheticRows.parents.find((row) => row.orgId === ORG_A);
+    if (!parent) throw new Error('the synthetic rows changed shape');
+
+    const complete: Record<string, string> = {
+      [SESSION_SETTINGS.orgId]: ORG_A,
+      [SESSION_SETTINGS.actorKind]: 'person',
+      [SESSION_SETTINGS.actorId]: SYNTHETIC_ACTOR,
+      [SESSION_SETTINGS.requestId]: SYNTHETIC_REQUEST_ID,
+      [SESSION_SETTINGS.now]: encodeInstant(
+        Temporal.Instant.from('2026-11-01T12:00:00.123456Z'),
+      ),
+    };
+    const without = (name: string) =>
+      Object.fromEntries(Object.entries(complete).filter(([n]) => n !== name));
+    const failing: Record<string, string>[] = [
+      without(SESSION_SETTINGS.now),
+      { ...complete, [SESSION_SETTINGS.now]: 'now' },
+      without(SESSION_SETTINGS.actorKind),
+      without(SESSION_SETTINGS.actorId),
+      { ...complete, [SESSION_SETTINGS.requestId]: 'req-1' },
+      {
+        ...without(SESSION_SETTINGS.actorId),
+        [SESSION_SETTINGS.actorKind]: 'anonymous',
+        [SESSION_SETTINGS.requestId]: '',
+      },
+    ];
+    const inserts = {
+      drizzle: (client: Client, value: string) =>
+        drizzle({ client }).insert(syntheticChild).values({
+          orgId: ORG_A,
+          id: ROW,
+          parentId: parent.id,
+          phone: PHONE,
+          privateNote: value,
+        }),
+      pg: (client: Client, value: string) =>
+        client.query(
+          `insert into synthetic_child (org_id, id, parent_id, phone, private_note)
+           values ($1, $2, $3, $4, $5)`,
+          [ORG_A, ROW, parent.id, PHONE, value],
+        ),
+    };
+
+    const canaries: string[] = [];
+    for (const settings of failing) {
+      for (const [via, insert] of Object.entries(inserts)) {
+        const value = canary('private_note');
+        canaries.push(value);
+        await app.query('begin');
+        for (const [name, setting] of Object.entries(settings)) {
+          await app.query('select set_config($1, $2, true)', [name, setting]);
+        }
+        const err = await failure(insert(app, value));
+        await app.query('rollback');
+        const pgError = err instanceof DrizzleQueryError ? err.cause : err;
+        expect(pgError, via).toMatchObject({
+          code: 'P0001',
+          message: expect.stringMatching(/^tactus_audit: /) as unknown,
+        });
+        // Before any redaction, the trigger's error holds no value in any field.
+        expectNoCanaries(pgError, [value]);
+        if (err instanceof DrizzleQueryError) {
+          // Positive control: Drizzle echoes the params, so the value really was sent.
+          expect(err.message).toContain(value);
+        }
+        log.error({ err }, 'audited write failed');
+      }
+    }
+
+    // A real audit row with a canary in the sensitive column it copied.
+    const value = canary('private_note');
+    canaries.push(value);
+    await app.query('begin');
+    for (const [name, setting] of Object.entries(complete)) {
+      await app.query('select set_config($1, $2, true)', [name, setting]);
+    }
+    await inserts.pg(app, value);
+    await app.query('commit');
+    const [viaDrizzle] = await asTenant(app, ORG_A, () =>
+      drizzle({ client: app })
+        .select()
+        .from(schema.auditLog)
+        .where(eq(schema.auditLog.rowId, ROW)),
+    );
+    const viaPg = (
+      await asTenant(app, ORG_A, () =>
+        app.query('select * from audit_log where row_id = $1', [ROW]),
+      )
+    ).rows[0] as unknown;
+    if (!viaDrizzle) throw new Error('expected an audit row');
+    const inputs = [
+      { row: viaDrizzle },
+      { row: viaPg },
+      { rows: [viaDrizzle, viaPg] },
+      // Logged by itself, the copied row is still redacted by its own column names.
+      { change: viaDrizzle.newRow },
+    ];
+    for (const fields of inputs) {
+      // Positive control: the audit row really holds the canary.
+      expect(
+        JSON.stringify(fields, (_key, item: unknown) =>
+          typeof item === 'bigint' ? item.toString() : item,
+        ),
+      ).toContain(value);
+      log.info(fields, 'audit row');
+    }
+
+    expect(capture.records()).toHaveLength(
+      failing.length * Object.keys(inserts).length + inputs.length,
+    );
+    expectNoCanaries(capture.text(), canaries);
+    expectNoCanaries(capture.records(), canaries);
+    // The errors stay useful.
+    expect(capture.text()).toContain('tactus_audit: tactus.now is not set');
+    expect(capture.text()).toContain(PHONE);
   },
 );

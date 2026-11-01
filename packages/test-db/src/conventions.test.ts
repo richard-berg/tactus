@@ -8,6 +8,7 @@ import {
   ORG_A,
   ORG_B,
   syntheticSchema as synthetic,
+  withNow,
 } from './fixtures/index.ts';
 import { dbTest } from './index.ts';
 
@@ -72,10 +73,12 @@ dbTest(
       },
     ]);
 
-    await migrator.query(
-      `insert into synthetic_person (id, display_name, email)
-       values ($1, 'Synthetic Person', 'person@example.test')`,
-      [PERSON],
+    await withNow(migrator, () =>
+      migrator.query(
+        `insert into synthetic_person (id, display_name, email)
+         values ($1, 'Synthetic Person', 'person@example.test')`,
+        [PERSON],
+      ),
     );
     await asTenant(migrator, ORG_A, () =>
       migrator.query(
