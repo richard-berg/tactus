@@ -439,4 +439,31 @@ describe('checkSchema()', () => {
     });
     expect(checkSchema({ temporal })).toEqual([]);
   });
+
+  test('a valid_during column must be a NOT NULL, directory instantRange() on a tenant table (#29)', () => {
+    const plainRange = tenantTable('plain_range', {
+      validDuring: dataClass('directory', text('valid_during').notNull()),
+    });
+    const nullable = tenantTable('nullable_range', {
+      validDuring: dataClass('directory', instantRange('valid_during')),
+    });
+    const personal = tenantTable('personal_range', {
+      validDuring: dataClass(
+        'personal',
+        instantRange('valid_during').notNull(),
+      ),
+    });
+    const global = globalTable('global_range', {
+      validDuring: dataClass(
+        'directory',
+        instantRange('valid_during').notNull(),
+      ),
+    });
+    expect(checkSchema({ plainRange, nullable, personal, global })).toEqual([
+      'plain_range: column valid_during must be built with instantRange()',
+      'nullable_range: column valid_during must be NOT NULL',
+      'personal_range: column valid_during must be classed directory',
+      "global_range: global tables can't have valid_during; time-ranged facts are tenant tables (ADR-022)",
+    ]);
+  });
 });

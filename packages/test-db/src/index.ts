@@ -88,3 +88,6 @@ export const dbTest = test
     };
     return freshDb;
   });
+
+export { describeNoOverlap } from './no-overlap.ts';
+export type { NoOverlapOptions } from './no-overlap.ts';

@@ -129,11 +129,41 @@ export async function createTables(
   }
 }
 
-/** Creates the synthetic tables. Run it as the migrator. */
+/**
+ * Adds the time-ranged fact recipe (#29, "Time-ranged facts" in packages/db/README.md) to `table`:
+ * the `<table>_valid_during_check` check, the `<table>_no_overlap` exclusion constraint on
+ * `(org_id, …keyColumns, valid_during)`, and the `fact_guard` trigger. Run it as the migrator.
+ */
+export async function applyFactRecipe(
+  migrator: ClientBase,
+  table: string,
+  keyColumns: string[],
+): Promise<void> {
+  const name = escapeIdentifier(table);
+  const keys = keyColumns
+    .map((c) => `${escapeIdentifier(c)} WITH =, `)
+    .join('');
+  await migrator.query(
+    `alter table ${name} add constraint ${escapeIdentifier(`${table}_valid_during_check`)} check (
+       not isempty(valid_during) and not lower_inf(valid_during)
+       and lower_inc(valid_during) and not upper_inc(valid_during))`,
+  );
+  await migrator.query(
+    `alter table ${name} add constraint ${escapeIdentifier(`${table}_no_overlap`)}
+       exclude using gist (org_id with =, ${keys}valid_during with &&)`,
+  );
+  await migrator.query(
+    `create trigger fact_guard before update on ${name}
+       for each row execute function public.tactus_fact_guard()`,
+  );
+}
+
+/** Creates the synthetic tables, with the fact recipe on `synthetic_membership`. Run it as the migrator. */
 export async function createSyntheticTables(
   migrator: ClientBase,
 ): Promise<void> {
   await createTables(migrator, syntheticSchema);
+  await applyFactRecipe(migrator, 'synthetic_membership', ['parent_id']);
 }
 
 /**

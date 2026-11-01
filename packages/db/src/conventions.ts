@@ -12,6 +12,7 @@ import {
   index,
   IndexedColumn,
   PgArray,
+  PgCustomColumn,
   PgDate,
   PgDateString,
   PgInterval,
@@ -33,6 +34,7 @@ import {
   type PgTableExtraConfigValue,
   type PgTableWithColumns,
 } from 'drizzle-orm/pg-core';
+import { decodeInstantRange } from './temporal.ts';
 
 /** ADR-017. Every column declares one; nothing defaults. */
 export const DATA_CLASSES = ['directory', 'personal', 'sensitive'] as const;
@@ -360,6 +362,31 @@ function temporalReplacement(column: PgColumn): string | undefined {
   return undefined;
 }
 
+/** The column every time-ranged fact has (ADR-022, #29). */
+const VALID_DURING = 'valid_during';
+
+function validDuringProblems(
+  column: PgColumn,
+  kind: TableKind,
+  cls: unknown,
+): string[] {
+  const problems: string[] = [];
+  const mapFrom = (column as unknown as { mapFrom?: unknown }).mapFrom;
+  if (!is(column, PgCustomColumn) || mapFrom !== decodeInstantRange) {
+    problems.push(`column ${VALID_DURING} must be built with instantRange()`);
+  }
+  if (!column.notNull) problems.push(`column ${VALID_DURING} must be NOT NULL`);
+  if (cls !== 'directory') {
+    problems.push(`column ${VALID_DURING} must be classed directory`);
+  }
+  if (kind === 'global') {
+    problems.push(
+      `global tables can't have ${VALID_DURING}; time-ranged facts are tenant tables (ADR-022)`,
+    );
+  }
+  return problems;
+}
+
 function list(columns: readonly { name: string }[]) {
   return `(${columns.map((c) => c.name).join(', ')})`;
 }
@@ -390,6 +417,11 @@ export function checkSchema(schema: Record<string, unknown>): string[] {
         report(
           `column ${column.name} must declare a data class (${DATA_CLASSES.join(', ')}); got ${String(cls)}`,
         );
+      }
+      if (column.name === VALID_DURING) {
+        for (const message of validDuringProblems(column, kind, cls)) {
+          report(message);
+        }
       }
       const replacement = temporalReplacement(column);
       if (replacement) {

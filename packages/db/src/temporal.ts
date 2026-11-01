@@ -81,7 +81,7 @@ function decodeTimeParts(m: Match, at: number) {
 const reject = { overflow: 'reject' } as const;
 
 /** Rounds down (toward the past) to whole microseconds, Postgres's precision. */
-function truncateInstant(value: Temporal.Instant): Temporal.Instant {
+export function truncateInstant(value: Temporal.Instant): Temporal.Instant {
   return value.round({ smallestUnit: 'microsecond', roundingMode: 'floor' });
 }
 

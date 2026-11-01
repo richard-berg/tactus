@@ -3,6 +3,7 @@ import {
   dataClass,
   globalForeignKey,
   globalTable,
+  instantRange,
   tenantForeignKey,
   tenantIndex,
   tenantTable,
@@ -39,5 +40,21 @@ export const syntheticChild = tenantTable(
       foreignTable: syntheticParent,
     }),
     tenantIndex(t, 'synthetic_child_parent_idx').on(t.parentId),
+  ],
+);
+
+/** A time-ranged fact (#29), keyed by `parent_id`. `createSyntheticTables()` applies the fact recipe. */
+export const syntheticMembership = tenantTable(
+  'synthetic_membership',
+  {
+    parentId: dataClass('directory', uuid('parent_id').notNull()),
+    label: dataClass('directory', text('label').notNull()),
+    validDuring: dataClass('directory', instantRange('valid_during').notNull()),
+  },
+  (t) => [
+    tenantForeignKey(t, {
+      columns: [t.parentId],
+      foreignTable: syntheticParent,
+    }),
   ],
 );

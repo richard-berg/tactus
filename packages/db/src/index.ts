@@ -8,6 +8,7 @@ export { ACTOR_KINDS, SESSION_SETTINGS, setSessionContext } from './session.ts';
 export type { Actor, ActorKind, SessionContext } from './session.ts';
 
 export * from './conventions.ts';
+export * from './facts.ts';
 export { migrate, MIGRATIONS_FOLDER } from './migrate.ts';
 export * as schema from './schema/index.ts';
 export * from './temporal.ts';

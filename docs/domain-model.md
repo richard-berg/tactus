@@ -12,6 +12,7 @@ This is the spec agents build the schema from. Decisions come from "Domain model
   - An edit closes the current range and inserts a new row. The only permitted update to `valid_during` is closing an open range, and a guard trigger enforces it (interview, 2026-11-01).
   - **Corrections (interview, 2026-11-01):** a fact may be deleted, to correct a mistake. A new fact that starts before later facts for the same key overrides the future: those later facts are deleted. The audit log keeps them.
   - Ranges for the same key must not overlap: a `btree_gist` exclusion constraint on every supported Postgres version (interview, 2026-11-01; this replaces "`WITHOUT OVERLAPS` on PG18").
+  - **Built (2026-11, #29):** each fact table adds the recipe in "Time-ranged facts" in [`packages/db/README.md`](../packages/db/README.md#time-ranged-facts): the `valid_during` shape check, the `<table>_no_overlap` exclusion constraint, and the `fact_guard` trigger. `replaceFact()` splices: facts for the key that start at or after the new fact's start are deleted. `checkTimeRangeCoverage()` reports a fact table missing any of it.
 - **History:** every table has an audit trigger (ADR-022). The audit table is append-only.
   - **Built (2026-11, #27):** writes to tenant tables go to `audit_log` (a tenant table under forced RLS) and writes to global tables to `global_audit_log` (unreadable by the app). Each row records the whole old and new rows, the changed columns, the actor, request, transaction, and `tactus.now`.
   - The per-table recipe is one custom migration, `<table>_rls_audit` (tenant) or `<table>_audit` (global), that adds the `audit` and `audit_no_truncate` triggers, plus FORCE on a tenant table. `checkAuditCoverage()` fails CI for a table without it. See ["Audit trail"](../packages/db/README.md#audit-trail).
@@ -472,6 +473,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 1. A reference to another org's row fails at the database (composite foreign keys).
 2. An org-A request for an org-B resource returns 404 (cross-tenant tests, ADR-021).
 3. No overlapping `valid_during` ranges for the same key in any time-ranged table.
+   - Every time-ranged table proves it by calling `describeNoOverlap()` from `@tactus/test-db` (2026-11, #29).
 4. One Rsvp and one Attendance per `(org_person, event)`.
 5. Attendance only on events whose type tracks attendance.
 6. A leave never overwrites a non-leave attendance mark.
@@ -517,6 +519,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The test (2026-11, #27) is the fail-closed suite in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts).
 41. Every org-scoped command that writes appends at least one domain event in the same transaction, and each event records that transaction's ID.
     - The tests (2026-11, #28) are "running a command" in [`packages/commands/src/run.test.ts`](../packages/commands/src/run.test.ts).
+42. A time-ranged fact changes only by closing its open range; its start and its other columns never change.
+    - The tests (2026-11, #29) are the guard suite that `describeNoOverlap()` generates, run for `synthetic_membership` in [`packages/test-db/src/facts.test.ts`](../packages/test-db/src/facts.test.ts) and by each product fact table.
 
 ## Open questions
 None. New ones get added here as they come up.

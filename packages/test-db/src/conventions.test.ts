@@ -68,6 +68,11 @@ dbTest(
           'FOREIGN KEY (org_id, parent_id) REFERENCES synthetic_parent(org_id, id)',
       },
       {
+        name: 'synthetic_membership_parent_id_fkey',
+        definition:
+          'FOREIGN KEY (org_id, parent_id) REFERENCES synthetic_parent(org_id, id)',
+      },
+      {
         name: 'synthetic_parent_person_id_fkey',
         definition: 'FOREIGN KEY (person_id) REFERENCES synthetic_person(id)',
       },

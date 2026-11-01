@@ -165,6 +165,8 @@ On Cloud SQL, users made through the Admin API or `google_sql_user` become membe
 
 If you forget step 3, CI fails: the harness runs `checkRlsCoverage()` and `checkAuditCoverage()` on the migrated template database.
 
+A time-ranged fact table (one with `valid_during`) also needs the fact recipe in the same custom migration; see [Time-ranged facts](#time-ranged-facts).
+
 ### Backfills
 
 A migration that changes rows sets the tenant for each org (`set_config('tactus.org_id', <org>, true)`) and works one org at a time. `migrate()` applies all pending migrations in one transaction, so a migration that sets a tenant must clear it before it ends (`set_config('tactus.org_id', '', true)`), or the next migration in the same run inherits it. Transaction-local settings, the audit's `xact_id`, and its `xact_seq` counter all carry from one migration to the next within a run.
@@ -185,12 +187,13 @@ It's all one transaction, so a failure rolls everything back and no other sessio
 
 ### Checks
 
-All four return one message per problem; an empty array means all is well.
+All five return one message per problem; an empty array means all is well.
 
 - `checkRolePosture(client, 'app' | 'migrator')` checks the connected `current_user`: that it's the expected role and isn't a superuser, doesn't have `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or `REPLICATION`, and isn't a member of any role. For `app` it also reports every object the role owns in the current database. The API (with its first DB-backed endpoint) and the deploy smoke test (#44) call it.
 - `checkRlsCoverage(client)` checks the connected database's catalog and runs as either role. For every table in `public` with an `org_id` column, it reports RLS that isn't enabled or forced, a missing `tenant_isolation` policy or one that differs from the expected policy, and any other permissive policy. It also reports `TRUNCATE`, `REFERENCES`, `TRIGGER`, or `MAINTAIN` held by `tactus_app` on any table, `CREATE` it holds on any schema or the database, and any object `tactus_app` owns.
 - `checkAuditCoverage(client)` checks the audit trail; see [Audit trail](#audit-trail).
 - `checkCommandLayer(client)` checks the command layer's catalog; see [Domain events](#domain-events).
+- `checkTimeRangeCoverage(client)` checks every time-ranged fact table; see [Time-ranged facts](#time-ranged-facts).
 
 ## Audit trail
 
@@ -285,3 +288,62 @@ It runs as either role, and the harness runs it on the migrated template alongsi
 - Any privilege `tactus_app` holds on `domain_event` beyond `SELECT` and `INSERT`, including column privileges.
 - A `tactus_now()` that's missing, isn't `STABLE`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC`.
 - A `domain_event_source_check` or `domain_event_actor_kind_check` that's missing or doesn't allow exactly `EVENT_SOURCES` or `ACTOR_KINDS`.
+
+## Time-ranged facts
+
+A relationship an audience expression can reference, such as a person's section, role, group, position, or roster state, is a time-ranged fact ([ADR-022](../../docs/technical-design.md#adr-022-time-axis-and-change-history-accepted-2026-10-10), #29). An edit closes the old fact and opens a new one; nothing is overwritten.
+
+### Declaring one
+
+A `tenantTable()` with its key columns (all `NOT NULL`) and:
+
+```ts
+validDuring: dataClass('directory', instantRange('valid_during').notNull()),
+```
+
+`checkSchema()` rejects a `valid_during` column that isn't a `NOT NULL`, `directory` `instantRange()` on a tenant table. Migration `0007_time_ranged_facts` installs `btree_gist` and `tactus_fact_guard()`.
+
+### The recipe
+
+Add these to the table's custom migration (`<table>_rls_audit`, or one of its own):
+
+```sql
+ALTER TABLE <table> ADD CONSTRAINT <table>_valid_during_check CHECK (
+  NOT isempty(valid_during) AND NOT lower_inf(valid_during)
+  AND lower_inc(valid_during) AND NOT upper_inc(valid_during));
+--> statement-breakpoint
+ALTER TABLE <table> ADD CONSTRAINT <table>_no_overlap
+  EXCLUDE USING gist (org_id WITH =, <key column> WITH =, …, valid_during WITH &&);
+--> statement-breakpoint
+CREATE TRIGGER fact_guard BEFORE UPDATE ON <table>
+  FOR EACH ROW EXECUTE FUNCTION public.tactus_fact_guard();
+```
+
+- **The check** allows only `[from, to)` and `[from,)` with a finite start.
+- **The exclusion constraint** keeps ranges for one key from overlapping (invariant 3). Its GiST index also serves as-of lookups; don't add another. Key columns must be `NOT NULL`, since `NULL`s never compare equal.
+- **The guard** (invariant 42) lets an update only close an open range, `[from,)` to `[from, to)`. Changing any other column, the start, or a closed range raises `P0001` with a `tactus_fact:` message. `DELETE` is allowed: it's how a mistake is corrected, and the audit trail keeps the row. The guard binds the migrator too.
+- **Hatch for data migrations:** a migration that must rewrite facts may `ALTER TABLE <table> DISABLE TRIGGER fact_guard`, and must re-enable it in the same migration. `migrate()` is one transaction, so no other session sees it disabled, and `checkTimeRangeCoverage()` reports it if it's left disabled.
+
+### Helpers
+
+All take any Drizzle executor (`DbExecutor`: a database, a transaction, or a command's `tx`), never read a clock, and never generate IDs. Values are bound with explicit casts; there's no `sql.raw()`. Instants are truncated to microseconds, so a fact closed at `at` and the next one opened at `at` are adjacent.
+
+- `activeAt(column, at)` is `column @> $at::timestamptz`: the fact holds at `at`. `at` may be an SQL expression, such as an outer query's column.
+- `overlaps(column, range)` is `column && $range::tstzrange`: the fact holds at some point in `range`.
+- `openFact(db, table, row)` inserts a fact with an explicit range, such as an imported season's assignment.
+- `closeFact(db, table, { key, at })` locks the key's facts (`FOR UPDATE`) and ends its open fact at `at`: `[from, at)` if it started before `at`, or deleted if it starts at or after `at`, since it never took effect. Closed facts are untouched.
+- `replaceFact(db, table, { key, at, id, values })` makes `values` the key's fact from `at` onward. If the open fact started before `at` and already has `values`, it changes nothing (`changed: false`). Otherwise it closes the open fact, deletes the key's facts that start at or after `at` (a splice: "from now on" overrides a move scheduled for later), and inserts `[at,)`. A closed fact that contains `at` can't be shortened, so the insert then fails with `23P01`; fixing past history is a correction (delete and re-insert). It deletes only the facts it locked, so of two concurrent calls for one key, one succeeds and the other fails with `23P01`.
+- `isFactOverlap(error)` is true for a `23P01` on a `<table>_no_overlap` constraint, whether from `pg` or wrapped by Drizzle. The helpers don't wrap errors; `runCommand()` maps `23P01` to `CommandRejected('fact_overlap')`.
+
+### `checkTimeRangeCoverage()`
+
+It runs as either role, and the harness runs it on the migrated template alongside the other checks. For every table in `public` with a `valid_during` column, it reports:
+
+- A column that isn't `tstzrange NOT NULL`.
+- A `<table>_valid_during_check` that's missing, not validated, or not exactly the recipe's (`VALID_DURING_CHECK`).
+- A `<table>_no_overlap` that's missing, isn't an exclusion constraint `USING gist`, doesn't begin with `org_id WITH =` and end with `valid_during WITH &&`, or has a key element that isn't a `NOT NULL` column `WITH =`.
+- A `fact_guard` that's missing, disabled, or isn't exactly `BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION public.tactus_fact_guard()`.
+
+It also reports a missing `btree_gist`, and a `tactus_fact_guard()` that's `SECURITY DEFINER`, doesn't pin `search_path`, or is executable by `PUBLIC` or `tactus_app`.
+
+To prove invariants 3 and 42 for a new fact table, call `describeNoOverlap()` from [`@tactus/test-db`](../test-db).
