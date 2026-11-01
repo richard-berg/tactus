@@ -1,4 +1,5 @@
 // Applies committed migrations to DATABASE_URL: `pnpm --filter @tactus/db db:migrate`.
+import { SystemClock } from '@tactus/clock';
 import { Client } from 'pg';
 import { migrate } from '../migrate.ts';
 
@@ -12,7 +13,7 @@ if (!connectionString) {
 const client = new Client({ connectionString });
 await client.connect();
 try {
-  await migrate(client);
+  await migrate(client, new SystemClock());
 } finally {
   await client.end();
 }

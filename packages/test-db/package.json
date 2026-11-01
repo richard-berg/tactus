@@ -22,6 +22,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tactus/clock": "workspace:*",
     "@tactus/db": "workspace:*",
     "@testcontainers/postgresql": "^12.2.0",
     "drizzle-kit": "^0.31.11",
@@ -30,7 +31,6 @@
     "testcontainers": "^12.2.0"
   },
   "devDependencies": {
-    "@tactus/clock": "workspace:*",
     "@types/pg": "^8.23.1"
   }
 }

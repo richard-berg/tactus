@@ -1,6 +1,7 @@
 import { FixedClock, Temporal } from '@tactus/clock';
 import {
   dataClass,
+  encodeInstant,
   instant,
   instantRange,
   plainDate,
@@ -60,11 +61,17 @@ async function open(freshDb: FreshDb, timeZone: string) {
   const client = await freshDb.migrator();
   await createTables(client, { temporalProbe });
   await client.query(`select set_config('TimeZone', $1, false)`, [timeZone]);
-  // Forced RLS applies to the migrator too. A session-wide tenant is fine on this test-only connection.
-  await client.query('select set_config($1, $2, false)', [
-    SESSION_SETTINGS.orgId,
-    ORG,
-  ]);
+  // Forced RLS applies to the migrator too. A session-wide tenant, and the tactus.now every audited
+  // write needs, are fine on this test-only connection.
+  await client.query(
+    'select set_config($1, $2, false), set_config($3, $4, false)',
+    [
+      SESSION_SETTINGS.orgId,
+      ORG,
+      SESSION_SETTINGS.now,
+      encodeInstant(clock.now()),
+    ],
+  );
   return { client, db: drizzle({ client }) };
 }
 

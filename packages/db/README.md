@@ -13,7 +13,7 @@ Run these from the repo root.
 | `pnpm --filter @tactus/db db:check`                           | Checks the migration history for consistency.                                                                                    |
 | `DATABASE_URL=… pnpm --filter @tactus/db db:migrate`          | Applies pending migrations to `DATABASE_URL`. Connect as the migrator role.                                                      |
 
-In code, `migrate(client)` applies pending migrations through the given `pg` client and rejects if one fails. Applied migrations are recorded in `drizzle.__drizzle_migrations`, so running it again does nothing. The test harness ([`@tactus/test-db`](../test-db)) uses it to build its template database.
+In code, `migrate(client, clock)` applies pending migrations through the given `pg` client and rejects if one fails. Applied migrations are recorded in `drizzle.__drizzle_migrations`, so running it again does nothing. For the run it sets the session's `tactus.now` to `clock.now()`, so any row a migration writes is audited at that one instant, and clears it afterward (see [Audit trail](#audit-trail)). `db:migrate` passes the `SystemClock`. The test harness ([`@tactus/test-db`](../test-db)) uses it, with a `FixedClock`, to build its template database.
 
 `migrations/` needs the operator's review (CODEOWNERS). Don't edit a migration once it's merged; add a new one. [`src/schema.test.ts`](src/schema.test.ts) fails when the schema has changes that no migration covers.
 
@@ -21,8 +21,8 @@ In code, `migrate(client)` applies pending migrations through the given `pg` cli
 
 Export every table from [`src/schema/index.ts`](src/schema/index.ts), declared with one of two helpers:
 
-- `tenantTable(name, columns, extraConfig?)` declares a table scoped to one org. It adds `org_id` and `id`, makes `(org_id, id)` the primary key, and attaches the `tenant_isolation` row-level security policy. Its migration also needs FORCE; see [Row-level security](#row-level-security).
-- `globalTable(name, columns, extraConfig?)` declares a table outside tenant scope, such as `person`. It adds `id` as the primary key. Global tables get no RLS.
+- `tenantTable(name, columns, extraConfig?)` declares a table scoped to one org. It adds `org_id` and `id`, makes `(org_id, id)` the primary key, and attaches the `tenant_isolation` row-level security policy. Its migration also needs FORCE and the audit triggers; see [Adding a table](#adding-a-table).
+- `globalTable(name, columns, extraConfig?)` declares a table outside tenant scope, such as `person`. It adds `id` as the primary key. Global tables get no RLS, but they're audited too.
 
 Wrap every column in `dataClass()` with its ADR-017 class: `directory`, `personal`, or `sensitive`. Nothing has a default; an unclassified column is a type error. The keys the helpers add are `directory`.
 
@@ -143,39 +143,118 @@ On Cloud SQL, users made through the Admin API or `google_sql_user` become membe
 - `tactus_org_id()` is `nullif(current_setting('tactus.org_id', true), '')::uuid`, the tenant `setSessionContext()` sets for the current transaction.
 - **Fail closed.** With no tenant set, including on a pooled connection after the transaction that set one has ended, `tactus_org_id()` is `NULL`. Reads return no rows and writes fail the policy check with `42501`. Nothing else raises.
 - **Strict FORCE.** Every tenant table has `FORCE ROW LEVEL SECURITY`, so the policy applies to the migrator that owns it too, and to `SECURITY DEFINER` functions it owns. There's no permissive policy for the migrator.
-- **Default privileges.** Tables the migrator creates in `public` grant `SELECT, INSERT, UPDATE, DELETE` to `tactus_app`, never `TRUNCATE` (which ignores RLS), `REFERENCES`, or `TRIGGER`. Append-only tables revoke what they don't need.
+- **Default privileges.** Tables the migrator creates in `public` grant `SELECT, INSERT, UPDATE, DELETE` to `tactus_app`, never `TRUNCATE` (which ignores RLS), `REFERENCES`, or `TRIGGER`. Append-only tables revoke what they don't need, as the [audit tables](#audit-trail) do.
 - Foreign-key and unique checks bypass RLS. They stay inside the org because every tenant key and foreign key leads with `org_id`.
 - RLS catches buggy queries, not a malicious app process: compromised app code could set a different `tactus.org_id` itself.
 
-### Adding a tenant table
+### Adding a table
 
-1. Declare it with `tenantTable()` in [`src/schema`](src/schema).
-2. Run `pnpm --filter @tactus/db db:generate`. The migration enables RLS and creates `tenant_isolation`.
-3. Run `pnpm --filter @tactus/db db:generate --custom --name <table>_force_rls` and put one line in it:
+1. Declare it with `tenantTable()` or `globalTable()` in [`src/schema`](src/schema).
+2. Run `pnpm --filter @tactus/db db:generate`. For a tenant table, the migration enables RLS and creates `tenant_isolation`.
+3. Run `pnpm --filter @tactus/db db:generate --custom --name <table>_rls_audit` for a tenant table, or `--name <table>_audit` for a global one (2026-11, #27; this replaces #21's `<table>_force_rls`). Put the audit triggers in it, and for a tenant table, FORCE:
 
    ```sql
-   ALTER TABLE <table> FORCE ROW LEVEL SECURITY;
+   CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON <table>
+     FOR EACH ROW EXECUTE FUNCTION public.tactus_audit();
+   --> statement-breakpoint
+   CREATE TRIGGER audit_no_truncate BEFORE TRUNCATE ON <table>
+     FOR EACH STATEMENT EXECUTE FUNCTION public.tactus_audit_immutable();
+   --> statement-breakpoint
+   ALTER TABLE <table> FORCE ROW LEVEL SECURITY; -- tenant tables only
    ```
 
-If you forget step 3, CI fails: the harness runs `checkRlsCoverage()` on the migrated template database.
+If you forget step 3, CI fails: the harness runs `checkRlsCoverage()` and `checkAuditCoverage()` on the migrated template database.
 
 ### Backfills
 
-A migration that changes rows sets the tenant for each org (`set_config('tactus.org_id', <org>, true)`) and works one org at a time. `migrate()` applies all pending migrations in one transaction, so a migration that sets a tenant must clear it before it ends (`set_config('tactus.org_id', '', true)`), or the next migration in the same run inherits it.
+A migration that changes rows sets the tenant for each org (`set_config('tactus.org_id', <org>, true)`) and works one org at a time. `migrate()` applies all pending migrations in one transaction, so a migration that sets a tenant must clear it before it ends (`set_config('tactus.org_id', '', true)`), or the next migration in the same run inherits it. Transaction-local settings, the audit's `xact_id`, and its `xact_seq` counter all carry from one migration to the next within a run.
 
-One that truly needs every org at once may lift FORCE and must restore it in the same migration:
+Its writes are audited like any other (2026-11, #27). `migrate()` supplies `tactus.now` from its clock, so don't set `tactus.now` in a migration: setting it would leak into later migrations, and clearing it with `''` would hide `migrate()`'s value and make their writes fail. Migrator writes need no actor; they're recorded with a NULL actor and `db_role = 'tactus_migrator'`. A SQL backfill run outside `migrate()` sets `tactus.now` itself, in the canonical form `encodeInstant()` writes (`YYYY-MM-DD HH:MM:SS.ffffff+00`), and clears it after.
+
+One that truly needs every org at once may lift FORCE and must restore it in the same migration. The audit trigger's inserts into `audit_log` are forced too, so lift FORCE on `audit_log` as well, or the first audit row for an org other than the current tenant fails with `42501`:
 
 ```sql
 ALTER TABLE <table> NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE audit_log NO FORCE ROW LEVEL SECURITY;
 UPDATE <table> SET …;
+ALTER TABLE audit_log FORCE ROW LEVEL SECURITY;
 ALTER TABLE <table> FORCE ROW LEVEL SECURITY;
 ```
 
-It's all one transaction, so a failure rolls everything back and no other session ever sees the table unforced. If FORCE isn't restored, `checkRlsCoverage()` reports it.
+It's all one transaction, so a failure rolls everything back and no other session ever sees either table unforced. While it's lifted, the trigger can write audit rows for any org; each row still gets the org of the row it records. If FORCE isn't restored on either table, `checkRlsCoverage()` reports it.
 
 ### Checks
 
-Both return one message per problem; an empty array means all is well.
+All three return one message per problem; an empty array means all is well.
 
 - `checkRolePosture(client, 'app' | 'migrator')` checks the connected `current_user`: that it's the expected role and isn't a superuser, doesn't have `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or `REPLICATION`, and isn't a member of any role. For `app` it also reports every object the role owns in the current database. The API (with its first DB-backed endpoint) and the deploy smoke test (#44) call it.
 - `checkRlsCoverage(client)` checks the connected database's catalog and runs as either role. For every table in `public` with an `org_id` column, it reports RLS that isn't enabled or forced, a missing `tenant_isolation` policy or one that differs from the expected policy, and any other permissive policy. It also reports `TRUNCATE`, `REFERENCES`, `TRIGGER`, or `MAINTAIN` held by `tactus_app` on any table, `CREATE` it holds on any schema or the database, and any object `tactus_app` owns.
+- `checkAuditCoverage(client)` checks the audit trail; see [Audit trail](#audit-trail).
+
+## Audit trail
+
+Every insert, update, and delete of a row in `public` writes one append-only audit row in the same transaction ([ADR-022](../../docs/technical-design.md#adr-022-time-axis-and-change-history-accepted-2026-10-10), invariants 39 and 40; #27). Triggers catch every write, whatever code path made it.
+
+### Tables
+
+Both are declared in [`src/schema/audit.ts`](src/schema/audit.ts) and have the same columns. `AUDIT_TABLES` names them.
+
+- `audit_log` is a tenant table and gets writes to tenant tables, under the written row's `org_id`. It has `tenant_isolation` and forced RLS like any other, so the app reads only the current org's history.
+- `global_audit_log` is a global table and gets writes to global tables. The app can't read or write it at all.
+
+| Column            | Type                                    | Class       | What it holds                                                                                       |
+| ----------------- | --------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
+| `id`              | `uuid`                                  | `directory` | A UUIDv7 from `tactus_uuidv7(tactus.now)`                                                           |
+| `table_name`      | `text`                                  | `directory` | The audited table                                                                                   |
+| `row_id`          | `uuid`                                  | `directory` | The audited row's `id`                                                                              |
+| `op`              | `text`                                  | `directory` | `insert`, `update`, or `delete`                                                                     |
+| `old_row`         | `jsonb`                                 | `sensitive` | The whole row before (`to_jsonb(OLD)`); NULL on insert                                              |
+| `new_row`         | `jsonb`                                 | `sensitive` | The whole row after; NULL on delete                                                                 |
+| `changed_columns` | `text[]`                                | `directory` | On update, the columns whose values differ, sorted; NULL otherwise                                  |
+| `actor_kind`      | `text`                                  | `directory` | `person`, `service_account`, `credential`, or `anonymous`; NULL only for migrator writes            |
+| `actor_id`        | `uuid`                                  | `directory` | NULL for `anonymous` and migrator writes                                                            |
+| `request_id`      | `uuid`                                  | `directory` | `tactus.request_id`, or NULL                                                                        |
+| `db_role`         | `text`                                  | `directory` | The login role (`session_user`): `tactus_app` or `tactus_migrator`                                  |
+| `xact_id`         | `bigint`                                | `directory` | `pg_current_xact_id()`. The domain event (#28) records it too, and they join on it.                 |
+| `xact_seq`        | `integer`                               | `directory` | 1, 2, 3, … in write order within the transaction                                                    |
+| `recorded_at`     | `timestamptz` (`instant()`)             | `directory` | `tactus.now`                                                                                        |
+
+The rules:
+
+- **Values of every class.** Audit rows hold whole rows, `sensitive` values included, so `old_row` and `new_row` are `sensitive`: the logger redacts them by key, and they never go to logs, Sentry, or notifications. RLS isolates tenants but doesn't decide which history a user may see, so **any feature that reads the audit tables must filter by each column's data class and per-field visibility** before showing a value. That filtering isn't built yet. Every purge path must delete the matching audit rows too: tenant purge, person purge, and purge-after rules such as ADR-017's tour-ID forms.
+- **No-op updates** (`to_jsonb(OLD) = to_jsonb(NEW)`) write nothing.
+- **Time comes from the app's `Clock`.** `recorded_at` and the ID's 48-bit timestamp come from `tactus.now`, never the database clock, so one transaction has one instant and time travel works. `tactus_uuidv7()` matches `uuidv7()`: 48 bits of milliseconds, then 74 random bits from `gen_random_uuid()`, with no counter.
+- **Source is a link, not a column.** The domain event (#28) carries the semantic source (`rsvp`, `form`, `admin`, `automation`); join it to audit rows on `xact_id`. Every migration in one `migrate()` run shares one `xact_id`.
+
+### What a write needs (fail closed)
+
+`setSessionContext(client, { orgId, actor, requestId?, now })` sets everything in one bound `set_config(…, true)` call. `now` is a required `Temporal.Instant`, written with `encodeInstant()`, so truncated to microseconds. The trigger checks the settings before it does anything else and raises `P0001` with a message that starts `tactus_audit:` and names the setting at fault. Its messages never include column values. A write fails, and neither the row nor an audit row is written, when:
+
+- `tactus.now` is unset or `''`, or isn't in `encodeInstant()`'s canonical UTC form within UUIDv7's range (1970 to 10889). Plain casts would accept `now`, `today`, `epoch`, and `infinity`; the first reads the database clock.
+- The login role isn't `tactus_migrator` and `tactus.actor_kind` is unset. Migrator writes, such as backfills, may have no actor, but still need `tactus.now`.
+- The actor kind isn't one of the four, the actor ID is missing or not a UUID for `person`, `service_account`, or `credential`, or an actor ID is set without a kind.
+- The actor is `anonymous` (a public, unauthenticated request, such as a form submission) and has an actor ID, or has no request ID.
+- `tactus.request_id` is set but isn't a UUID. The API's request IDs are lowercase UUIDv7s.
+
+### Append-only
+
+Both privileges and triggers enforce it, so either one alone is enough:
+
+- `tactus_app` has only `SELECT` on `audit_log`, and nothing on `global_audit_log`. Audit rows come only from the trigger.
+- `tactus_audit()` is `SECURITY DEFINER`, owned by `tactus_migrator`, with `search_path = ''` and every name schema-qualified. `EXECUTE` is revoked from `PUBLIC`; firing a trigger doesn't check it.
+- The migrator owns the audit tables but has revoked its own `UPDATE`, `DELETE`, and `TRUNCATE`. If it grants them back, the `audit_immutable` (row) and `audit_immutable_truncate` (statement) triggers still raise `P0001`.
+- `TRUNCATE` skips row triggers, so every audited table's `audit_no_truncate` trigger blocks it. The app never has `TRUNCATE` anyway.
+- `tactus_app` owns nothing, so it can't disable or drop the triggers.
+- **Limit:** like RLS, this guards against buggy code, not a compromised app, which could set a false actor, request ID, or `tactus.now`. The trail is complete and append-only, not authenticated.
+
+The purge paths, history reads, and per-table exemptions are later tasks.
+
+### `checkAuditCoverage()`
+
+`checkAuditCoverage(client)` checks the connected database's catalog and runs as either role. It returns one message per problem, and the harness runs it on the migrated template. It reports:
+
+- A table in `public` (ordinary or partitioned), other than the audit tables, without an enabled `audit` trigger that is exactly `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW EXECUTE FUNCTION public.tactus_audit()`, with no arguments, `WHEN` clause, or `UPDATE OF` columns.
+- Such a table without an enabled `audit_no_truncate` trigger.
+- An audit table missing either enabled guard.
+- Any privilege `tactus_app` holds on the audit tables beyond `SELECT` on `audit_log`, including column privileges, and `UPDATE`, `DELETE`, or `TRUNCATE` held by `tactus_migrator`.
+- A `tactus_audit()` that isn't `SECURITY DEFINER`, isn't owned by `tactus_migrator`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC` or `tactus_app`.

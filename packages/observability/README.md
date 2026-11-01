@@ -52,7 +52,9 @@ Invariant 10 says `sensitive` values never reach logs, Sentry, email, or push. [
 - `expectNoCanaries(output, canaries)` searches strings, nested objects, Errors (including `stack` and `cause`), Maps, Sets, and Buffers, and fails naming each leaked canary with where it was found and the text around it.
 - `captureLogs()` is a logger `destination` that keeps the text and parses the records.
 
-The test makes one canary for every `sensitive` column of the synthetic fixture schema (`@tactus/test-db/fixtures`) and of the production schema (`sensitiveColumns(schema)`), so new tables are covered without editing it. For each canary it runs every entry of `scenarios` (Drizzle and raw `pg` rows, arrays, `Error` properties, `cause` chains, `child()` bindings, `custom`), then inserts the canary into real Postgres so that Drizzle and pg produce real errors.
+The test makes one canary for every `sensitive` column of the synthetic fixture schema (`@tactus/test-db/fixtures`) and of the production schema (`sensitiveColumns(schema)`), so new tables are covered without editing it; that includes the audit tables' `old_row` and `new_row` (#27). For each canary it runs every entry of `scenarios` (Drizzle and raw `pg` rows, arrays, `Error` properties, `cause` chains, `child()` bindings, `custom`), then inserts the canary into real Postgres so that Drizzle and pg produce real errors.
+
+A second test covers the audit trail (#27). It trips each of the audit trigger's fail-closed checks with a canary in the row being written, and checks the raw Postgres error, before any redaction, as well as the logs. It also reads an audit row holding a canary back through Drizzle and `pg` and logs it whole, inside an array, and as its bare `new_row`. A sink that receives database errors or audit rows sends those through it too.
 
 To add a sink:
 

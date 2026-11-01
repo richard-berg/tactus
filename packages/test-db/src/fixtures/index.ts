@@ -1,4 +1,10 @@
-import { setSessionContext, tableKind } from '@tactus/db';
+import { Temporal } from '@tactus/clock';
+import {
+  encodeInstant,
+  SESSION_SETTINGS,
+  setSessionContext,
+  tableKind,
+} from '@tactus/db';
 import { getTableName, is } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { PgTable } from 'drizzle-orm/pg-core';
@@ -19,21 +25,22 @@ export { syntheticSchema };
 /** The synthetic actor `asTenant()` sets alongside the tenant. */
 export const SYNTHETIC_ACTOR = '01920000-0000-7000-8000-0000000000e1';
 
-/**
- * Runs `fn` in a transaction with `orgId` as the tenant (`setSessionContext()`), then commits. If
- * `fn` rejects, it rolls back and rejects with the same error.
- */
-export async function asTenant<T>(
+/** The synthetic request ID `asTenant()` sets. */
+export const SYNTHETIC_REQUEST_ID = '01920000-0000-7000-8000-0000000000f1';
+
+/** The instant `asTenant()` and `withNow()` set as `tactus.now` unless given another. */
+export const SYNTHETIC_NOW = Temporal.Instant.from(
+  '2026-10-31T12:34:56.123456Z',
+);
+
+async function inTransaction<T>(
   client: ClientBase,
-  orgId: string,
+  setup: () => Promise<unknown>,
   fn: () => Promise<T>,
 ): Promise<T> {
   await client.query('begin');
   try {
-    await setSessionContext(client, {
-      orgId,
-      actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-    });
+    await setup();
     const result = await fn();
     await client.query('commit');
     return result;
@@ -44,10 +51,57 @@ export async function asTenant<T>(
 }
 
 /**
+ * Runs `fn` in a transaction with `orgId` as the tenant, `SYNTHETIC_ACTOR` as the actor,
+ * `SYNTHETIC_REQUEST_ID`, and `now` (`setSessionContext()`), then commits. If `fn` rejects, it
+ * rolls back and rejects with the same error.
+ */
+export async function asTenant<T>(
+  client: ClientBase,
+  orgId: string,
+  fn: () => Promise<T>,
+  now: Temporal.Instant = SYNTHETIC_NOW,
+): Promise<T> {
+  return inTransaction(
+    client,
+    () =>
+      setSessionContext(client, {
+        orgId,
+        actor: { kind: 'person', id: SYNTHETIC_ACTOR },
+        requestId: SYNTHETIC_REQUEST_ID,
+        now,
+      }),
+    fn,
+  );
+}
+
+/**
+ * Runs `fn` in a transaction with only `tactus.now` set, then commits; it rolls back if `fn`
+ * rejects. For migrator writes outside any tenant, such as to global tables: those need no actor,
+ * but every audited write needs `tactus.now`.
+ */
+export async function withNow<T>(
+  client: ClientBase,
+  fn: () => Promise<T>,
+  now: Temporal.Instant = SYNTHETIC_NOW,
+): Promise<T> {
+  return inTransaction(
+    client,
+    () =>
+      client.query('select set_config($1, $2, true)', [
+        SESSION_SETTINGS.now,
+        encodeInstant(now),
+      ]),
+    fn,
+  );
+}
+
+/**
  * Creates a schema's tables the way the migrations do: the DDL Drizzle Kit generates (which
- * enables RLS and creates each tenant table's policy), then `FORCE ROW LEVEL SECURITY` on every
- * tenant table. Run it as the migrator. RLS then applies to the migrator too, so set a tenant
- * before reading or writing tenant rows.
+ * enables RLS and creates each tenant table's policy), then the per-table recipe from
+ * packages/db/README.md: the `audit` and `audit_no_truncate` triggers on every table, and
+ * `FORCE ROW LEVEL SECURITY` on every tenant table. Run it as the migrator. RLS then applies to
+ * the migrator too, so set a tenant before reading or writing tenant rows, and set `tactus.now`
+ * before writing any row.
  */
 export async function createTables(
   migrator: ClientBase,
@@ -59,10 +113,18 @@ export async function createTables(
   );
   for (const statement of statements) await migrator.query(statement);
   for (const table of Object.values(schema)) {
-    if (is(table, PgTable) && tableKind(table) === 'tenant') {
-      await migrator.query(
-        `alter table ${escapeIdentifier(getTableName(table))} force row level security`,
-      );
+    if (!is(table, PgTable)) continue;
+    const name = escapeIdentifier(getTableName(table));
+    await migrator.query(
+      `create trigger audit after insert or update or delete on ${name}
+         for each row execute function public.tactus_audit()`,
+    );
+    await migrator.query(
+      `create trigger audit_no_truncate before truncate on ${name}
+         for each statement execute function public.tactus_audit_immutable()`,
+    );
+    if (tableKind(table) === 'tenant') {
+      await migrator.query(`alter table ${name} force row level security`);
     }
   }
 }
@@ -74,12 +136,17 @@ export async function createSyntheticTables(
   await createTables(migrator, syntheticSchema);
 }
 
-/** Inserts `syntheticRows`, setting each org as the tenant for its own rows. Run it as the migrator. */
+/**
+ * Inserts `syntheticRows` at `SYNTHETIC_NOW`: the people with only `tactus.now` set, and each org's
+ * rows with that org as the tenant. Run it as the migrator.
+ */
 export async function seedSyntheticRows(
   migrator: Client | PoolClient,
 ): Promise<void> {
   const db = drizzle({ client: migrator });
-  await db.insert(syntheticSchema.syntheticPerson).values(syntheticRows.people);
+  await withNow(migrator, () =>
+    db.insert(syntheticSchema.syntheticPerson).values(syntheticRows.people),
+  );
   const orgs = new Set(syntheticRows.parents.map((row) => row.orgId));
   for (const orgId of orgs) {
     await asTenant(migrator, orgId, async () => {

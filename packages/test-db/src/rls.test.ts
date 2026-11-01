@@ -1,6 +1,11 @@
 // Row-level security (#21, ADR-021, invariant 38): with a tenant set, tactus_app can't read or write
 // another org's rows, even with a query that omits org_id.
-import { checkRlsCoverage, ROLES } from '@tactus/db';
+import {
+  checkRlsCoverage,
+  encodeInstant,
+  ROLES,
+  SESSION_SETTINGS,
+} from '@tactus/db';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { escapeIdentifier, type Client } from 'pg';
 import { describe, expect } from 'vitest';
@@ -11,6 +16,7 @@ import {
   ORG_A,
   ORG_B,
   seedSyntheticRows,
+  SYNTHETIC_NOW,
   syntheticParent,
   syntheticRows,
 } from './fixtures/index.ts';
@@ -317,17 +323,23 @@ describe('strict FORCE', () => {
   );
 
   const backfill = async (migrator: Client, restoreForce: boolean) => {
+    // The trigger's audit inserts are forced too (#27), so the hatch lifts FORCE on audit_log as well.
+    const tables = ['synthetic_parent', 'audit_log'];
     await migrator.query('begin');
-    await migrator.query(
-      'alter table synthetic_parent no force row level security',
-    );
+    await migrator.query('select set_config($1, $2, true)', [
+      SESSION_SETTINGS.now,
+      encodeInstant(SYNTHETIC_NOW),
+    ]);
+    for (const table of tables) {
+      await migrator.query(`alter table ${table} no force row level security`);
+    }
     const { rowCount } = await migrator.query(
       `update synthetic_parent set label = label || ' (backfilled)'`,
     );
     if (restoreForce) {
-      await migrator.query(
-        'alter table synthetic_parent force row level security',
-      );
+      for (const table of tables) {
+        await migrator.query(`alter table ${table} force row level security`);
+      }
     }
     await migrator.query('commit');
     return rowCount;
@@ -357,6 +369,7 @@ describe('strict FORCE', () => {
       const { migrator } = await seeded(freshDb);
       expect(await backfill(migrator, false)).toBe(4);
       expect(await checkRlsCoverage(migrator)).toEqual([
+        'audit_log: row-level security is not forced; add a migration with ALTER TABLE audit_log FORCE ROW LEVEL SECURITY',
         'synthetic_parent: row-level security is not forced; add a migration with ALTER TABLE synthetic_parent FORCE ROW LEVEL SECURITY',
       ]);
     },

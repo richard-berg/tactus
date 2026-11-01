@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { FixedClock, Temporal } from '@tactus/clock';
 import { bootstrapRoles, migrate, ROLES } from '@tactus/db';
 import {
   PostgreSqlContainer,
@@ -21,6 +22,9 @@ export const DOCKER_REQUIRED =
   'Database tests need Docker (Testcontainers). Start Docker Desktop, or set DOCKER_HOST to a running Docker or Podman engine, then rerun.';
 
 const randomSecret = () => randomBytes(18).toString('hex');
+
+/** The instant the template's migrations run at, for any rows they audit. */
+const MIGRATED_AT = Temporal.Instant.from('2026-10-31T00:00:00Z');
 
 export async function startPostgres(
   start: () => Promise<StartedPostgreSqlContainer> = () =>
@@ -79,7 +83,7 @@ async function bootstrap(
 
     const client = await connect(config, config.migrator, TEMPLATE_DATABASE);
     try {
-      await migrate(client);
+      await migrate(client, new FixedClock(MIGRATED_AT));
     } finally {
       await client.end();
     }
