@@ -1,7 +1,4 @@
 import { defineConfig, mergeConfig } from 'vitest/config';
-import root, { testDbSetup } from '../../vitest.config.ts';
+import root, { testDbOptions } from '../../vitest.config.ts';
 
-export default mergeConfig(
-  root,
-  defineConfig({ test: { globalSetup: [testDbSetup] } }),
-);
+export default mergeConfig(root, defineConfig({ test: testDbOptions }));

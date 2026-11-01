@@ -10,15 +10,12 @@ Add it as a devDependency (`"@tactus/test-db": "workspace:*"`), then give the pa
 
 ```ts
 import { defineConfig, mergeConfig } from 'vitest/config';
-import root, { testDbSetup } from '../../vitest.config.ts';
+import root, { testDbOptions } from '../../vitest.config.ts';
 
-export default mergeConfig(
-  root,
-  defineConfig({ test: { globalSetup: [testDbSetup] } }),
-);
+export default mergeConfig(root, defineConfig({ test: testDbOptions }));
 ```
 
-The package's `tsconfig.json` needs `"rewriteRelativeImportExtensions": true` and must include `vitest.config.ts`. Packages without database tests keep the root config and don't need Docker.
+The package's `tsconfig.json` needs `"rewriteRelativeImportExtensions": true` and must include `vitest.config.ts`. Packages without database tests keep the root config and don't need Docker. `testDbOptions` also raises Vitest's test and hook timeouts to 30 seconds, because seeding a fresh database can take several seconds while every package's tests run in parallel.
 
 ## Write tests
 
