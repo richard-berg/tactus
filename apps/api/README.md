@@ -1,0 +1,137 @@
+# @tactus/api
+
+The HTTP API: Hono and `@hono/zod-openapi` on Node, served at `/api/v1/…` ([ADR-003](../../docs/technical-design.md#adr-003-api-hono--zod-openapi-on-node-lts-api-first), [ADR-028](../../docs/technical-design.md#adr-028-public-api-auth-and-webhooks-accepted-2026-10-11)). Each Zod schema drives runtime validation, the OpenAPI spec, and the generated client in [`@tactus/api-client`](../../packages/api-client/README.md).
+
+```sh
+pnpm --filter @tactus/api build
+PORT=8080 pnpm --filter @tactus/api start
+```
+
+| Route | In the spec? | |
+|---|---|---|
+| `GET /api/v1/health` | Yes (`getHealth`) | Liveness only; no database check |
+| `GET /api/v1/openapi.json` | No | The OpenAPI 3.1 document |
+| `GET /api/docs` | No | Swagger UI, sandboxed (see below) |
+| Anything else | No | A 404 `not-found` problem, for any method. There's no 405. |
+
+The app serves the full `/api/v1` path itself, so local, self-host, preview, and production URLs match. The spec has no `servers` entry; a client's `baseUrl` is just the origin.
+
+## Composition root and `createApp`
+
+[`src/main.ts`](src/main.ts) is the only place that creates the real dependencies:
+
+- It creates the `SystemClock` and the redacting logger from `@tactus/observability`.
+- It reads `PORT`, an integer from 1 to 65535 that defaults to 8080, and exits 1 with a clear message if `PORT` is invalid.
+- It serves the app with `@hono/node-server`. On `SIGTERM` or `SIGINT` it stops accepting connections, lets in-flight requests finish, and exits 0.
+
+`createApp({ clock, logger })` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock`, and call them in process with `app.request()` or `app.fetch()`, never over a socket (`tactus/no-raw-http`). `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
+
+## `RequestContext`
+
+The first middleware builds one per request, so every response has a request ID, including 404s and 413s. Handlers read it as `c.var.ctx`:
+
+```ts
+interface RequestContext {
+  readonly clock: Clock; // the injected clock; read time only through it
+  readonly requestId: string; // lowercase UUIDv7
+  readonly actor: { readonly kind: 'anonymous' };
+  readonly log: Logger; // the app's logger, bound to requestId
+}
+```
+
+It doesn't depend on Hono. #71 (actor), #35 (org), and #59 (time travel) widen it.
+
+## Request IDs
+
+- Each request gets `uuidv7(clock)` from the app's clock.
+- Any inbound `X-Request-Id` is ignored, so a client can't plant a value that later lands in audit rows (`tactus.request_id`).
+- Every response has an `X-Request-Id` header, and every problem's `instance` is `urn:uuid:<requestId>`.
+
+## Adding a route
+
+```ts
+const getThing = createRoute({
+  method: 'get',
+  path: '/api/v1/things/{id}', // the full path
+  operationId: 'getThing', // unique, camelCase
+  tags: ['things'],
+  summary: 'Get a thing',
+  request: { params: z.object({ id: z.uuid() }) },
+  responses: {
+    200: { description: 'The thing.', content: { 'application/json': { schema: ThingSchema } } },
+    ...problemResponses, // documents 4XX and 5XX as application/problem+json
+  },
+});
+app.openapi(getThing, (c) => c.json(thing, 200));
+```
+
+- Import `createRoute` and `z` from `@hono/zod-openapi`.
+- Spread `problemResponses` into every route's `responses`.
+- A JSON request body must set `required: true`.
+- Don't pass a per-route validation hook. The app's default hook produces the 415 and 422 problems.
+- The spec-conventions test in [`src/openapi.test.ts`](src/openapi.test.ts) fails an operation whose path doesn't start with `/api/v1/`, whose `operationId` is missing, duplicated, or not camelCase, that has no tag or summary, whose request body isn't required, or that doesn't declare 4XX and 5XX `application/problem+json` responses referencing `#/components/schemas/Problem`. The cross-tenant test generator (#22) relies on these conventions.
+- Then regenerate the client (below).
+
+## Problems
+
+Every error is an RFC 9457 `application/problem+json` body matching the `Problem` schema:
+
+```ts
+{ type, title, status, detail?, instance, errors?: [{ pointer, code, message }] }
+```
+
+`problemTypes` in [`src/problems.ts`](src/problems.ts) is the single source of each slug, status, and title:
+
+| Slug | Status | When |
+|---|---|---|
+| `malformed-request` | 400 | The body can't be parsed as JSON |
+| `not-found` | 404 | No matching route, for any method |
+| `payload-too-large` | 413 | The body is over 1 MiB (1,048,576 bytes), checked before parsing |
+| `unsupported-media-type` | 415 | A JSON operation's `Content-Type` is missing or isn't `application/json` |
+| `validation-failed` | 422 | A Zod schema failed on the body, query, path, or headers |
+| `internal-error` | 500 | Any unhandled error. The `detail` is generic. |
+
+Rules for adding a problem type:
+
+- Add the slug, status, and fixed English title to `problemTypes`. The `type` URI is `https://jointactus.com/problems/<slug>`.
+- Never change an existing slug. Clients localize from `type` and `errors[].code`, never from `title`, `detail`, or `message` (ADR-032), so a slug is part of the public API.
+- `detail` and `message` are English and never echo input values.
+
+**400 versus 422:** a body that can't be parsed at all is 400. A body, query, path parameter, or header that parses but fails its schema is 422.
+
+On a 422, `errors[]` has one entry per Zod issue:
+
+- `pointer` is an RFC 6901 JSON Pointer under the location: `/body/a/b`, `/body/items/0`, `/query/limit`, `/path/id`, or `/headers/x-thing`. `~` and `/` in a key are escaped as `~0` and `~1`.
+- `code` is the Zod 4 issue code, such as `invalid_type` or `too_small`.
+- `message` is built from the schema side of the issue, such as `Expected number` or `Must be at most 20 characters`. It's never Zod's own message, which can quote input such as an unrecognized key or a refinement's text.
+
+The API sends no CORS headers. Unknown routes are 404, never 405.
+
+## Logging
+
+The app logs through the injected `@tactus/observability` logger, which redacts `sensitive` values (ADR-017, ADR-018). Each 5xx writes exactly one record:
+
+```json
+{ "level": "error", "time": "…", "msg": "unhandled error", "requestId": "…", "method": "GET", "route": "/api/v1/things/:id", "status": 500, "errorName": "TypeError" }
+```
+
+`route` is the matched route pattern, or `null`. The error's message, stack, and cause, and the request's headers and body, are never logged: an error message can carry member data that key-based redaction can't see. 4xx responses log nothing. Request logging, OpenTelemetry, and Sentry come with #50.
+
+## Docs UI
+
+`GET /api/docs` serves Swagger UI from `swagger-ui-dist`, with the spec inlined in the page:
+
+- `Content-Security-Policy: sandbox allow-scripts; …` gives the page an opaque origin. Even a compromised bundle can't read a member's cookies or make credentialed same-origin calls.
+- `connect-src 'none'` and `script-src 'self'` block calling out and third-party code. Nothing loads from another origin.
+- The page has no inline script. The spec sits in a `<script type="application/json">` with every `<` escaped, so a description can't close the element, and `init.js` starts Swagger UI with the validator and "Try it out" turned off.
+- Assets come from an exact allowlist: `swagger-ui-bundle.js`, `swagger-ui.css`, and `init.js`, each with `nosniff`. Anything else is a 404.
+
+## Regenerating the client
+
+After changing a route or schema, run:
+
+```sh
+pnpm --filter @tactus/api generate:openapi
+```
+
+It rewrites `packages/api-client/openapi.json` and `packages/api-client/src/generated/schema.ts` from `createApp(…)`, formatted with Prettier. A drift test fails, naming this command, if either committed file is stale. Because `@tactus/api` depends on `@tactus/api-client`, editing those files also changes the Turborepo hash for `@tactus/api#test`.

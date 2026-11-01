@@ -1,0 +1,147 @@
+import { OpenAPIHono } from '@hono/zod-openapi';
+import { uuidv7 } from '@tactus/db';
+import type { Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { HTTPException } from 'hono/http-exception';
+import { matchedRoutes } from 'hono/route';
+import type { AppDeps, AppEnv, RequestContext } from './context.ts';
+import { registerDocs } from './docs.ts';
+import { openApiDocument } from './openapi.ts';
+import {
+  problem,
+  ProblemSchema,
+  problemTypes,
+  toValidationErrors,
+  type ProblemSlug,
+} from './problems.ts';
+import { registerHealth } from './routes/health.ts';
+
+/** 1 MiB, applied before any parsing. */
+export const MAX_BODY_BYTES = 1_048_576;
+const REQUEST_ID_HEADER = 'X-Request-Id';
+const INTERNAL_ERROR_DETAIL =
+  'An unexpected error occurred. Quote the instance when reporting it.';
+
+/**
+ * Builds the API. It holds no module-level state, so tests can build as many as they need; the
+ * composition root (`main.ts`) supplies the real clock and logger.
+ */
+export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
+  const app = new OpenAPIHono<AppEnv>({
+    defaultHook: (result, c) => {
+      // JSON operations accept exactly application/json; the library lets `+json` types and an
+      // empty body without a Content-Type through.
+      if (result.target === 'json' && !isJson(c.req.header('content-type'))) {
+        return problem(c, 'unsupported-media-type', {
+          detail: 'Send the body as application/json.',
+        });
+      }
+      if (!result.success) {
+        return problem(c, 'validation-failed', {
+          errors: toValidationErrors(result.target, result.error),
+        });
+      }
+      return undefined;
+    },
+  });
+
+  app.use(async (c, next) => {
+    const requestId = uuidv7(deps.clock);
+    const ctx: RequestContext = {
+      clock: deps.clock,
+      requestId,
+      actor: { kind: 'anonymous' },
+      log: deps.logger.child({ requestId }),
+    };
+    c.set('ctx', ctx);
+    try {
+      await next();
+    } catch (thrown) {
+      // Hono hands only Error instances to onError; anything else ends up here.
+      c.res = internalError(c, thrown);
+    }
+    c.res.headers.set(REQUEST_ID_HEADER, requestId);
+  });
+
+  app.use(
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: (c: Context<AppEnv>) => problem(c, 'payload-too-large'),
+    }),
+  );
+
+  app.notFound((c) => problem(c, 'not-found'));
+
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) {
+      const slug = slugForStatus(err.status);
+      if (slug !== undefined) return problem(c, slug, details[slug] ?? {});
+    }
+    return internalError(c, err);
+  });
+
+  app.openAPIRegistry.register('Problem', ProblemSchema);
+  registerHealth(app);
+
+  app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));
+  registerDocs(app, () => openApiDocument(app));
+
+  return app;
+}
+
+function isJson(contentType: string | undefined): boolean {
+  return (
+    contentType?.split(';')[0]?.trim().toLowerCase() === 'application/json'
+  );
+}
+
+/** Problems Hono's own middleware raises as HTTPExceptions. */
+const FROM_HTTP_EXCEPTION = [
+  'malformed-request',
+  'payload-too-large',
+  'unsupported-media-type',
+] as const satisfies ProblemSlug[];
+
+function slugForStatus(status: number): ProblemSlug | undefined {
+  return FROM_HTTP_EXCEPTION.find(
+    (slug) => problemTypes[slug].status === status,
+  );
+}
+
+const details: Partial<Record<ProblemSlug, { detail: string }>> = {
+  'malformed-request': { detail: 'The request body could not be parsed.' },
+  'unsupported-media-type': { detail: 'Send the body as application/json.' },
+};
+
+/** Logs fixed fields only: never the message, stack, cause, headers, or body (ADR-017). */
+function internalError(c: Context<AppEnv>, thrown: unknown): Response {
+  c.var.ctx.log.error(
+    {
+      method: c.req.method,
+      route: matchedRoute(c),
+      status: problemTypes['internal-error'].status,
+      errorName: errorName(thrown),
+    },
+    'unhandled error',
+  );
+  return problem(c, 'internal-error', { detail: INTERNAL_ERROR_DETAIL });
+}
+
+/** The pattern of the handler (not middleware) that matched, such as `/api/v1/things/:id`. */
+function matchedRoute(c: Context<AppEnv>): string | null {
+  const handlers = matchedRoutes(c).filter((route) => route.method !== 'ALL');
+  return handlers.at(-1)?.path ?? null;
+}
+
+function errorName(thrown: unknown): string {
+  try {
+    const name: unknown = (
+      Object.getPrototypeOf(thrown) as {
+        constructor?: { name?: unknown };
+      } | null
+    )?.constructor?.name;
+    return typeof name === 'string' && name !== '' ? name : typeof thrown;
+  } catch {
+    return typeof thrown;
+  }
+}

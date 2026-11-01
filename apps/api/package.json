@@ -5,8 +5,25 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 .",
-    "test": "vitest run --config ../../vitest.config.ts"
+    "test": "vitest run --config ../../vitest.config.ts",
+    "generate:openapi": "node --conditions=@tactus/source src/codegen/generate-client.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.5",
+    "@hono/zod-openapi": "^1.6.3",
+    "@tactus/clock": "workspace:*",
+    "@tactus/db": "workspace:*",
+    "@tactus/observability": "workspace:*",
+    "hono": "^4.13.13",
+    "swagger-ui-dist": "^5.34.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tactus/api-client": "workspace:*",
+    "openapi-typescript": "^7.13.0",
+    "prettier": "^3.9.10"
   }
 }
