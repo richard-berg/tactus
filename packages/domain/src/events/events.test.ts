@@ -108,8 +108,20 @@ describe('the product event union', () => {
   test('has no duplicate types, and accepts an example of each', () => {
     const types = eventDefinitions.map((d) => d.type);
     expect(new Set(types).size).toBe(types.length);
-    // No product events yet; later tasks add an example per definition here.
-    expect(types).toEqual([]);
+    // One example per definition; each task that adds events adds its examples here.
+    const examples: Record<string, object> = {
+      'org.created': { orgId: ID },
+      'org.updated': { changed: ['name', 'locale'] },
+      'org_settings.updated': { changed: ['absence_rounding'] },
+      'org_person.created': { orgPersonId: ID },
+      'org_person.updated': { orgPersonId: ID, changed: ['name', 'email'] },
+    };
+    expect(types).toEqual(Object.keys(examples));
+    for (const [type, payload] of Object.entries(examples)) {
+      expect(domainEventSchema.safeParse({ type, ...payload }).success).toBe(
+        true,
+      );
+    }
     expect(
       domainEventSchema.safeParse({ type: 'anything.at_all' }).success,
     ).toBe(false);

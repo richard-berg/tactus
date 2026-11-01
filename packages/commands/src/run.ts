@@ -22,12 +22,12 @@ import {
   TimeTravelActiveError,
 } from './errors.ts';
 import { extensions } from './internal.ts';
+import { postgresError, UNIQUE_VIOLATION } from './pg-error.ts';
 // #114's extensions: the `system` opt-in and `tx.enqueue()`. Loaded with the runner, so every
 // `runCommand()` applies them.
 import './jobs.ts';
 import './system-purposes.ts';
 
-const UNIQUE_VIOLATION = '23505';
 const EXCLUSION_VIOLATION = '23P01';
 
 function sessionContext(
@@ -42,38 +42,6 @@ function sessionContext(
 
 const setTenant = (client: ClientBase, orgId: string) =>
   client.query('select set_config($1, $2, true)', ['tactus.org_id', orgId]);
-
-/** The Postgres error behind `error`, which Drizzle may have wrapped. */
-function postgresError(
-  error: unknown,
-): { code: string; constraint: string | undefined } | undefined {
-  let current: unknown = error;
-  for (
-    let depth = 0;
-    depth < 5 && typeof current === 'object' && current;
-    depth++
-  ) {
-    const candidate = current as {
-      code?: unknown;
-      constraint?: unknown;
-      cause?: unknown;
-    };
-    if (
-      typeof candidate.code === 'string' &&
-      /^[0-9A-Z]{5}$/.test(candidate.code)
-    ) {
-      return {
-        code: candidate.code,
-        constraint:
-          typeof candidate.constraint === 'string'
-            ? candidate.constraint
-            : undefined,
-      };
-    }
-    current = candidate.cause;
-  }
-  return undefined;
-}
 
 function mapError(error: unknown): unknown {
   const pg = postgresError(error);
@@ -136,7 +104,8 @@ export async function runCommand<I, O, E extends { type: string }>(
     clock: new FixedClock(now),
     now,
   };
-  const eventSchema = options.events ?? domainEventSchema;
+  // Without `options.events`, E is the default `DomainEvent`.
+  const eventSchema = (options.events ?? domainEventSchema) as z.ZodType<E>;
 
   // 5.
   const client = await pool.connect();

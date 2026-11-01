@@ -17,6 +17,7 @@
     "test": "vitest run --config ../../vitest.config.ts"
   },
   "dependencies": {
+    "@tactus/clock": "workspace:*",
     "zod": "^4.6.7"
   }
 }

@@ -77,7 +77,7 @@ erDiagram
 | **CustomFieldDef** | Org | entity (org_person, production, event, edition, asset…), key (immutable), label, type (text, number, date, select, multi-select, boolean, **person reference**, file), data class, visibility (`members` / `admins`; a `sensitive` field is always `admins`), member-editable, `retired_at` | Values are stored in a `custom` JSONB column on the owning row, keyed by the field's `key`, with a GIN index. |
 
 **Rules:**
-- There is at most one OrgPerson per `(org, person)`.
+- There is at most one OrgPerson per `(org, person)` (invariant 44).
 - **Org access (interview, 2026-11-01):** a person can use an org only if the org's `login_access` PolicyBinding includes their OrgPerson. This applies from Phase 0, and it's evaluated live for that one person through the audience compiler.
 - **Syncing the shared profile:**
   - **Linking (interview, 2026-11-01):** when an account is linked to an OrgPerson, the person's values replace the org's copy, except for fields an admin has overridden.
@@ -85,6 +85,16 @@ erDiagram
   - Account deletion sets `person_id = NULL`. The org's copy stays as it is. Deleting the person's `global_audit_log` rows waits for the person-purge task (interview, 2026-11-01).
   - An admin's edit to a shared field writes only the org's copy and marks that field locally overridden, so the person's later edits don't overwrite it.
 - **Person-reference custom fields** (e.g., the "Buddies" preset) point to an OrgPerson in the same org.
+
+**Built (2026-11, #30):** the tables are `person`, `org`, `org_settings`, `org_person`, `person_org_link`, and `platform_operator`; see "People and orgs" in [`packages/db/README.md`](../packages/db/README.md#people-and-orgs) and [`packages/commands/README.md`](../packages/commands/README.md#people-and-orgs).
+- **Org is two tables.** The global `org` row has `slug` (unique; no command changes it), `name`, `home_region`, `time_zone`, `locale`, and `status`. The tenant `org_settings` row (one per org: its `id` is the org's) has `rsvp_partial_enabled`, `rsvp_virtual_enabled`, `leave_approval_required`, and `absence_rounding`.
+- **Deferred columns** go to the tasks that own their targets: the mail allowlist (#60, its own table), help position (#35) and the leave attendance value (#117) on `org_settings`, tier, enforcement state, and `last_login_at` (a Phase 1 governance task), photo (the storage task), secondary emails, and the login identity (#71).
+- **Person** has one profile email for now; the login identity is #71's. Name, pronouns, and bio are `directory`; email, phone, address, birthday, time zone, locale, and the calendar preference are `personal`.
+- **Shareable fields** (`SHARED_PROFILE_FIELDS`) are `name`, `pronouns`, `email`, `phone`, `address`, `birthday`, and `bio`. `name` is one unit covering the given, family, and preferred names. OrgPerson's per-field `shared` flag is `shared_fields`, a subset of that list, empty while unlinked; `overridden_fields` lists the fields an admin edited.
+- **An admin's edit marks the field overridden whether or not the OrgPerson is linked**, so a later link doesn't overwrite it. An import's edits don't.
+- **`person_id` doesn't cascade.** A cascade would write other orgs' audit rows without them as the tenant, and fail under strict FORCE; account deletion (#115) unlinks org by org.
+- **PersonOrgLink** is `person_org_link` (`person_id`, `linked_org_id`, `org_person_id`), written only by the `SECURITY DEFINER` trigger `tactus_person_org_link_sync()` on `org_person`. The app can only read it, and must never return another person's links.
+- **PlatformOperator** is `platform_operator` (`person_id`, `granted_at`). The app can only read it; the migrator writes it with `db:grant-operator`.
 
 ## 2. Structure: ensembles, sections, seasons
 
@@ -524,6 +534,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The tests (2026-11, #29) are the guard suite that `describeNoOverlap()` generates, run for `synthetic_membership` in [`packages/test-db/src/facts.test.ts`](../packages/test-db/src/facts.test.ts) and by each product fact table.
 43. A `system` actor writes only through commands that list its purpose; no request carries one. (NEW-28-system-jobs-1 in #114's spec.)
     - The tests (2026-11, #114) are in [`packages/commands/src/system.test.ts`](../packages/commands/src/system.test.ts), the system cases of the fail-closed suite in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts), and "the system actor" in [`apps/api/src/structure.test.ts`](../apps/api/src/structure.test.ts), which keeps `@tactus/commands/system` and the literal `kind: 'system'` out of `apps/api/src/` except the worker entrypoint.
+44. There is at most one OrgPerson per `(org, person)`. (NEW-30-1 in #30's spec.)
+    - The test (2026-11, #30) is "invariant 44" in [`packages/test-db/src/people.test.ts`](../packages/test-db/src/people.test.ts): a second OrgPerson with the same `person_id` in one org fails with `23505` (the partial unique index `org_person_person_key`); the same person in two orgs, and any number of unlinked OrgPersons, succeed.
 
 ## Open questions
 None. New ones get added here as they come up.

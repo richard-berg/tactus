@@ -5,15 +5,19 @@ import {
   type EventDefinition,
   type EventOf,
 } from './define.ts';
+import { peopleEvents } from './people.ts';
 
 export * from './define.ts';
 export { assertPayloadShape, directoryText } from './payload.ts';
+export * from './people.ts';
 
 /**
  * Every product event. Each task that adds events defines them in `src/events/<area>.ts` and lists
  * them here, so the union, the uniqueness test, and readers all see them.
  */
-const definitions = [] as const satisfies readonly EventDefinition[];
+const definitions = [
+  ...peopleEvents,
+] as const satisfies readonly EventDefinition[];
 
 export const eventDefinitions: readonly EventDefinition[] = definitions;
 

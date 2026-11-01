@@ -1,0 +1,180 @@
+// Read helpers for people and orgs (#30). Each takes any Drizzle executor (a `CommandTx`, a read
+// transaction's database, or a fixture's) and binds every value.
+import type { Clock } from '@tactus/clock';
+import type { AbsenceRounding, HomeRegion, OrgStatus } from '@tactus/domain';
+import { and, eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import type { Client, PoolClient } from 'pg';
+import type { DbExecutor } from './facts.ts';
+import {
+  org,
+  orgPerson,
+  orgSettings,
+  personOrgLink,
+  platformOperator,
+} from './schema/people.ts';
+import { SESSION_SETTINGS, type Actor } from './session.ts';
+import { encodeInstant } from './temporal.ts';
+import { uuidv7 } from './uuid.ts';
+
+/** The current tenant, `tactus.org_id`, as the RLS policy reads it. */
+const currentOrgId = sql`public.tactus_org_id()`;
+
+export interface Org {
+  id: string;
+  slug: string;
+  name: string;
+  status: OrgStatus;
+  homeRegion: HomeRegion;
+  timeZone: string;
+  locale: string;
+}
+
+export interface OrgSettings {
+  rsvpPartialEnabled: boolean;
+  rsvpVirtualEnabled: boolean;
+  leaveApprovalRequired: boolean;
+  absenceRounding: AbsenceRounding;
+}
+
+/** No tenant is set, or the tenant's org (or its settings row) doesn't exist. */
+export class NoCurrentOrgError extends Error {
+  override readonly name = 'NoCurrentOrgError';
+  constructor() {
+    super('No tenant is set, or its org does not exist');
+  }
+}
+
+/** The current tenant's org (`tactus.org_id`). Throws `NoCurrentOrgError` if no tenant is set or the org doesn't exist. */
+export async function getOrg(db: DbExecutor): Promise<Org> {
+  const [row] = await db
+    .select({
+      id: org.id,
+      slug: org.slug,
+      name: org.name,
+      status: org.status,
+      homeRegion: org.homeRegion,
+      timeZone: org.timeZone,
+      locale: org.locale,
+    })
+    .from(org)
+    .where(eq(org.id, currentOrgId));
+  if (!row) throw new NoCurrentOrgError();
+  return {
+    ...row,
+    status: row.status as OrgStatus,
+    homeRegion: row.homeRegion as HomeRegion,
+  };
+}
+
+/** The current tenant's settings. Throws `NoCurrentOrgError` if no tenant is set or it has no settings row. */
+export async function getOrgSettings(db: DbExecutor): Promise<OrgSettings> {
+  const [row] = await db
+    .select({
+      rsvpPartialEnabled: orgSettings.rsvpPartialEnabled,
+      rsvpVirtualEnabled: orgSettings.rsvpVirtualEnabled,
+      leaveApprovalRequired: orgSettings.leaveApprovalRequired,
+      absenceRounding: orgSettings.absenceRounding,
+    })
+    .from(orgSettings)
+    .where(eq(orgSettings.orgId, currentOrgId));
+  if (!row) throw new NoCurrentOrgError();
+  return { ...row, absenceRounding: row.absenceRounding as AbsenceRounding };
+}
+
+/**
+ * For routing (#72): the org with this slug, or null. Global; needs no tenant. The API addresses
+ * orgs by ID (S5); slugs are for web URLs only.
+ */
+export async function findOrgBySlug(
+  db: DbExecutor,
+  slug: string,
+): Promise<{
+  id: string;
+  slug: string;
+  name: string;
+  status: OrgStatus;
+} | null> {
+  const [row] = await db
+    .select({ id: org.id, slug: org.slug, name: org.name, status: org.status })
+    .from(org)
+    .where(eq(org.slug, slug));
+  return row ? { ...row, status: row.status as OrgStatus } : null;
+}
+
+/**
+ * For #144's `listMyOrgs` and #115: the orgs a person is linked to, from `person_org_link`, in org
+ * ID order. Never return another person's links from an endpoint: they reveal memberships.
+ */
+export async function orgsOfPerson(
+  db: DbExecutor,
+  personId: string,
+): Promise<{ orgId: string; orgPersonId: string }[]> {
+  return db
+    .select({
+      orgId: personOrgLink.linkedOrgId,
+      orgPersonId: personOrgLink.orgPersonId,
+    })
+    .from(personOrgLink)
+    .where(eq(personOrgLink.personId, personId))
+    .orderBy(personOrgLink.linkedOrgId);
+}
+
+/** The actor's own OrgPerson in the current tenant, or null for non-person actors and unlinked people. */
+export async function actorOrgPersonId(
+  db: DbExecutor,
+  ctx: { actor: Actor },
+): Promise<string | null> {
+  if (ctx.actor.kind !== 'person') return null;
+  const [row] = await db
+    .select({ id: orgPerson.id })
+    .from(orgPerson)
+    .where(
+      and(
+        eq(orgPerson.orgId, currentOrgId),
+        eq(orgPerson.personId, ctx.actor.id),
+      ),
+    );
+  return row?.id ?? null;
+}
+
+/** Whether `actor` is a person with a `platform_operator` row (ADR-029, C9). */
+export async function isPlatformOperator(
+  db: DbExecutor,
+  actor: Actor,
+): Promise<boolean> {
+  if (actor.kind !== 'person') return false;
+  const [row] = await db
+    .select({ id: platformOperator.id })
+    .from(platformOperator)
+    .where(eq(platformOperator.personId, actor.id));
+  return row !== undefined;
+}
+
+/**
+ * Makes `personId` a platform operator, as the migrator (`db:grant-operator`; the app can't write
+ * `platform_operator`). In one transaction with `tactus.now` from `clock`, so the write is audited
+ * at that instant. Does nothing if the person already is one. Rejects if the person doesn't exist.
+ */
+export async function grantPlatformOperator(
+  migrator: Client | PoolClient,
+  clock: Clock,
+  personId: string,
+): Promise<void> {
+  const now = clock.now();
+  await migrator.query('begin');
+  try {
+    await migrator.query('select set_config($1, $2, true)', [
+      SESSION_SETTINGS.now,
+      encodeInstant(now),
+    ]);
+    await drizzle({ client: migrator })
+      .insert(platformOperator)
+      .values({ id: uuidv7(clock), personId, grantedAt: now })
+      .onConflictDoNothing({ target: platformOperator.personId });
+    await migrator.query('commit');
+  } catch (error) {
+    await migrator.query('rollback').catch(() => undefined);
+    throw error;
+  }
+}

@@ -18,5 +18,6 @@ export type {
   TaskDefinition,
   TaskPayload,
 } from './jobs.ts';
+export * from './people/index.ts';
 export { commands } from './registry.ts';
 export { runCommand, withReadTransaction } from './run.ts';

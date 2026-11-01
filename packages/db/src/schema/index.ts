@@ -3,3 +3,11 @@
 // tenantTable() or globalTable(), and give every column a data class.
 export { auditLog, globalAuditLog } from './audit.ts';
 export { domainEvent } from './domain-event.ts';
+export {
+  org,
+  orgPerson,
+  orgSettings,
+  person,
+  personOrgLink,
+  platformOperator,
+} from './people.ts';

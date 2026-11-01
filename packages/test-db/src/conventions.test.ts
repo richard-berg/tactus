@@ -36,10 +36,12 @@ describe('the synthetic schema', () => {
   });
 });
 
+/** The synthetic tables' foreign keys; the product schema's are in the template too. */
 async function foreignKeys(client: Client) {
   const { rows } = await client.query<{ name: string; definition: string }>(
     `select conname as name, pg_get_constraintdef(oid) as definition
-     from pg_constraint where contype = 'f' order by conname`,
+     from pg_constraint where contype = 'f' and conrelid::regclass::text like 'synthetic\\_%'
+     order by conname`,
   );
   return rows;
 }

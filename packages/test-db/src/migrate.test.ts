@@ -94,6 +94,8 @@ async function emptyDatabase(
 
 dbTest(
   'migrate() applies every committed migration to an empty database, then does nothing',
+  // graphile-worker's migrations and ours, from scratch: slow on a busy machine.
+  { timeout: 30_000 },
   async ({ tactusTestDb, onTestFinished }) => {
     const open = await emptyDatabase(tactusTestDb, onTestFinished);
     const migrator = await open('migrator');

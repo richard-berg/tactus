@@ -12,6 +12,7 @@ Run these from the repo root.
 | `pnpm --filter @tactus/db db:generate --custom --name <name>` | Writes an empty migration for SQL that Drizzle can't express, such as triggers or `FORCE ROW LEVEL SECURITY`.                    |
 | `pnpm --filter @tactus/db db:check`                           | Checks the migration history for consistency.                                                                                    |
 | `DATABASE_URL=… pnpm --filter @tactus/db db:migrate`          | Applies pending migrations to `DATABASE_URL`. Connect as the migrator role.                                                      |
+| `DATABASE_URL=… pnpm --filter @tactus/db db:grant-operator <personId>` | Makes a person a platform operator (ADR-029); see [People and orgs](#people-and-orgs). Connect as the migrator role. |
 
 In code, `migrate(client, clock)` applies pending migrations through the given `pg` client and rejects if one fails. Applied migrations are recorded in `drizzle.__drizzle_migrations`, so running it again does nothing. For the run it sets the session's `tactus.now` to `clock.now()`, so any row a migration writes is audited at that one instant, and clears it afterward (see [Audit trail](#audit-trail)). `db:migrate` passes the `SystemClock`. The test harness ([`@tactus/test-db`](../test-db)) uses it, with a `FixedClock`, to build its template database.
 
@@ -366,3 +367,46 @@ It runs as either role, and the harness runs it on the migrated template alongsi
 It also reports a missing `btree_gist`, and a `tactus_fact_guard()` that's `SECURITY DEFINER`, doesn't pin `search_path`, or is executable by `PUBLIC` or `tactus_app`.
 
 To prove invariants 3 and 42 for a new fact table, call `describeNoOverlap()` from [`@tactus/test-db`](../test-db).
+
+## People and orgs
+
+The people-and-orgs core ([domain model §1](../../docs/domain-model.md#1-people-and-orgs), #30) is declared in [`src/schema/people.ts`](src/schema/people.ts). Its value lists and Zod contracts (`ORG_STATUSES`, `HOME_REGIONS`, `ABSENCE_ROUNDING`, `SHARED_PROFILE_FIELDS`, `OrgSlug`, `IanaTimeZone`, `LocaleTag`, `PostalAddress`, `ProfileFields`, `ProfileFieldsPatch`) are in `@tactus/domain`; the commands that write them are in [`@tactus/commands`](../commands/README.md#people-and-orgs).
+
+### Tables
+
+| Table               | Kind   | What it holds                                                                                                                                                                                                                                  |
+| ------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `person`            | global | The login identity's profile: name parts, pronouns, bio (`directory`); one profile email, phone, address (`PostalAddress` JSON), birthday, time zone, locale, and `hide_declined_events` (`personal`). #71 adds the login columns.           |
+| `org`               | global | The tenant root, whose `id` every tenant row's `org_id` names: `slug` (unique, `org_slug_key`; no command changes it), `name`, `home_region`, `time_zone`, `locale`, and `status`. Platform metadata, routing, and lifecycle only.             |
+| `org_settings`      | tenant | Org-controlled behavior, one row per org: `CHECK (id = org_id)` plus the `(org_id, id)` key. RSVP partial and virtual, leave approval, absence rounding. Later tasks add their columns here (#117, #35).                                     |
+| `org_person`        | tenant | The org's record of a person: a nullable `person_id`, the org's copy of the shared fields, `shared_fields`, and `overridden_fields`. At most one per `(org, person)`: the partial unique index `org_person_person_key` (invariant 44).        |
+| `person_org_link`   | global | A mirror of every linked OrgPerson: `person_id`, `linked_org_id` (global tables can't have `org_id`), and `org_person_id`, unique on `(person_id, linked_org_id)`.                                                                          |
+| `platform_operator` | global | Who may act as the platform operator (ADR-029): `person_id` (unique) and `granted_at`.                                                                                                                                                        |
+
+- **Check constraints.** `org.status`, `org.home_region`, and `org_settings.absence_rounding` must be in their lists, and `shared_fields` and `overridden_fields` must be subsets of `SHARED_PROFILE_FIELDS`. Drizzle Kit can't inline bound values into a CHECK, so the lists are literals in the schema; [`packages/test-db/src/people.test.ts`](../test-db/src/people.test.ts) compares each constraint's text with the list from `@tactus/domain`. Widen a list in both places, with a migration that replaces the constraint.
+- **`person_id` doesn't cascade** (`ON DELETE NO ACTION`). A cascade would write other orgs' `org_person` and `audit_log` rows without those orgs as the tenant, which strict FORCE refuses anyway. Deleting a person who still has an OrgPerson fails with `23503`; account deletion (#115) unlinks org by org, in `forOrg()`.
+- **Audit and RLS.** Each table has its audit recipe (`org_audit`, `person_audit`, `person_org_link_audit`, `platform_operator_audit`, and, with FORCE, `org_settings_rls_audit` and `org_person_rls_audit`).
+
+### The link mirror
+
+Strict FORCE hides other tenants' `org_person` rows, even from a person looking for their own orgs. `person_org_link` (C8) answers that question without crossing RLS:
+
+- Only `public.tactus_person_org_link_sync()` writes it, from the `person_org_link_sync` trigger, `AFTER INSERT OR UPDATE OF person_id OR DELETE ON org_person FOR EACH ROW` (migration `0018_people_links`). A new `person_id` adds a link, a changed one replaces it (a delete and an insert), and NULL or a deleted OrgPerson removes it. New IDs come from `tactus_uuidv7(tactus_now())`.
+- The function is `SECURITY DEFINER`, owned by `tactus_migrator`, with `search_path = ''`, every name schema-qualified, and `EXECUTE` revoked from `PUBLIC`. Its writes are audited in `global_audit_log` with the writer's actor and `db_role`.
+- `tactus_app` has only `SELECT` on it, so the mirror can't be forged.
+- **It reveals which orgs a person belongs to.** The app role can read every row, so no endpoint may return another person's links.
+
+### The operator table
+
+`platform_operator` (C9) backs the interim `operatorOnly` policy (C12). `tactus_app` has only `SELECT` on it, so the app can't make anyone an operator. `grantPlatformOperator(migrator, clock, personId)` inserts the row in one transaction with `tactus.now` from `clock`, and does nothing if it exists; `pnpm --filter @tactus/db db:grant-operator <personId>` ([`src/bin/grant-operator.ts`](src/bin/grant-operator.ts)) runs it as the migrator with the `SystemClock`, like `db:migrate`. It's for the deploy pipeline or break-glass use, never the app. Like RLS, this stops bugs, not a compromised app process, which could set any actor.
+
+### Read helpers
+
+In [`src/people.ts`](src/people.ts). Each takes any Drizzle executor (`DbExecutor`) and binds every value.
+
+- `getOrg(db)` returns the current tenant's org (`tactus_org_id()`): `{ id, slug, name, status, homeRegion, timeZone, locale }`. With no tenant set, or no such org, it throws `NoCurrentOrgError` rather than return another org's row.
+- `getOrgSettings(db)` returns the current tenant's settings, and throws `NoCurrentOrgError` the same way.
+- `findOrgBySlug(db, slug)` is for routing (#72): `{ id, slug, name, status }` or `null`. It needs no tenant. The API addresses orgs by ID; slugs are for web URLs only.
+- `orgsOfPerson(db, personId)` lists a person's `{ orgId, orgPersonId }` from `person_org_link`, in org ID order, with no tenant needed. For #144's `listMyOrgs` and #115.
+- `actorOrgPersonId(db, { actor })` is the actor's own OrgPerson in the current tenant, or `null` for an unlinked person and any actor that isn't a person.
+- `isPlatformOperator(db, actor)` is true for a person with a `platform_operator` row.

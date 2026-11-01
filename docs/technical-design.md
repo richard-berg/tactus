@@ -981,6 +981,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
 
 - **Gate:**
   - Until cutover, only the operator creates orgs.
+    - **Built (2026-11, #30):** the operator is a person with a `platform_operator` row, which only the migrator writes (`pnpm --filter @tactus/db db:grant-operator <personId>`, for the deploy pipeline or break-glass use); the app role can only read it. The `operatorOnly` policy in `@tactus/commands` gates `org.create`, and, until #118's permission checker lands, the org-scoped people and org commands too (C12). See "People and orgs" in [`packages/db/README.md`](../packages/db/README.md#people-and-orgs).
   - After cutover, an **org request form** (name, website, type, size, contact) feeds an operator approval queue. Approval may be automated later, once there are trust signals to base it on.
 - **Eligibility:** performing-arts groups (choirs, bands, orchestras, theater, dance) of any legal form, nonprofit or informal.
   - The Acceptable Use Policy bans commercial marketing lists and any use outside an ensemble.

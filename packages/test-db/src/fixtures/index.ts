@@ -18,6 +18,7 @@ import {
 import { syntheticRows } from './synthetic-rows.ts';
 import * as syntheticSchema from './synthetic-schema.ts';
 
+export * from './product/orgs.ts';
 export * from './synthetic-rows.ts';
 export * from './synthetic-schema.ts';
 export { syntheticSchema };
