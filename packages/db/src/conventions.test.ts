@@ -18,6 +18,7 @@ import {
   dataClassOf,
   globalForeignKey,
   globalTable,
+  sensitiveColumns,
   tableKind,
   tenantForeignKey,
   tenantIndex,
@@ -128,6 +129,32 @@ describe('declarations', () => {
       note: 'sensitive',
     });
     expect(DATA_CLASSES).toEqual(['directory', 'personal', 'sensitive']);
+  });
+
+  test('sensitiveColumns() lists each sensitive column by property and SQL name', () => {
+    const classified = tenantTable('classified', {
+      privateNote: dataClass('sensitive', text('private_note')),
+      label: dataClass('directory', text('label')),
+    });
+    const unclassified = tenantTable('unclassified', {
+      body: dataClass('secret' as never, text('body')),
+    });
+    expect(
+      sensitiveColumns({
+        person,
+        child,
+        classified,
+        unclassified,
+        raw: pgTable('raw', { id: uuid('id').primaryKey() }),
+        notATable: 'note',
+      }),
+    ).toEqual([
+      { table: 'child', key: 'note', name: 'note' },
+      { table: 'classified', key: 'privateNote', name: 'private_note' },
+      // Fails closed on a column without a valid class, and on tables that bypassed the helpers.
+      { table: 'unclassified', key: 'body', name: 'body' },
+      { table: 'raw', key: 'id', name: 'id' },
+    ]);
   });
 
   test('the types require a data class on every column and a table of the right kind', () => {

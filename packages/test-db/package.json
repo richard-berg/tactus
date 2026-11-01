@@ -8,6 +8,11 @@
       "@tactus/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./fixtures": {
+      "@tactus/source": "./src/fixtures/index.ts",
+      "types": "./dist/fixtures/index.d.ts",
+      "default": "./dist/fixtures/index.js"
     }
   },
   "scripts": {
@@ -19,12 +24,12 @@
   "dependencies": {
     "@tactus/db": "workspace:*",
     "@testcontainers/postgresql": "^12.2.0",
+    "drizzle-kit": "^0.31.11",
+    "drizzle-orm": "^0.45.3",
     "pg": "^8.23.1",
     "testcontainers": "^12.2.0"
   },
   "devDependencies": {
-    "@types/pg": "^8.23.1",
-    "drizzle-kit": "^0.31.11",
-    "drizzle-orm": "^0.45.3"
+    "@types/pg": "^8.23.1"
   }
 }

@@ -207,6 +207,36 @@ function isDataClass(value: unknown): value is DataClass {
   return (DATA_CLASSES as readonly unknown[]).includes(value);
 }
 
+export interface SensitiveColumn {
+  /** The SQL table name. */
+  table: string;
+  /** The TypeScript property, as in Drizzle rows. */
+  key: string;
+  /** The SQL column name, as in raw `pg` rows. */
+  name: string;
+}
+
+/**
+ * Every `sensitive` column of the tables a schema module exports, for redaction (ADR-017,
+ * invariant 10). Fails closed: a column without a valid data class is listed too.
+ */
+export function sensitiveColumns(
+  schema: Record<string, unknown>,
+): SensitiveColumn[] {
+  const columns: SensitiveColumn[] = [];
+  for (const value of Object.values(schema)) {
+    if (!is(value, PgTable)) continue;
+    const table = getTableName(value);
+    for (const [key, column] of Object.entries(getTableColumns(value))) {
+      const cls = dataClassOf(column);
+      if (cls !== 'directory' && cls !== 'personal') {
+        columns.push({ table, key, name: column.name });
+      }
+    }
+  }
+  return columns;
+}
+
 type Columns = [AnyPgColumn, ...AnyPgColumn[]];
 
 interface ForeignKeyConfig<TTable> {

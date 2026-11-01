@@ -410,6 +410,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 8. Expression groups form a directed acyclic graph.
 9. Audience compilation emits only parameterized SQL; fuzz tests find no injection.
 10. `sensitive` values never appear in logs, Sentry events, emails, or push payloads (enforced with a redaction test over fixtures).
+    - The harness (2026-10-23, #23) is `canary()`, `expectNoCanaries()`, and `captureLogs()` from `@tactus/observability/testing`. [`packages/observability/src/invariant-10.test.ts`](../packages/observability/src/invariant-10.test.ts) plants a canary in every `sensitive` column of the synthetic fixture schema and of the production schema, logs it in every row and error shape, including real Drizzle and Postgres errors, and checks that no canary reaches the output.
+    - Each sink adds its own scenario to that test: logs (#23), Sentry (#50), mail (#66, #68), and push (#88). See [the package README](../packages/observability/README.md#adding-a-sink-to-the-invariant-10-test).
 11. A production section override belongs to the production's ensemble.
 12. Account deletion leaves every OrgPerson intact, with `person_id = NULL`.
 13. Seasons don't overlap within an org.
