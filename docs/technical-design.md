@@ -82,6 +82,24 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 ## ADR-003 API: Hono + zod-openapi on Node LTS, API-first
 - Each Zod schema drives runtime validation, the OpenAPI spec, and a generated typed client.
 - **The web and native apps use the same public API** that third parties, Zapier, and webhooks use. Versioned under `/v1`.
+- **Skeleton (2026-10, #16):** see [`apps/api/README.md`](../apps/api/README.md).
+  1. **Paths:** the app serves `/api/v1/…` itself, and the edge passes the path through unchanged. Spec paths are full paths with no `servers` entry, so a client's `baseUrl` is the origin.
+  2. **Health:** `GET /api/v1/health` (`getHealth`) checks liveness only, with no database check, and returns `{ "status": "ok" }`.
+  3. **Errors:** RFC 9457 problems with `type` `https://jointactus.com/problems/<slug>`. The `problemTypes` catalog holds each slug, status, and title.
+     - 400 `malformed-request` for an unparseable body; 422 `validation-failed` for a schema failure in the body, query, path, or headers.
+     - Validation problems carry `errors: [{ pointer, code, message }]`. `pointer` is a JSON Pointer under `/body`, `/query`, `/path`, or `/headers`, and `code` is the Zod 4 issue code. `message` is built from the schema side of the issue and never echoes input.
+  4. **Request IDs:** a UUIDv7 from the app's clock for each request. Any inbound `X-Request-Id` is ignored. Every response has `X-Request-Id`, and every problem's `instance` is `urn:uuid:<requestId>`.
+  5. **Request context:** a plain `RequestContext { clock, requestId, actor: { kind: 'anonymous' }, log }`, read as `c.var.ctx`. `log` is the app's logger bound to `requestId`. #71, #35, and #59 widen it.
+  6. **Error logging:** through the injected `@tactus/observability` logger (ADR-018), since #23 landed first. Each 5xx logs one record with `requestId`, `method`, `route`, `status`, and `errorName`, never the error's message or stack. 4xx responses log nothing.
+  7. **Generated client:** `openapi-typescript` (types only) plus `openapi-fetch`, in `packages/api-client`. Its `openapi.json` and generated types are committed, and a drift test fails if they're stale. The package is MIT, "Copyright (c) 2026 Richard Berg", and stays private (not published to npm).
+     - openapi-typescript 7 declares a `typescript ^5` peer but generates correctly under TypeScript 6, so `pnpm-workspace.yaml` allows that one peer.
+  8. **Docs UI:** Swagger UI from `swagger-ui-dist` at `/api/docs` in every environment, with the spec inlined.
+     - The page is sandboxed to an opaque origin (`sandbox allow-scripts`), with `connect-src 'none'`.
+     - Nothing loads from another origin, and the validator and "Try it out" are off.
+     - `@scarf/scarf`, which `swagger-ui-dist` depends on, keeps its analytics install script blocked.
+     - Scalar was rejected: about 280 transitive packages, with telemetry on by default.
+  9. **Request hygiene:** a 1 MiB body limit (413), applied before parsing. A JSON operation rejects a missing or non-`application/json` `Content-Type` with 415. The API sends no CORS headers.
+  10. **Spec conventions:** a test requires every operation to have a `/api/v1/` path, a unique camelCase `operationId`, a tag, a summary, a required request body if it has one, and 4XX and 5XX `application/problem+json` responses referencing `Problem`. The cross-tenant test generator (#22) relies on them.
 
 ## ADR-004 Database: Postgres 17+, shared-schema multi-tenancy
 - **ORM:** Drizzle, plus raw SQL for the audience-expression compiler.
@@ -379,7 +397,7 @@ Likely attack vectors for this project, most likely first:
       - **Strict FORCE:** every tenant table forces RLS, so the policy also binds the migrator and its `SECURITY DEFINER` functions; the migrator gets no permissive policy. Backfills set the tenant per org. A migration that truly needs every org may turn FORCE off and back on within itself.
       - **Fail closed:** with no tenant set, reads return no rows and writes fail with `42501`.
       - **Default privileges:** `tactus_app` gets `SELECT, INSERT, UPDATE, DELETE` on tables the migrator creates in `public`, never `TRUNCATE` (which ignores RLS), `REFERENCES`, or `TRIGGER`. `CREATE` on `public` is revoked from `PUBLIC`, and the migration fails if the revoke didn't take, as in a database upgraded from before PG15.
-      - **Checks:** `checkRolePosture()` reports a connected role that's a superuser, has `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or `REPLICATION`, is a member of any role, isn't the expected role, or (for the app role) owns anything. The API (#16) and deploy (#44) wire it in. `checkRlsCoverage()` reports a tenant table without enabled and forced RLS and the exact `tenant_isolation` policy, any other permissive policy on one, any `TRUNCATE`, `REFERENCES`, `TRIGGER`, or `MAINTAIN` held by `tactus_app`, `CREATE` it holds on a schema or the database, and anything `tactus_app` owns. It runs in CI against the migrated template.
+      - **Checks:** `checkRolePosture()` reports a connected role that's a superuser, has `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or `REPLICATION`, is a member of any role, isn't the expected role, or (for the app role) owns anything. The API (with its first DB-backed endpoint; #16 has no database) and deploy (#44) wire it in. `checkRlsCoverage()` reports a tenant table without enabled and forced RLS and the exact `tenant_isolation` policy, any other permissive policy on one, any `TRUNCATE`, `REFERENCES`, `TRIGGER`, or `MAINTAIN` held by `tactus_app`, `CREATE` it holds on a schema or the database, and anything `tactus_app` owns. It runs in CI against the migrated template.
       - **Limit:** RLS catches buggy queries, not a compromised app process, which could set a different `tactus.org_id` itself. App-level checks and the cross-tenant tests (#22) remain the first line.
   - Secrets live in Secret Manager.
 - **App-level defenses:**
@@ -412,6 +430,7 @@ Likely attack vectors for this project, most likely first:
       - pg errors keep only `message`, `code`, `severity`, and the schema-object names. For data exceptions (SQLSTATE class 22), which quote the rejected input in the message, the value is also cut from `message` and `stack`.
     - Messages must be string literals, a compile-time check, and `no-console` is a hard rule (ADR-021), so values can't bypass the key-based redaction. Values interpolated into our own `Error` messages remain a known gap until #104.
     - `redact()` never throws or mutates its input. Sentry (#50), mail (#66, #68), and push (#88) reuse it, and each adds its scenario to the invariant-10 test.
+  - **In the API (2026-10, #16):** `createApp()` takes the logger, and each request's context carries `ctx.log`, a child bound to `requestId`. Unhandled errors log fixed fields only (ADR-003).
 - Error tracking with Sentry (apply to its open-source sponsorship program). Self-hosters can use GlitchTip.
 
 ## ADR-019 Infrastructure as code and CI/CD

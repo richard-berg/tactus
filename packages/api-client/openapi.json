@@ -1,0 +1,112 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Tactus API",
+    "version": "1.0.0"
+  },
+  "components": {
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "https://jointactus.com/problems/<slug>. Clients localize from this."
+          },
+          "title": {
+            "type": "string",
+            "description": "Fixed English text for the type."
+          },
+          "status": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string",
+            "description": "English. Never echoes input values."
+          },
+          "instance": {
+            "type": "string",
+            "description": "urn:uuid:<request ID>, as in X-Request-Id."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pointer": {
+                  "type": "string",
+                  "description": "RFC 6901 JSON Pointer under a location root: /body, /query, /path, or /headers."
+                },
+                "code": {
+                  "type": "string",
+                  "description": "The Zod issue code, e.g. invalid_type."
+                },
+                "message": {
+                  "type": "string",
+                  "description": "English, for debugging only. Never echoes input values."
+                }
+              },
+              "required": ["pointer", "code", "message"]
+            },
+            "description": "Only on validation-failed."
+          }
+        },
+        "required": ["type", "title", "status", "instance"]
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok"]
+          }
+        },
+        "required": ["status"]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "operationId": "getHealth",
+        "tags": ["system"],
+        "summary": "Check that the API is up",
+        "description": "Liveness only: it never touches the database and reports no version or dependency details.",
+        "responses": {
+          "200": {
+            "description": "The API is up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}
