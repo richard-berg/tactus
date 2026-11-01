@@ -20,7 +20,7 @@ import { isUniqueViolation } from '../pg-error.ts';
 import { operatorOnly } from './policies.ts';
 import { tenantOf } from './profile.ts';
 
-const { org, orgSettings } = schema;
+const { org, orgSettings, position } = schema;
 
 const nonEmpty = (value: object) =>
   Object.values(value).some((v) => v !== undefined);
@@ -150,6 +150,8 @@ export const UpdateOrgSettingsInput = z
     rsvpVirtualEnabled: z.boolean().optional(),
     leaveApprovalRequired: z.boolean().optional(),
     absenceRounding: z.enum(ABSENCE_ROUNDING).optional(),
+    /** The position members' "Get help" reaches (#35); `null` clears it. */
+    helpPositionId: z.uuid().nullable().optional(),
   })
   .refine(nonEmpty);
 export type UpdateOrgSettingsInput = z.infer<typeof UpdateOrgSettingsInput>;
@@ -159,11 +161,13 @@ const SETTING_COLUMNS = {
   rsvpVirtualEnabled: 'rsvp_virtual_enabled',
   leaveApprovalRequired: 'leave_approval_required',
   absenceRounding: 'absence_rounding',
+  helpPositionId: 'help_position_id',
 } as const satisfies Record<keyof UpdateOrgSettingsInput, OrgSettingField>;
 
 /**
  * Changes the tenant's `org_settings`, only in the given settings that differ, and emits
- * `org_settings.updated` with their names. If nothing differs it writes and emits nothing.
+ * `org_settings.updated` with their names. If nothing differs it writes and emits nothing. A help
+ * position the tenant can't see is `CommandNotFound`.
  */
 export async function updateOrgSettings(
   tx: CommandTx,
@@ -177,6 +181,7 @@ export async function updateOrgSettings(
       rsvpVirtualEnabled: orgSettings.rsvpVirtualEnabled,
       leaveApprovalRequired: orgSettings.leaveApprovalRequired,
       absenceRounding: orgSettings.absenceRounding,
+      helpPositionId: orgSettings.helpPositionId,
     })
     .from(orgSettings)
     .where(and(eq(orgSettings.orgId, orgId), eq(orgSettings.id, orgId)));
@@ -192,6 +197,15 @@ export async function updateOrgSettings(
   }
   const changed = ORG_SETTING_FIELDS.filter((name) => names.has(name));
   if (changed.length === 0) return { changed };
+  if (set.helpPositionId != null) {
+    const [found] = await tx
+      .select({ id: position.id })
+      .from(position)
+      .where(
+        and(eq(position.orgId, orgId), eq(position.id, set.helpPositionId)),
+      );
+    if (!found) throw new CommandNotFound();
+  }
   await tx
     .update(orgSettings)
     .set(set)

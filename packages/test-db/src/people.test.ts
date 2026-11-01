@@ -404,6 +404,7 @@ describe('the read helpers', () => {
             rsvpVirtualEnabled: settings?.rsvpVirtualEnabled,
             leaveApprovalRequired: settings?.leaveApprovalRequired,
             absenceRounding: settings?.absenceRounding,
+            helpPositionId: settings?.helpPositionId,
           });
         });
       }

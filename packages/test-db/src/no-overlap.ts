@@ -152,12 +152,23 @@ export function describeNoOverlap(
       dbTest(`rejects the range ${label} with 23514`, async ({ freshDb }) => {
         const { insert, raw } = await prepare(freshDb);
         const source = await insert(range(A, B));
+        // Every column but generated ones, which can't be written (428C9).
+        const { rows } = await raw(
+          ORG_A,
+          `select string_agg(quote_ident(attname), ', ' order by attnum) as columns
+             from pg_attribute where attrelid = $1::regclass and attnum > 0
+               and not attisdropped and attgenerated = ''`,
+          [options.table],
+        );
+        const columns = (rows[0] as { columns: string }).columns;
         await expect(
           raw(
             ORG_A,
-            `insert into ${table}
-               select (jsonb_populate_record(null::${table}, to_jsonb(s) || jsonb_build_object('id', $2::uuid, 'valid_during', $3::text))).*
-               from ${table} s where s.id = $1`,
+            `insert into ${table} (${columns})
+               select ${columns}
+               from jsonb_populate_record(null::${table}, (
+                 select to_jsonb(s) || jsonb_build_object('id', $2::uuid, 'valid_during', $3::text)
+                 from ${table} s where s.id = $1))`,
             [source, nextId(), text],
           ),
         ).rejects.toMatchObject({ code: CHECK_VIOLATION });

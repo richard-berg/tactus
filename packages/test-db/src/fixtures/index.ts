@@ -22,6 +22,7 @@ export * from './product/custom-fields.ts';
 export * from './product/orgs.ts';
 export * from './product/schedule.ts';
 export * from './product/structure.ts';
+export * from './product/taxonomy.ts';
 export * from './synthetic-rows.ts';
 export * from './synthetic-schema.ts';
 export { syntheticSchema };

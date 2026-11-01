@@ -35,6 +35,8 @@ export interface OrgSettings {
   rsvpVirtualEnabled: boolean;
   leaveApprovalRequired: boolean;
   absenceRounding: AbsenceRounding;
+  /** The position members' "Get help" reaches (#35), or null. */
+  helpPositionId: string | null;
 }
 
 /** No tenant is set, or the tenant's org (or its settings row) doesn't exist. */
@@ -75,6 +77,7 @@ export async function getOrgSettings(db: DbExecutor): Promise<OrgSettings> {
       rsvpVirtualEnabled: orgSettings.rsvpVirtualEnabled,
       leaveApprovalRequired: orgSettings.leaveApprovalRequired,
       absenceRounding: orgSettings.absenceRounding,
+      helpPositionId: orgSettings.helpPositionId,
     })
     .from(orgSettings)
     .where(eq(orgSettings.orgId, currentOrgId));

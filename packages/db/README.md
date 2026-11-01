@@ -345,7 +345,7 @@ A relationship an audience expression can reference, such as a person's section,
 
 ### Declaring one
 
-A `tenantTable()` with its key columns (all `NOT NULL`) and:
+A `tenantTable()` with its key columns (all `NOT NULL`; a nullable scope can be folded into a `NOT NULL` generated column, as `role_assignment.scope_key` does, #35) and:
 
 ```ts
 validDuring: dataClass('directory', instantRange('valid_during').notNull()),
@@ -371,7 +371,7 @@ CREATE TRIGGER fact_guard BEFORE UPDATE ON <table>
 
 - **The check** allows only `[from, to)` and `[from,)` with a finite start.
 - **The exclusion constraint** keeps ranges for one key from overlapping (invariant 3). Its GiST index also serves as-of lookups; don't add another. Key columns must be `NOT NULL`, since `NULL`s never compare equal.
-- **The guard** (invariant 42) lets an update only close an open range, `[from,)` to `[from, to)`. Changing any other column, the start, or a closed range raises `P0001` with a `tactus_fact:` message. `DELETE` is allowed: it's how a mistake is corrected, and the audit trail keeps the row. The guard binds the migrator too.
+- **The guard** (invariant 42) lets an update only close an open range, `[from,)` to `[from, to)`. Changing any other column, the start, or a closed range raises `P0001` with a `tactus_fact:` message. Stored generated columns are left out of the comparison (`0038_taxonomy_constraints`, #35): Postgres hasn't computed them in a `BEFORE` trigger's `NEW`, and they're derived from columns the guard still compares. `DELETE` is allowed: it's how a mistake is corrected, and the audit trail keeps the row. The guard binds the migrator too.
 - **Hatch for data migrations:** a migration that must rewrite facts may `ALTER TABLE <table> DISABLE TRIGGER fact_guard`, and must re-enable it in the same migration. `migrate()` is one transaction, so no other session sees it disabled, and `checkTimeRangeCoverage()` reports it if it's left disabled.
 
 ### Helpers
@@ -381,6 +381,7 @@ All take any Drizzle executor (`DbExecutor`: a database, a transaction, or a com
 - `activeAt(column, at)` is `column @> $at::timestamptz`: the fact holds at `at`. `at` may be an SQL expression, such as an outer query's column.
 - `overlaps(column, range)` is `column && $range::tstzrange`: the fact holds at some point in `range`.
 - `openFact(db, table, row)` inserts a fact with an explicit range, such as an imported season's assignment.
+- A `key` is `orgId` plus key columns by property name; a `null` value matches `IS NULL` (#35).
 - `closeFact(db, table, { key, at })` locks the key's facts (`FOR UPDATE`) and ends its open fact at `at`: `[from, at)` if it started before `at`, or deleted if it starts at or after `at`, since it never took effect. Closed facts are untouched.
 - `replaceFact(db, table, { key, at, id, values })` makes `values` the key's fact from `at` onward. If the open fact started before `at` and already has `values`, it changes nothing (`changed: false`). Otherwise it closes the open fact, deletes the key's facts that start at or after `at` (a splice: "from now on" overrides a move scheduled for later), and inserts `[at,)`. A closed fact that contains `at` can't be shortened, so the insert then fails with `23P01`; fixing past history is a correction (delete and re-insert). It deletes only the facts it locked, so of two concurrent calls for one key, one succeeds and the other fails with `23P01`.
 - `isFactOverlap(error)` is true for a `23P01` on a `<table>_no_overlap` constraint, whether from `pg` or wrapped by Drizzle. The helpers don't wrap errors; `runCommand()` maps `23P01` to `CommandRejected('fact_overlap')`. `season_no_overlap` (#31) matches the name too, though `season` isn't a fact table; the season commands report it as `season_overlap` themselves.
@@ -408,7 +409,7 @@ The people-and-orgs core ([domain model §1](../../docs/domain-model.md#1-people
 | ------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `person`            | global | The login identity's profile: name parts, pronouns, bio (`directory`); one profile email, phone, address (`PostalAddress` JSON), birthday, time zone, locale, and `hide_declined_events` (`personal`). #71 adds the login columns.           |
 | `org`               | global | The tenant root, whose `id` every tenant row's `org_id` names: `slug` (unique, `org_slug_key`; no command changes it), `name`, `home_region`, `time_zone`, `locale`, and `status`. Platform metadata, routing, and lifecycle only.             |
-| `org_settings`      | tenant | Org-controlled behavior, one row per org: `CHECK (id = org_id)` plus the `(org_id, id)` key. RSVP partial and virtual, leave approval, absence rounding. Later tasks add their columns here (#117, #35).                                     |
+| `org_settings`      | tenant | Org-controlled behavior, one row per org: `CHECK (id = org_id)` plus the `(org_id, id)` key. RSVP partial and virtual, leave approval, absence rounding, and `help_position_id` (#35: where members' "Get help" goes; `(org_id, help_position_id) → position`). Later tasks add their columns here (#117).                                     |
 | `org_person`        | tenant | The org's record of a person: a nullable `person_id`, the org's copy of the shared fields, `shared_fields`, `overridden_fields`, and `custom` (its custom-field values, #116; see [Custom fields](#custom-fields)). At most one per `(org, person)`: the partial unique index `org_person_person_key` (invariant 44). |
 | `person_org_link`   | global | A mirror of every linked OrgPerson: `person_id`, `linked_org_id` (global tables can't have `org_id`), and `org_person_id`, unique on `(person_id, linked_org_id)`.                                                                          |
 | `platform_operator` | global | Who may act as the platform operator (ADR-029): `person_id` (unique) and `granted_at`.                                                                                                                                                        |
@@ -490,6 +491,23 @@ In [`src/queries/schedule.ts`](src/queries/schedule.ts), built with the `sql` te
 - `effectiveInvitationMode(event, production, eventType)` is the first non-NULL of the event's override, the production's, and the type's default; left-join the production. It agrees with `effectiveInvitationMode()` in `@tactus/domain`.
 - `productionSpans()` is a parenthesized subquery of `(production_id, starts_at, ends_at)`: each production's earliest start and latest end over all its events, cancelled and all-day ones included.
 - `productionAnchors()` is a subquery of `(production_id, event_id, starts_at, ends_at)`: each production's last non-cancelled event by `(starts_at, id)`. `productionFirstEvents()` is its mirror, the first one. A production with no events, or only cancelled ones, has no row in either; one with no events has no span either.
+
+## Taxonomy
+
+Groups, group memberships, positions, position holders, and role assignments ([domain model §5](../../docs/domain-model.md#5-groups-positions-roles-audiences), #35) are declared in [`src/schema/taxonomy.ts`](src/schema/taxonomy.ts). Their value lists (`GROUP_KINDS`, `ORG_ROLES`, `ORG_WIDE_ROLES`), `isValidRoleScope()`, and input contracts are in `@tactus/domain`; the commands are in [`@tactus/commands`](../commands/README.md#taxonomy). Every column is `directory`, including `person_group.expression` (F2).
+
+### Tables
+
+| Table              | What it holds                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `person_group`     | A group (`group` is a reserved word): `name` (unique per org), `kind` (`manual` or `expression`), and `expression` (the audience AST, set exactly when `kind = 'expression'`, `person_group_expression_check`; written by #40). `person_group_kind_key` is the unique constraint `(org_id, id, kind)`.                                                                                    |
+| `group_membership` | A time-ranged fact keyed by `(group_id, org_person_id)`. `group_kind` is always `'manual'` (`group_membership_group_kind_check`), and `group_membership_group_fkey` is `(org_id, group_id, group_kind) → person_group (org_id, id, kind)`, so a membership can't point at an expression group, and a group with members can't become one (both `23503`).                                  |
+| `position`         | `name` (unique per org), `category` (free text), and `max_holders` (NULL for no limit, else `> 0`). The commands enforce the limit; no constraint can.                                                                                                                                                                                                                                  |
+| `position_holder`  | A time-ranged fact keyed by `(position_id, org_person_id)`.                                                                                                                                                                                                                                                                                                                             |
+| `role_assignment`  | A time-ranged fact: `org_person_id`, `role`, `scope_group_id` (any group; NULL for org-wide), `production_id` (`production_manager` only), and `scope_key`, `GENERATED ALWAYS AS (coalesce(scope_group_id, production_id, nil UUID)) STORED`, the no-overlap key's scope. Checks: `production_manager` exactly when there's a production; `org_admin`, `member`, and `production_manager` have no group. |
+
+- **Migrations.** `0032_taxonomy` is generated (and adds `org_settings.help_position_id`). `0033` to `0037` are the `<table>_rls_audit` recipes. `0038_taxonomy_constraints` replaces `tactus_fact_guard()` to skip generated columns (see [The recipe](#the-recipe)) and adds the fact recipe to the three fact tables: `group_membership_no_overlap` on `(org_id, group_id, org_person_id, valid_during)`, `position_holder_no_overlap` on `(org_id, position_id, org_person_id, valid_during)`, and `role_assignment_no_overlap` on `(org_id, org_person_id, role, scope_key, valid_during)`. So one person may hold a role for two scopes at once, but not twice for one.
+- **Reads.** `activeAt()` on these tables answers who is in a group, holds a position, or has a role at any instant; #38 compiles `InGroup`, `HoldsPosition`, and `HasRole` to the same predicates.
 
 ## Custom fields
 

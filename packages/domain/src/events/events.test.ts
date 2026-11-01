@@ -194,6 +194,47 @@ describe('the product event union', () => {
         scheduleChanged: true,
       },
       'event.cancelled': { eventId: ID, productionId: ID, from: 'scheduled' },
+      'group.defined': { groupId: ID, name: 'Chorus emails', kind: 'manual' },
+      'group.changed': { groupId: ID, changedFields: ['name'] },
+      'group.member_added': {
+        groupId: ID,
+        orgPersonId: ID,
+        at: '2026-09-01T04:00:00Z',
+      },
+      'group.member_removed': {
+        groupId: ID,
+        orgPersonId: ID,
+        at: '2027-09-01T04:00:00Z',
+      },
+      'position.defined': { positionId: ID, name: 'President' },
+      'position.changed': {
+        positionId: ID,
+        changedFields: ['category', 'max_holders'],
+      },
+      'position.holder_started': {
+        positionId: ID,
+        orgPersonId: ID,
+        at: '2026-09-01T04:00:00Z',
+      },
+      'position.holder_ended': {
+        positionId: ID,
+        orgPersonId: ID,
+        at: '2027-09-01T04:00:00Z',
+      },
+      'role_assignment.granted': {
+        roleAssignmentId: ID,
+        orgPersonId: ID,
+        role: 'section_leader',
+        scopeGroupId: ID,
+        productionId: null,
+        at: '2026-09-01T04:00:00Z',
+      },
+      'role_assignment.revoked': {
+        roleAssignmentId: ID,
+        orgPersonId: ID,
+        role: 'org_admin',
+        at: '2027-09-01T04:00:00Z',
+      },
     };
     expect(types).toEqual(Object.keys(examples));
     for (const [type, payload] of Object.entries(examples)) {

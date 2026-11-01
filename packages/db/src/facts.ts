@@ -1,7 +1,16 @@
 // Time-ranged facts (#29, ADR-022): as-of predicates, helpers that close and replace facts, and the
 // catalog check. See "Time-ranged facts" in packages/db/README.md.
 import { Temporal } from '@tactus/clock';
-import { and, eq, getTableColumns, inArray, is, SQL, sql } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  getTableColumns,
+  inArray,
+  is,
+  isNull,
+  SQL,
+  sql,
+} from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 import type { ClientBase } from 'pg';
@@ -70,7 +79,8 @@ function keyPredicate<T extends FactTable>(table: T, key: FactKey<T>): SQL {
     if (column === undefined) {
       throw new TypeError('fact key names a column the table does not have');
     }
-    return eq(column, value);
+    // A NULL key value, such as an org-wide role's scope, matches NULL.
+    return value === null ? isNull(column) : eq(column, value);
   });
   const predicate = and(...conditions);
   if (predicate === undefined) throw new TypeError('fact key is empty');

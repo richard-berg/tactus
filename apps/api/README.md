@@ -39,7 +39,7 @@ interface RequestContext {
 }
 ```
 
-It doesn't depend on Hono. #71 (actor), #35 (org), and #59 (time travel) widen it.
+It doesn't depend on Hono. #144 widens it with `ctx.org` and `ctx.actor` (X8; #71 supplies signed-in actors), and #59 with time travel.
 
 ## Request IDs
 

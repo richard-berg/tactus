@@ -4,3 +4,4 @@ export * from './events/index.ts';
 export * from './people/index.ts';
 export * from './schedule.ts';
 export * from './structure.ts';
+export * from './taxonomy.ts';

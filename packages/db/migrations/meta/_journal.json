@@ -225,6 +225,55 @@
       "when": 1793567481032,
       "tag": "0031_event_rls_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1793568916327,
+      "tag": "0032_taxonomy",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1793568930012,
+      "tag": "0033_person_group_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1793568930875,
+      "tag": "0034_group_membership_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1793568931713,
+      "tag": "0035_position_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1793568932552,
+      "tag": "0036_position_holder_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1793568933378,
+      "tag": "0037_role_assignment_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1793568934220,
+      "tag": "0038_taxonomy_constraints",
+      "breakpoints": true
     }
   ]
 }

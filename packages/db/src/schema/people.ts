@@ -19,10 +19,13 @@ import {
   dataClass,
   globalForeignKey,
   globalTable,
+  tenantForeignKey,
   tenantTable,
   tenantUniqueIndex,
 } from '../conventions.ts';
 import { instant, plainDate } from '../temporal.ts';
+// A cycle (taxonomy.ts imports org_person from here); safe, because foreign keys are built lazily.
+import { position } from './taxonomy.ts';
 
 /** The login identity's profile (global). #71 adds the login columns. */
 export const person = globalTable('person', {
@@ -85,9 +88,15 @@ export const orgSettings = tenantTable(
       boolean('leave_approval_required').notNull(),
     ),
     absenceRounding: dataClass('directory', text('absence_rounding').notNull()),
+    /** The position members' "Get help" reaches (#35), or NULL. */
+    helpPositionId: dataClass('directory', uuid('help_position_id')),
   },
   (t) => [
     globalForeignKey({ columns: [t.orgId], foreignTable: org }),
+    tenantForeignKey(t, {
+      columns: [t.helpPositionId],
+      foreignTable: position,
+    }),
     check('org_settings_one_per_org_check', sql`${t.id} = ${t.orgId}`),
     // Mirrors ABSENCE_ROUNDING.
     check(

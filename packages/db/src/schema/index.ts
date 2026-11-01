@@ -14,3 +14,10 @@ export {
 } from './people.ts';
 export { event, eventType, production } from './schedule.ts';
 export { ensemble, season, section, sectionAssignment } from './structure.ts';
+export {
+  groupMembership,
+  personGroup,
+  position,
+  positionHolder,
+  roleAssignment,
+} from './taxonomy.ts';

@@ -94,6 +94,17 @@ dbTest('reads as org A', async ({ db }) => {
 - `SYNTHETIC_EVENT_TYPES`, `SYNTHETIC_PRODUCTIONS`, and `SYNTHETIC_EVENTS` are the rows as Drizzle reads them back.
 - [src/schedule.test.ts](src/schedule.test.ts) covers the tables' coverage, isolation, and constraints, invariant 1, the builders (`effectiveWeight()`, `effectiveInvitationMode()`, spans, anchors, and first events), and `seedSchedule()` itself.
 
+## Product fixtures: taxonomy
+
+[src/fixtures/product/taxonomy.ts](src/fixtures/product/taxonomy.ts), exported from `@tactus/test-db/fixtures`, seeds groups, positions, and role assignments (#35) on top of `seedSchedule()`. Names are generic.
+
+- `seedTaxonomy(migrator)` runs `seedSchedule()`, then writes each org's rows inside `asTenant()` at `SYNTHETIC_NOW`. It's idempotent within a database, and it writes directly.
+- **Groups** (`ORG_A_GROUPS`, `ORG_B_GROUPS`): manual "Chorus emails" and "Social emails" with memberships ranged per season, "Board" from `TAXONOMY_IMPORTED_AT` (the CG-label case), and "Sopranos". Org A also has `expression`, an expression group with `PLACEHOLDER_EXPRESSION`, for constraint tests.
+- **Positions** (`ORG_A_POSITIONS`, `ORG_B_POSITIONS`): "Section Leader" (no limit), "Section Coordinator" (`max_holders` 4), and "President" (`max_holders` 1). Org A's Section Leaders change between 2025-26 and 2026-27; its bass coordinates in both seasons and is President.
+- **Role assignments:** each org's linked person is the org-wide `org_admin`; every synthetic person is a `member`; a `section_leader` is scoped to "Sopranos"; and a `production_manager` holds the winter production from 2026-27.
+- `SYNTHETIC_GROUPS`, `SYNTHETIC_GROUP_MEMBERSHIPS`, `SYNTHETIC_POSITIONS`, `SYNTHETIC_POSITION_HOLDERS`, and `SYNTHETIC_ROLE_ASSIGNMENTS` are the rows (role assignments without the generated `scope_key`).
+- [src/taxonomy.test.ts](src/taxonomy.test.ts) covers coverage, isolation, invariant 1, the checks and the manual-only reference, `scope_key`, invariant 3 for all three fact tables (with a concurrent grant), the `activeAt()` read shape, and `seedTaxonomy()` itself.
+
 ## Product fixtures: custom fields
 
 [src/fixtures/product/custom-fields.ts](src/fixtures/product/custom-fields.ts), exported from `@tactus/test-db/fixtures`, seeds custom fields (#116) on top of `seedOrgs()`. Values are synthetic.

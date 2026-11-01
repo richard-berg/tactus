@@ -6,7 +6,8 @@ export type Actor = { readonly kind: 'anonymous' };
 
 /**
  * Everything a handler needs about the current request, built fresh for each one before any other
- * middleware runs. It doesn't depend on Hono. #35, #59, and #71 widen it (org, time travel, actor).
+ * middleware runs. It doesn't depend on Hono. #144 widens it with the org and the actor (X8), and #59
+ * with time travel.
  */
 export interface RequestContext {
   /** The injected clock. Read time only through it. */

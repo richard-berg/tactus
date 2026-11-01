@@ -1,0 +1,258 @@
+// `group.create`, `group.update`, `group.add_member`, and `group.remove_member` (#35), and the
+// operation `recordGroupMembershipHistory()`. This task's commands make manual groups only; #40 adds
+// expression groups. Memberships are time-ranged facts (#29) with the two write shapes of #31: *set*
+// (`replaceFact()` at an instant, splicing later facts, C6) and *record history* (`openFact()` with a
+// given range, for imports).
+import {
+  closeFact,
+  openFact,
+  replaceFact,
+  schema,
+  truncateInstant,
+  uuidv7,
+  type InstantRange,
+} from '@tactus/db';
+import {
+  CreateGroupInput,
+  GroupMemberInput,
+  UpdateGroupInput,
+  type GroupField,
+} from '@tactus/domain';
+import { and, eq } from 'drizzle-orm';
+import type { HandlerContext } from '../context.ts';
+import { defineCommand, type CommandTx } from '../define.ts';
+import { operatorOnly } from '../people/policies.ts';
+import { tenantOf } from '../people/profile.ts';
+import { rejectTakenName, requireOrgPerson } from '../structure/shared.ts';
+import {
+  atOf,
+  findGroup,
+  findManualGroup,
+  openOf,
+  inEffectBy,
+} from './shared.ts';
+
+const { groupMembership, personGroup } = schema;
+
+/** Inserts a manual group and emits `group.defined`. A taken name is `name_taken`. */
+export async function createGroup(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: CreateGroupInput,
+): Promise<{ groupId: string }> {
+  const orgId = tenantOf(ctx);
+  const groupId = uuidv7(ctx.clock);
+  await rejectTakenName('person_group_name_idx', () =>
+    tx.insert(personGroup).values({
+      orgId,
+      id: groupId,
+      name: input.name,
+      kind: 'manual',
+      expression: null,
+    }),
+  );
+  await tx.emit({
+    type: 'group.defined',
+    groupId,
+    name: input.name,
+    kind: 'manual',
+  });
+  return { groupId };
+}
+
+export const createGroupCommand = defineCommand({
+  type: 'group.create',
+  scope: 'org',
+  input: CreateGroupInput,
+  system: ['seed.synthetic'],
+  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  handler: createGroup,
+});
+
+/** Renames a group and emits `group.changed`. The same name is a no-op; a taken one is `name_taken`. */
+export async function updateGroup(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: UpdateGroupInput,
+): Promise<{ changed: GroupField[] }> {
+  const orgId = tenantOf(ctx);
+  const current = await findGroup(tx, orgId, input.groupId);
+  if (current.name === input.name) return { changed: [] };
+  await rejectTakenName('person_group_name_idx', () =>
+    tx
+      .update(personGroup)
+      .set({ name: input.name })
+      .where(and(eq(personGroup.orgId, orgId), eq(personGroup.id, current.id))),
+  );
+  await tx.emit({
+    type: 'group.changed',
+    groupId: current.id,
+    changedFields: ['name'],
+  });
+  return { changed: ['name'] };
+}
+
+export const updateGroupCommand = defineCommand({
+  type: 'group.update',
+  scope: 'org',
+  input: UpdateGroupInput,
+  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  handler: updateGroup,
+});
+
+type Key = { orgId: string; groupId: string; orgPersonId: string };
+
+/** The key's memberships, read without locking. */
+const membershipsOf = (tx: CommandTx, key: Key) =>
+  tx
+    .select({
+      id: groupMembership.id,
+      validDuring: groupMembership.validDuring,
+    })
+    .from(groupMembership)
+    .where(
+      and(
+        eq(groupMembership.orgId, key.orgId),
+        eq(groupMembership.groupId, key.groupId),
+        eq(groupMembership.orgPersonId, key.orgPersonId),
+      ),
+    );
+
+/**
+ * Makes the person a member of the manual group from `at` (default: the command's instant) onward,
+ * with `replaceFact()`: it deletes the key's memberships that start at or after `at` (C6) and opens
+ * `[at, )`. An open membership that started at or before `at` makes it a no-op (no event), returning that
+ * membership's ID. `at` inside a closed past membership fails with `fact_overlap`. An expression group
+ * is `group_not_manual`.
+ */
+export async function addGroupMember(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: GroupMemberInput,
+): Promise<{ changed: boolean; groupMembershipId: string | null }> {
+  const key: Key = {
+    orgId: tenantOf(ctx),
+    groupId: input.groupId,
+    orgPersonId: input.orgPersonId,
+  };
+  await findManualGroup(tx, key.orgId, key.groupId);
+  await requireOrgPerson(tx, key.orgId, key.orgPersonId);
+  const at = atOf(ctx, input.at);
+  // The fact helpers lock the key's rows, which assigns a transaction ID, so a no-op is found first
+  // (invariant 41).
+  const open = openOf(await membershipsOf(tx, key));
+  if (open && inEffectBy(open, at)) {
+    return { changed: false, groupMembershipId: open.id };
+  }
+  const groupMembershipId = uuidv7(ctx.clock);
+  const { changed } = await replaceFact(tx, groupMembership, {
+    key,
+    at,
+    id: groupMembershipId,
+    values: {},
+  });
+  // Only when a concurrent command added it first; runCommand() then refuses the lock without an event.
+  if (!changed) return { changed: false, groupMembershipId: null };
+  await tx.emit({
+    type: 'group.member_added',
+    groupId: key.groupId,
+    orgPersonId: key.orgPersonId,
+    at: at.toString(),
+  });
+  return { changed: true, groupMembershipId };
+}
+
+export const addGroupMemberCommand = defineCommand({
+  type: 'group.add_member',
+  scope: 'org',
+  input: GroupMemberInput,
+  system: ['seed.synthetic'],
+  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  handler: addGroupMember,
+});
+
+/**
+ * Ends the person's open membership at `at` (default: the command's instant) with `closeFact()`; one
+ * that starts at or after `at` never took effect and is deleted. Emits `group.member_removed`. With
+ * no open membership it's a no-op.
+ */
+export async function removeGroupMember(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: GroupMemberInput,
+): Promise<{ changed: boolean }> {
+  const key: Key = {
+    orgId: tenantOf(ctx),
+    groupId: input.groupId,
+    orgPersonId: input.orgPersonId,
+  };
+  await findGroup(tx, key.orgId, key.groupId);
+  await requireOrgPerson(tx, key.orgId, key.orgPersonId);
+  const at = atOf(ctx, input.at);
+  if (!openOf(await membershipsOf(tx, key))) return { changed: false };
+  await closeFact(tx, groupMembership, { key, at });
+  await tx.emit({
+    type: 'group.member_removed',
+    groupId: key.groupId,
+    orgPersonId: key.orgPersonId,
+    at: at.toString(),
+  });
+  return { changed: true };
+}
+
+export const removeGroupMemberCommand = defineCommand({
+  type: 'group.remove_member',
+  scope: 'org',
+  input: GroupMemberInput,
+  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  handler: removeGroupMember,
+});
+
+export interface RecordGroupMembershipHistoryInput {
+  groupId: string;
+  orgPersonId: string;
+  /** Such as `seasonRange()` of an imported season. */
+  validDuring: InstantRange;
+}
+
+/**
+ * Inserts a membership with the given, possibly closed, range (`openFact()`), for imports (#56) and
+ * #121; there's no command. Checks as `group.add_member` does. An overlap fails with `23P01`, which
+ * `runCommand()` reports as `fact_overlap`. Emits `group.member_added` at the start, and
+ * `group.member_removed` at the end if the range is closed.
+ */
+export async function recordGroupMembershipHistory(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: RecordGroupMembershipHistoryInput,
+): Promise<{ groupMembershipId: string }> {
+  const orgId = tenantOf(ctx);
+  await findManualGroup(tx, orgId, input.groupId);
+  await requireOrgPerson(tx, orgId, input.orgPersonId);
+  const groupMembershipId = uuidv7(ctx.clock);
+  const validDuring = {
+    from: truncateInstant(input.validDuring.from),
+    to: input.validDuring.to && truncateInstant(input.validDuring.to),
+  };
+  await openFact(tx, groupMembership, {
+    orgId,
+    id: groupMembershipId,
+    groupId: input.groupId,
+    orgPersonId: input.orgPersonId,
+    validDuring,
+  });
+  const ids = { groupId: input.groupId, orgPersonId: input.orgPersonId };
+  await tx.emit({
+    type: 'group.member_added',
+    ...ids,
+    at: validDuring.from.toString(),
+  });
+  if (validDuring.to !== null) {
+    await tx.emit({
+      type: 'group.member_removed',
+      ...ids,
+      at: validDuring.to.toString(),
+    });
+  }
+  return { groupMembershipId };
+}

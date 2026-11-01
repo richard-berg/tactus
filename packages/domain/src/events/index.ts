@@ -9,6 +9,7 @@ import {
 import { peopleEvents } from './people.ts';
 import { scheduleEvents } from './schedule.ts';
 import { structureEvents } from './structure.ts';
+import { taxonomyEvents } from './taxonomy.ts';
 
 export * from './custom-fields.ts';
 export * from './define.ts';
@@ -16,6 +17,7 @@ export { assertPayloadShape, directoryText } from './payload.ts';
 export * from './people.ts';
 export * from './schedule.ts';
 export * from './structure.ts';
+export * from './taxonomy.ts';
 
 /**
  * Every product event. Each task that adds events defines them in `src/events/<area>.ts` and lists
@@ -26,6 +28,7 @@ const definitions = [
   ...structureEvents,
   ...customFieldEvents,
   ...scheduleEvents,
+  ...taxonomyEvents,
 ] as const satisfies readonly EventDefinition[];
 
 export const eventDefinitions: readonly EventDefinition[] = definitions;

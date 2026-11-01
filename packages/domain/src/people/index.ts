@@ -44,6 +44,8 @@ export const ORG_SETTING_FIELDS = [
   'rsvp_virtual_enabled',
   'leave_approval_required',
   'absence_rounding',
+  /** The position members' "Get help" reaches (#35). */
+  'help_position_id',
 ] as const;
 export type OrgSettingField = (typeof ORG_SETTING_FIELDS)[number];
 

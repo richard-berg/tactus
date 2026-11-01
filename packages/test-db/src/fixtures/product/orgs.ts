@@ -84,6 +84,7 @@ export const SYNTHETIC_ORG_SETTINGS: readonly OrgSettingsRow[] = [
     rsvpVirtualEnabled: false,
     leaveApprovalRequired: true,
     absenceRounding: 'floor',
+    helpPositionId: null,
   },
   {
     orgId: ORG_B,
@@ -92,6 +93,7 @@ export const SYNTHETIC_ORG_SETTINGS: readonly OrgSettingsRow[] = [
     rsvpVirtualEnabled: false,
     leaveApprovalRequired: true,
     absenceRounding: 'none',
+    helpPositionId: null,
   },
 ];
 
