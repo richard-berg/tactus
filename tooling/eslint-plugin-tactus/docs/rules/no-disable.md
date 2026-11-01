@@ -12,7 +12,7 @@ The `tactus/*` rules enforce the hard rules in [AGENTS.md](../../../../AGENTS.md
 - The same comments with no rule list, since they turn off every rule, including `tactus/*`
 - `/* eslint tactus/...: off */` inline config
 
-Directives for other rules are fine, for example `// eslint-disable-next-line no-console -- CLI output`.
+Directives for other rules are fine, for example `// eslint-disable-next-line @typescript-eslint/no-explicit-any -- library type`. The exception is core `no-console`, which is also a hard rule (runtime output goes through the redacting logger in `@tactus/observability`). This rule doesn't flag a `no-console` directive, but the second pass ignores it, so lint still fails.
 
 ## The second lint pass
 

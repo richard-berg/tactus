@@ -15,6 +15,8 @@ export const hardRules = defineConfig(
   {
     plugins: { tactus },
     rules: {
+      // Runtime output goes through @tactus/observability's redacting logger (ADR-017, invariant 10).
+      'no-console': 'error',
       'tactus/no-date': 'error',
       'tactus/no-disable': 'error',
       'tactus/no-raw-http': 'error',
@@ -39,6 +41,11 @@ export const hardRules = defineConfig(
   {
     files: ['packages/audience/**'],
     rules: { 'tactus/no-raw-sql': 'off' },
+  },
+  {
+    // Dev-time CLIs and lint tooling; they never handle member data.
+    files: ['scripts/**', 'tooling/**'],
+    rules: { 'no-console': 'off' },
   },
   DATE_ADAPTERS.length > 0
     ? { files: DATE_ADAPTERS, rules: { 'tactus/no-date': 'off' } }

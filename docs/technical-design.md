@@ -368,7 +368,7 @@ Likely attack vectors for this project, most likely first:
   - All queries use bound parameters. **The audience compiler emits SQL from a typed syntax tree, never by concatenating strings,** and is fuzz-tested.
   - **Automated cross-tenant tests**, generated from the OpenAPI spec: every endpoint, called while signed in to org A for an org-B resource, must return 404.
   - All outbound HTTP (webhooks, embeds, importers) goes through **one guarded client that blocks private, link-local, and metadata-server addresses**.
-  - **Lint enforces the hard rules (2026-10-11, #13):** `tactus/no-system-clock`, `no-date`, `no-raw-http`, and `no-raw-sql`. Path exceptions live only in the root `eslint.config.js`. A second lint pass runs with `--no-inline-config`, so no comment can turn these rules off, and `tactus/no-disable` reports every comment that tries.
+  - **Lint enforces the hard rules (2026-10-11, #13):** `tactus/no-system-clock`, `no-date`, `no-raw-http`, and `no-raw-sql`. Since 2026-10-31 (#23), core `no-console` is also a hard rule, so runtime output goes through the redacting logger (ADR-017). It's off only for `scripts/` and `tooling/`. Path exceptions live only in the root `eslint.config.js`. A second lint pass runs with `--no-inline-config`, so no comment can turn these rules off, and `tactus/no-disable` reports every comment that tries.
   - Rich text and inbound HTML are sanitized on the server.
   - Strict Content Security Policy; HttpOnly + SameSite cookies; CSRF protection.
   - Rate limits on authentication.
