@@ -12,6 +12,9 @@ import { dbTest } from '@tactus/test-db';
 import {
   asTenant,
   createSyntheticTables,
+  ORG_A as SYNTHETIC_ORG_A,
+  ORG_A_PEOPLE,
+  seedCustomFields,
   SYNTHETIC_ACTOR,
   SYNTHETIC_REQUEST_ID,
   seedSyntheticRows,
@@ -19,7 +22,7 @@ import {
   syntheticRows,
   syntheticSchema,
 } from '@tactus/test-db/fixtures';
-import { DrizzleQueryError, eq } from 'drizzle-orm';
+import { and, DrizzleQueryError, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client } from 'pg';
 import { expect } from 'vitest';
@@ -408,5 +411,102 @@ dbTest(
     // The errors stay useful.
     expect(capture.text()).toContain('tactus_audit: tactus.now is not set');
     expect(capture.text()).toContain(PHONE);
+  },
+);
+
+// Scenario 5 (#116): a canary nested inside a real `org_person.custom`, read back from Postgres and
+// logged as a whole row, as `custom` alone, in bindings, and inside a real Drizzle error. `custom` is
+// redacted wholesale by key, and `org_person.custom` is a `sensitive` column, so the first test plants
+// canaries in it too.
+dbTest(
+  'invariant 10: custom-field values never appear in logs',
+  async ({ freshDb }) => {
+    expect(sensitiveColumns(schema)).toContainEqual({
+      table: 'org_person',
+      key: 'custom',
+      name: 'custom',
+    });
+    const capture = captureLogs();
+    const log = createLogger({
+      clock: new FixedClock(Temporal.Instant.from('2026-11-01T12:00:00Z')),
+      policy: redactionPolicy(sensitiveColumns(schema)),
+      level: 'trace',
+      destination: capture.destination,
+    });
+    const migrator = await freshDb.migrator();
+    await seedCustomFields(migrator);
+    const [person] = ORG_A_PEOPLE;
+    if (!person) throw new Error('the synthetic people changed shape');
+    const value = canary('emergency_contact');
+    const custom = { emergency_contact: value, voice_range: 'high' };
+    const db = drizzle({ client: migrator, schema });
+    const where = and(
+      eq(schema.orgPerson.orgId, SYNTHETIC_ORG_A),
+      eq(schema.orgPerson.id, person.id),
+    );
+    await asTenant(migrator, SYNTHETIC_ORG_A, () =>
+      db.update(schema.orgPerson).set({ custom }).where(where),
+    );
+    const viaDrizzle = await asTenant(migrator, SYNTHETIC_ORG_A, () =>
+      db.select().from(schema.orgPerson).where(where),
+    );
+    const viaPg = await asTenant(migrator, SYNTHETIC_ORG_A, () =>
+      migrator.query('select * from org_person where id = $1', [person.id]),
+    );
+    // A real Drizzle error, whose message and params echo the custom value.
+    const error = await asTenant(migrator, SYNTHETIC_ORG_A, () =>
+      failure(
+        db.insert(schema.orgPerson).values({
+          orgId: SYNTHETIC_ORG_A,
+          id: ROW,
+          personId: null,
+          givenName: null as unknown as string,
+          sharedFields: [],
+          overriddenFields: [],
+          custom,
+        }),
+      ),
+    );
+    const [row] = viaDrizzle;
+    if (!row) throw new Error('expected the OrgPerson');
+    const inputs = [
+      { row },
+      { row: viaPg.rows[0] as unknown },
+      { rows: [...viaDrizzle, ...(viaPg.rows as unknown[])] },
+      { custom: row.custom },
+      { orgPerson: { id: row.id, custom: row.custom } },
+      { err: error },
+    ];
+    // Positive control: every input really holds the canary.
+    expect(error).toBeInstanceOf(DrizzleQueryError);
+    expect((error as DrizzleQueryError).message).toContain(value);
+    for (const fields of inputs) {
+      expect(
+        JSON.stringify(fields, (_key, item: unknown) =>
+          item instanceof Error
+            ? { message: item.message, stack: item.stack }
+            : item,
+        ),
+      ).toContain(value);
+    }
+    for (const fields of inputs.slice(0, -1)) log.info(fields, 'org person');
+    log.error({ err: error }, 'insert failed');
+    log.child({ custom: row.custom }).info('child');
+
+    expect(capture.records()).toHaveLength(inputs.length + 1);
+    expectNoCanaries(capture.text(), [value]);
+    expectNoCanaries(capture.records(), [value]);
+    // Redaction is by key: the row's directory values are still logged, and the error stays useful.
+    expect(capture.text()).toContain(person.givenName);
+    expect(capture.records()).toContainEqual(
+      expect.objectContaining({
+        err: expect.objectContaining({
+          message: expect.stringMatching(
+            /^Failed query: insert into "org_person"/,
+          ) as unknown,
+          cause: expect.objectContaining({ code: '23502' }) as unknown,
+        }) as unknown,
+      }),
+    );
   },
 );

@@ -1,3 +1,4 @@
+import type { CustomValues } from '@tactus/domain';
 import {
   getTableColumns,
   getTableName,
@@ -11,6 +12,7 @@ import {
   getTableConfig,
   index,
   IndexedColumn,
+  jsonb,
   PgArray,
   PgCustomColumn,
   PgDate,
@@ -27,6 +29,7 @@ import {
   uniqueIndex,
   uuid,
   type AnyPgColumn,
+  type ExtraConfigColumn,
   type ForeignKeyBuilder,
   type IndexBuilder,
   type IndexBuilderOn,
@@ -357,6 +360,36 @@ export function tenantUnique(self: { orgId: AnyPgColumn }, name: string) {
     on: (...columns: [AnyPgColumn, ...AnyPgColumn[]]) =>
       unique(name).on(self.orgId, ...columns),
   };
+}
+
+/**
+ * The `custom jsonb not null default '{}'` column that holds an entity's custom-field values, keyed
+ * by `CustomFieldDef.key` (#116). Classed `sensitive` because it can hold values of any class, so
+ * every class-based control (redaction, the invariant-10 canaries, search exclusion) treats it at its
+ * strictest; each value's real class is its definition's. Write it only through values checked by
+ * `validateCustomValues()` in `@tactus/commands`, and add `customIndex()` in the table's extra config.
+ */
+export function customColumn() {
+  return dataClass(
+    'sensitive',
+    jsonb('custom').$type<CustomValues>().notNull().default({}),
+  );
+}
+
+/**
+ * The GIN index `<table>_custom_idx` on `(org_id, custom jsonb_path_ops)`, for containment queries
+ * (`custom @> $1`). It leads with `org_id`, as `checkSchema()` requires, which needs `btree_gin`
+ * (migration `custom_fields`).
+ */
+export function customIndex(
+  t: { orgId: ExtraConfigColumn; custom: ExtraConfigColumn },
+  table: string,
+): IndexBuilder {
+  return index(`${table}_custom_idx`).using(
+    'gin',
+    t.orgId,
+    t.custom.op('jsonb_path_ops'),
+  );
 }
 
 /** What to use instead of Drizzle's built-in temporal columns, which read and write `Date` or strings. */

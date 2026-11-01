@@ -642,6 +642,7 @@ describe('org_person.create and org_person.update', () => {
         birthday: Temporal.PlainDate.from('1990-02-03'),
         sharedFields: [],
         overriddenFields: [],
+        custom: {},
       });
       const audit = (await tenantAudit(migrator, ORG_B, 'org_person')).filter(
         (r) => r.row_id === orgPersonId,

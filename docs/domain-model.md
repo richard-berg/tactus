@@ -96,6 +96,16 @@ erDiagram
 - **PersonOrgLink** is `person_org_link` (`person_id`, `linked_org_id`, `org_person_id`), written only by the `SECURITY DEFINER` trigger `tactus_person_org_link_sync()` on `org_person`. The app can only read it, and must never return another person's links.
 - **PlatformOperator** is `platform_operator` (`person_id`, `granted_at`). The app can only read it; the migrator writes it with `db:grant-operator`.
 
+**Built (2026-11, #116): custom fields.** CustomFieldDef is `custom_field_def`, and values live in `org_person.custom` (production and event get theirs in #32); see "Custom fields" in [`packages/db/README.md`](../packages/db/README.md#custom-fields) and [`packages/commands/README.md`](../packages/commands/README.md#custom-fields).
+- **Entities and types.** Entities are `org_person`, `production`, and `event` for now (later tasks add edition, asset, and venue). Types are `text`, `number`, `date`, `select`, `multi_select`, `boolean`, and `person_ref`; `file` waits for the storage task.
+- **Immutable columns:** `entity`, `key`, `type`, and `data_class`. `key` is lower snake case, 1–40 characters, and unique per `(org, entity)`, retired fields included. No command changes these; changing the class would silently change who can see existing values.
+- **Visibility** is `members` or `admins` (C11). A `sensitive` field is always `admins` and never member-editable, enforced by check constraints and the commands.
+- **Options** (`select`, `multi_select`) are `{ value, label }`; `value` is a stable key, which values and audience expressions store, and options are retired, never removed.
+- **Value shapes** in `custom`, a JSON object keyed by the field's `key`: `text` is a string of at most 2,000 characters; `number` a finite number; `date` `YYYY-MM-DD`; `select` an active option value; `multi_select` a sorted array of distinct active option values; `boolean` a boolean; `person_ref` the UUID of an OrgPerson in the same org. An absent key means no value; `null` in a patch removes the key, and so does an empty `multi_select`. A retired field keeps its values but takes no new ones.
+- **Validation.** Every write goes through `validateCustomValues()` in the same transaction, which rejects with the key and a reason code, never the value. A `person_ref` is checked under RLS, so another org's OrgPerson is `missing_person`.
+- **Classes.** The `custom` column is classed `sensitive`, because it can hold values of any class; each value's real class is its definition's `data_class`, which read paths use for visibility. Logs redact `custom` wholesale, whatever it holds, because the logger has no per-org definitions and must never need a database read (invariant 10).
+- **Queries.** Containment filters (`custom @> $1`) bind the value. Under strict FORCE RLS they scan the org's rows through the primary key rather than the GIN index (operator decision, 2026-11-01; ADR-004).
+
 ## 2. Structure: ensembles, sections, seasons
 
 | Entity | Key fields | Time-ranged? |

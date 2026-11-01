@@ -27,6 +27,13 @@ export const SHARED_PROFILE_FIELDS = [
 ] as const;
 export type SharedProfileField = (typeof SHARED_PROFILE_FIELDS)[number];
 
+/** What `org_person.updated` names: the shareable fields that changed, and `custom` (never its keys). */
+export const ORG_PERSON_UPDATED_FIELDS = [
+  ...SHARED_PROFILE_FIELDS,
+  'custom',
+] as const;
+export type OrgPersonUpdatedField = (typeof ORG_PERSON_UPDATED_FIELDS)[number];
+
 /** The `org` columns `org.update` may change, as `org.updated` names them. */
 export const ORG_UPDATABLE_FIELDS = ['name', 'time_zone', 'locale'] as const;
 export type OrgUpdatableField = (typeof ORG_UPDATABLE_FIELDS)[number];

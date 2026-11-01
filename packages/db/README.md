@@ -409,7 +409,7 @@ The people-and-orgs core ([domain model §1](../../docs/domain-model.md#1-people
 | `person`            | global | The login identity's profile: name parts, pronouns, bio (`directory`); one profile email, phone, address (`PostalAddress` JSON), birthday, time zone, locale, and `hide_declined_events` (`personal`). #71 adds the login columns.           |
 | `org`               | global | The tenant root, whose `id` every tenant row's `org_id` names: `slug` (unique, `org_slug_key`; no command changes it), `name`, `home_region`, `time_zone`, `locale`, and `status`. Platform metadata, routing, and lifecycle only.             |
 | `org_settings`      | tenant | Org-controlled behavior, one row per org: `CHECK (id = org_id)` plus the `(org_id, id)` key. RSVP partial and virtual, leave approval, absence rounding. Later tasks add their columns here (#117, #35).                                     |
-| `org_person`        | tenant | The org's record of a person: a nullable `person_id`, the org's copy of the shared fields, `shared_fields`, and `overridden_fields`. At most one per `(org, person)`: the partial unique index `org_person_person_key` (invariant 44).        |
+| `org_person`        | tenant | The org's record of a person: a nullable `person_id`, the org's copy of the shared fields, `shared_fields`, `overridden_fields`, and `custom` (its custom-field values, #116; see [Custom fields](#custom-fields)). At most one per `(org, person)`: the partial unique index `org_person_person_key` (invariant 44). |
 | `person_org_link`   | global | A mirror of every linked OrgPerson: `person_id`, `linked_org_id` (global tables can't have `org_id`), and `org_person_id`, unique on `(person_id, linked_org_id)`.                                                                          |
 | `platform_operator` | global | Who may act as the platform operator (ADR-029): `person_id` (unique) and `granted_at`.                                                                                                                                                        |
 
@@ -464,3 +464,31 @@ In [`src/queries/structure.ts`](src/queries/structure.ts), built with the `sql` 
 
 - `sectionSubtree(sectionId)` returns `id` for the section and every section under it, retired ones included: `` sql`${t.sectionId} in ${sectionSubtree(id)}` ``. `sectionId` may be a bound ID or an SQL expression such as an outer query's column. It's a recursive CTE with `UNION`, so it ends even on bad data.
 - `seasonContaining(date)` returns the season (`id`, `starts_on`, `ends_on`) whose inclusive dates contain `date` (a `Temporal.PlainDate` or an SQL `date` expression), or no row. Relative references (`Current`, `Next`, `Previous(n)`) are #37's.
+
+## Custom fields
+
+Custom fields ([domain model §1](../../docs/domain-model.md#1-people-and-orgs), #116) are declared in [`src/schema/custom-fields.ts`](src/schema/custom-fields.ts). Their value lists and contracts (`CUSTOM_FIELD_ENTITIES`, `CUSTOM_FIELD_TYPES`, `CUSTOM_FIELD_VISIBILITY`, `CUSTOM_FIELD_KEY_PATTERN`, `CustomFieldOption`, `CustomValuesPatch`) are in `@tactus/domain`; the commands and `validateCustomValues()` are in [`@tactus/commands`](../commands/README.md#custom-fields).
+
+### Tables
+
+| Table              | What it holds                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `custom_field_def` | One org-defined field: `entity`, `key` (unique per `(org_id, entity)`, retired fields included, `custom_field_def_key_idx`), `label` (1–80 characters), `type`, `data_class`, `visibility`, `member_editable`, `options` (a JSON array of `{ value, label, retired? }` for `select` and `multi_select`, else NULL), `sort_order`, and `retired_at`. Every column is `directory`. |
+
+- **Immutable columns.** `entity`, `key`, `type`, and `data_class` have no command input: values are keyed by `key`, and changing the class would silently change who can see existing values. A raw-SQL change is still audited.
+- **Check constraints.** `entity`, `type`, `data_class`, and `visibility` must be in their lists (literals in the schema, compared with the imported lists by [`packages/test-db/src/custom-fields.test.ts`](../test-db/src/custom-fields.test.ts)); `key` matches `^[a-z][a-z0-9_]{0,39}$`; a `sensitive` field is `admins` and not member-editable (`custom_field_def_sensitive_visibility_check`, `custom_field_def_sensitive_editable_check`); and `options` is an array exactly for the option types (`custom_field_def_options_check`).
+- **Migrations.** `0025_custom_fields` installs `btree_gin`. `0026_custom_field_def` is generated: the table, and `org_person.custom` with `org_person_custom_idx` (existing rows get `'{}'`, an expand-only change). `0027_custom_field_def_rls_audit` is the audit recipe and FORCE.
+
+### `customColumn()` and `customIndex()`
+
+In [`src/conventions.ts`](src/conventions.ts). Each entity with custom fields (`org_person` now; production and event in #32) declares:
+
+```ts
+custom: customColumn(),
+// in the extra config:
+customIndex(t, 'org_person'),
+```
+
+- `customColumn()` is `custom jsonb not null default '{}'`, typed `CustomValues`: field key to value. It's classed `sensitive`, because it can hold values of any class, so every class-based control treats it at its strictest: redaction (which also replaces any `custom` key wholesale), the invariant-10 canaries, and search exclusion. Each value's real class is its definition's `data_class`; read paths filter by it and by `visibility`. Write it only with values checked by `validateCustomValues()`.
+- `customIndex(t, table)` is the GIN index `<table>_custom_idx` on `(org_id, custom jsonb_path_ops)`. It leads with `org_id`, as `checkSchema()` requires, which needs `btree_gin`.
+- **Containment queries bind the value:** `` sql`${t.custom} @> ${JSON.stringify(value)}::jsonb` ``. Under strict FORCE RLS, `@>` (like every jsonb operator) isn't leakproof, so Postgres applies it after the tenant policy and never as an index condition: the query reaches the org's rows through the `(org_id, id)` primary key and filters them. Its cost scales with the org's size, never with the number of orgs. The GIN index is kept for later use (operator decision, 2026-11-01; see ADR-004).

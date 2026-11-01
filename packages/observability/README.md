@@ -28,7 +28,7 @@ Fields, `child()` bindings, and `err` all pass through `redact()` first. It retu
 
 - **By key, at any depth:** a property is replaced with `'[redacted]'` when its key matches a `sensitive` column's TypeScript property or SQL name, ignoring case, `_`, and `-`. So `privateNote`, `private_note`, and `PRIVATE-NOTE` all match. This applies in objects, arrays, Map entries, bindings, and `Error` properties.
 - **Credentials** (ADR-021): `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `password`, `secret`, `token`, `api_key`, `access_token`, `refresh_token`, `id_token`, `client_secret`, and `private_key`.
-- **`custom`** is redacted wholesale until custom fields have data classes (#30).
+- **`custom`** is redacted wholesale, whatever its contents (#116). Each custom value's class is in its org's `CustomFieldDef`, and the logger has no per-org definitions and must never need a database read. The `custom` columns are also classed `sensitive` (`customColumn()`), so they're redacted by key too.
 - Everything else, including `personal` and `directory` values, passes through. A non-sensitive key that normalizes to one of the keys above is redacted too, on purpose.
 - **Errors** become `{ type, message, stack, cause?, errors? }` plus their own enumerable properties, following `cause` chains and `AggregateError.errors`.
 - **Database errors** are scrubbed by shape, because their text echoes row values:
@@ -55,6 +55,8 @@ Invariant 10 says `sensitive` values never reach logs, Sentry, email, or push. [
 The test makes one canary for every `sensitive` column of the synthetic fixture schema (`@tactus/test-db/fixtures`) and of the production schema (`sensitiveColumns(schema)`), so new tables are covered without editing it; that includes the audit tables' `old_row` and `new_row` (#27). For each canary it runs every entry of `scenarios` (Drizzle and raw `pg` rows, arrays, `Error` properties, `cause` chains, `child()` bindings, `custom`), then inserts the canary into real Postgres so that Drizzle and pg produce real errors.
 
 A second test covers the audit trail (#27). It trips each of the audit trigger's fail-closed checks with a canary in the row being written, and checks the raw Postgres error, before any redaction, as well as the logs. It also reads an audit row holding a canary back through Drizzle and `pg` and logs it whole, inside an array, and as its bare `new_row`. A sink that receives database errors or audit rows sends those through it too.
+
+A third test covers custom fields (#116). It writes a canary into a real `org_person.custom` (seeded by `seedCustomFields()`), reads the row back through Drizzle and `pg`, and logs it whole, inside an array, as `custom` alone, in `child()` bindings, and inside a real Drizzle error whose params echo it. `sensitiveColumns(schema)` includes `org_person.custom`, so the first test plants canaries in it too.
 
 To add a sink:
 

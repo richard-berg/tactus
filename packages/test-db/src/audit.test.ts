@@ -199,6 +199,8 @@ describe('schema and coverage', () => {
       { table: 'audit_log', key: 'newRow', name: 'new_row' },
       { table: 'global_audit_log', key: 'oldRow', name: 'old_row' },
       { table: 'global_audit_log', key: 'newRow', name: 'new_row' },
+      // customColumn() (#116).
+      { table: 'org_person', key: 'custom', name: 'custom' },
     ]);
   });
 

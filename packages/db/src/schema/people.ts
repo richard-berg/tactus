@@ -14,6 +14,8 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import {
+  customColumn,
+  customIndex,
   dataClass,
   globalForeignKey,
   globalTable,
@@ -127,6 +129,8 @@ export const orgPerson = tenantTable(
       'directory',
       text('overridden_fields').array().notNull(),
     ),
+    /** Custom-field values for `entity = 'org_person'` (#116), validated by `validateCustomValues()`. */
+    custom: customColumn(),
   },
   (t) => [
     globalForeignKey({ columns: [t.orgId], foreignTable: org }),
@@ -135,6 +139,7 @@ export const orgPerson = tenantTable(
     tenantUniqueIndex(t, 'org_person_person_key')
       .on(t.personId)
       .where(sql`${t.personId} is not null`),
+    customIndex(t, 'org_person'),
     check('org_person_shared_fields_check', sharedFieldsSubset(t.sharedFields)),
     check(
       'org_person_overridden_fields_check',

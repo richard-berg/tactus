@@ -19,6 +19,8 @@ import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
 import { describe, expect, test } from 'vitest';
 import {
   checkSchema,
+  customColumn,
+  customIndex,
   DATA_CLASSES,
   dataClass,
   dataClassOf,
@@ -271,6 +273,32 @@ describe('foreign keys and indexes', () => {
       },
       { name: 'child_phone_key', unique: true, columns: ['org_id', 'phone'] },
     ]);
+  });
+
+  test('customColumn() and customIndex(): a sensitive jsonb column and an org-led GIN index (#116)', async () => {
+    const withCustom = tenantTable(
+      'with_custom',
+      { custom: customColumn() },
+      (t) => [customIndex(t, 'with_custom')],
+    );
+    expect(checkSchema({ withCustom })).toEqual([]);
+    expect(dataClassOf(withCustom.custom)).toBe('sensitive');
+    expect(sensitiveColumns({ withCustom })).toEqual([
+      { table: 'with_custom', key: 'custom', name: 'custom' },
+    ]);
+    const [idx] = getTableConfig(withCustom).indexes;
+    expect(idx?.config.name).toBe('with_custom_custom_idx');
+    expect(idx?.config.method).toBe('gin');
+    const ddl = await generateMigration(
+      generateDrizzleJson({}),
+      generateDrizzleJson({ withCustom }),
+    );
+    expect(ddl.join('\n')).toContain(
+      `"custom" jsonb DEFAULT '{}'::jsonb NOT NULL`,
+    );
+    expect(ddl.join('\n')).toContain(
+      `CREATE INDEX "with_custom_custom_idx" ON "with_custom" USING gin ("org_id","custom" jsonb_path_ops)`,
+    );
   });
 });
 

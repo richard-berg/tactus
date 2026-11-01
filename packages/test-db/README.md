@@ -82,3 +82,12 @@ dbTest('reads as org A', async ({ db }) => {
 - **Section assignments** (`SYNTHETIC_SECTION_ASSIGNMENTS`), open from the start of 2025-26 unless noted: org A's linked person is in S1 for 2025-26 and moves to S2 at the 2026-27 boundary; the alto is in A1, and in the chamber's Upper from 2026-27; the tenor is in T2; the bass is in the parent section Bass. In org B, the linked person is in T1 and the soprano in S1.
 - `SYNTHETIC_ENSEMBLES`, `SYNTHETIC_SECTIONS`, and `SYNTHETIC_SEASONS` are the rows as Drizzle reads them back.
 - [src/structure.test.ts](src/structure.test.ts) covers the tables' isolation and constraints, invariants 1, 3, 13, 42, and 45, the cycle trigger (including two concurrent re-parentings), `sectionSubtree()`, `seasonContaining()`, and `seedStructure()` itself.
+
+## Product fixtures: custom fields
+
+[src/fixtures/product/custom-fields.ts](src/fixtures/product/custom-fields.ts), exported from `@tactus/test-db/fixtures`, seeds custom fields (#116) on top of `seedOrgs()`. Values are synthetic.
+
+- `seedCustomFields(migrator)` runs `seedOrgs()`, then writes `ORG_A`'s field definitions and sets the values in `ORG_A_CUSTOM_VALUES` inside `asTenant()` at `SYNTHETIC_NOW`. It's idempotent within a database, and it writes directly. `ORG_B` has no fields.
+- **Fields** (`ORG_A_CUSTOM_FIELDS`, all on `org_person`; `SYNTHETIC_CUSTOM_FIELDS` has the rows): `voice_range` (`select`, `directory`, member-editable; options `high`, `low`, and retired `mid`), `emergency_contact` (`text`, `sensitive`, `admins`), `buddy` (`person_ref`, `directory`), `joined_on` (`date`, `personal`), and `retired_flag` (`boolean`, retired at `RETIRED_FLAG_RETIRED_AT`).
+- **Values** (`ORG_A_CUSTOM_VALUES`): the linked person has `voice_range: 'high'` and the alto as `buddy`; the alto has all four of the other fields, including the retired one. Every other OrgPerson has `{}`.
+- [src/custom-fields.test.ts](src/custom-fields.test.ts) covers the table's coverage and constraints, `org_person.custom` and its index, the containment-query plan, and `seedCustomFields()` itself.

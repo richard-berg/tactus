@@ -2,6 +2,7 @@
 // schema.test.ts checks each one against the conventions in ../conventions.ts. Declare tables with
 // tenantTable() or globalTable(), and give every column a data class.
 export { auditLog, globalAuditLog } from './audit.ts';
+export { customFieldDef } from './custom-fields.ts';
 export { domainEvent } from './domain-event.ts';
 export {
   org,

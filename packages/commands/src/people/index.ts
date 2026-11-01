@@ -16,6 +16,7 @@ export {
 export {
   createOrgPerson,
   createOrgPersonCommand,
+  CreateOrgPersonInput,
   updateOrgPerson,
   updateOrgPersonCommand,
   UpdateOrgPersonInput,

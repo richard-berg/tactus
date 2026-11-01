@@ -33,7 +33,11 @@ const CREDENTIAL_KEYS = [
   'private_key',
 ];
 
-/** Custom-field values have no class until CustomFieldDef exists (#30), so they're redacted wholesale. */
+/**
+ * Custom-field values (#116) are redacted wholesale, whatever their contents: each value's class is
+ * in its org's CustomFieldDef, and the logger has no per-org definitions and must never need a
+ * database read.
+ */
 const CUSTOM_FIELDS_KEY = 'custom';
 
 const normalize = (key: string) => key.toLowerCase().replace(/[_-]/g, '');

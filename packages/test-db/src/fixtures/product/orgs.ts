@@ -113,6 +113,7 @@ const orgPerson = (
   birthday: null,
   sharedFields: [],
   overriddenFields: [],
+  custom: {},
   ...fields,
 });
 

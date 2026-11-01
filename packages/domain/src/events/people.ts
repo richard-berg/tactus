@@ -1,9 +1,9 @@
 // People and orgs events (#30). Payloads carry IDs and field names only, never profile values.
 import { z } from 'zod';
 import {
+  ORG_PERSON_UPDATED_FIELDS,
   ORG_SETTING_FIELDS,
   ORG_UPDATABLE_FIELDS,
-  SHARED_PROFILE_FIELDS,
 } from '../people/index.ts';
 import { defineEvent } from './define.ts';
 
@@ -23,7 +23,8 @@ export const orgPersonCreated = defineEvent('org_person.created', {
 
 export const orgPersonUpdated = defineEvent('org_person.updated', {
   orgPersonId: z.uuid(),
-  changed: z.array(z.enum(SHARED_PROFILE_FIELDS)),
+  /** `custom` when any custom value changed, never which keys or values. */
+  changed: z.array(z.enum(ORG_PERSON_UPDATED_FIELDS)),
 });
 
 export const peopleEvents = [

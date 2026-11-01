@@ -74,7 +74,7 @@ describe('keys', () => {
     });
   });
 
-  test('`custom` is redacted wholesale until custom fields have classes (#30)', () => {
+  test('`custom` is redacted wholesale, whatever its contents (#116)', () => {
     expect(
       redact({ custom: { shoeSize: 9 }, row: { Custom: ['x'] } }, policy),
     ).toEqual({ custom: R, row: { Custom: R } });
