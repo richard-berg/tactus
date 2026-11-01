@@ -15,7 +15,6 @@ export default createRule({
         'sql.raw() splices unescaped text into a query. Use the sql`...` template, which binds values as parameters, or sql.identifier() for names. Only the audience compiler (packages/audience) emits raw SQL, from a typed syntax tree (ADR-021).',
     },
   },
-  defaultOptions: [],
   create(context) {
     // `sql` by name, plus any alias of Drizzle's `sql` export.
     const sqlNames = new Set(['sql']);

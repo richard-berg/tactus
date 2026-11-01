@@ -29,7 +29,6 @@ export default createRule({
         '{{api}} reads the system clock. Get the current time from the injected Clock (packages/clock) so time travel and tests work (ADR-024).',
     },
   },
-  defaultOptions: [],
   create(context) {
     const report = (node: TSESTree.Node, api: string): void => {
       context.report({ node, messageId: 'systemClock', data: { api } });

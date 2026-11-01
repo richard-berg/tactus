@@ -5,10 +5,15 @@ import {
 } from '@typescript-eslint/utils';
 import type { TSESLint, TSESTree } from '@typescript-eslint/utils';
 
-export const createRule = ESLintUtils.RuleCreator(
+const ruleCreator = ESLintUtils.RuleCreator(
   (name) =>
     `https://github.com/richard-berg/tactus/blob/main/tooling/eslint-plugin-tactus/docs/rules/${name}.md`,
 );
+
+/** The hard rules take no options, so `Options` is fixed to `[]` and no rule declares `defaultOptions`. */
+export const createRule = <MessageIds extends string>(
+  rule: Readonly<ESLintUtils.RuleWithMetaAndName<[], MessageIds>>,
+) => ruleCreator<[], MessageIds>(rule);
 
 type Context = Readonly<TSESLint.RuleContext<string, readonly unknown[]>>;
 

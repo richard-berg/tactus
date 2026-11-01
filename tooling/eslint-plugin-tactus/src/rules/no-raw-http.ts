@@ -54,7 +54,6 @@ export default createRule({
         "A dynamic import or require of '{{module}}' hides its client APIs from lint. Import it statically, or use the guarded HTTP client (packages/http-guard).",
     },
   },
-  defaultOptions: [],
   create(context) {
     const report = (node: TSESTree.Node, api: string): void => {
       context.report({ node, messageId: 'rawHttp', data: { api } });

@@ -20,7 +20,6 @@ export default createRule({
         'A blanket eslint-disable also turns off the tactus/* rules. Name the rules you mean to disable.',
     },
   },
-  defaultOptions: [],
   create(context) {
     const check = (comment: TSESTree.Comment): void => {
       const match = DIRECTIVE.exec(comment.value);
