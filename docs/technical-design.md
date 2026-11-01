@@ -553,6 +553,10 @@ Likely attack vectors for this project, most likely first:
     - Every new dependency is justified in the PR.
     - UI PRs include screenshots.
     - The operator merged it.
+  - **Interim: unattended queue runs (2026-11-01).** Until release or outside collaboration, there are no PRs: agents commit validated work straight to `main` and close the issue. The operator's review moves to epic recaps.
+    - An agent session works through the queue in order with `.github/prompts/work-queue.prompt.md`, using `scripts/agent-queue.ps1` to find the next issue.
+    - The agent does the post-merge spec re-check itself. It adapts to small drift and records it.
+    - It stops for the operator only for a serious gap: a conflict with an ADR or hard rule, an open question, a needed lint exception, an operator action, or CI it can't fix. Otherwise it stops when an epic is done, with a recap.
   - **Views, created by hand because the API can't create them:**
 
     | View | Layout | Filter / grouping |
