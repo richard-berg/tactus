@@ -30,6 +30,7 @@
     "testcontainers": "^12.2.0"
   },
   "devDependencies": {
+    "@tactus/clock": "workspace:*",
     "@types/pg": "^8.23.1"
   }
 }

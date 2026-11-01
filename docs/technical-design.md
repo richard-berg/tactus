@@ -107,6 +107,11 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `globalForeignKey()` references global tables such as `person`.
   - `tenantIndex()` and `tenantUniqueIndex()` lead with `org_id`.
   - A schema test runs `checkSchema()` on every exported table. It also fails if the committed migrations are behind the schema.
+- **IDs and Temporal mappings (2026-10, #100):** see [`packages/db/README.md`](../packages/db/README.md).
+  - `uuidv7(clock)` makes IDs from the injected `Clock` (ADR-024) and 74 bits of `crypto.getRandomValues`. It has no monotonic counter, and there's no SQL or Drizzle default; the server assigns IDs explicitly.
+  - Temporal columns are declared with `instant()` (`timestamptz`), `plainDateTime()` (`timestamp`), `plainDate()` (`date`), `plainTime()` (`time`), and `instantRange()` (`tstzrange`, as `{ from, to | null }`). `checkSchema()` rejects Drizzle's built-in `timestamp`, `date`, `time`, and `interval` columns.
+  - Values finer than a microsecond are truncated toward the past on write, so round trips are deterministic and range bounds never move later.
+  - Ranges are strict: only `[from,to)` and `[from,)` are written or read, and `empty`, other bound types, `±infinity`, and `to <= from` throw. Decoders reject anything non-canonical rather than coercing it.
 - **Migrations (2026-10-14, #26):** Drizzle Kit generates SQL into `packages/db/migrations/`, and the generated files are committed.
   - `migrate(client)` applies them with Drizzle's migrator. It records them in `drizzle.__drizzle_migrations`.
   - SQL that Drizzle can't express goes in custom migrations (`db:generate --custom`).
