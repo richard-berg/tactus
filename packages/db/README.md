@@ -465,6 +465,32 @@ In [`src/queries/structure.ts`](src/queries/structure.ts), built with the `sql` 
 - `sectionSubtree(sectionId)` returns `id` for the section and every section under it, retired ones included: `` sql`${t.sectionId} in ${sectionSubtree(id)}` ``. `sectionId` may be a bound ID or an SQL expression such as an outer query's column. It's a recursive CTE with `UNION`, so it ends even on bad data.
 - `seasonContaining(date)` returns the season (`id`, `starts_on`, `ends_on`) whose inclusive dates contain `date` (a `Temporal.PlainDate` or an SQL `date` expression), or no row. Relative references (`Current`, `Next`, `Previous(n)`) are #37's.
 
+## Schedule
+
+Event types, productions, and events ([domain model §3](../../docs/domain-model.md#3-productions-events-rosters), #32) are declared in [`src/schema/schedule.ts`](src/schema/schedule.ts). Their value lists (`PRODUCTION_STATES`, `EVENT_STATUSES`, `INVITATION_MODES`), `productionTransition()`, `allDayRange()`, and input contracts are in `@tactus/domain`; the commands that write them are in [`@tactus/commands`](../commands/README.md#schedule). Every column is `directory` except `custom` (`sensitive`, [`customColumn()`](#customcolumn-and-customindex)).
+
+### Tables
+
+| Table        | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event_type` | `name` (unique per org, `event_type_name_idx`), `color` (lower-case `#rrggbb`), `tracks_attendance`, `default_weight` (`numeric(5,2)`, `>= 0`), and `default_invitation_mode`.                                                                                                                                                                                                                                                                                                                                                               |
+| `production` | `ensemble_id`, `season_id`, `name` (not unique), `state`, `invitation_mode_override`, and `custom` (`production_custom_idx`). `production_ensemble_key`, the unique constraint `(org_id, id, ensemble_id)`, is the target of #33's same-ensemble references. Indexed on `season_id` and `(ensemble_id, state)`.                                                                                                                                                                                                                                      |
+| `event`      | `production_id` (NULL for a standalone event), `event_type_id`, `title`, `starts_at` and `ends_at` (`ends_at > starts_at`), `time_zone` (IANA, non-empty), `all_day` with `start_date`/`end_date` (set exactly when `all_day`, `end_date >= start_date`), `call_at` (at or before `starts_at`, never all-day), `location`, `status`, `public`, `weight_override` (`numeric(5,2)`, `>= 0`), `invitation_mode_override`, `schedule_changed_at`, and `custom` (`event_custom_idx`). `event_production_key` `(org_id, id, production_id)` is the target of #33's "this event belongs to this production" references. Indexed on `starts_at`, `(production_id, starts_at)`, and `event_type_id`. |
+
+- **Value lists.** `production_state_check`, `event_status_check`, and the three `*_invitation_mode*_check`s list literals, compared with the `@tactus/domain` lists by [`packages/test-db/src/schedule.test.ts`](../test-db/src/schedule.test.ts).
+- **No trigger for the state machine** (invariant 7): `production.transition` enforces it, because whether a move is an intended backward one is intent the database can't see.
+- **Weights** are `numeric(5,2)` in Drizzle's `string` mode, so `'2.00'` stays exact; #34's floor-rounded absence points depend on it.
+- **Migrations.** `0028_schedule` is generated. `0029` to `0031` are the `<table>_rls_audit` recipes.
+
+### SQL builders
+
+In [`src/queries/schedule.ts`](src/queries/schedule.ts), built with the `sql` template only. Pass the tables, or Drizzle aliases of them, joined in the outer query.
+
+- `effectiveWeight(event, eventType)` is `coalesce(event.weight_override, event_type.default_weight)`, an exact decimal string.
+- `effectiveInvitationMode(event, production, eventType)` is the first non-NULL of the event's override, the production's, and the type's default; left-join the production. It agrees with `effectiveInvitationMode()` in `@tactus/domain`.
+- `productionSpans()` is a parenthesized subquery of `(production_id, starts_at, ends_at)`: each production's earliest start and latest end over all its events, cancelled and all-day ones included.
+- `productionAnchors()` is a subquery of `(production_id, event_id, starts_at, ends_at)`: each production's last non-cancelled event by `(starts_at, id)`. `productionFirstEvents()` is its mirror, the first one. A production with no events, or only cancelled ones, has no row in either; one with no events has no span either.
+
 ## Custom fields
 
 Custom fields ([domain model §1](../../docs/domain-model.md#1-people-and-orgs), #116) are declared in [`src/schema/custom-fields.ts`](src/schema/custom-fields.ts). Their value lists and contracts (`CUSTOM_FIELD_ENTITIES`, `CUSTOM_FIELD_TYPES`, `CUSTOM_FIELD_VISIBILITY`, `CUSTOM_FIELD_KEY_PATTERN`, `CustomFieldOption`, `CustomValuesPatch`) are in `@tactus/domain`; the commands and `validateCustomValues()` are in [`@tactus/commands`](../commands/README.md#custom-fields).
@@ -481,7 +507,7 @@ Custom fields ([domain model §1](../../docs/domain-model.md#1-people-and-orgs),
 
 ### `customColumn()` and `customIndex()`
 
-In [`src/conventions.ts`](src/conventions.ts). Each entity with custom fields (`org_person` now; production and event in #32) declares:
+In [`src/conventions.ts`](src/conventions.ts). Each entity with custom fields (`org_person`, `production`, and `event`) declares:
 
 ```ts
 custom: customColumn(),

@@ -1,0 +1,152 @@
+// Shared lookups and timing resolution for the schedule commands (#32).
+import { Temporal } from '@tactus/clock';
+import { getOrg, schema, truncateInstant } from '@tactus/db';
+import {
+  allDayRange,
+  IanaTimeZone,
+  type EventTiming,
+  type InvitationMode,
+} from '@tactus/domain';
+import { and, eq } from 'drizzle-orm';
+import type { CommandTx } from '../define.ts';
+import { CommandNotFound, CommandRejected } from '../errors.ts';
+
+const { event, eventType, production, season } = schema;
+
+/** The tenant's event type, or `CommandNotFound`. */
+export async function findEventType(
+  tx: CommandTx,
+  orgId: string,
+  eventTypeId: string,
+): Promise<typeof eventType.$inferSelect> {
+  const [row] = await tx
+    .select()
+    .from(eventType)
+    .where(and(eq(eventType.orgId, orgId), eq(eventType.id, eventTypeId)));
+  if (!row) throw new CommandNotFound();
+  return row;
+}
+
+/** The tenant's production, or `CommandNotFound`. */
+export async function findProduction(
+  tx: CommandTx,
+  orgId: string,
+  productionId: string,
+): Promise<typeof production.$inferSelect> {
+  const [row] = await tx
+    .select()
+    .from(production)
+    .where(and(eq(production.orgId, orgId), eq(production.id, productionId)));
+  if (!row) throw new CommandNotFound();
+  return row;
+}
+
+/** The tenant's event, or `CommandNotFound`. */
+export async function findEvent(
+  tx: CommandTx,
+  orgId: string,
+  eventId: string,
+): Promise<typeof event.$inferSelect> {
+  const [row] = await tx
+    .select()
+    .from(event)
+    .where(and(eq(event.orgId, orgId), eq(event.id, eventId)));
+  if (!row) throw new CommandNotFound();
+  return row;
+}
+
+/** Throws `CommandNotFound` unless the tenant has the season. */
+export async function requireSeason(
+  tx: CommandTx,
+  orgId: string,
+  seasonId: string,
+): Promise<void> {
+  const [row] = await tx
+    .select({ id: season.id })
+    .from(season)
+    .where(and(eq(season.orgId, orgId), eq(season.id, seasonId)));
+  if (!row) throw new CommandNotFound();
+}
+
+/** A stored invitation-mode column, as the domain type. */
+export const asMode = (value: string | null): InvitationMode | null =>
+  value as InvitationMode | null;
+
+/** An event's stored timing columns. */
+export interface ResolvedTiming {
+  allDay: boolean;
+  startsAt: Temporal.Instant;
+  endsAt: Temporal.Instant;
+  timeZone: string;
+  startDate: Temporal.PlainDate | null;
+  endDate: Temporal.PlainDate | null;
+  callAt: Temporal.Instant | null;
+}
+
+/**
+ * `zone` as Temporal names it (`europe/london` → `Europe/London`), or `invalid_time_zone` (422) for
+ * an offset, an unknown ID, or anything else `IanaTimeZone` refuses.
+ */
+function checkTimeZone(zone: string): string {
+  if (!IanaTimeZone.safeParse(zone).success) {
+    throw new CommandRejected('invalid_time_zone', { status: 422 });
+  }
+  return Temporal.Instant.fromEpochMilliseconds(0).toZonedDateTimeISO(zone)
+    .timeZoneId;
+}
+
+/**
+ * The columns for `timing`, in `timing.timeZone` or else `defaultZone()` (the org's on create, the
+ * event's on update). All-day instants are derived from the dates in that zone; instants are truncated
+ * to microseconds, as Postgres stores them. Rejects, in this order, with `invalid_time_zone`,
+ * `invalid_range` (the end at or before the start, or the last day before the first), and
+ * `invalid_call_time` (a call after the start), all 422.
+ */
+export async function resolveTiming(
+  timing: EventTiming,
+  defaultZone: () => Promise<string>,
+): Promise<ResolvedTiming> {
+  const timeZone = checkTimeZone(timing.timeZone ?? (await defaultZone()));
+  const invalidRange = () =>
+    new CommandRejected('invalid_range', { status: 422 });
+  if (timing.allDay) {
+    const startDate = Temporal.PlainDate.from(timing.startDate);
+    const endDate = Temporal.PlainDate.from(timing.endDate);
+    if (Temporal.PlainDate.compare(endDate, startDate) < 0) {
+      throw invalidRange();
+    }
+    const range = allDayRange(startDate, endDate, timeZone);
+    return {
+      allDay: true,
+      startsAt: range.from,
+      endsAt: range.to,
+      timeZone,
+      startDate,
+      endDate,
+      callAt: null,
+    };
+  }
+  const startsAt = truncateInstant(Temporal.Instant.from(timing.startsAt));
+  const endsAt = truncateInstant(Temporal.Instant.from(timing.endsAt));
+  if (Temporal.Instant.compare(endsAt, startsAt) <= 0) throw invalidRange();
+  const callAt =
+    timing.callAt == null
+      ? null
+      : truncateInstant(Temporal.Instant.from(timing.callAt));
+  if (callAt !== null && Temporal.Instant.compare(callAt, startsAt) > 0) {
+    throw new CommandRejected('invalid_call_time', { status: 422 });
+  }
+  return {
+    allDay: false,
+    startsAt,
+    endsAt,
+    timeZone,
+    startDate: null,
+    endDate: null,
+    callAt,
+  };
+}
+
+/** The org's time zone, for a new event with none given. */
+export const orgTimeZone = (tx: CommandTx) => async (): Promise<string> =>
+  (await getOrg(tx)).timeZone;

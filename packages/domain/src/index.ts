@@ -2,4 +2,5 @@
 export * from './custom-fields.ts';
 export * from './events/index.ts';
 export * from './people/index.ts';
+export * from './schedule.ts';
 export * from './structure.ts';

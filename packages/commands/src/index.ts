@@ -21,5 +21,6 @@ export type {
 } from './jobs.ts';
 export * from './people/index.ts';
 export { commands } from './registry.ts';
+export * from './schedule/index.ts';
 export * from './structure/index.ts';
 export { runCommand, withReadTransaction } from './run.ts';

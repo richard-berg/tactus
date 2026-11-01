@@ -156,6 +156,44 @@ describe('the product event union', () => {
         changed: ['label', 'options'],
       },
       'custom_field.retired': { fieldId: ID },
+      'event_type.defined': { eventTypeId: ID, name: 'Rehearsal' },
+      'event_type.changed': {
+        eventTypeId: ID,
+        changedFields: ['default_weight'],
+      },
+      'production.created': {
+        productionId: ID,
+        ensembleId: ID,
+        seasonId: ID,
+        name: 'Synthetic Spring Concert',
+        state: 'confirmed',
+      },
+      'production.changed': {
+        productionId: ID,
+        changedFields: ['name', 'custom'],
+      },
+      'production.state_changed': {
+        productionId: ID,
+        from: 'confirmed',
+        to: 'polling',
+        direction: 'backward',
+      },
+      'event.created': {
+        eventId: ID,
+        productionId: null,
+        eventTypeId: ID,
+        title: 'Synthetic rehearsal',
+        startsAt: '2026-11-03T00:00:00Z',
+        endsAt: '2026-11-03T02:30:00Z',
+        allDay: false,
+        status: 'scheduled',
+      },
+      'event.changed': {
+        eventId: ID,
+        changedFields: ['starts_at', 'call_at'],
+        scheduleChanged: true,
+      },
+      'event.cancelled': { eventId: ID, productionId: ID, from: 'scheduled' },
     };
     expect(types).toEqual(Object.keys(examples));
     for (const [type, payload] of Object.entries(examples)) {

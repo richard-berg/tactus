@@ -24,6 +24,7 @@ export * from './conventions.ts';
 export * from './facts.ts';
 export { migrate, MIGRATIONS_FOLDER, WORKER_SCHEMA } from './migrate.ts';
 export * from './people.ts';
+export * from './queries/schedule.ts';
 export * from './queries/structure.ts';
 export * as schema from './schema/index.ts';
 export * from './temporal.ts';

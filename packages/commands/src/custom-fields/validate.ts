@@ -9,8 +9,9 @@ import {
   type CustomFieldEntity,
   type CustomFieldOption,
   type CustomValue,
+  type CustomValues,
 } from '@tactus/domain';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { z } from 'zod';
 import type { CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
@@ -201,4 +202,29 @@ export function sameCustomValue(a: unknown, b: unknown): boolean {
     return a.length === b.length && a.every((item, i) => item === b[i]);
   }
   return a === b;
+}
+
+/**
+ * The SQL that applies the patched `keys` whose merged value differs from `current` to a `custom`
+ * column, or `undefined` if none differ. `merged` is `validateCustomValues()`'s result. Merged in SQL,
+ * so a concurrent edit to other keys isn't lost.
+ */
+export function customPatch(
+  column: SQLWrapper,
+  current: Record<string, unknown>,
+  merged: Record<string, unknown>,
+  keys: readonly string[],
+): SQL<CustomValues> | undefined {
+  const set: Record<string, unknown> = {};
+  const removed: string[] = [];
+  for (const key of keys) {
+    if (sameCustomValue(current[key], merged[key])) continue;
+    if (Object.hasOwn(merged, key)) set[key] = merged[key];
+    else removed.push(key);
+  }
+  if (Object.keys(set).length === 0 && removed.length === 0) return undefined;
+  return sql<CustomValues>`(${column} - array[${sql.join(
+    removed.map((key) => sql`${key}`),
+    sql`, `,
+  )}]::text[]) || ${JSON.stringify(set)}::jsonb`;
 }

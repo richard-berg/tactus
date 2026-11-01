@@ -3,10 +3,12 @@
 import type { CommandDefinition } from './define.ts';
 import { customFieldCommands } from './custom-fields/index.ts';
 import { peopleCommands } from './people/index.ts';
+import { scheduleCommands } from './schedule/index.ts';
 import { structureCommands } from './structure/index.ts';
 
 export const commands: readonly CommandDefinition[] = [
   ...(peopleCommands as readonly CommandDefinition[]),
   ...(structureCommands as readonly CommandDefinition[]),
   ...(customFieldCommands as readonly CommandDefinition[]),
+  ...(scheduleCommands as readonly CommandDefinition[]),
 ];

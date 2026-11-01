@@ -197,6 +197,34 @@
       "when": 1793564312717,
       "tag": "0027_custom_field_def_rls_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1793567472386,
+      "tag": "0028_schedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1793567479329,
+      "tag": "0029_event_type_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1793567480178,
+      "tag": "0030_production_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1793567481032,
+      "tag": "0031_event_rls_audit",
+      "breakpoints": true
     }
   ]
 }

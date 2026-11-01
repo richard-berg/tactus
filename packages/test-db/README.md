@@ -83,6 +83,17 @@ dbTest('reads as org A', async ({ db }) => {
 - `SYNTHETIC_ENSEMBLES`, `SYNTHETIC_SECTIONS`, and `SYNTHETIC_SEASONS` are the rows as Drizzle reads them back.
 - [src/structure.test.ts](src/structure.test.ts) covers the tables' isolation and constraints, invariants 1, 3, 13, 42, and 45, the cycle trigger (including two concurrent re-parentings), `sectionSubtree()`, `seasonContaining()`, and `seedStructure()` itself.
 
+## Product fixtures: schedule
+
+[src/fixtures/product/schedule.ts](src/fixtures/product/schedule.ts), exported from `@tactus/test-db/fixtures`, seeds event types, productions, and events (#32) on top of `seedStructure()`. Titles are generic.
+
+- `seedSchedule(migrator)` runs `seedStructure()`, then writes each org's event types, productions, and events inside `asTenant()` at `SYNTHETIC_NOW`. It's idempotent within a database, and it writes directly.
+- **Event types** (`ORG_A_EVENT_TYPES`, `ORG_B_EVENT_TYPES`): Rehearsal (tracks attendance, weight 1, `rsvp`), Concert (tracks, 1, `must_attend`), Board (doesn't track, 1, `calendar_only`), and Social (doesn't track, 0, `rsvp`).
+- **Productions** (`ORG_A_PRODUCTIONS`, `ORG_B_PRODUCTIONS`), each org's in its default ensemble: `spring` ("Synthetic Spring Concert", `completed`, 2025-26) and `winter` ("Synthetic Winter Concert", `confirmed`, 2026-27). Org A also has `gig` ("Synthetic Gig", `polling`, 2026-27).
+- **Events** (`ORG_A_EVENTS`, `ORG_B_EVENTS`): each `spring` and `winter` has four rehearsals (the third, `retreat`, is "Synthetic retreat" with weight override 2) and a public concert with a call time. Org A's `winter` also starts with a cancelled rehearsal (`cancelledRehearsal`) and has an all-day Social from 2026-11-27 to 2026-11-29 (`allDay`); its `gig` has two `tentative` concerts; and `social` is a standalone Social. Org A's zone is `America/New_York` and org B's `Europe/London`.
+- `SYNTHETIC_EVENT_TYPES`, `SYNTHETIC_PRODUCTIONS`, and `SYNTHETIC_EVENTS` are the rows as Drizzle reads them back.
+- [src/schedule.test.ts](src/schedule.test.ts) covers the tables' coverage, isolation, and constraints, invariant 1, the builders (`effectiveWeight()`, `effectiveInvitationMode()`, spans, anchors, and first events), and `seedSchedule()` itself.
+
 ## Product fixtures: custom fields
 
 [src/fixtures/product/custom-fields.ts](src/fixtures/product/custom-fields.ts), exported from `@tactus/test-db/fixtures`, seeds custom fields (#116) on top of `seedOrgs()`. Values are synthetic.

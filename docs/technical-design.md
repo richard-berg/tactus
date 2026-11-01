@@ -789,6 +789,7 @@ Entities are in [domain-model.md](domain-model.md) §3 and §12.
   - Every event stores UTC instants plus an IANA time zone, which defaults to the org's.
   - All date and time math uses **Temporal** (polyfilled where it isn't native), never `Date`, and gets the current time from the injected `Clock` (ADR-024).
   - All-day events store dates in the event's time zone. Events may span several days.
+  - **Built (2026-11, #32):** an all-day event stores its inclusive `start_date`/`end_date` **and** the derived `starts_at`/`ends_at` (start of the first day to start of the day after the last, in its zone), written together only by the commands, so every range query works on instants. A time zone is checked against IANA IDs with Temporal before it's stored (offsets are refused). `schedule_changed_at` is set by `event.update` when the start, end, or call time changes, including through new all-day dates or a new zone; a title or location change leaves it alone. See "Schedule" in [`packages/commands/README.md`](../packages/commands/README.md#schedule).
 - **Display:** times are shown in the event's time zone. If the viewer's display zone differs, their local time is shown as well. Each person has a display zone, which defaults to the device's.
 - **Call time:** performers' views and their personal feeds start the entry at the call time and show the performance time in the title or description (e.g., "Concert 7:30"). Public and audience-facing views use the start time.
 - **Recurring events:**

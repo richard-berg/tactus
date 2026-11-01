@@ -16,7 +16,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import {
-  sameCustomValue,
+  customPatch,
   validateCustomValues,
 } from '../custom-fields/validate.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
@@ -83,29 +83,6 @@ export const UpdateOrgPersonInput = z
 export type UpdateOrgPersonInput = z.infer<typeof UpdateOrgPersonInput>;
 
 /**
- * The SQL that applies the custom keys that differ from `current` to the stored `custom` value, or
- * `undefined` if none differ. Merged in SQL, so a concurrent edit to other keys isn't lost.
- */
-function customUpdate(
-  current: Record<string, unknown>,
-  merged: Record<string, unknown>,
-  keys: readonly string[],
-) {
-  const set: Record<string, unknown> = {};
-  const removed: string[] = [];
-  for (const key of keys) {
-    if (sameCustomValue(current[key], merged[key])) continue;
-    if (Object.hasOwn(merged, key)) set[key] = merged[key];
-    else removed.push(key);
-  }
-  if (Object.keys(set).length === 0 && removed.length === 0) return undefined;
-  return sql<CustomValues>`(${orgPerson.custom} - array[${sql.join(
-    removed.map((key) => sql`${key}`),
-    sql`, `,
-  )}]::text[]) || ${JSON.stringify(set)}::jsonb`;
-}
-
-/**
  * Changes the org's copy of an OrgPerson's profile and its custom values, only where they differ, and
  * emits `org_person.updated` with the changed shareable fields, plus `custom` if any custom value
  * changed (never which). An admin's edit (any actor but a `system` one, such as an import) also adds
@@ -133,7 +110,7 @@ export async function updateOrgPerson(
     ),
   );
   const shared = SHARED_PROFILE_FIELDS.filter((field) => units.has(field));
-  let custom: ReturnType<typeof customUpdate>;
+  let custom: ReturnType<typeof customPatch>;
   if (input.custom !== undefined) {
     const merged = await validateCustomValues(
       tx,
@@ -141,7 +118,12 @@ export async function updateOrgPerson(
       input.custom,
       current.custom,
     );
-    custom = customUpdate(current.custom, merged, Object.keys(input.custom));
+    custom = customPatch(
+      orgPerson.custom,
+      current.custom,
+      merged,
+      Object.keys(input.custom),
+    );
     if (custom) units.add('custom');
   }
   const changed = ORG_PERSON_UPDATED_FIELDS.filter((field) => units.has(field));
