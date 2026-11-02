@@ -29,7 +29,7 @@ import { tenantOf } from '../people/profile.ts';
 import { findEnsemble } from '../structure/shared.ts';
 import { findProduction, requireSeason } from './shared.ts';
 
-const { production } = schema;
+const { production, productionSectionOverride } = schema;
 
 const isCreateState = (
   state: ProductionState,
@@ -92,7 +92,8 @@ export const createProductionCommand = defineCommand({
  * Changes a production's ensemble, season, name, invitation-mode override, or custom values, only
  * where they differ, and emits `production.changed` with their column names (`custom` without its
  * keys). The state isn't changed here. If nothing differs it writes and emits nothing. Another org's
- * production, ensemble, or season is `CommandNotFound`.
+ * production, ensemble, or season is `CommandNotFound`. Changing the ensemble of a production with
+ * section overrides is `production_has_section_overrides` (409, #33).
  */
 export async function updateProduction(
   tx: CommandTx,
@@ -108,6 +109,23 @@ export async function updateProduction(
     input.ensembleId !== current.ensembleId
   ) {
     await findEnsemble(tx, orgId, input.ensembleId);
+    // Decision 6 of #33: the overrides' sections are in the old ensemble. The foreign key's cascade
+    // would fail with 23503 anyway; this names the reason.
+    const [override] = await tx
+      .select({ id: productionSectionOverride.id })
+      .from(productionSectionOverride)
+      .where(
+        and(
+          eq(productionSectionOverride.orgId, orgId),
+          eq(productionSectionOverride.productionId, current.id),
+        ),
+      )
+      .limit(1);
+    if (override) {
+      throw new CommandRejected('production_has_section_overrides', {
+        status: 409,
+      });
+    }
     set.ensembleId = input.ensembleId;
     names.add('ensemble_id');
   }

@@ -1,0 +1,222 @@
+// `roster.set_state` and `recordRosterHistory()` (#33): a person's roster state in a production is a
+// time-ranged fact (#29, ADR-022), written in #31's two shapes:
+// - *set* (`roster.set_state`) is `replaceFact()` at an instant. It splices the timeline: entries for
+//   the key that start after `at` are deleted (C6).
+// - *record history* (`recordRosterHistory()`) is `openFact()` with a given, possibly closed, range,
+//   for imports (#132) and #41's generator. It must not overlap.
+import { Temporal } from '@tactus/clock';
+import {
+  activeAt,
+  closeFact,
+  openFact,
+  replaceFact,
+  schema,
+  truncateInstant,
+  uuidv7,
+  type InstantRange,
+} from '@tactus/db';
+import { SetRosterStateInput, type RosterCategory } from '@tactus/domain';
+import { and, eq } from 'drizzle-orm';
+import type { HandlerContext } from '../context.ts';
+import { defineCommand, type CommandTx } from '../define.ts';
+import { operatorOnly } from '../people/policies.ts';
+import { tenantOf } from '../people/profile.ts';
+import { findProduction } from '../schedule/shared.ts';
+import { requireOrgPerson } from '../structure/shared.ts';
+import { asRosterCategory, findRosterStateDef } from './states.ts';
+
+const { rosterEntry, rosterStateDef } = schema;
+
+type Key = { orgId: string; orgPersonId: string; productionId: string };
+
+/** A roster state as events carry it. */
+interface StateRef {
+  rosterStateDefId: string;
+  category: RosterCategory;
+}
+
+/** Checks that the OrgPerson, production, and state (if any) exist (`CommandNotFound`). */
+async function checkEntry(
+  tx: CommandTx,
+  key: Key,
+  rosterStateDefId: string | null,
+): Promise<StateRef | null> {
+  await requireOrgPerson(tx, key.orgId, key.orgPersonId);
+  await findProduction(tx, key.orgId, key.productionId);
+  if (rosterStateDefId === null) return null;
+  const def = await findRosterStateDef(tx, key.orgId, rosterStateDefId);
+  return { rosterStateDefId, category: asRosterCategory(def.category) };
+}
+
+const keyWhere = (key: Key) =>
+  and(
+    eq(rosterEntry.orgId, key.orgId),
+    eq(rosterEntry.orgPersonId, key.orgPersonId),
+    eq(rosterEntry.productionId, key.productionId),
+  );
+
+/** The key's state at `at`, or `null`. */
+async function stateAt(
+  tx: CommandTx,
+  key: Key,
+  at: Temporal.Instant,
+): Promise<StateRef | null> {
+  const [row] = await tx
+    .select({
+      rosterStateDefId: rosterEntry.rosterStateDefId,
+      category: rosterStateDef.category,
+    })
+    .from(rosterEntry)
+    .innerJoin(
+      rosterStateDef,
+      and(
+        eq(rosterStateDef.orgId, rosterEntry.orgId),
+        eq(rosterStateDef.id, rosterEntry.rosterStateDefId),
+      ),
+    )
+    .where(and(keyWhere(key), activeAt(rosterEntry.validDuring, at)));
+  return row
+    ? {
+        rosterStateDefId: row.rosterStateDefId,
+        category: asRosterCategory(row.category),
+      }
+    : null;
+}
+
+/** The key's open entry, read without locking. */
+async function openEntry(
+  tx: CommandTx,
+  key: Key,
+): Promise<{ rosterStateDefId: string; from: Temporal.Instant } | undefined> {
+  const rows = await tx
+    .select({
+      rosterStateDefId: rosterEntry.rosterStateDefId,
+      validDuring: rosterEntry.validDuring,
+    })
+    .from(rosterEntry)
+    .where(keyWhere(key));
+  const open = rows.find((row) => row.validDuring.to === null);
+  return (
+    open && {
+      rosterStateDefId: open.rosterStateDefId,
+      from: open.validDuring.from,
+    }
+  );
+}
+
+/**
+ * Makes `rosterStateDefId` the person's roster state in the production from `at` (default: the
+ * command's instant) onward, with `replaceFact()`: it closes the current entry at `at`, deletes the
+ * key's entries that start after `at` (C6), and opens `[at, )`. `null` only closes the current entry
+ * (`closeFact()`). Emits one `roster_entry.state_changed` with the state at `at` before and after. The
+ * same state as the current one changes nothing and emits nothing. `at` inside a closed entry fails
+ * with `fact_overlap` (corrections are a later task). The state row is locked `FOR SHARE`, so its
+ * category can't change underneath (decision 7).
+ */
+export async function setRosterState(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: SetRosterStateInput,
+): Promise<{ changed: boolean; rosterEntryId: string | null }> {
+  const key: Key = {
+    orgId: tenantOf(ctx),
+    orgPersonId: input.orgPersonId,
+    productionId: input.productionId,
+  };
+  const at = truncateInstant(
+    input.at === undefined ? ctx.now : Temporal.Instant.from(input.at),
+  );
+  const to = await checkEntry(tx, key, input.rosterStateDefId);
+  // Locks assign a transaction ID, so a no-op is found before any (invariant 41). An open entry with
+  // the same state that started at or before `at` already says it.
+  const open = await openEntry(tx, key);
+  const unchanged =
+    input.rosterStateDefId === null
+      ? open === undefined
+      : open?.rosterStateDefId === input.rosterStateDefId &&
+        Temporal.Instant.compare(open.from, at) <= 0;
+  if (unchanged) return { changed: false, rosterEntryId: null };
+  const from = await stateAt(tx, key, at);
+  let rosterEntryId: string | null = null;
+  let changed: boolean;
+  if (input.rosterStateDefId === null) {
+    const closed = await closeFact(tx, rosterEntry, { key, at });
+    changed = closed.closedId !== null || closed.deletedIds.length > 0;
+  } else {
+    await findRosterStateDef(tx, key.orgId, input.rosterStateDefId, 'share');
+    rosterEntryId = uuidv7(ctx.clock);
+    const replaced = await replaceFact(tx, rosterEntry, {
+      key,
+      at,
+      id: rosterEntryId,
+      values: { rosterStateDefId: input.rosterStateDefId },
+    });
+    changed = replaced.changed;
+  }
+  // Only when a concurrent command made the same change first. The rows are locked by then, so
+  // runCommand() refuses with CommandWithoutEventError and the caller can retry.
+  if (!changed) return { changed: false, rosterEntryId: null };
+  await tx.emit({
+    type: 'roster_entry.state_changed',
+    orgPersonId: key.orgPersonId,
+    productionId: key.productionId,
+    from,
+    to,
+    at: at.toString(),
+  });
+  return { changed: true, rosterEntryId };
+}
+
+export const setRosterStateCommand = defineCommand({
+  type: 'roster.set_state',
+  scope: 'org',
+  input: SetRosterStateInput,
+  system: ['seed.synthetic'],
+  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  handler: setRosterState,
+});
+
+export interface RecordRosterHistoryInput {
+  orgPersonId: string;
+  productionId: string;
+  rosterStateDefId: string;
+  /** Such as `seasonRange()` of an imported season, open-ended (#132). */
+  validDuring: InstantRange;
+}
+
+/**
+ * Inserts a roster entry with the given, possibly closed, range (`openFact()`), for imports (#132) and
+ * #41's generator; there's no command. It checks what `roster.set_state` checks. An overlap with the
+ * key's other entries fails with `23P01`, which `runCommand()` reports as `fact_overlap`. Emits
+ * `roster_entry.state_changed` at `validDuring.from`, from `null`.
+ */
+export async function recordRosterHistory(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: RecordRosterHistoryInput,
+): Promise<{ rosterEntryId: string }> {
+  const key: Key = {
+    orgId: tenantOf(ctx),
+    orgPersonId: input.orgPersonId,
+    productionId: input.productionId,
+  };
+  const from = truncateInstant(input.validDuring.from);
+  const to = await checkEntry(tx, key, input.rosterStateDefId);
+  await findRosterStateDef(tx, key.orgId, input.rosterStateDefId, 'share');
+  const rosterEntryId = uuidv7(ctx.clock);
+  await openFact(tx, rosterEntry, {
+    ...key,
+    id: rosterEntryId,
+    rosterStateDefId: input.rosterStateDefId,
+    validDuring: input.validDuring,
+  });
+  await tx.emit({
+    type: 'roster_entry.state_changed',
+    orgPersonId: key.orgPersonId,
+    productionId: key.productionId,
+    from: null,
+    to,
+    at: from.toString(),
+  });
+  return { rosterEntryId };
+}

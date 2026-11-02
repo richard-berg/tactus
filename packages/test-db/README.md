@@ -112,6 +112,17 @@ dbTest('reads as org A', async ({ db }) => {
 - `SYNTHETIC_ATTENDANCE_VALUES`, `SYNTHETIC_RSVPS`, and `SYNTHETIC_ATTENDANCE` are the rows as Drizzle reads them back.
 - [src/attendance.test.ts](src/attendance.test.ts) covers coverage, isolation, invariants 1, 4, 5, 6, and 19 (including a concurrent cancellation), the arithmetic property test, `countedAttendance()`, `recordedAsOf()`, and `seedAttendance()` itself.
 
+## Product fixtures: rosters
+
+[src/fixtures/product/rosters.ts](src/fixtures/product/rosters.ts), exported from `@tactus/test-db/fixtures`, seeds roster states, entries, and overrides (#33) on top of `seedSchedule()`. IDs use four-digit suffixes starting `1` (`…000000001001`), clear of the other fixtures'.
+
+- `seedRosters(migrator)` runs `seedSchedule()`, then writes each org's rows inside `asTenant()` at `SYNTHETIC_NOW`. It's idempotent within a database, and it writes directly.
+- **States** (`ORG_A_ROSTER_STATES`, `ORG_B_ROSTER_STATES`): the ADR-024 preset, Yes (`on_roster`), Partial (`on_roster`), Maybe (`candidate`), and No (`off_roster`).
+- **Entries** (`SYNTHETIC_ROSTER_ENTRIES`), open from each production's season start unless noted. Org A's spring: the linked person and the tenor Yes, the alto No, and the bass Maybe then Yes at `SPRING_ROSTER_CHANGE` (between rehearsals 1 and 2). Winter: the linked person Yes, the alto Partial, the tenor Maybe then Yes at `WINTER_ROSTER_CHANGE` (future-dated at `SYNTHETIC_NOW`), and no entry for the bass. Gig: the linked person Yes, the alto Maybe, the tenor No, and no entry for the bass. Org B: Yes and No in spring, Partial and Maybe in winter.
+- **Event overrides** (`ORG_A_ROSTER_EVENT_OVERRIDES`, `SYNTHETIC_ROSTER_EVENT_OVERRIDES`): the Partial alto is off for winter rehearsal 2 (the ADR-024 case); the bass, with no entry, is on for the winter concert; the Maybe alto is on for the gig's first option. Org B's linked person is off for its winter rehearsal 1.
+- **Section overrides** (`SYNTHETIC_SECTION_OVERRIDES`): org A's tenor (assigned T2) sings T1 in winter; org B's soprano sings S2 in winter.
+- [src/rosters.test.ts](src/rosters.test.ts) covers coverage, isolation, invariant 1, the checks and list checks, invariants 3 and 42 for `roster_entry`, invariant 11 and the cascades, every builder (including the scalar and set forms agreeing on every pair, and composition with a column `at`), and `seedRosters()` itself.
+
 ## Product fixtures: custom fields
 
 [src/fixtures/product/custom-fields.ts](src/fixtures/product/custom-fields.ts), exported from `@tactus/test-db/fixtures`, seeds custom fields (#116) on top of `seedOrgs()`. Values are synthetic.

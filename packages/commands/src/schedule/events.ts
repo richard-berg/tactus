@@ -22,6 +22,7 @@ import {
   validateCustomValues,
 } from '../custom-fields/validate.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
+import { CommandRejected } from '../errors.ts';
 import { operatorOnly } from '../people/policies.ts';
 import { tenantOf } from '../people/profile.ts';
 import {
@@ -33,7 +34,7 @@ import {
   type ResolvedTiming,
 } from './shared.ts';
 
-const { event } = schema;
+const { event, rosterEventOverride } = schema;
 
 /**
  * Inserts an event and emits `event.created`. `timing` is a timed range (with an optional call time)
@@ -146,7 +147,8 @@ function timingChanges(
  * none), and an omitted zone keeps the event's; it's checked as for `event.create`. If the start, end,
  * or call time changes, including through all-day dates or a new zone, `schedule_changed_at` becomes
  * the command's instant and `scheduleChanged` is true. The status changes only through
- * `event.set_status`. If nothing differs it writes and emits nothing.
+ * `event.set_status`. If nothing differs it writes and emits nothing. Making an event with roster
+ * overrides standalone is `event_has_roster_overrides` (409, #33).
  */
 export async function updateEvent(
   tx: CommandTx,
@@ -167,6 +169,24 @@ export async function updateEvent(
   ) {
     if (input.productionId !== null) {
       await findProduction(tx, orgId, input.productionId);
+    } else {
+      // #33: its roster overrides need a production. The foreign key's cascade would fail with 23502
+      // anyway; this names the reason. Moving to another production carries them along.
+      const [override] = await tx
+        .select({ id: rosterEventOverride.id })
+        .from(rosterEventOverride)
+        .where(
+          and(
+            eq(rosterEventOverride.orgId, orgId),
+            eq(rosterEventOverride.eventId, current.id),
+          ),
+        )
+        .limit(1);
+      if (override) {
+        throw new CommandRejected('event_has_roster_overrides', {
+          status: 409,
+        });
+      }
     }
     change('production_id', { productionId: input.productionId });
   }

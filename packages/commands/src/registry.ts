@@ -4,6 +4,7 @@ import type { CommandDefinition } from './define.ts';
 import { attendanceCommands } from './attendance/index.ts';
 import { customFieldCommands } from './custom-fields/index.ts';
 import { peopleCommands } from './people/index.ts';
+import { rosterCommands } from './rosters/index.ts';
 import { scheduleCommands } from './schedule/index.ts';
 import { structureCommands } from './structure/index.ts';
 import { taxonomyCommands } from './taxonomy/index.ts';
@@ -15,4 +16,5 @@ export const commands: readonly CommandDefinition[] = [
   ...(scheduleCommands as readonly CommandDefinition[]),
   ...(taxonomyCommands as readonly CommandDefinition[]),
   ...(attendanceCommands as readonly CommandDefinition[]),
+  ...(rosterCommands as readonly CommandDefinition[]),
 ];

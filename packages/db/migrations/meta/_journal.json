@@ -309,6 +309,48 @@
       "when": 1793570223560,
       "tag": "0043_attendance_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1793578224752,
+      "tag": "0044_rosters",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1793578230563,
+      "tag": "0045_roster_state_def_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1793578231420,
+      "tag": "0046_roster_entry_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1793578232278,
+      "tag": "0047_roster_event_override_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1793578233126,
+      "tag": "0048_production_section_override_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1793578233987,
+      "tag": "0049_rosters_constraints",
+      "breakpoints": true
     }
   ]
 }

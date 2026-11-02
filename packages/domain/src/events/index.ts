@@ -8,6 +8,7 @@ import {
   type EventOf,
 } from './define.ts';
 import { peopleEvents } from './people.ts';
+import { rosterEvents } from './rosters.ts';
 import { scheduleEvents } from './schedule.ts';
 import { structureEvents } from './structure.ts';
 import { taxonomyEvents } from './taxonomy.ts';
@@ -17,6 +18,7 @@ export * from './custom-fields.ts';
 export * from './define.ts';
 export { assertPayloadShape, directoryText } from './payload.ts';
 export * from './people.ts';
+export * from './rosters.ts';
 export * from './schedule.ts';
 export * from './structure.ts';
 export * from './taxonomy.ts';
@@ -32,6 +34,7 @@ const definitions = [
   ...scheduleEvents,
   ...taxonomyEvents,
   ...attendanceEvents,
+  ...rosterEvents,
 ] as const satisfies readonly EventDefinition[];
 
 export const eventDefinitions: readonly EventDefinition[] = definitions;

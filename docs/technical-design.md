@@ -725,6 +725,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
 
   - **Interview (2026-11-01):** imported seasons start on 1 September by default (editable). Events without times are imported as all-day events.
   - **Built (2026-11, #31):** a season's inclusive dates become instants with `seasonRange(season, org.timeZone)` from `@tactus/domain`, and the importer writes "a SectionAssignment covering that season" with the operation `recordSectionHistory()` from `@tactus/commands`, which inserts that given range and refuses an overlap (`fact_overlap`). See "Structure" in [`packages/commands/README.md`](../packages/commands/README.md#structure).
+  - **Built (2026-11, #33):** the importer writes each Monday status as a RosterEntry with the operation `recordRosterHistory()` (from the season start, open-ended), and a Partial singer's CG forecast of 0 as `setRosterEventOverride()` with `off_roster`, both from `@tactus/commands`. Who is "expected at this event" (#62–#64) is `effectiveRosterStatuses()` in `@tactus/db`, evaluated at each event's start, and the debrief's section subtotals use `eventSections()`. See "Rosters" in [`packages/commands/README.md`](../packages/commands/README.md#rosters).
 
 - **History:** import everything both systems have.
 - **Import scope by cutover:**

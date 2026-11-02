@@ -13,6 +13,12 @@ export {
   personOrgLink,
   platformOperator,
 } from './people.ts';
+export {
+  productionSectionOverride,
+  rosterEntry,
+  rosterEventOverride,
+  rosterStateDef,
+} from './rosters.ts';
 export { event, eventType, production } from './schedule.ts';
 export { ensemble, season, section, sectionAssignment } from './structure.ts';
 export {

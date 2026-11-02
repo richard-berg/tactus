@@ -274,6 +274,35 @@ describe('the product event union', () => {
         source: 'leave',
         recordedAt: '2026-10-29T12:00:00Z',
       },
+      'roster_state_def.defined': {
+        rosterStateDefId: ID,
+        name: 'Partial',
+        category: 'on_roster',
+      },
+      'roster_state_def.changed': {
+        rosterStateDefId: ID,
+        changedFields: ['color'],
+      },
+      'roster_entry.state_changed': {
+        orgPersonId: ID,
+        productionId: ID,
+        from: { rosterStateDefId: ID, category: 'candidate' },
+        to: null,
+        at: '2026-11-12T00:00:00Z',
+      },
+      'roster_event_override.changed': {
+        orgPersonId: ID,
+        eventId: ID,
+        productionId: ID,
+        from: null,
+        to: 'off_roster',
+      },
+      'production_section_override.changed': {
+        orgPersonId: ID,
+        productionId: ID,
+        fromSectionId: null,
+        toSectionId: ID,
+      },
     };
     expect(types).toEqual(Object.keys(examples));
     for (const [type, payload] of Object.entries(examples)) {
