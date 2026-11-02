@@ -1,9 +1,10 @@
 # @tactus/audience
 
-Pure audience semantics (domain model section 5, #37). No database, SQL, HTTP, or
-clock reads: callers supply `AudienceContext.now` and an org-scoped
-`AudienceCatalog`. Use the injected clock's instant, including a pretend instant
-under time travel.
+Audience semantics and the server-side SQL compiler (domain model section 5,
+#37 and #38). Defaults, validation, and resolution remain pure: callers supply
+`AudienceContext.now` and an org-scoped `AudienceCatalog`. Nothing reads a clock
+or makes HTTP requests. Use the injected clock's instant, including a pretend
+instant under time travel.
 
 ## Two phases
 
@@ -65,6 +66,63 @@ is never consulted here.
 Add the domain schema and inferred type first, including strict bounded slots
 and JSON Schema coverage. Then implement positional defaults, structural/catalog
 validation, resolved types and resolution here, followed by compilation and
-reference-evaluator/fuzz coverage (#38–#39). Update domain-model section 5 and
+reference-evaluator/fuzz coverage (#38 and #39). Update domain-model section 5 and
 test each acceptance criterion. Phase 1 operands are deliberately rejected until
 their tables and implementations exist.
+
+## Database API (#38)
+
+- `loadAudienceCatalog(client, { orgId, expr })`: load only reachable groups and
+  field definitions, plus tenant-local structure, positions, and seasons.
+- `compileAudience(resolved, { orgId, now })`: return `{ query, text, params }`.
+  `query` is embeddable Drizzle SQL selecting `org_person_id`.
+- `evaluateAudience(client, expr, { orgId, now, subject? })`: resolve and run one
+  membership statement, returning sorted distinct OrgPerson IDs.
+- `isAudienceMember(client, expr, { orgId, now, orgPersonId, subject? })`: restrict
+  that statement to one person, live, without consuming user AST depth limits.
+- `isInExpressionGroup(client, { orgId, groupId, orgPersonId, at })`: evaluate a
+  group's expression live; return false for manual, unknown, and foreign groups.
+  Expression errors propagate, so permission callers must fail closed.
+- `resolvedShape(resolved)`: the shape-only representation used by invariance
+  tests and the later fuzz suite.
+
+Callers own the transaction, tenant setting, and clock. Evaluation first checks
+`current_setting('tactus.org_id', true)`; a mismatch throws `tenantMismatch`
+before any catalog or membership query. Only `evaluateAudience()` or a caller
+already holding the matching tenant may execute compiled SQL. No cross-request
+caches or materialized membership reads are used.
+
+The compiler supports people, sections, manual/expression groups, positions,
+roles, and custom fields. Production/event operands (#120), history operands,
+and `atFact` (#119) throw `operandNotSupported` until implemented.
+
+## SQL security contract
+
+1. One membership statement selects from the org's OrgPersons, ordered by ID.
+2. Every operand is a never-NULL predicate (`exists` or `coalesce(..., false)`).
+   NOT is exactly the complement inside that universe, including unset fields.
+3. Every table reference explicitly filters its tenant, in addition to forced
+   RLS, and relationship joins include the tenant. The same tenant ID is bound
+   separately at each occurrence, as approved by the operator for #38; no
+   hard-coded `$1` fragments can break embedding into a larger statement.
+4. Construct SQL only with `sql` templates, table/column objects, shared database
+   query builders, compiler-generated `alias()` names, and `sql.join()`. Never
+   use `sql.raw()`, `sql.identifier()`, or concatenate input into SQL text.
+   The former raw-SQL lint exemption is removed.
+5. Bind every input literal with an explicit cast. Bind arrays through
+   `sql.param(array)` as one parameter; encode instants with `encodeInstant()`.
+6. Text depends only on shape. Null references and empty ranges are bound as
+   null inside the same fragments, not compiled into different SQL.
+7. Instant facts use `activeAt()`; ranges test a non-null start and overlap with
+   a half-open `tstzrange`. `timePredicate()` is the common compiler helper.
+
+Custom-field access binds the immutable key. Comparisons guard the JSON type;
+numeric casts use CASE because PostgreSQL may reorder AND conditions. Dates
+compare ISO text with C collation, without a throwing date cast. Text contains
+uses case-insensitive `strpos`, not LIKE. `isSet` excludes absent keys, JSON null,
+empty strings, and empty arrays; `neq` also requires a set value.
+
+New operands take an `OperandScope` (`person` SQL and optional correlated fact
+anchor/production/ensemble SQL), use `timePredicate()` and existing database
+builders, and add exact SQL snapshots, literal-invariance tests, tenant checks,
+and complement tests before joining the later independent evaluator/fuzz suite.

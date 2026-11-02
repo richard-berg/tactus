@@ -69,7 +69,11 @@ export interface AudienceContext {
 }
 
 export type AudienceErrorCode =
-  AudienceIssueCode | 'groupCycle' | 'invalidTimeZone';
+  | AudienceIssueCode
+  | 'groupCycle'
+  | 'invalidTimeZone'
+  | 'tenantMismatch'
+  | 'operandNotSupported';
 
 export class AudienceError extends Error {
   readonly code: AudienceErrorCode;

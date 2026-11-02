@@ -66,9 +66,9 @@ test('path exceptions still apply', async () => {
   expect(await ruleIds('fetch(u);', 'packages/http-guard/src/x.ts')).toEqual(
     [],
   );
-  expect(await ruleIds('sql.raw(s);', 'packages/audience/src/x.ts')).toEqual(
-    [],
-  );
+  expect(await ruleIds('sql.raw(s);', 'packages/audience/src/x.ts')).toEqual([
+    'tactus/no-raw-sql',
+  ]);
   expect(await ruleIds('console.log(x);', 'scripts/x.ts')).toEqual([]);
   expect(await ruleIds('console.log(x);', 'tooling/x/src/x.ts')).toEqual([]);
 });

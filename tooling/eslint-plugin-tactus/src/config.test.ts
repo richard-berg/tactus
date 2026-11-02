@@ -26,10 +26,10 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
       return RULES.filter((rule) => config.rules[rule]?.[0] !== 2);
     }
 
-    // Loading the config takes seconds on a busy CI runner. Do it here, not inside the first
-    // test's 5-second timeout.
+    // Load the config and the audience's typed project before the tests' 5-second timeouts.
     beforeAll(async () => {
       await offRules('packages/domain/src/index.ts');
+      await eslint.lintText('', { filePath: 'packages/audience/src/index.ts' });
     }, 60_000);
 
     test.each([
@@ -43,9 +43,21 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
       ['packages/api-client/src/index.ts', ['tactus/no-raw-http']],
       ['apps/web/src/index.ts', ['tactus/no-raw-http']],
       ['apps/mobile/src/index.ts', ['tactus/no-raw-http']],
-      ['packages/audience/src/index.ts', ['tactus/no-raw-sql']],
+      ['packages/audience/src/index.ts', []],
     ])('%s: hard rules off = %j', async (file, off) => {
       expect(await offRules(file)).toEqual(off);
+    });
+
+    test('audience compiler cannot splice raw SQL', async () => {
+      const results = await eslint.lintText(
+        "import { sql } from 'drizzle-orm'; export const unsafe = sql.raw('select 1');",
+        { filePath: 'packages/audience/src/index.ts' },
+      );
+      expect(
+        results.flatMap((result) =>
+          result.messages.map((message) => message.ruleId),
+        ),
+      ).toContain('tactus/no-raw-sql');
     });
   },
 );

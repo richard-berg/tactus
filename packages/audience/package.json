@@ -14,10 +14,17 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 .",
-    "test": "vitest run --config ../../vitest.config.ts"
+    "test": "vitest run"
   },
   "dependencies": {
     "@tactus/clock": "workspace:*",
-    "@tactus/domain": "workspace:*"
+    "@tactus/db": "workspace:*",
+    "@tactus/domain": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@tactus/test-db": "workspace:*",
+    "@types/pg": "^8.23.1"
   }
 }

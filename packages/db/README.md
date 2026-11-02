@@ -463,7 +463,7 @@ Ensembles, sections, section assignments, and seasons ([domain model §2](../../
 
 In [`src/queries/structure.ts`](src/queries/structure.ts), built with the `sql` template only; values are bound parameters. Both return a parenthesized subquery over the current tenant's rows.
 
-- `sectionSubtree(sectionId)` returns `id` for the section and every section under it, retired ones included: `` sql`${t.sectionId} in ${sectionSubtree(id)}` ``. `sectionId` may be a bound ID or an SQL expression such as an outer query's column. It's a recursive CTE with `UNION`, so it ends even on bad data.
+- `sectionSubtree(sectionId, orgId?)` returns `id` for the section and every section under it, retired ones included: `` sql`${t.sectionId} in ${sectionSubtree(id)}` ``. `sectionId` may be a bound ID or an SQL expression such as an outer query's column. It's a recursive CTE with `UNION`, so it ends even on bad data. The optional tenant SQL argument (#38) explicitly filters both the root and recursive table references, in addition to RLS; existing callers that omit it retain their RLS-only behavior.
 - `seasonContaining(date)` returns the season (`id`, `starts_on`, `ends_on`) whose inclusive dates contain `date` (a `Temporal.PlainDate` or an SQL `date` expression), or no row. Relative references (`Current`, `Next`, `Previous(n)`) are #37's.
 
 ## Schedule

@@ -29,4 +29,4 @@ This rule is defense in depth. It doesn't replace review.
 
 ## Exceptions
 
-Only `packages/audience` may use `sql.raw()`. The audience compiler emits SQL from a typed syntax tree, never by concatenating strings, and is fuzz-tested ([ADR-021](../../../../docs/technical-design.md#adr-021-security-prevent-app-server-compromise)). The override is in the root [`eslint.config.js`](../../../../eslint.config.js).
+None. The audience compiler uses the same parameter-binding templates as every other package; #38 removed its unused exemption with operator approval.

@@ -450,6 +450,7 @@ Likely attack vectors for this project, most likely first:
 - **App-level defenses:**
   - Zod validation at every boundary.
   - All queries use bound parameters. **The audience compiler emits SQL from a typed syntax tree, never by concatenating strings,** and is fuzz-tested.
+    - **Built (2026-11, #38):** the compiler uses Drizzle templates and shared query builders only; its unused `tactus/no-raw-sql` exception is removed with operator approval. Each table reference explicitly filters the tenant on top of RLS. The operator approved binding the same tenant ID at each occurrence (rather than reusing a fixed `$1`), preserving safe composition of the exported Drizzle query. SQL snapshots and literal-invariance tests cover the compiler core; the independent fuzz suite follows in #39.
   - **Automated cross-tenant tests**, generated from the OpenAPI spec: every endpoint, called while signed in to org A for an org-B resource, must return 404. That includes an org-B ID in the request body (interview, 2026-11-01).
   - Outbound HTTP to any URL that comes from a tenant, a third party, or an import (webhooks, embeds, importers) goes through **one guarded client that blocks private, link-local, and metadata-server addresses**.
     - **Interview (2026-11-01):** this narrows the earlier "all outbound HTTP". Endpoints the operator configures for infrastructure (SES, S3/R2, SMTP, the Secret Manager SDK) are exempt. The guard (`packages/http-guard`) is built on `undici`.

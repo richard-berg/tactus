@@ -342,6 +342,12 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - **Resolved form:** `ResolvedAudience` contains concrete IDs (or null for a missing relative result), half-open instant ranges (or null for an empty result), and time nodes `instant`, `range`, or `atFact`. `rsvp`, `notResponded`, `attended`, `attendanceScore`, and `performed` carry `evalAt`; outside re-evaluated groups it is the supplied instant. SQL compilation follows in #38.
 - **Bounds:** depth 12, 200 kind-bearing nodes (including time/range references), 50 boolean children, 2,000 unique people IDs, and 2,000 expanded nodes including time defaults. Untrusted input is bounded iteratively before recursive validation. Diagnostics contain contract paths and fixed codes only, never input values.
 
+**Compiler core (2026-11, #38):** `evaluateAudience()`, `isAudienceMember()`, and `isInExpressionGroup()` in [`@tactus/audience`](../packages/audience/README.md) evaluate live, under the caller's tenant, with no materialized membership or cross-request cache.
+- **Universe:** every OrgPerson in the org. Boolean predicates are never NULL, so `not` is the exact complement, even for an unset custom field.
+- **Membership:** `InSection` includes descendants (retired definitions included) in any ensemble, using the shared `sectionSubtree()`; `HasRole` ignores an assignment's scope and means a holder of that role anywhere. Manual groups and position/role holders use their time-ranged facts; expression groups inline their resolved expressions.
+- **Custom-field operators:** all types support `isSet` / `isNotSet`; text adds `eq`, `neq`, `contains`; number/date add `eq`, `neq`, `lt`, `lte`, `gt`, `gte`; select adds `eq`, `neq`, `in`; multi-select adds `hasAny`, `hasAll`; boolean adds `eq`; person-reference adds `eq`, `neq`. Text equality is case-sensitive and contains is case-insensitive, treating `%` and `_` literally. `isSet` excludes absent keys, JSON null, empty strings, and empty arrays. `neq` requires a set, correctly typed value; wrong types never raise, including numeric casts.
+- **Fail closed:** unknown/dangling definition references throw `unknownReference`, never an empty set that `not` could turn into everyone. Tenant mismatch throws before catalog/member queries. A live group permission check returns false for a manual, unknown, or foreign group; errors from an expression propagate to its fail-closed caller.
+
 ## 6. Tasks, forms, auditions
 
 | Entity | Key fields |
@@ -577,7 +583,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 6. A leave never overwrites a non-leave attendance mark. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts); end to end through approval and withdrawal (#117), [`packages/commands/src/leave/leave.test.ts`](../packages/commands/src/leave/leave.test.ts).
 7. Production state transitions follow the state machine.
 8. Expression groups form a directed acyclic graph.
-9. Audience compilation emits only parameterized SQL; fuzz tests find no injection.
+9. Audience compilation emits only parameterized SQL; fuzz tests find no injection. The first half is #38's SQL snapshots and literal-invariance tests in `packages/audience/src/compile.test.ts`, plus tenant/complement integration coverage; independent reference evaluation and fuzzing follow in #39.
 10. `sensitive` values never appear in logs, Sentry events, emails, or push payloads (enforced with a redaction test over fixtures).
     - The harness (2026-10-23, #23) is `canary()`, `expectNoCanaries()`, and `captureLogs()` from `@tactus/observability/testing`. [`packages/observability/src/invariant-10.test.ts`](../packages/observability/src/invariant-10.test.ts) plants a canary in every `sensitive` column of the synthetic fixture schema and of the production schema, logs it in every row and error shape, including real Drizzle and Postgres errors, and checks that no canary reaches the output.
     - Each sink adds its own scenario to that test: logs (#23), Sentry (#50), mail (#66, #68), and push (#88). See [the package README](../packages/observability/README.md#adding-a-sink-to-the-invariant-10-test).

@@ -39,10 +39,6 @@ export const hardRules = defineConfig(
     rules: { 'tactus/no-raw-http': 'off' },
   },
   {
-    files: ['packages/audience/**'],
-    rules: { 'tactus/no-raw-sql': 'off' },
-  },
-  {
     // Dev-time CLIs and lint tooling; they never handle member data.
     files: ['scripts/**', 'tooling/**'],
     rules: { 'no-console': 'off' },

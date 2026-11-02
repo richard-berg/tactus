@@ -1,0 +1,185 @@
+import { sql } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { describe, expect, test } from 'vitest';
+import { compileAudience, resolvedShape } from './compile.ts';
+import { AudienceError, type ResolvedExpr } from './types.ts';
+import {
+  compilerCases,
+  changeLiterals,
+  compilerContext,
+} from './fixtures/compiler.ts';
+import { id, instant } from './fixtures/catalog.ts';
+
+describe('compiler SQL security contract', () => {
+  test.each(compilerCases)(
+    '%s: exact SQL, literal invariance, and numbered bound parameters',
+    (name, root) => {
+      const first = compileAudience({ version: 1, root }, compilerContext);
+      expect(first.text).toMatchSnapshot(name);
+      const other = { version: 1 as const, root: changeLiterals(root) };
+      expect(resolvedShape(other)).toBe(resolvedShape({ version: 1, root }));
+      const second = compileAudience(other, {
+        orgId: id(999),
+        now: compilerContext.now.add({ hours: 1 }),
+      });
+      expect(second.text).toBe(first.text);
+      expect(second.params).not.toEqual(first.params);
+      for (const value of first.params) {
+        if (typeof value === 'string') expect(first.text).not.toContain(value);
+      }
+      const numbers = [...first.text.matchAll(/\$(\d+)/g)].map((match) =>
+        Number(match[1]),
+      );
+      expect(numbers).toEqual(
+        Array.from({ length: first.params.length }, (_, i) => i + 1),
+      );
+      expect(first.text).toMatch(/"op"\."org_id" = \$1::uuid/);
+      const tableAliases = [
+        ...first.text.matchAll(/from "[a-z_]+" "(t\d+)"/g),
+      ].map((match) => String(match[1]));
+      for (const alias of tableAliases)
+        expect(first.text).toMatch(
+          new RegExp(`"${alias}"\\."org_id" = \\$\\d+::uuid`),
+        );
+      if (
+        name.startsWith('section') ||
+        name === 'expression-group' ||
+        name === 'boolean'
+      ) {
+        expect(first.text).toMatch(/s\.org_id = \$\d+::uuid/);
+        expect(first.text).toMatch(/c\.org_id = \$\d+::uuid/);
+        expect(first.text).toContain('c.org_id = p.org_id');
+      }
+    },
+  );
+  test.each([
+    "'",
+    "'; drop table org_person; --",
+    '$1',
+    '\\',
+    '\u2028',
+    'a'.repeat(500),
+    '%_',
+  ])('hostile text and keys stay bound: %s', (value) => {
+    const root: ResolvedExpr = {
+      kind: 'customField',
+      field: id(60),
+      key: value,
+      type: 'text',
+      test: { op: 'contains', value },
+    };
+    const query = compileAudience({ version: 1, root }, compilerContext);
+    const baseline = compileAudience(
+      {
+        version: 1,
+        root: {
+          ...root,
+          key: 'ordinary',
+          test: { op: 'contains', value: 'ordinary' },
+        },
+      },
+      compilerContext,
+    );
+    expect(query.text).toBe(baseline.text);
+    expect(query.params).toContain(value);
+    if (value !== "'" && value !== '$1')
+      expect(query.text).not.toContain(value);
+  });
+  test('compiled query can be embedded after other bound parameters', () => {
+    const query = compileAudience(
+      { version: 1, root: { kind: 'people', ids: [id(500)] } },
+      compilerContext,
+    );
+    const embedded = new PgDialect().sqlToQuery(
+      sql`select ${'earlier'}::text, org_person_id from (${query.query}) members`,
+    );
+    expect(embedded.params).toEqual(['earlier', ...query.params]);
+    expect(embedded.sql).toContain('"op"."org_id" = $2::uuid');
+  });
+  test('shape changes when kind, op, type, time kind or structure changes', () => {
+    const people: ResolvedExpr = { kind: 'people', ids: [id(500)] };
+    const field: ResolvedExpr = {
+      kind: 'customField',
+      field: id(60),
+      key: 'name',
+      type: 'text',
+      test: { op: 'eq', value: 'a' },
+    };
+    const time: ResolvedExpr = {
+      kind: 'inSection',
+      section: id(10),
+      at: { kind: 'instant', at: compilerContext.now },
+    };
+    for (const [left, right] of [
+      [people, { kind: 'not', of: people }],
+      [field, { ...field, test: { op: 'neq', value: 'a' } }],
+      [field, { ...field, type: 'select' }],
+      [time, { ...time, at: { kind: 'range', range: null } }],
+      [
+        { kind: 'and', of: [people] },
+        { kind: 'and', of: [people, people] },
+      ],
+      [
+        { kind: 'and', of: [people] },
+        { kind: 'or', of: [people] },
+      ],
+    ] satisfies [ResolvedExpr, ResolvedExpr][]) {
+      expect(resolvedShape({ version: 1, root: left })).not.toBe(
+        resolvedShape({ version: 1, root: right }),
+      );
+    }
+  });
+  const evalAt = {
+    kind: 'instant',
+    at: instant('2026-11-01T00:00:00Z'),
+  } as const;
+  test.each([
+    {
+      kind: 'roster',
+      production: null,
+      state: { category: 'on_roster' },
+      at: evalAt,
+    },
+    { kind: 'rsvp', target: { event: id(1) }, values: ['yes'], evalAt },
+    { kind: 'notResponded', target: { event: id(1) }, evalAt },
+    {
+      kind: 'attended',
+      event: id(1),
+      values: { categories: ['present'] },
+      evalAt,
+    },
+    { kind: 'auditionStage', category: 'accepted' },
+    {
+      kind: 'attendanceScore',
+      scope: null,
+      measure: 'credit',
+      op: 'gte',
+      n: 1,
+      evalAt,
+    },
+    { kind: 'performed', within: null, op: 'gte', n: 1, evalAt },
+    { kind: 'inSection', section: id(10), at: { kind: 'atFact' } },
+  ] satisfies ResolvedExpr[])(
+    'unsupported $kind throws with its path',
+    (root) => {
+      expect(() =>
+        compileAudience(
+          { version: 1, root: { kind: 'not', of: root } },
+          compilerContext,
+        ),
+      ).toThrow(AudienceError);
+      try {
+        compileAudience(
+          { version: 1, root: { kind: 'not', of: root } },
+          compilerContext,
+        );
+      } catch (error) {
+        expect(error).toMatchObject({
+          code: 'operandNotSupported',
+          path:
+            root.kind === 'inSection' ? ['root', 'of', 'at'] : ['root', 'of'],
+        });
+      }
+    },
+  );
+});

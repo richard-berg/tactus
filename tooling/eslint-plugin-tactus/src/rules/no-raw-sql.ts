@@ -6,13 +6,12 @@ export default createRule({
   meta: {
     type: 'problem',
     docs: {
-      description:
-        "Disallow Drizzle's sql.raw() outside the audience compiler.",
+      description: "Disallow Drizzle's sql.raw().",
     },
     schema: [],
     messages: {
       rawSql:
-        'sql.raw() splices unescaped text into a query. Use the sql`...` template, which binds values as parameters, or sql.identifier() for names. Only the audience compiler (packages/audience) emits raw SQL, from a typed syntax tree (ADR-021).',
+        'sql.raw() splices unescaped text into a query. Use the sql`...` template, which binds values as parameters, or sql.identifier() for names. There are no exceptions (ADR-021).',
     },
   },
   create(context) {
