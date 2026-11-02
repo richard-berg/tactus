@@ -48,6 +48,8 @@ interface MarkWrite {
   source: AttendanceSource;
   attendanceNote: string | null;
   recordedAt: Temporal.Instant;
+  /** The leave writing a leave mark; `null` for every other source. */
+  leaveId: string | null;
 }
 
 type MarkRow = typeof attendance.$inferSelect;
@@ -82,6 +84,7 @@ async function writeMark(
     row.attendanceValueDefId === write.attendanceValueDefId &&
     row.attendanceNote === write.attendanceNote &&
     row.source === write.source &&
+    row.leaveId === write.leaveId &&
     row.recordedAt.equals(write.recordedAt);
   const ids = { orgPersonId: write.orgPersonId, eventId: write.eventId };
   const recordedAt = write.recordedAt.toString();
@@ -121,6 +124,7 @@ async function writeMark(
         source: write.source,
         attendanceNote: write.attendanceNote,
         recordedAt: write.recordedAt,
+        leaveId: write.leaveId,
       })
       .onConflictDoNothing()
       .returning({ id: attendance.id });
@@ -142,6 +146,7 @@ async function writeMark(
       source: write.source,
       attendanceNote: write.attendanceNote,
       recordedAt: write.recordedAt,
+      leaveId: write.leaveId,
     })
     .where(where);
   return recorded(current.attendanceValueDefId);
@@ -169,6 +174,7 @@ export async function recordAttendance(
     source: input.source,
     attendanceNote: input.attendanceNote ?? null,
     recordedAt: clampRecordedAt(ctx, input.recordedAt),
+    leaveId: null,
   });
   return { outcome };
 }
@@ -210,6 +216,7 @@ export async function importAttendance(
     source: 'import',
     attendanceNote: input.attendanceNote ?? null,
     recordedAt: clampRecordedAt(ctx, target.endsAt.toString()),
+    leaveId: null,
   });
   return { outcome };
 }
@@ -218,12 +225,14 @@ export interface WriteLeaveMarkInput {
   orgPersonId: string;
   eventId: string;
   attendanceValueDefId: string;
+  /** The leave writing it (#117), recorded in `attendance.leave_id`. */
+  leaveId: string;
 }
 
 /**
- * Writes a leave mark (`source = 'leave'`) at the command's instant, for #117, which adds a required
- * `leaveId`. A real mark always wins, so with a non-leave mark present it's a no-op (`unchanged`, no
- * event). Checks as `attendance.record`.
+ * Writes a leave mark (`source = 'leave'`, `leave_id = leaveId`) at the command's instant. A real mark
+ * always wins, so with a non-leave mark present it's a no-op (`unchanged`, no event). Another leave's
+ * mark is replaced and becomes this leave's. Checks as `attendance.record`.
  */
 export async function writeLeaveMark(
   tx: CommandTx,

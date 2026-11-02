@@ -21,6 +21,7 @@ export type {
   TaskDefinition,
   TaskPayload,
 } from './jobs.ts';
+export * from './leave/index.ts';
 export * from './people/index.ts';
 export { commands } from './registry.ts';
 export * from './rosters/index.ts';

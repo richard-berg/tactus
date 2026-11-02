@@ -23,6 +23,7 @@ import {
 } from '../custom-fields/validate.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
+import { applyApprovedLeaves } from '../leave/leaves.ts';
 import { operatorOnly } from '../people/policies.ts';
 import { tenantOf } from '../people/profile.ts';
 import {
@@ -41,7 +42,8 @@ const { event, rosterEventOverride } = schema;
  * or inclusive all-day dates; its zone defaults to the org's. A bad zone is `invalid_time_zone`, an
  * empty or backward range `invalid_range`, and a call after the start `invalid_call_time` (all 422).
  * Another org's production or event type is `CommandNotFound`; invalid custom values are
- * `invalid_custom_field` (422). `status` defaults to `scheduled`.
+ * `invalid_custom_field` (422). `status` defaults to `scheduled`. Approved leaves that cover the new
+ * event get their leave marks in the same transaction (#117, `applyApprovedLeaves()`).
  */
 export async function createEvent(
   tx: CommandTx,
@@ -85,6 +87,7 @@ export async function createEvent(
     allDay: timing.allDay,
     status,
   });
+  await applyApprovedLeaves(tx, ctx, eventId);
   return { eventId };
 }
 
@@ -148,7 +151,8 @@ function timingChanges(
  * or call time changes, including through all-day dates or a new zone, `schedule_changed_at` becomes
  * the command's instant and `scheduleChanged` is true. The status changes only through
  * `event.set_status`. If nothing differs it writes and emits nothing. Making an event with roster
- * overrides standalone is `event_has_roster_overrides` (409, #33).
+ * overrides standalone is `event_has_roster_overrides` (409, #33). When the schedule or production
+ * changes, approved leaves that now cover it get their leave marks (#117).
  */
 export async function updateEvent(
   tx: CommandTx,
@@ -257,6 +261,9 @@ export async function updateEvent(
     changedFields: changed,
     scheduleChanged,
   });
+  if (scheduleChanged || names.has('production_id')) {
+    await applyApprovedLeaves(tx, ctx, current.id);
+  }
   return { changed, scheduleChanged };
 }
 

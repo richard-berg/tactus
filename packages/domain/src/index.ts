@@ -3,6 +3,7 @@ export * from './attendance.ts';
 export * from './auditions.ts';
 export * from './custom-fields.ts';
 export * from './events/index.ts';
+export * from './leave.ts';
 export * from './people/index.ts';
 export * from './rosters.ts';
 export * from './schedule.ts';

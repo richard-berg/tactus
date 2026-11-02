@@ -26,6 +26,7 @@ export { migrate, MIGRATIONS_FOLDER, WORKER_SCHEMA } from './migrate.ts';
 export * from './people.ts';
 export * from './queries/attendance.ts';
 export * from './queries/auditions.ts';
+export * from './queries/leave.ts';
 export * from './queries/rosters.ts';
 export * from './queries/schedule.ts';
 export * from './queries/structure.ts';

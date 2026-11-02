@@ -37,6 +37,8 @@ export interface OrgSettings {
   absenceRounding: AbsenceRounding;
   /** The position members' "Get help" reaches (#35), or null. */
   helpPositionId: string | null;
+  /** The org's leave attendance value (#117), an `excused` one, or null. */
+  leaveAttendanceValueId: string | null;
 }
 
 /** No tenant is set, or the tenant's org (or its settings row) doesn't exist. */
@@ -78,6 +80,7 @@ export async function getOrgSettings(db: DbExecutor): Promise<OrgSettings> {
       leaveApprovalRequired: orgSettings.leaveApprovalRequired,
       absenceRounding: orgSettings.absenceRounding,
       helpPositionId: orgSettings.helpPositionId,
+      leaveAttendanceValueId: orgSettings.leaveAttendanceValueId,
     })
     .from(orgSettings)
     .where(eq(orgSettings.orgId, currentOrgId));

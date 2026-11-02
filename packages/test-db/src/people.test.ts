@@ -405,6 +405,7 @@ describe('the read helpers', () => {
             leaveApprovalRequired: settings?.leaveApprovalRequired,
             absenceRounding: settings?.absenceRounding,
             helpPositionId: settings?.helpPositionId,
+            leaveAttendanceValueId: null,
           });
         });
       }

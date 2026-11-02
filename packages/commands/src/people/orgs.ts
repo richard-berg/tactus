@@ -20,7 +20,7 @@ import { isUniqueViolation } from '../pg-error.ts';
 import { operatorOnly } from './policies.ts';
 import { tenantOf } from './profile.ts';
 
-const { org, orgSettings, position } = schema;
+const { attendanceValueDef, org, orgSettings, position } = schema;
 
 const nonEmpty = (value: object) =>
   Object.values(value).some((v) => v !== undefined);
@@ -152,6 +152,8 @@ export const UpdateOrgSettingsInput = z
     absenceRounding: z.enum(ABSENCE_ROUNDING).optional(),
     /** The position members' "Get help" reaches (#35); `null` clears it. */
     helpPositionId: z.uuid().nullable().optional(),
+    /** The leave attendance value (#117), which must be `excused`; `null` clears it. */
+    leaveAttendanceValueId: z.uuid().nullable().optional(),
   })
   .refine(nonEmpty);
 export type UpdateOrgSettingsInput = z.infer<typeof UpdateOrgSettingsInput>;
@@ -162,6 +164,7 @@ const SETTING_COLUMNS = {
   leaveApprovalRequired: 'leave_approval_required',
   absenceRounding: 'absence_rounding',
   helpPositionId: 'help_position_id',
+  leaveAttendanceValueId: 'leave_attendance_value_id',
 } as const satisfies Record<keyof UpdateOrgSettingsInput, OrgSettingField>;
 
 /**
@@ -182,6 +185,7 @@ export async function updateOrgSettings(
       leaveApprovalRequired: orgSettings.leaveApprovalRequired,
       absenceRounding: orgSettings.absenceRounding,
       helpPositionId: orgSettings.helpPositionId,
+      leaveAttendanceValueId: orgSettings.leaveAttendanceValueId,
     })
     .from(orgSettings)
     .where(and(eq(orgSettings.orgId, orgId), eq(orgSettings.id, orgId)));
@@ -205,6 +209,21 @@ export async function updateOrgSettings(
         and(eq(position.orgId, orgId), eq(position.id, set.helpPositionId)),
       );
     if (!found) throw new CommandNotFound();
+  }
+  if (set.leaveAttendanceValueId != null) {
+    const [value] = await tx
+      .select({ category: attendanceValueDef.category })
+      .from(attendanceValueDef)
+      .where(
+        and(
+          eq(attendanceValueDef.orgId, orgId),
+          eq(attendanceValueDef.id, set.leaveAttendanceValueId),
+        ),
+      );
+    if (!value) throw new CommandNotFound();
+    if (value.category !== 'excused') {
+      throw new CommandRejected('leave_value_not_excused', { status: 422 });
+    }
   }
   await tx
     .update(orgSettings)

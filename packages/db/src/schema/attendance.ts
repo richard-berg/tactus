@@ -1,11 +1,12 @@
-// RSVPs, attendance values, and attendance (domain model §4, #34). See "Attendance" in
-// packages/db/README.md. One RSVP and one attendance mark per (person, event) (invariant 4); the
-// commands apply last-writer-wins on `recorded_at` (invariant 34). Migration `attendance_guard` adds
-// the trigger that enforces invariants 5, 6, and 19 for every writer.
+// RSVPs, attendance values, and attendance (domain model §4, #34), and leave (#117). See "Attendance"
+// and "Leave" in packages/db/README.md. One RSVP and one attendance mark per (person, event)
+// (invariant 4); the commands apply last-writer-wins on `recorded_at` (invariant 34). Migration
+// `attendance_guard` adds the trigger that enforces invariants 5, 6, and 19 for every writer.
 //
 // The check constraints' lists are literals, because Drizzle Kit can't inline bound values into a
 // CHECK. Each mirrors a list in @tactus/domain (RSVP_VALUES, RSVP_SOURCES, ATTENDANCE_CATEGORIES,
-// ATTENDANCE_SOURCES); packages/test-db/src/attendance.test.ts compares the constraints with them.
+// ATTENDANCE_SOURCES, LEAVE_STATUSES); packages/test-db/src/attendance.test.ts and leave.test.ts
+// compare the constraints with them.
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -22,7 +23,7 @@ import {
   tenantTable,
   tenantUniqueIndex,
 } from '../conventions.ts';
-import { instant } from '../temporal.ts';
+import { instant, plainDate } from '../temporal.ts';
 import { orgPerson } from './people.ts';
 import { event } from './schedule.ts';
 
@@ -111,6 +112,8 @@ export const attendance = tenantTable(
     attendanceNote: dataClass('sensitive', text('attendance_note')),
     /** When it was marked. The latest wins, except that a leave mark never replaces a real one. */
     recordedAt: dataClass('directory', instant('recorded_at').notNull()),
+    /** The leave that wrote a leave mark (#117), set exactly when `source = 'leave'`. */
+    leaveId: dataClass('directory', uuid('leave_id')),
   },
   (t) => [
     tenantForeignKey(t, { columns: [t.orgPersonId], foreignTable: orgPerson }),
@@ -119,13 +122,62 @@ export const attendance = tenantTable(
       columns: [t.attendanceValueDefId],
       foreignTable: attendanceValueDef,
     }),
+    tenantForeignKey(t, { columns: [t.leaveId], foreignTable: leave }),
     tenantUniqueIndex(t, 'attendance_key').on(t.orgPersonId, t.eventId),
     tenantIndex(t, 'attendance_event_idx').on(t.eventId),
     tenantIndex(t, 'attendance_value_def_idx').on(t.attendanceValueDefId),
+    tenantIndex(t, 'attendance_leave_idx').on(t.leaveId),
     // Mirrors ATTENDANCE_SOURCES.
     check(
       'attendance_source_check',
       sql`${t.source} in ('admin', 'kiosk', 'qr', 'leave', 'import')`,
+    ),
+    check(
+      'attendance_leave_check',
+      sql`(${t.source} = 'leave') = (${t.leaveId} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * A leave of absence (#117): inclusive local dates in the org's time zone (decision 1). Its dates
+ * never change; withdraw and request again (decision 6). `approved_at` is set once and never cleared,
+ * and `ended_at` is set when an approved leave is withdrawn or denied, so "on approved leave as of T"
+ * is answerable for any T (K8, `approvedLeaves()`). Migration `leave_constraints` adds
+ * `leave_active_no_overlap` (decision 3).
+ */
+export const leave = tenantTable(
+  'leave',
+  {
+    orgPersonId: dataClass('directory', uuid('org_person_id').notNull()),
+    /** The first day. */
+    startsOn: dataClass('personal', plainDate('starts_on').notNull()),
+    /** The last day (inclusive). */
+    endsOn: dataClass('personal', plainDate('ends_on').notNull()),
+    /** May be health-related. Named distinctively, because redaction is by key at any depth. */
+    leaveReason: dataClass('sensitive', text('leave_reason')),
+    status: dataClass('personal', text('status').notNull()),
+    /** Who approved or denied it. */
+    approverOrgPersonId: dataClass('directory', uuid('approver_org_person_id')),
+    approvedAt: dataClass('directory', instant('approved_at')),
+    endedAt: dataClass('directory', instant('ended_at')),
+  },
+  (t) => [
+    tenantForeignKey(t, { columns: [t.orgPersonId], foreignTable: orgPerson }),
+    tenantForeignKey(t, {
+      columns: [t.approverOrgPersonId],
+      foreignTable: orgPerson,
+    }),
+    tenantIndex(t, 'leave_org_person_idx').on(t.orgPersonId),
+    check('leave_dates_check', sql`${t.endsOn} >= ${t.startsOn}`),
+    // Mirrors LEAVE_STATUSES.
+    check(
+      'leave_status_check',
+      sql`${t.status} in ('requested', 'approved', 'denied', 'withdrawn')`,
+    ),
+    check(
+      'leave_ended_check',
+      sql`${t.endedAt} is null or ${t.approvedAt} is not null`,
     ),
   ],
 );

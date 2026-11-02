@@ -59,6 +59,7 @@ const CANARY = 'tactus-canary-attendance-note-7f3a';
 
 const TABLES = ['attendance', 'attendance_value_def', 'rsvp'] as const;
 const NEW_ID = '01920000-0000-7000-8000-0000000009f1';
+const LEAVE_ID = '01920000-0000-7000-8000-0000000039f3';
 const [A_LIN, A_ALTO, A_TENOR, A_BASS] = ORG_A_PEOPLE.map((p) => p.id) as [
   string,
   string,
@@ -148,11 +149,12 @@ const insertMark = (
     value: string;
     source: string;
     note: string;
+    leave: string;
   }> = {},
 ): [string, unknown[]] => [
   `insert into attendance (org_id, id, org_person_id, event_id, attendance_value_def_id, source,
-     attendance_note, recorded_at)
-   values ($1, $2, $3, $4, $5, $6, $7, now())`,
+     attendance_note, recorded_at, leave_id)
+   values ($1, $2, $3, $4, $5, $6, $7, now(), $8)`,
   [
     ORG_A,
     NEW_ID,
@@ -161,7 +163,15 @@ const insertMark = (
     fields.value ?? V.present,
     fields.source ?? 'admin',
     fields.note ?? null,
+    fields.leave ?? null,
   ],
+];
+
+/** A synthetic approved leave for the bass in spring (#117), for leave marks. */
+const insertLeave: [string, unknown[]] = [
+  `insert into leave (org_id, id, org_person_id, starts_on, ends_on, status, approved_at)
+   values ($1, $2, $3, '2026-03-01', '2026-03-31', 'approved', now())`,
+  [ORG_A, LEAVE_ID, A_BASS],
 ];
 
 const insertValue = (
@@ -433,10 +443,16 @@ describe('the attendance guard (invariants 5, 6, and 19)', () => {
       ).toEqual(expect.objectContaining({ message: NOT_TRACKED }));
       // A leave mark may become a real one, and a real mark may change.
       expect(
-        await errorOf(app, ORG_A, insertMark({ source: 'leave' }), [
-          `update attendance set source = 'admin' where id = $1`,
-          [NEW_ID],
-        ]),
+        await errorOf(
+          app,
+          ORG_A,
+          insertLeave,
+          insertMark({ source: 'leave', leave: LEAVE_ID }),
+          [
+            `update attendance set source = 'admin', leave_id = null where id = $1`,
+            [NEW_ID],
+          ],
+        ),
       ).toBeUndefined();
     },
   );

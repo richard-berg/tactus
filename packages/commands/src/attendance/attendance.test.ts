@@ -198,7 +198,27 @@ const importAttendanceCommand = wrap(
   Mark,
   importAttendance,
 );
-const leaveCommand = wrap('synthetic.write_leave_mark', Mark, writeLeaveMark);
+const leaveCommand = wrap(
+  'synthetic.write_leave_mark',
+  Mark.extend({ leaveId: z.uuid() }),
+  writeLeaveMark,
+);
+
+/** Synthetic approved spring leaves for the linked person and the bass, for leave marks (#117). */
+const LEAVES = {
+  [A_LIN]: '01920000-0000-7000-8000-0000000039f1',
+  [A_BASS]: '01920000-0000-7000-8000-0000000039f2',
+};
+const insertLeaves = (migrator: Client) =>
+  asTenant(migrator, ORG_A, async () => {
+    for (const [orgPersonId, leaveId] of Object.entries(LEAVES)) {
+      await migrator.query(
+        `insert into leave (org_id, id, org_person_id, starts_on, ends_on, status, approved_at)
+         values ($1, $2, $3, '2026-03-01', '2026-03-31', 'approved', $4)`,
+        [ORG_A, leaveId, orgPersonId, NOW.toString()],
+      );
+    }
+  });
 
 interface Case {
   command: CommandDefinition;
@@ -467,6 +487,7 @@ describe('last writer wins (invariant 34)', () => {
     'attendance: later replaces, earlier is superseded, equal replaces; a real mark beats a leave mark, never the reverse',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
+      await insertLeaves(migrator);
       const key = { orgPersonId: A_LIN, eventId: SPRING.rehearsal1 };
       const write = (attendanceValueDefId: string, recordedAt?: string) =>
         outcome(pool, recordAttendanceCommand, {
@@ -497,6 +518,7 @@ describe('last writer wins (invariant 34)', () => {
         await outcome(pool, leaveCommand, {
           ...key,
           attendanceValueDefId: V.excused,
+          leaveId: LEAVES[A_LIN],
         }),
       ).toBe('unchanged');
       expect(await snapshot(migrator)).toEqual(before);
@@ -506,6 +528,7 @@ describe('last writer wins (invariant 34)', () => {
         await outcome(pool, leaveCommand, {
           ...bass,
           attendanceValueDefId: V.excused,
+          leaveId: LEAVES[A_BASS],
         }),
       ).toBe('applied');
       expect((await markOf(migrator, A_BASS, SPRING.rehearsal2))?.source).toBe(

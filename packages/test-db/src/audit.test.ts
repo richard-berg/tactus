@@ -197,6 +197,8 @@ describe('schema and coverage', () => {
     expect(sensitiveColumns(schema)).toEqual([
       // An admin's private attendance note (#34).
       { table: 'attendance', key: 'attendanceNote', name: 'attendance_note' },
+      // A leave's reason, which may be health-related (#117).
+      { table: 'leave', key: 'leaveReason', name: 'leave_reason' },
       // An admin's private audition notes (#36).
       { table: 'audition', key: 'auditionNotes', name: 'audition_notes' },
       { table: 'audit_log', key: 'oldRow', name: 'old_row' },

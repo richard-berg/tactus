@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { attendanceEvents } from './attendance.ts';
 import { auditionEvents } from './auditions.ts';
 import { customFieldEvents } from './custom-fields.ts';
+import { leaveEvents } from './leave.ts';
 import {
   EVENT_SOURCES,
   eventSchemaOf,
@@ -18,6 +19,7 @@ export * from './attendance.ts';
 export * from './auditions.ts';
 export * from './custom-fields.ts';
 export * from './define.ts';
+export * from './leave.ts';
 export { assertPayloadShape, directoryText } from './payload.ts';
 export * from './people.ts';
 export * from './rosters.ts';
@@ -38,6 +40,7 @@ const definitions = [
   ...attendanceEvents,
   ...rosterEvents,
   ...auditionEvents,
+  ...leaveEvents,
 ] as const satisfies readonly EventDefinition[];
 
 export const eventDefinitions: readonly EventDefinition[] = definitions;

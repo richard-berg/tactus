@@ -16,7 +16,7 @@ import { operatorOnly } from '../people/policies.ts';
 import { tenantOf } from '../people/profile.ts';
 import { rejectTakenName } from '../structure/shared.ts';
 
-const { attendance, attendanceValueDef } = schema;
+const { attendance, attendanceValueDef, orgSettings } = schema;
 
 /** The tenant's attendance value, or `CommandNotFound`. */
 export async function findAttendanceValueDef(
@@ -102,8 +102,8 @@ const COLUMNS = {
 
 /**
  * Changes an attendance value, only in the given fields that differ, and emits
- * `attendance_value_def.changed`. Changing the category of a value any mark uses is
- * `attendance_value_in_use`; changing its credit is allowed and re-scores history (the audit log keeps
+ * `attendance_value_def.changed`. Changing the category of a value any mark uses, or of the org's leave
+ * value (#117), is `attendance_value_in_use`; changing its credit is allowed and re-scores history (the audit log keeps
  * the old credit). A taken name is `name_taken`. If nothing differs it writes and emits nothing.
  */
 export async function updateAttendanceValueDef(
@@ -139,7 +139,17 @@ export async function updateAttendanceValueDef(
         ),
       )
       .limit(1);
-    if (used) {
+    // The org's leave value (#117) must stay `excused`.
+    const [leaveValue] = await tx
+      .select({ id: orgSettings.id })
+      .from(orgSettings)
+      .where(
+        and(
+          eq(orgSettings.orgId, orgId),
+          eq(orgSettings.leaveAttendanceValueId, current.id),
+        ),
+      );
+    if (used || leaveValue) {
       throw new CommandRejected('attendance_value_in_use', { status: 409 });
     }
   }

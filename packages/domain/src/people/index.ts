@@ -46,6 +46,8 @@ export const ORG_SETTING_FIELDS = [
   'absence_rounding',
   /** The position members' "Get help" reaches (#35). */
   'help_position_id',
+  /** The org's leave attendance value, an `excused` one (#117). */
+  'leave_attendance_value_id',
 ] as const;
 export type OrgSettingField = (typeof ORG_SETTING_FIELDS)[number];
 
