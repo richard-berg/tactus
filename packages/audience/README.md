@@ -93,8 +93,19 @@ already holding the matching tenant may execute compiled SQL. No cross-request
 caches or materialized membership reads are used.
 
 The compiler supports people, sections, manual/expression groups, positions,
-roles, and custom fields. Production/event operands (#120), history operands,
-and `atFact` (#119) throw `operandNotSupported` until implemented.
+roles, custom fields, rosters, RSVP/non-response event and production targets,
+attendance, and audition stages (#120). History operands and `atFact` (#119)
+still throw `operandNotSupported`.
+
+The catalog loads every production's season, span, and anchor through the shared
+database builders, referenced event IDs, and roster/attendance definitions.
+Visibility uses `recordedAsOf()`, including the imported-RSVP exemption through
+aliases. Production RSVP targets exclude cancelled/calendar-only events;
+`upcoming` is strictly after the resolved evaluation instant. Every all/any form
+requires a nonempty eligible event set. Rosters ignore event overrides; attendance
+includes leave marks; an omitted audition season searches every season. Private
+RSVP, attendance, and audition notes are never selected. The five pipeline
+presets are covered by test-only copies pending #65.
 
 ## SQL security contract
 

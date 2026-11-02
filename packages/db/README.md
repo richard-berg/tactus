@@ -489,7 +489,7 @@ In [`src/queries/schedule.ts`](src/queries/schedule.ts), built with the `sql` te
 
 - `effectiveWeight(event, eventType)` is `coalesce(event.weight_override, event_type.default_weight)`, an exact decimal string.
 - `effectiveInvitationMode(event, production, eventType)` is the first non-NULL of the event's override, the production's, and the type's default; left-join the production. It agrees with `effectiveInvitationMode()` in `@tactus/domain`.
-- `productionSpans()` is a parenthesized subquery of `(production_id, starts_at, ends_at)`: each production's earliest start and latest end over all its events, cancelled and all-day ones included.
+- `productionSpans(orgId?)` is a parenthesized subquery of `(production_id, starts_at, ends_at)`: each production's earliest start and latest end over all its events, cancelled and all-day ones included. It, `productionAnchors(orgId?)`, and `productionFirstEvents(orgId?)` take an optional tenant SQL expression (#120) for an explicit event tenant filter; existing RLS-only callers can omit it.
 - `productionAnchors()` is a subquery of `(production_id, event_id, starts_at, ends_at)`: each production's last non-cancelled event by `(starts_at, id)`. `productionFirstEvents()` is its mirror, the first one. A production with no events, or only cancelled ones, has no row in either; one with no events has no span either.
 
 ## Taxonomy
@@ -530,7 +530,7 @@ In [`src/queries/attendance.ts`](src/queries/attendance.ts), built with the `sql
 
 - `absencePointsSql(credit, weight, rounding)` is `(1 − credit) × weight` in `numeric`, floored when `rounding` (bound, or an SQL expression) is `'floor'`, and 0 for a NULL credit. `weightedCreditSql(credit, weight)` is `credit × weight`, NULL for a NULL credit. A property test checks both against `absencePoints()` and `weightedCredit()`.
 - `countedAttendance({ eventId?, orgPersonId?, rounding? })` is a parenthesized subquery of the counted marks: `org_person_id`, `event_id`, `attendance_value_def_id`, `category`, `credit`, `weight` (the effective weight), `absence_points`, `weighted_credit`, `flag_in_debrief`, `source`, and `recorded_at`. Only marks on non-cancelled events whose type tracks attendance count. `rounding` defaults to the tenant's `org_settings.absence_rounding`. Unmarked absences aren't here (#62).
-- `recordedAsOf(table, at)` is `recorded_at <= at` for `rsvp` or `attendance`, plus every `import` RSVP: the one definition (K6), which #59's `timeTravelFilter()` wraps. Pass the tables themselves, not aliases.
+- `recordedAsOf(table, at)` is `recorded_at <= at` for `rsvp` or `attendance`, plus every `import` RSVP: the one definition (K6), which #59's `timeTravelFilter()` wraps. Tables and Drizzle aliases both work (#120); RSVP detection uses its `value` column, not object identity, and the source predicate uses the caller's alias.
 
 ## Leave
 
@@ -578,7 +578,7 @@ Roster states, roster entries, and the two kinds of override ([domain model §3]
 
 In [`src/queries/rosters.ts`](src/queries/rosters.ts), built with the `sql` template only. These are the one definition of each rule: the reports (#62–#64), the API, and the audience compiler (#38, #119) compose them, so "expected at this event" can't drift between a dashboard and an audience. A `Ref` (an ID) and an `At` (an instant) may each be a bound value or an SQL expression such as an outer query's column; with an outer column, join the subquery `LATERAL`. Each builder's internal aliases carry its own prefix (`rea_`, `ers_`, `es_`, `evs_`), so a caller's expression can't be captured by an inner alias.
 
-- `rosterEntriesAt(at)` is a subquery of `(org_person_id, production_id, roster_state_def_id, category)`: the entries active at `at`. The `Roster(prod, category | stateDef, at)` building block.
+- `rosterEntriesAt(at, orgId?)` is a subquery of `(org_person_id, production_id, roster_state_def_id, category)`: the entries active at `at`. The `Roster(prod, category | stateDef, at)` building block. `rosterEntriesDuring(range, orgId?)` (#120) returns the same columns for overlapping facts. Both take optional explicit tenant SQL, filtering entries and definitions in addition to RLS; existing callers retain their behavior.
 - `effectiveRosterStatuses({ at?, eventId?, productionId?, orgPersonId? })` is a subquery of `(org_person_id, event_id, production_id, category, roster_state_def_id, source)`, one row per production event and person with an override for the event or an entry on its production active at `at`. `category` is the override's if there is one, else the entry's; `source` is `'override'` or `'entry'`; `roster_state_def_id` is the entry's (NULL with only an override). Standalone events never appear; cancelled ones do. **`at` defaults to each event's `starts_at`** (decision 3), so a person whose state changed between two events gets each event's status as of its start. Under #59's time travel, a future event's status reflects entries whose ranges start before it, including ones recorded after the pretend instant.
 - `effectiveRosterCategory(orgPersonId, eventId, at?)` is its scalar form: the category, or NULL.
 - `effectiveSections({ productionId?, orgPersonId? })` is a subquery of `(org_person_id, production_id, section_id, source)` (decision 2, X5): the override (`'override'`); else the person's assignment in the production's ensemble active at its anchor's `starts_at` (`'anchor'`, the instant #37 and #119 use for `AtFact`); else, when they left before the anchor or every event is cancelled, the assignment overlapping the production's span that started last (`'span'`). A production with no events has no span or anchor, so it has no rows, overrides included.
@@ -604,7 +604,7 @@ Audition stages and auditions ([domain model §6](../../docs/domain-model.md#6-t
 
 In [`src/queries/auditions.ts`](src/queries/auditions.ts), built with the `sql` template only.
 
-- `auditionStages({ seasonId?, ensembleId? })` is a parenthesized subquery of `(audition_id, org_person_id, ensemble_id, season_id, audition_stage_def_id, category)`: each audition's current stage. The filters may be bound IDs or column expressions (join `LATERAL` for an outer column). It never selects `audition_notes`. #38 compiles `AuditionStage(stage category, season?)` on it.
+- `auditionStages({ seasonId?, ensembleId?, orgId? })` is a parenthesized subquery of `(audition_id, org_person_id, ensemble_id, season_id, audition_stage_def_id, category)`: each audition's current stage. The filters may be bound IDs or column expressions (join `LATERAL` for an outer column); `orgId` (#120) explicitly filters both auditions and stage definitions. It never selects `audition_notes`. #120 compiles `AuditionStage(stage category, season?)` on it.
 
 ## Custom fields
 

@@ -5,7 +5,7 @@
 import type { Temporal } from '@tactus/clock';
 import type { AbsenceRounding } from '@tactus/domain';
 import { is, SQL, sql, type SQLWrapper } from 'drizzle-orm';
-import { attendance, attendanceValueDef, rsvp } from '../schema/attendance.ts';
+import { attendance, attendanceValueDef } from '../schema/attendance.ts';
 import { orgSettings } from '../schema/people.ts';
 import { event, eventType } from '../schema/schedule.ts';
 import { encodeInstant } from '../temporal.ts';
@@ -75,12 +75,15 @@ export function countedAttendance(
  * `timeTravelFilter()` wraps it. `at` may be an SQL expression.
  */
 export function recordedAsOf(
-  table: typeof rsvp | typeof attendance,
+  table: { recordedAt: SQLWrapper } & (
+    | { value: SQLWrapper; source: SQLWrapper }
+    | { attendanceValueDefId: SQLWrapper }
+  ),
   at: Temporal.Instant | SQL,
 ): SQL {
   const instant = is(at, SQL) ? at : sql`${encodeInstant(at)}::timestamptz`;
   const recorded = sql`${table.recordedAt} <= ${instant}`;
-  return table === rsvp
-    ? sql`(${recorded} or ${rsvp.source} = 'import')`
+  return 'value' in table
+    ? sql`(${recorded} or ${table.source} = 'import')`
     : sql`(${recorded})`;
 }

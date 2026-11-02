@@ -1,10 +1,21 @@
 import type { Temporal } from '@tactus/clock';
-import { activeAt, encodeInstant, schema, sectionSubtree } from '@tactus/db';
+import {
+  activeAt,
+  auditionStages,
+  effectiveInvitationMode,
+  encodeInstant,
+  recordedAsOf,
+  rosterEntriesAt,
+  rosterEntriesDuring,
+  schema,
+  sectionSubtree,
+} from '@tactus/db';
 import type { COMPARISON_OPS } from '@tactus/domain';
 import { sql, type SQL } from 'drizzle-orm';
 import { alias, PgDialect } from 'drizzle-orm/pg-core';
 import {
   AudienceError,
+  type EvaluationTime,
   type ResolvedAudience,
   type ResolvedExpr,
   type ResolvedTime,
@@ -114,6 +125,27 @@ export function compileAudience(
   const org = sql`${ctx.orgId}::uuid`;
   let counter = 0;
   const nextAlias = () => `t${String(++counter)}`;
+  function evaluationTime(
+    time: EvaluationTime,
+    path: (string | number)[],
+  ): SQL {
+    if (time.kind === 'atFact')
+      throw new AudienceError('operandNotSupported', path);
+    return sql`${encodeInstant(time.at)}::timestamptz`;
+  }
+  function response(
+    event: SQL,
+    person: SQL,
+    evalAt: SQL,
+    values?: readonly string[],
+  ): SQL {
+    const r = alias(schema.rsvp, nextAlias());
+    return sql`exists (select 1 from ${schema.rsvp} ${r}
+      where ${r.orgId} = ${org} and ${r.orgId} = ${op.orgId}
+        and ${r.orgPersonId} = ${person} and ${r.eventId} = ${event}
+        and ${recordedAsOf(r, evalAt)}
+        ${values ? sql`and ${r.value} = any(${sql.param(values)}::text[])` : sql``})`;
+  }
   function predicate(
     node: ResolvedExpr,
     scope: OperandScope,
@@ -163,6 +195,87 @@ export function compileAudience(
       }
       case 'customField':
         return sql`coalesce(${customPredicate(node, sql`${op.custom}`)}, false)`;
+      case 'roster': {
+        let entries: SQL;
+        let nonempty = sql`true`;
+        if (node.at.kind === 'atFact')
+          throw new AudienceError('operandNotSupported', [...path, 'at']);
+        if (node.at.kind === 'instant')
+          entries = rosterEntriesAt(node.at.at, org);
+        else {
+          const from = node.at.range ? encodeInstant(node.at.range.from) : null;
+          const to = node.at.range?.to ? encodeInstant(node.at.range.to) : null;
+          nonempty = sql`${from}::timestamptz is not null`;
+          entries = rosterEntriesDuring(
+            sql`tstzrange(${from}::timestamptz, ${to}::timestamptz, '[)')`,
+            org,
+          );
+        }
+        return sql`exists (select 1 from ${entries} aud_roster
+          where ${nonempty} and aud_roster.org_person_id = ${scope.person}
+            and aud_roster.production_id = ${node.production}::uuid
+            and ${'category' in node.state ? sql`aud_roster.category = ${node.state.category}::text` : sql`aud_roster.roster_state_def_id = ${node.state.stateDef}::uuid`})`;
+      }
+      case 'rsvp':
+      case 'notResponded': {
+        const evalAt = evaluationTime(node.evalAt, [...path, 'evalAt']);
+        if ('event' in node.target) {
+          const yes = response(
+            sql`${node.target.event}::uuid`,
+            scope.person,
+            evalAt,
+            node.kind === 'rsvp' ? node.values : undefined,
+          );
+          return node.kind === 'rsvp' ? yes : sql`not (${yes})`;
+        }
+        const target = node.target;
+        function candidates(matches?: (event: SQL) => SQL): SQL {
+          const e = alias(schema.event, nextAlias());
+          const p = alias(schema.production, nextAlias());
+          const t = alias(schema.eventType, nextAlias());
+          return sql`exists (select 1 from ${schema.event} ${e}
+            join ${schema.production} ${p} on ${p.orgId} = ${e.orgId} and ${p.id} = ${e.productionId} and ${p.orgId} = ${org}
+            join ${schema.eventType} ${t} on ${t.orgId} = ${e.orgId} and ${t.id} = ${e.eventTypeId} and ${t.orgId} = ${org}
+            where ${e.orgId} = ${org} and ${e.orgId} = ${op.orgId}
+              and ${e.productionId} = ${target.production}::uuid and ${e.status} <> 'cancelled'
+              and ${effectiveInvitationMode(e, p, t)} <> 'calendar_only' ${target.upcoming ? sql`and ${e.startsAt} > ${evalAt}` : sql``} ${matches ? sql`and (${matches(sql`${e.id}`)})` : sql``})`;
+        }
+        if (target.match === 'any') {
+          return candidates((event) => {
+            const yes = response(
+              event,
+              scope.person,
+              evalAt,
+              node.kind === 'rsvp' ? node.values : undefined,
+            );
+            return node.kind === 'rsvp' ? yes : sql`not (${yes})`;
+          });
+        }
+        const any = candidates();
+        const violation = candidates((event) => {
+          const yes = response(
+            event,
+            scope.person,
+            evalAt,
+            node.kind === 'rsvp' ? node.values : undefined,
+          );
+          return node.kind === 'rsvp' ? sql`not (${yes})` : yes;
+        });
+        return sql`(${any} and not (${violation}))`;
+      }
+      case 'attended': {
+        const a = alias(schema.attendance, nextAlias());
+        const d = alias(schema.attendanceValueDef, nextAlias());
+        return sql`exists (select 1 from ${schema.attendance} ${a}
+          join ${schema.attendanceValueDef} ${d} on ${d.orgId} = ${a.orgId} and ${d.id} = ${a.attendanceValueDefId} and ${d.orgId} = ${org}
+          where ${a.orgId} = ${org} and ${a.orgId} = ${op.orgId}
+            and ${a.orgPersonId} = ${scope.person} and ${a.eventId} = ${node.event}::uuid
+            and ${recordedAsOf(a, evaluationTime(node.evalAt, [...path, 'evalAt']))}
+            and ${'categories' in node.values ? sql`${d.category} = any(${sql.param(node.values.categories)}::text[])` : sql`${a.attendanceValueDefId} = any(${sql.param(node.values.valueDefs)}::uuid[])`})`;
+      }
+      case 'auditionStage':
+        return sql`exists (select 1 from ${auditionStages({ orgId: org, ...(node.season === undefined ? {} : { seasonId: sql`${node.season}::uuid` }) })} aud_stage
+          where aud_stage.org_person_id = ${scope.person} and aud_stage.category = ${node.category}::text)`;
       default:
         throw new AudienceError('operandNotSupported', path);
     }
@@ -212,7 +325,14 @@ export function resolvedShape(resolved: ResolvedAudience): string {
       case 'notResponded':
         return {
           kind: node.kind,
-          target: 'event' in node.target ? 'event' : 'production',
+          target:
+            'event' in node.target
+              ? 'event'
+              : {
+                  kind: 'production',
+                  match: node.target.match,
+                  upcoming: node.target.upcoming,
+                },
           evalAt: timeShape(node.evalAt),
         };
       case 'attended':

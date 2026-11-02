@@ -16,7 +16,11 @@ const filter = (column: SQL, value: string | SQL | undefined): SQL =>
  * be bound IDs or column expressions (join `LATERAL` for an outer column).
  */
 export function auditionStages(
-  opts: { seasonId?: string | SQL; ensembleId?: string | SQL } = {},
+  opts: {
+    seasonId?: string | SQL;
+    ensembleId?: string | SQL;
+    orgId?: string | SQL;
+  } = {},
 ): SQL {
   return sql`(select aus_audition.id as audition_id, aus_audition.org_person_id,
       aus_audition.ensemble_id, aus_audition.season_id, aus_audition.audition_stage_def_id,
@@ -24,7 +28,6 @@ export function auditionStages(
     from ${audition} aus_audition
     join ${auditionStageDef} aus_stage
       on aus_stage.org_id = aus_audition.org_id and aus_stage.id = aus_audition.audition_stage_def_id
-    where true
-      ${filter(sql`aus_audition.season_id`, opts.seasonId)}
-      ${filter(sql`aus_audition.ensemble_id`, opts.ensembleId)})`;
+    where true ${filter(sql`aus_audition.org_id`, opts.orgId)}
+      ${filter(sql`aus_stage.org_id`, opts.orgId)} ${filter(sql`aus_audition.season_id`, opts.seasonId)} ${filter(sql`aus_audition.ensemble_id`, opts.ensembleId)})`;
 }

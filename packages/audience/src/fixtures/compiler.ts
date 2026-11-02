@@ -60,6 +60,84 @@ export const customTests: Record<CustomFieldType, CustomFieldTest[]> = {
 const now = instant('2026-11-01T23:00:00Z');
 const resolve = (root: Expr) =>
   resolveAudience(expression(root), { catalog, now }).root;
+const evalAt = { kind: 'instant', at: now } as const;
+const eventCases: [string, ResolvedExpr][] = [
+  ...(['category', 'stateDef'] as const).flatMap((state) =>
+    (['instant', 'range'] as const).map((time): [string, ResolvedExpr] => [
+      `roster-${state}-${time}`,
+      {
+        kind: 'roster',
+        production: id(201),
+        state:
+          state === 'category'
+            ? { category: 'on_roster' }
+            : { stateDef: id(40) },
+        at:
+          time === 'instant'
+            ? evalAt
+            : {
+                kind: 'range',
+                range: { from: now.subtract({ hours: 2 }), to: now },
+              },
+      },
+    ]),
+  ),
+  [
+    'rsvp-event',
+    { kind: 'rsvp', target: { event: id(1200) }, values: ['yes'], evalAt },
+  ],
+  [
+    'notResponded-event',
+    { kind: 'notResponded', target: { event: id(1200) }, evalAt },
+  ],
+  ...(['all', 'any'] as const).flatMap((match) =>
+    [false, true].flatMap((upcoming): [string, ResolvedExpr][] => [
+      [
+        `rsvp-production-${match}-${String(upcoming)}`,
+        {
+          kind: 'rsvp',
+          target: { production: id(201), match, upcoming },
+          values: ['yes'],
+          evalAt,
+        },
+      ],
+      [
+        `notResponded-production-${match}-${String(upcoming)}`,
+        {
+          kind: 'notResponded',
+          target: { production: id(201), match, upcoming },
+          evalAt,
+        },
+      ],
+    ]),
+  ),
+  [
+    'attended-categories',
+    {
+      kind: 'attended',
+      event: id(1200),
+      values: { categories: ['present'] },
+      evalAt,
+    },
+  ],
+  [
+    'attended-valueDefs',
+    {
+      kind: 'attended',
+      event: id(1200),
+      values: { valueDefs: [id(50)] },
+      evalAt,
+    },
+  ],
+  [
+    'auditionStage-all-seasons',
+    { kind: 'auditionStage', category: 'accepted' },
+  ],
+  [
+    'auditionStage-season',
+    { kind: 'auditionStage', category: 'accepted', season: id(101) },
+  ],
+];
 export const compilerCases: [string, ResolvedExpr][] = [
   ['people', resolve({ kind: 'people', ids: [id(500)] })],
   ['section-instant', resolve(section)],
@@ -94,6 +172,7 @@ export const compilerCases: [string, ResolvedExpr][] = [
       { kind: 'customField', field: id(60), key: `test_${type}`, type, test },
     ]),
   ),
+  ...eventCases,
 ];
 
 export function changeTime(time: ResolvedTime): ResolvedTime {
@@ -157,6 +236,51 @@ export function changeLiterals(node: ResolvedExpr): ResolvedExpr {
         field: id(61),
         key: 'other_key',
         test: changedTest(node.test, node.type),
+      };
+    case 'roster':
+      return {
+        ...node,
+        production: null,
+        at: changeTime(node.at),
+        state:
+          'category' in node.state
+            ? { category: 'candidate' }
+            : { stateDef: id(41) },
+      };
+    case 'rsvp':
+      return {
+        ...node,
+        target:
+          'event' in node.target
+            ? { event: id(1201) }
+            : { ...node.target, production: null },
+        values: ['no', 'maybe'],
+        evalAt: { kind: 'instant', at: now.add({ hours: 1 }) },
+      };
+    case 'notResponded':
+      return {
+        ...node,
+        target:
+          'event' in node.target
+            ? { event: id(1201) }
+            : { ...node.target, production: null },
+        evalAt: { kind: 'instant', at: now.add({ hours: 1 }) },
+      };
+    case 'attended':
+      return {
+        ...node,
+        event: id(1201),
+        values:
+          'categories' in node.values
+            ? { categories: ['absent', 'partial'] }
+            : { valueDefs: [id(51), id(52)] },
+        evalAt: { kind: 'instant', at: now.add({ hours: 1 }) },
+      };
+    case 'auditionStage':
+      return {
+        ...node,
+        category: 'declined',
+        ...(node.season === undefined ? {} : { season: null }),
       };
     default:
       throw new Error('Unsupported compiler fixture');

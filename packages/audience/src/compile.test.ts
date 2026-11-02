@@ -35,7 +35,7 @@ describe('compiler SQL security contract', () => {
       );
       expect(first.text).toMatch(/"op"\."org_id" = \$1::uuid/);
       const tableAliases = [
-        ...first.text.matchAll(/from "[a-z_]+" "(t\d+)"/g),
+        ...first.text.matchAll(/(?:from|join) "[a-z_]+" "(t\d+)"/g),
       ].map((match) => String(match[1]));
       for (const alias of tableAliases)
         expect(first.text).toMatch(
@@ -49,6 +49,14 @@ describe('compiler SQL security contract', () => {
         expect(first.text).toMatch(/s\.org_id = \$\d+::uuid/);
         expect(first.text).toMatch(/c\.org_id = \$\d+::uuid/);
         expect(first.text).toContain('c.org_id = p.org_id');
+      }
+      if (name.startsWith('roster-')) {
+        expect(first.text).toMatch(/rea_entry\.org_id = \$\d+::uuid/);
+        expect(first.text).toMatch(/rea_state\.org_id = \$\d+::uuid/);
+      }
+      if (name.startsWith('auditionStage-')) {
+        expect(first.text).toMatch(/aus_audition\.org_id = \$\d+::uuid/);
+        expect(first.text).toMatch(/aus_stage\.org_id = \$\d+::uuid/);
       }
     },
   );
@@ -129,26 +137,38 @@ describe('compiler SQL security contract', () => {
       );
     }
   });
+  test('production target match and upcoming flags are structural shape', () => {
+    const root: ResolvedExpr = {
+      kind: 'rsvp',
+      target: { production: id(201), match: 'all', upcoming: false },
+      values: ['yes'],
+      evalAt: { kind: 'instant', at: compilerContext.now },
+    };
+    const original = resolvedShape({ version: 1, root });
+    expect(
+      resolvedShape({
+        version: 1,
+        root: {
+          ...root,
+          target: { production: id(201), match: 'any', upcoming: false },
+        },
+      }),
+    ).not.toBe(original);
+    expect(
+      resolvedShape({
+        version: 1,
+        root: {
+          ...root,
+          target: { production: id(201), match: 'all', upcoming: true },
+        },
+      }),
+    ).not.toBe(original);
+  });
   const evalAt = {
     kind: 'instant',
     at: instant('2026-11-01T00:00:00Z'),
   } as const;
   test.each([
-    {
-      kind: 'roster',
-      production: null,
-      state: { category: 'on_roster' },
-      at: evalAt,
-    },
-    { kind: 'rsvp', target: { event: id(1) }, values: ['yes'], evalAt },
-    { kind: 'notResponded', target: { event: id(1) }, evalAt },
-    {
-      kind: 'attended',
-      event: id(1),
-      values: { categories: ['present'] },
-      evalAt,
-    },
-    { kind: 'auditionStage', category: 'accepted' },
     {
       kind: 'attendanceScore',
       scope: null,

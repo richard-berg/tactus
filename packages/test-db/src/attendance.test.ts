@@ -23,6 +23,7 @@ import {
 } from '@tactus/domain';
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { alias } from 'drizzle-orm/pg-core';
 import type { Client } from 'pg';
 import { describe, expect } from 'vitest';
 import {
@@ -663,6 +664,45 @@ describe('countedAttendance()', () => {
 });
 
 describe('recordedAsOf()', () => {
+  dbTest(
+    'aliased RSVPs preserve the import exemption and attendance stays time-filtered',
+    async ({ freshDb }) => {
+      const { app } = await seeded(freshDb);
+      const r = alias(schema.rsvp, 'r');
+      const a = alias(schema.attendance, 'a');
+      const at = ATTENDANCE_IMPORTED_AT.subtract({ hours: 24 * 365 });
+      await asApp(app, ORG_A, async (db) => {
+        expect(
+          (
+            await db
+              .select({ id: r.id })
+              .from(r)
+              .where(
+                and(
+                  eq(r.orgPersonId, A_LIN),
+                  eq(r.eventId, SPRING.rehearsal1),
+                  recordedAsOf(r, at),
+                ),
+              )
+          ).length,
+        ).toBe(1);
+        expect(
+          (
+            await db
+              .select({ id: a.id })
+              .from(a)
+              .where(
+                and(
+                  eq(a.orgPersonId, A_LIN),
+                  eq(a.eventId, SPRING.rehearsal1),
+                  recordedAsOf(a, at),
+                ),
+              )
+          ).length,
+        ).toBe(0);
+      });
+    },
+  );
   dbTest(
     'hides rows recorded after the instant; imported RSVPs show at every instant',
     async ({ freshDb }) => {

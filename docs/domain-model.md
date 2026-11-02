@@ -164,7 +164,7 @@ erDiagram
 - **Invitation mode precedence:** event > production > event type.
 - **Effective roster status of a person for an event:** the RosterEventOverride if there is one, otherwise the category of the person's RosterEntry on that event's production.
 - **Effective section of a person in a production:** the ProductionSectionOverride if there is one, otherwise their SectionAssignment for the production's ensemble at the production's anchor. If they have none there, it's the assignment overlapping the production's span that started last (interview, 2026-11-01). A production with no events has no effective sections.
-- **Gig availability poll:** RSVPs on the `tentative` events of a production in `polling` state. There is no poll entity.
+- **Gig availability poll:** RSVPs on the `tentative` events of a production in `polling` state. There is no poll entity. An audience can use `rsvp({ production, match: 'any', upcoming: true }, values)` (#120).
 - **Series (ADR-025):**
   - A series materializes real Event rows when it is saved. It must be bounded.
   - Occurrences on a BlackoutDate are skipped unless explicitly added.
@@ -347,6 +347,15 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - **Membership:** `InSection` includes descendants (retired definitions included) in any ensemble, using the shared `sectionSubtree()`; `HasRole` ignores an assignment's scope and means a holder of that role anywhere. Manual groups and position/role holders use their time-ranged facts; expression groups inline their resolved expressions.
 - **Custom-field operators:** all types support `isSet` / `isNotSet`; text adds `eq`, `neq`, `contains`; number/date add `eq`, `neq`, `lt`, `lte`, `gt`, `gte`; select adds `eq`, `neq`, `in`; multi-select adds `hasAny`, `hasAll`; boolean adds `eq`; person-reference adds `eq`, `neq`. Text equality is case-sensitive and contains is case-insensitive, treating `%` and `_` literally. `isSet` excludes absent keys, JSON null, empty strings, and empty arrays. `neq` requires a set, correctly typed value; wrong types never raise, including numeric casts.
 - **Fail closed:** unknown/dangling definition references throw `unknownReference`, never an empty set that `not` could turn into everyone. Tenant mismatch throws before catalog/member queries. A live group permission check returns false for a manual, unknown, or foreign group; errors from an expression propagate to its fail-closed caller.
+
+**Production/event operands (2026-11, #120):**
+- **Visibility:** use the shared `recordedAsOf()` for `recorded_at <= evalAt`, except that imported RSVPs are always visible. It supports aliases. `evalAt` is the supplied instant or the instant an expression group is re-evaluated at; there is no system-clock read.
+- **Roster:** match production-level entries by category or state definition, at an instant or overlapping a range. Event overrides are intentionally ignored. The catalog loads spans and anchors from the shared schedule builders, including cancelled events in spans but not anchors.
+- **RSVP event targets:** match visible answers; `notResponded` means no visible answer. Cancelled-event RSVPs still count.
+- **RSVP production targets:** E contains the production's non-cancelled events whose effective event/production/type invitation mode is not `calendar_only`. With `upcoming`, require `starts_at > evalAt`, strictly. `rsvp(all)` requires nonempty E and a matching answer on every event; `rsvp(any)` requires one. `notResponded(all)` requires nonempty E and no visible answer on any event; `notResponded(any)` requires at least one unanswered event. An empty E or null production matches no one in all four cases.
+- **Attendance:** match visible marks by category or value definition. Leave-sourced marks count normally; leave reasons are never read.
+- **Audition stage:** match any of a person's auditions in the category, optionally in a resolved season. An omitted season ignores seasons; an explicit null relative result matches no one. Notes are never read.
+- **Pipeline presets:** the five test-only definitions in `packages/audience/src/fixtures/pipeline.ts` prove that undecided, returner, joining-auditionee, uncommitted-auditionee, and departure audiences parse, validate, and evaluate. #65 owns their domain constants and installation.
 
 ## 6. Tasks, forms, auditions
 

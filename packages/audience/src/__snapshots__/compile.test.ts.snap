@@ -1,5 +1,51 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`compiler SQL security contract > attended-categories: exact SQL, literal invariance, and numbered bound parameters > attended-categories 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from "attendance" "t1"
+          join "attendance_value_def" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."attendance_value_def_id" and "t2"."org_id" = $2::uuid
+          where "t1"."org_id" = $3::uuid and "t1"."org_id" = "op"."org_id"
+            and "t1"."org_person_id" = "op"."id" and "t1"."event_id" = $4::uuid
+            and ("t1"."recorded_at" <= $5::timestamptz)
+            and "t2"."category" = any($6::text[]))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > attended-valueDefs: exact SQL, literal invariance, and numbered bound parameters > attended-valueDefs 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from "attendance" "t1"
+          join "attendance_value_def" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."attendance_value_def_id" and "t2"."org_id" = $2::uuid
+          where "t1"."org_id" = $3::uuid and "t1"."org_id" = "op"."org_id"
+            and "t1"."org_person_id" = "op"."id" and "t1"."event_id" = $4::uuid
+            and ("t1"."recorded_at" <= $5::timestamptz)
+            and "t1"."attendance_value_def_id" = any($6::uuid[]))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > auditionStage-all-seasons: exact SQL, literal invariance, and numbered bound parameters > auditionStage-all-seasons 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from (select aus_audition.id as audition_id, aus_audition.org_person_id,
+      aus_audition.ensemble_id, aus_audition.season_id, aus_audition.audition_stage_def_id,
+      aus_stage.category
+    from "audition" aus_audition
+    join "audition_stage_def" aus_stage
+      on aus_stage.org_id = aus_audition.org_id and aus_stage.id = aus_audition.audition_stage_def_id
+    where true and aus_audition.org_id = $2::uuid
+      and aus_stage.org_id = $3::uuid  ) aud_stage
+          where aud_stage.org_person_id = "op"."id" and aud_stage.category = $4::text)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > auditionStage-season: exact SQL, literal invariance, and numbered bound parameters > auditionStage-season 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from (select aus_audition.id as audition_id, aus_audition.org_person_id,
+      aus_audition.ensemble_id, aus_audition.season_id, aus_audition.audition_stage_def_id,
+      aus_stage.category
+    from "audition" aus_audition
+    join "audition_stage_def" aus_stage
+      on aus_stage.org_id = aus_audition.org_id and aus_stage.id = aus_audition.audition_stage_def_id
+    where true and aus_audition.org_id = $2::uuid
+      and aus_stage.org_id = $3::uuid and aus_audition.season_id = $4::uuid ) aud_stage
+          where aud_stage.org_person_id = "op"."id" and aud_stage.category = $5::text)) order by "op"."id""
+`;
+
 exports[`compiler SQL security contract > boolean: exact SQL, literal invariance, and numbered bound parameters > boolean 1`] = `
 "select "op"."id" as org_person_id from "org_person" "op"
     where "op"."org_id" = $1::uuid and ((exists (select 1 from "section_assignment" "t1"
@@ -143,6 +189,81 @@ exports[`compiler SQL security contract > multi_select-isSet: exact SQL, literal
     where "op"."org_id" = $1::uuid and (coalesce((("op"."custom" -> $2::text) is not null and ("op"."custom" -> $3::text) not in ('null'::jsonb, '""'::jsonb, '[]'::jsonb)), false)) order by "op"."id""
 `;
 
+exports[`compiler SQL security contract > notResponded-event: exact SQL, literal invariance, and numbered bound parameters > notResponded-event 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (not (exists (select 1 from "rsvp" "t1"
+      where "t1"."org_id" = $2::uuid and "t1"."org_id" = "op"."org_id"
+        and "t1"."org_person_id" = "op"."id" and "t1"."event_id" = $3::uuid
+        and ("t1"."recorded_at" <= $4::timestamptz or "t1"."source" = 'import')
+        ))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > notResponded-production-all-false: exact SQL, literal invariance, and numbered bound parameters > notResponded-production-all-false 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and ((exists (select 1 from "event" "t1"
+            join "production" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."production_id" and "t2"."org_id" = $2::uuid
+            join "event_type" "t3" on "t3"."org_id" = "t1"."org_id" and "t3"."id" = "t1"."event_type_id" and "t3"."org_id" = $3::uuid
+            where "t1"."org_id" = $4::uuid and "t1"."org_id" = "op"."org_id"
+              and "t1"."production_id" = $5::uuid and "t1"."status" <> 'cancelled'
+              and coalesce("t1"."invitation_mode_override", "t2"."invitation_mode_override", "t3"."default_invitation_mode") <> 'calendar_only'  ) and not (exists (select 1 from "event" "t4"
+            join "production" "t5" on "t5"."org_id" = "t4"."org_id" and "t5"."id" = "t4"."production_id" and "t5"."org_id" = $6::uuid
+            join "event_type" "t6" on "t6"."org_id" = "t4"."org_id" and "t6"."id" = "t4"."event_type_id" and "t6"."org_id" = $7::uuid
+            where "t4"."org_id" = $8::uuid and "t4"."org_id" = "op"."org_id"
+              and "t4"."production_id" = $9::uuid and "t4"."status" <> 'cancelled'
+              and coalesce("t4"."invitation_mode_override", "t5"."invitation_mode_override", "t6"."default_invitation_mode") <> 'calendar_only'  and (exists (select 1 from "rsvp" "t7"
+      where "t7"."org_id" = $10::uuid and "t7"."org_id" = "op"."org_id"
+        and "t7"."org_person_id" = "op"."id" and "t7"."event_id" = "t4"."id"
+        and ("t7"."recorded_at" <= $11::timestamptz or "t7"."source" = 'import')
+        )))))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > notResponded-production-all-true: exact SQL, literal invariance, and numbered bound parameters > notResponded-production-all-true 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and ((exists (select 1 from "event" "t1"
+            join "production" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."production_id" and "t2"."org_id" = $2::uuid
+            join "event_type" "t3" on "t3"."org_id" = "t1"."org_id" and "t3"."id" = "t1"."event_type_id" and "t3"."org_id" = $3::uuid
+            where "t1"."org_id" = $4::uuid and "t1"."org_id" = "op"."org_id"
+              and "t1"."production_id" = $5::uuid and "t1"."status" <> 'cancelled'
+              and coalesce("t1"."invitation_mode_override", "t2"."invitation_mode_override", "t3"."default_invitation_mode") <> 'calendar_only' and "t1"."starts_at" > $6::timestamptz ) and not (exists (select 1 from "event" "t4"
+            join "production" "t5" on "t5"."org_id" = "t4"."org_id" and "t5"."id" = "t4"."production_id" and "t5"."org_id" = $7::uuid
+            join "event_type" "t6" on "t6"."org_id" = "t4"."org_id" and "t6"."id" = "t4"."event_type_id" and "t6"."org_id" = $8::uuid
+            where "t4"."org_id" = $9::uuid and "t4"."org_id" = "op"."org_id"
+              and "t4"."production_id" = $10::uuid and "t4"."status" <> 'cancelled'
+              and coalesce("t4"."invitation_mode_override", "t5"."invitation_mode_override", "t6"."default_invitation_mode") <> 'calendar_only' and "t4"."starts_at" > $11::timestamptz and (exists (select 1 from "rsvp" "t7"
+      where "t7"."org_id" = $12::uuid and "t7"."org_id" = "op"."org_id"
+        and "t7"."org_person_id" = "op"."id" and "t7"."event_id" = "t4"."id"
+        and ("t7"."recorded_at" <= $13::timestamptz or "t7"."source" = 'import')
+        )))))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > notResponded-production-any-false: exact SQL, literal invariance, and numbered bound parameters > notResponded-production-any-false 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from "event" "t1"
+            join "production" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."production_id" and "t2"."org_id" = $2::uuid
+            join "event_type" "t3" on "t3"."org_id" = "t1"."org_id" and "t3"."id" = "t1"."event_type_id" and "t3"."org_id" = $3::uuid
+            where "t1"."org_id" = $4::uuid and "t1"."org_id" = "op"."org_id"
+              and "t1"."production_id" = $5::uuid and "t1"."status" <> 'cancelled'
+              and coalesce("t1"."invitation_mode_override", "t2"."invitation_mode_override", "t3"."default_invitation_mode") <> 'calendar_only'  and (not (exists (select 1 from "rsvp" "t4"
+      where "t4"."org_id" = $6::uuid and "t4"."org_id" = "op"."org_id"
+        and "t4"."org_person_id" = "op"."id" and "t4"."event_id" = "t1"."id"
+        and ("t4"."recorded_at" <= $7::timestamptz or "t4"."source" = 'import')
+        ))))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > notResponded-production-any-true: exact SQL, literal invariance, and numbered bound parameters > notResponded-production-any-true 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from "event" "t1"
+            join "production" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."production_id" and "t2"."org_id" = $2::uuid
+            join "event_type" "t3" on "t3"."org_id" = "t1"."org_id" and "t3"."id" = "t1"."event_type_id" and "t3"."org_id" = $3::uuid
+            where "t1"."org_id" = $4::uuid and "t1"."org_id" = "op"."org_id"
+              and "t1"."production_id" = $5::uuid and "t1"."status" <> 'cancelled'
+              and coalesce("t1"."invitation_mode_override", "t2"."invitation_mode_override", "t3"."default_invitation_mode") <> 'calendar_only' and "t1"."starts_at" > $6::timestamptz and (not (exists (select 1 from "rsvp" "t4"
+      where "t4"."org_id" = $7::uuid and "t4"."org_id" = "op"."org_id"
+        and "t4"."org_person_id" = "op"."id" and "t4"."event_id" = "t1"."id"
+        and ("t4"."recorded_at" <= $8::timestamptz or "t4"."source" = 'import')
+        ))))) order by "op"."id""
+`;
+
 exports[`compiler SQL security contract > number-eq: exact SQL, literal invariance, and numbered bound parameters > number-eq 1`] = `
 "select "op"."id" as org_person_id from "org_person" "op"
     where "op"."org_id" = $1::uuid and (coalesce(case when jsonb_typeof(("op"."custom" -> $2::text)) = 'number' then ("op"."custom" -> $3::text)::numeric = $4::numeric else false end, false)) order by "op"."id""
@@ -222,6 +343,137 @@ exports[`compiler SQL security contract > role: exact SQL, literal invariance, a
           where "t1"."org_id" = $2::uuid and "t1"."org_id" = "op"."org_id" and "t1"."org_person_id" = "op"."id"
           and "t1"."role"::text = $3::text
           and "t1"."valid_during" @> $4::timestamptz)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > roster-category-instant: exact SQL, literal invariance, and numbered bound parameters > roster-category-instant 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from (select rea_entry.org_person_id, rea_entry.production_id,
+      rea_entry.roster_state_def_id, rea_state.category
+    from "roster_entry" rea_entry
+    join "roster_state_def" rea_state
+      on rea_state.org_id = rea_entry.org_id and rea_state.id = rea_entry.roster_state_def_id
+    where rea_entry.valid_during @> $2::timestamptz
+      and rea_entry.org_id = $3::uuid and rea_state.org_id = $4::uuid) aud_roster
+          where true and aud_roster.org_person_id = "op"."id"
+            and aud_roster.production_id = $5::uuid
+            and aud_roster.category = $6::text)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > roster-category-range: exact SQL, literal invariance, and numbered bound parameters > roster-category-range 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from (select rea_entry.org_person_id, rea_entry.production_id,
+      rea_entry.roster_state_def_id, rea_state.category
+    from "roster_entry" rea_entry
+    join "roster_state_def" rea_state
+      on rea_state.org_id = rea_entry.org_id and rea_state.id = rea_entry.roster_state_def_id
+    where rea_entry.valid_during && tstzrange($2::timestamptz, $3::timestamptz, '[)')
+      and rea_entry.org_id = $4::uuid and rea_state.org_id = $5::uuid) aud_roster
+          where $6::timestamptz is not null and aud_roster.org_person_id = "op"."id"
+            and aud_roster.production_id = $7::uuid
+            and aud_roster.category = $8::text)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > roster-stateDef-instant: exact SQL, literal invariance, and numbered bound parameters > roster-stateDef-instant 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from (select rea_entry.org_person_id, rea_entry.production_id,
+      rea_entry.roster_state_def_id, rea_state.category
+    from "roster_entry" rea_entry
+    join "roster_state_def" rea_state
+      on rea_state.org_id = rea_entry.org_id and rea_state.id = rea_entry.roster_state_def_id
+    where rea_entry.valid_during @> $2::timestamptz
+      and rea_entry.org_id = $3::uuid and rea_state.org_id = $4::uuid) aud_roster
+          where true and aud_roster.org_person_id = "op"."id"
+            and aud_roster.production_id = $5::uuid
+            and aud_roster.roster_state_def_id = $6::uuid)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > roster-stateDef-range: exact SQL, literal invariance, and numbered bound parameters > roster-stateDef-range 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from (select rea_entry.org_person_id, rea_entry.production_id,
+      rea_entry.roster_state_def_id, rea_state.category
+    from "roster_entry" rea_entry
+    join "roster_state_def" rea_state
+      on rea_state.org_id = rea_entry.org_id and rea_state.id = rea_entry.roster_state_def_id
+    where rea_entry.valid_during && tstzrange($2::timestamptz, $3::timestamptz, '[)')
+      and rea_entry.org_id = $4::uuid and rea_state.org_id = $5::uuid) aud_roster
+          where $6::timestamptz is not null and aud_roster.org_person_id = "op"."id"
+            and aud_roster.production_id = $7::uuid
+            and aud_roster.roster_state_def_id = $8::uuid)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > rsvp-event: exact SQL, literal invariance, and numbered bound parameters > rsvp-event 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from "rsvp" "t1"
+      where "t1"."org_id" = $2::uuid and "t1"."org_id" = "op"."org_id"
+        and "t1"."org_person_id" = "op"."id" and "t1"."event_id" = $3::uuid
+        and ("t1"."recorded_at" <= $4::timestamptz or "t1"."source" = 'import')
+        and "t1"."value" = any($5::text[]))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > rsvp-production-all-false: exact SQL, literal invariance, and numbered bound parameters > rsvp-production-all-false 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and ((exists (select 1 from "event" "t1"
+            join "production" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."production_id" and "t2"."org_id" = $2::uuid
+            join "event_type" "t3" on "t3"."org_id" = "t1"."org_id" and "t3"."id" = "t1"."event_type_id" and "t3"."org_id" = $3::uuid
+            where "t1"."org_id" = $4::uuid and "t1"."org_id" = "op"."org_id"
+              and "t1"."production_id" = $5::uuid and "t1"."status" <> 'cancelled'
+              and coalesce("t1"."invitation_mode_override", "t2"."invitation_mode_override", "t3"."default_invitation_mode") <> 'calendar_only'  ) and not (exists (select 1 from "event" "t4"
+            join "production" "t5" on "t5"."org_id" = "t4"."org_id" and "t5"."id" = "t4"."production_id" and "t5"."org_id" = $6::uuid
+            join "event_type" "t6" on "t6"."org_id" = "t4"."org_id" and "t6"."id" = "t4"."event_type_id" and "t6"."org_id" = $7::uuid
+            where "t4"."org_id" = $8::uuid and "t4"."org_id" = "op"."org_id"
+              and "t4"."production_id" = $9::uuid and "t4"."status" <> 'cancelled'
+              and coalesce("t4"."invitation_mode_override", "t5"."invitation_mode_override", "t6"."default_invitation_mode") <> 'calendar_only'  and (not (exists (select 1 from "rsvp" "t7"
+      where "t7"."org_id" = $10::uuid and "t7"."org_id" = "op"."org_id"
+        and "t7"."org_person_id" = "op"."id" and "t7"."event_id" = "t4"."id"
+        and ("t7"."recorded_at" <= $11::timestamptz or "t7"."source" = 'import')
+        and "t7"."value" = any($12::text[])))))))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > rsvp-production-all-true: exact SQL, literal invariance, and numbered bound parameters > rsvp-production-all-true 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and ((exists (select 1 from "event" "t1"
+            join "production" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."production_id" and "t2"."org_id" = $2::uuid
+            join "event_type" "t3" on "t3"."org_id" = "t1"."org_id" and "t3"."id" = "t1"."event_type_id" and "t3"."org_id" = $3::uuid
+            where "t1"."org_id" = $4::uuid and "t1"."org_id" = "op"."org_id"
+              and "t1"."production_id" = $5::uuid and "t1"."status" <> 'cancelled'
+              and coalesce("t1"."invitation_mode_override", "t2"."invitation_mode_override", "t3"."default_invitation_mode") <> 'calendar_only' and "t1"."starts_at" > $6::timestamptz ) and not (exists (select 1 from "event" "t4"
+            join "production" "t5" on "t5"."org_id" = "t4"."org_id" and "t5"."id" = "t4"."production_id" and "t5"."org_id" = $7::uuid
+            join "event_type" "t6" on "t6"."org_id" = "t4"."org_id" and "t6"."id" = "t4"."event_type_id" and "t6"."org_id" = $8::uuid
+            where "t4"."org_id" = $9::uuid and "t4"."org_id" = "op"."org_id"
+              and "t4"."production_id" = $10::uuid and "t4"."status" <> 'cancelled'
+              and coalesce("t4"."invitation_mode_override", "t5"."invitation_mode_override", "t6"."default_invitation_mode") <> 'calendar_only' and "t4"."starts_at" > $11::timestamptz and (not (exists (select 1 from "rsvp" "t7"
+      where "t7"."org_id" = $12::uuid and "t7"."org_id" = "op"."org_id"
+        and "t7"."org_person_id" = "op"."id" and "t7"."event_id" = "t4"."id"
+        and ("t7"."recorded_at" <= $13::timestamptz or "t7"."source" = 'import')
+        and "t7"."value" = any($14::text[])))))))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > rsvp-production-any-false: exact SQL, literal invariance, and numbered bound parameters > rsvp-production-any-false 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from "event" "t1"
+            join "production" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."production_id" and "t2"."org_id" = $2::uuid
+            join "event_type" "t3" on "t3"."org_id" = "t1"."org_id" and "t3"."id" = "t1"."event_type_id" and "t3"."org_id" = $3::uuid
+            where "t1"."org_id" = $4::uuid and "t1"."org_id" = "op"."org_id"
+              and "t1"."production_id" = $5::uuid and "t1"."status" <> 'cancelled'
+              and coalesce("t1"."invitation_mode_override", "t2"."invitation_mode_override", "t3"."default_invitation_mode") <> 'calendar_only'  and (exists (select 1 from "rsvp" "t4"
+      where "t4"."org_id" = $6::uuid and "t4"."org_id" = "op"."org_id"
+        and "t4"."org_person_id" = "op"."id" and "t4"."event_id" = "t1"."id"
+        and ("t4"."recorded_at" <= $7::timestamptz or "t4"."source" = 'import')
+        and "t4"."value" = any($8::text[]))))) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > rsvp-production-any-true: exact SQL, literal invariance, and numbered bound parameters > rsvp-production-any-true 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (exists (select 1 from "event" "t1"
+            join "production" "t2" on "t2"."org_id" = "t1"."org_id" and "t2"."id" = "t1"."production_id" and "t2"."org_id" = $2::uuid
+            join "event_type" "t3" on "t3"."org_id" = "t1"."org_id" and "t3"."id" = "t1"."event_type_id" and "t3"."org_id" = $3::uuid
+            where "t1"."org_id" = $4::uuid and "t1"."org_id" = "op"."org_id"
+              and "t1"."production_id" = $5::uuid and "t1"."status" <> 'cancelled'
+              and coalesce("t1"."invitation_mode_override", "t2"."invitation_mode_override", "t3"."default_invitation_mode") <> 'calendar_only' and "t1"."starts_at" > $6::timestamptz and (exists (select 1 from "rsvp" "t4"
+      where "t4"."org_id" = $7::uuid and "t4"."org_id" = "op"."org_id"
+        and "t4"."org_person_id" = "op"."id" and "t4"."event_id" = "t1"."id"
+        and ("t4"."recorded_at" <= $8::timestamptz or "t4"."source" = 'import')
+        and "t4"."value" = any($9::text[]))))) order by "op"."id""
 `;
 
 exports[`compiler SQL security contract > section-instant: exact SQL, literal invariance, and numbered bound parameters > section-instant 1`] = `

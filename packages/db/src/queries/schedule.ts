@@ -35,18 +35,20 @@ export function effectiveInvitationMode(
  * earliest event start to its latest event end, over all its events, cancelled and all-day ones
  * included. Date-range matching uses it. A production with no events has no row.
  */
-export function productionSpans(): SQL {
+export function productionSpans(orgId?: SQLWrapper): SQL {
   return sql`(select e.production_id, min(e.starts_at) as starts_at, max(e.ends_at) as ends_at
     from ${event} e where e.production_id is not null
+      ${orgId ? sql`and e.org_id = ${orgId}` : sql``}
     group by e.production_id)`;
 }
 
-function edgeEvents(last: boolean): SQL {
+function edgeEvents(last: boolean, orgId?: SQLWrapper): SQL {
   const direction = last ? sql`desc` : sql`asc`;
   return sql`(select distinct on (e.production_id)
       e.production_id, e.id as event_id, e.starts_at, e.ends_at
     from ${event} e
     where e.production_id is not null and e.status <> 'cancelled'
+      ${orgId ? sql`and e.org_id = ${orgId}` : sql``}
     order by e.production_id, e.starts_at ${direction}, e.id ${direction})`;
 }
 
@@ -56,8 +58,8 @@ function edgeEvents(last: boolean): SQL {
  * at-the-time facts, and `Current` / `Next` use it, for every non-cancelled production whatever its
  * state (X6). A production whose events are all cancelled, or that has none, has no row.
  */
-export function productionAnchors(): SQL {
-  return edgeEvents(true);
+export function productionAnchors(orgId?: SQLWrapper): SQL {
+  return edgeEvents(true, orgId);
 }
 
 /**
@@ -65,6 +67,6 @@ export function productionAnchors(): SQL {
  * `(starts_at, id)`, with the same columns and the same missing rows. #65, #67, and #69's
  * `production_start_relative` use it.
  */
-export function productionFirstEvents(): SQL {
-  return edgeEvents(false);
+export function productionFirstEvents(orgId?: SQLWrapper): SQL {
+  return edgeEvents(false, orgId);
 }

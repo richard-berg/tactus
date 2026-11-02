@@ -7,8 +7,9 @@
 // column expression passed as `at` or a `Ref` can't be captured by an inner alias of the same name.
 import type { Temporal } from '@tactus/clock';
 import type { RosterCategory } from '@tactus/domain';
-import { is, SQL, sql } from 'drizzle-orm';
-import { activeAt } from '../facts.ts';
+import { is, SQL, sql, type SQLWrapper } from 'drizzle-orm';
+import { activeAt, overlaps } from '../facts.ts';
+import type { InstantRange } from '../temporal.ts';
 import {
   productionSectionOverride,
   rosterEntry,
@@ -36,13 +37,32 @@ const filter = (column: SQL, value: Ref | undefined): SQL =>
  * roster entries active at `at`, with their state's category. The `Roster(prod, category | stateDef,
  * at)` building block.
  */
-export function rosterEntriesAt(at: At): SQL {
+function rosterEntriesMatching(predicate: SQL, orgId?: SQLWrapper): SQL {
   return sql`(select rea_entry.org_person_id, rea_entry.production_id,
       rea_entry.roster_state_def_id, rea_state.category
     from ${rosterEntry} rea_entry
     join ${rosterStateDef} rea_state
       on rea_state.org_id = rea_entry.org_id and rea_state.id = rea_entry.roster_state_def_id
-    where ${activeAt(sql`rea_entry.valid_during`, at)})`;
+    where ${predicate}
+      ${orgId ? sql`and rea_entry.org_id = ${orgId} and rea_state.org_id = ${orgId}` : sql``})`;
+}
+
+export function rosterEntriesAt(at: At, orgId?: SQLWrapper): SQL {
+  return rosterEntriesMatching(
+    activeAt(sql`rea_entry.valid_during`, at),
+    orgId,
+  );
+}
+
+/** The overlap form of `rosterEntriesAt()`, with identical columns and tenant scoping. */
+export function rosterEntriesDuring(
+  range: InstantRange | SQL,
+  orgId?: SQLWrapper,
+): SQL {
+  return rosterEntriesMatching(
+    overlaps(sql`rea_entry.valid_during`, range),
+    orgId,
+  );
 }
 
 /**

@@ -1,13 +1,19 @@
 import type { Temporal } from '@tactus/clock';
 import {
   DATA_CLASSES,
+  decodeInstant,
   decodePlainDate,
+  productionAnchors,
+  productionSpans,
   schema,
   SESSION_SETTINGS,
 } from '@tactus/db';
 import {
   AUDIENCE_LIMITS,
+  ATTENDANCE_CATEGORIES,
   CUSTOM_FIELD_TYPES,
+  PRODUCTION_STATES,
+  ROSTER_CATEGORIES,
   parseAudienceExpression,
   type AudienceExpression,
 } from '@tactus/domain';
@@ -100,6 +106,7 @@ export async function loadAudienceCatalog(
 
   const seen = new Set<string>();
   const fields = new Set<string>();
+  const eventIds = new Set<string>();
   const groups: AudienceCatalog['groups'][number][] = [];
   let pending = [expression];
   let total = 0;
@@ -117,6 +124,16 @@ export async function loadAudienceCatalog(
           ids.add(node.group);
         if (node.kind === 'customField' && typeof node.field === 'string')
           fields.add(node.field);
+        if (node.kind === 'attended' && typeof node.event === 'string')
+          eventIds.add(node.event);
+        if (
+          (node.kind === 'rsvp' || node.kind === 'notResponded') &&
+          node.target &&
+          typeof node.target === 'object' &&
+          'event' in node.target &&
+          typeof node.target.event === 'string'
+        )
+          eventIds.add(node.target.event);
       }
     }
     if (!ids.size) break;
@@ -177,6 +194,95 @@ export async function loadAudienceCatalog(
       });
     }
   }
+  const productionRows = await db
+    .select({
+      id: schema.production.id,
+      ensembleId: schema.production.ensembleId,
+      seasonId: schema.production.seasonId,
+      state: schema.production.state,
+      spanFrom: sql<string | null>`aud_span.starts_at::text`,
+      spanTo: sql<string | null>`aud_span.ends_at::text`,
+      anchorEvent: sql<string | null>`aud_anchor.event_id`,
+      anchorStart: sql<string | null>`aud_anchor.starts_at::text`,
+      anchorEnd: sql<string | null>`aud_anchor.ends_at::text`,
+    })
+    .from(schema.production)
+    .leftJoin(
+      sql`${productionSpans(tenant)} aud_span`,
+      sql`aud_span.production_id = ${schema.production.id}`,
+    )
+    .leftJoin(
+      sql`${productionAnchors(tenant)} aud_anchor`,
+      sql`aud_anchor.production_id = ${schema.production.id}`,
+    )
+    .where(sql`${schema.production.orgId} = ${tenant}`);
+  const productions: AudienceCatalog['productions'][number][] = [];
+  for (const row of productionRows) {
+    const state = PRODUCTION_STATES.find((state) => state === row.state);
+    if (
+      !state ||
+      (row.spanFrom === null) !== (row.spanTo === null) ||
+      (row.anchorEvent === null) !== (row.anchorStart === null) ||
+      (row.anchorEvent === null) !== (row.anchorEnd === null)
+    )
+      throw new AudienceError('invalidShape');
+    productions.push({
+      id: row.id,
+      ensembleId: row.ensembleId,
+      seasonId: row.seasonId,
+      state,
+      span:
+        row.spanFrom !== null && row.spanTo !== null
+          ? { from: decodeInstant(row.spanFrom), to: decodeInstant(row.spanTo) }
+          : null,
+      anchor:
+        row.anchorEvent !== null &&
+        row.anchorStart !== null &&
+        row.anchorEnd !== null
+          ? {
+              eventId: row.anchorEvent,
+              start: decodeInstant(row.anchorStart),
+              end: decodeInstant(row.anchorEnd),
+            }
+          : null,
+    });
+  }
+  const events = eventIds.size
+    ? await db
+        .select({ id: schema.event.id })
+        .from(schema.event)
+        .where(
+          sql`${schema.event.orgId} = ${tenant} and ${schema.event.id} = any(${sql.param([...eventIds])}::uuid[])`,
+        )
+    : [];
+  const rosterRows = await db
+    .select({
+      id: schema.rosterStateDef.id,
+      category: schema.rosterStateDef.category,
+    })
+    .from(schema.rosterStateDef)
+    .where(sql`${schema.rosterStateDef.orgId} = ${tenant}`);
+  const rosterStateDefs = rosterRows.map((row) => {
+    const category = ROSTER_CATEGORIES.find(
+      (category) => category === row.category,
+    );
+    if (!category) throw new AudienceError('invalidShape');
+    return { id: row.id, category };
+  });
+  const attendanceRows = await db
+    .select({
+      id: schema.attendanceValueDef.id,
+      category: schema.attendanceValueDef.category,
+    })
+    .from(schema.attendanceValueDef)
+    .where(sql`${schema.attendanceValueDef.orgId} = ${tenant}`);
+  const attendanceValueDefs = attendanceRows.map((row) => {
+    const category = ATTENDANCE_CATEGORIES.find(
+      (category) => category === row.category,
+    );
+    if (!category) throw new AudienceError('invalidShape');
+    return { id: row.id, category };
+  });
   return {
     orgId: args.orgId,
     timeZone: org.timeZone,
@@ -192,10 +298,10 @@ export async function loadAudienceCatalog(
       startsOn: decodePlainDate(season.startsOn),
       endsOn: decodePlainDate(season.endsOn),
     })),
-    productions: [],
-    events: [],
-    rosterStateDefs: [],
-    attendanceValueDefs: [],
+    productions,
+    events,
+    rosterStateDefs,
+    attendanceValueDefs,
   };
 }
 
