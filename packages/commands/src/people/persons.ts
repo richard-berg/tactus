@@ -1,5 +1,5 @@
 // `person.create` (#30): a global Person, for #41's seeding and #71's bootstrap job. #115 owns
-// profile edits and account deletion.
+// profile edits and account deletion, in sync.ts.
 import { schema, uuidv7 } from '@tactus/db';
 import { ProfileFields } from '@tactus/domain';
 import type { HandlerContext } from '../context.ts';

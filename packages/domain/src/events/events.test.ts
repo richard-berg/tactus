@@ -115,6 +115,19 @@ describe('the product event union', () => {
       'org_settings.updated': { changed: ['absence_rounding'] },
       'org_person.created': { orgPersonId: ID },
       'org_person.updated': { orgPersonId: ID, changed: ['name', 'custom'] },
+      'org_person.linked': {
+        orgPersonId: ID,
+        personId: ID,
+        sharedFields: ['name', 'email'],
+      },
+      'org_person.sharing_changed': {
+        orgPersonId: ID,
+        shared: ['phone'],
+        unshared: ['email'],
+      },
+      'org_person.override_cleared': { orgPersonId: ID, fields: ['name'] },
+      'org_person.profile_synced': { orgPersonId: ID, changed: ['email'] },
+      'org_person.unlinked': { orgPersonId: ID, reason: 'account_deleted' },
       'ensemble.defined': {
         ensembleId: ID,
         name: 'Synthetic Chorus',

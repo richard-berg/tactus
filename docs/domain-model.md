@@ -96,6 +96,13 @@ erDiagram
 - **PersonOrgLink** is `person_org_link` (`person_id`, `linked_org_id`, `org_person_id`), written only by the `SECURITY DEFINER` trigger `tactus_person_org_link_sync()` on `org_person`. The app can only read it, and must never return another person's links.
 - **PlatformOperator** is `platform_operator` (`person_id`, `granted_at`). The app can only read it; the migrator writes it with `db:grant-operator`.
 
+**Built (2026-11, #115): linking, sync, and account deletion.** See "People and orgs" in [`packages/commands/README.md`](../packages/commands/README.md#people-and-orgs).
+- **Linking** (`org_person.link`, and the operation `linkPerson()` for #41 and Phase 1's invite and claim flows) sets `person_id` and `shared_fields` and copies the person's current value of each shared field the org hasn't overridden. An OrgPerson with an account, or a person already linked in that org, is `already_linked`.
+- **Sync** (`person.update_profile`, self only): the person's edit reaches each linked org's copy, org by org through `forOrg()`, **in the same transaction**, for each field the person shares there and the org hasn't overridden (invariant 47); a failure in any org rolls back the whole edit. Each org that changed gets `org_person.profile_synced`. Time zone, locale, and the calendar preference stay on the person.
+- **Sharing** (`org_person.set_sharing`, self only): newly shared fields are copied from the person unless overridden; **unshared fields keep the org's last copy**, because the org keeps what it was given.
+- **Clearing an override** (`org_person.clear_override`) removes fields from `overridden_fields` and re-copies the person's values for those the person shares.
+- **Account deletion** (`person.delete`, self or the operator; never an operator's own account): in each linked org, through `forOrg()`, `person_id` becomes NULL and `shared_fields` empty, with every copied value and `overridden_fields` kept, and `org_person.unlinked`; then the `person` row goes, and the link mirror empties through its trigger (invariant 12). A raw `DELETE FROM person` while OrgPersons reference it fails with `23503`. The person's old values stay in `global_audit_log` until the person-purge task.
+
 **Built (2026-11, #116): custom fields.** CustomFieldDef is `custom_field_def`, and values live in `org_person.custom` (production and event get theirs in #32); see "Custom fields" in [`packages/db/README.md`](../packages/db/README.md#custom-fields) and [`packages/commands/README.md`](../packages/commands/README.md#custom-fields).
 - **Entities and types.** Entities are `org_person`, `production`, and `event` for now (later tasks add edition, asset, and venue). Types are `text`, `number`, `date`, `select`, `multi_select`, `boolean`, and `person_ref`; `file` waits for the storage task.
 - **Immutable columns:** `entity`, `key`, `type`, and `data_class`. `key` is lower snake case, 1–40 characters, and unique per `(org, entity)`, retired fields included. No command changes these; changing the class would silently change who can see existing values.
@@ -566,6 +573,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 11. A production section override belongs to the production's ensemble.
     - The tests (2026-11, #33) are "invariant 11 and override integrity" in [`packages/test-db/src/rosters.test.ts`](../packages/test-db/src/rosters.test.ts) (the 3-column foreign keys, including a cascaded ensemble change) and the `section_not_in_ensemble` and `production_has_section_overrides` rejections in [`packages/commands/src/rosters/rosters.test.ts`](../packages/commands/src/rosters/rosters.test.ts).
 12. Account deletion leaves every OrgPerson intact, with `person_id = NULL`.
+    - The tests (2026-11, #115) are "person.delete (invariant 12)" in [`packages/commands/src/people/sync.test.ts`](../packages/commands/src/people/sync.test.ts).
 13. Seasons don't overlap within an org.
     - The tests (2026-11, #31) are "invariant 13: seasons" in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts) (the `season_no_overlap` exclusion constraint) and the `season_overlap` rejections in [`packages/commands/src/structure/structure.test.ts`](../packages/commands/src/structure/structure.test.ts).
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
@@ -611,6 +619,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The tests (2026-11, #31) are "invariant 45" in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts): a parent or an assignment's section in another ensemble fails with `23503` (3-column composite foreign keys to `section_ensemble_key`); self-parenting fails with `23514`; two- and three-step cycles fail with `P0001` from `tactus_section_no_cycle()`, whose messages hold no values; and two concurrent re-parentings can't both commit. Through the commands, they're `ensemble_mismatch` and `section_cycle` ([`packages/commands/src/structure/structure.test.ts`](../packages/commands/src/structure/structure.test.ts)).
 46. At most one requested or approved leave covers any date for a person. (NEW-34-leave-1 in #117's spec, K11.)
     - The tests (2026-11, #117) are "invariant 46" in [`packages/test-db/src/leave.test.ts`](../packages/test-db/src/leave.test.ts): two active leaves over one date fail with `23P01` (the partial exclusion constraint `leave_active_no_overlap`); denied, withdrawn, and adjacent ones succeed. Through `leave.request` it's `leave_overlap` ([`packages/commands/src/leave/leave.test.ts`](../packages/commands/src/leave/leave.test.ts)).
+47. A person's edit reaches an org's copy only for fields the person shares with that org and the org hasn't overridden. (NEW-30b-1 in #115's spec.)
+    - The tests (2026-11, #115) are "person.update_profile (invariant 47)" and the sharing and override tests in [`packages/commands/src/people/sync.test.ts`](../packages/commands/src/people/sync.test.ts).
 
 ## Open questions
 None. New ones get added here as they come up.

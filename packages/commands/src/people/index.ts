@@ -1,4 +1,4 @@
-// People and orgs (#30). Each command's logic is also exported as a transaction-level operation,
+// People and orgs (#30), and account linking, profile sync, and account deletion (#115). Each command's logic is also exported as a transaction-level operation,
 // `(tx, ctx, input) => output`, so #41's seeding and #51's import commit can call several of them
 // in one command.
 export {
@@ -23,6 +23,25 @@ export {
 } from './org-persons.ts';
 export { createPerson, createPersonCommand } from './persons.ts';
 export { operatorOnly } from './policies.ts';
+export {
+  clearOverride,
+  clearOverrideCommand,
+  ClearOverrideInput,
+  deletePerson,
+  deletePersonCommand,
+  DeletePersonInput,
+  linkOrgPersonCommand,
+  LinkOrgPersonInput,
+  linkPerson,
+  selfOnly,
+  setSharing,
+  setSharingCommand,
+  SetSharingInput,
+  updateProfile,
+  updateProfileCommand,
+  UpdateProfileInput,
+} from './sync.ts';
+export type { LinkPersonArgs } from './sync.ts';
 
 import {
   createOrgCommand,
@@ -34,6 +53,13 @@ import {
   updateOrgPersonCommand,
 } from './org-persons.ts';
 import { createPersonCommand } from './persons.ts';
+import {
+  clearOverrideCommand,
+  deletePersonCommand,
+  linkOrgPersonCommand,
+  setSharingCommand,
+  updateProfileCommand,
+} from './sync.ts';
 
 export const peopleCommands = [
   createPersonCommand,
@@ -42,4 +68,9 @@ export const peopleCommands = [
   updateOrgSettingsCommand,
   createOrgPersonCommand,
   updateOrgPersonCommand,
+  linkOrgPersonCommand,
+  setSharingCommand,
+  clearOverrideCommand,
+  updateProfileCommand,
+  deletePersonCommand,
 ] as const;

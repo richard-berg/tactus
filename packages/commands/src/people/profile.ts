@@ -85,6 +85,20 @@ export function changedColumns(
   return changes as Partial<ProfileColumns>;
 }
 
+/** The columns of `values` (column-typed, as rows hold them) that differ from `current`. */
+export function differingColumns(
+  current: ProfileColumns,
+  values: Partial<ProfileColumns>,
+): Partial<ProfileColumns> {
+  const changes: Partial<Record<ProfileFieldKey, unknown>> = {};
+  for (const key of Object.keys(values) as ProfileFieldKey[]) {
+    const value = values[key];
+    if (value === undefined) continue;
+    if (!same(key, current[key], value as never)) changes[key] = value;
+  }
+  return changes as Partial<ProfileColumns>;
+}
+
 /** The tenant of an org-scoped operation. */
 export function tenantOf(ctx: HandlerContext): string {
   if (ctx.orgId === null) throw new CommandMisuseError('scope_needs_org');

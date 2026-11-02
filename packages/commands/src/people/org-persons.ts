@@ -1,5 +1,5 @@
 // `org_person.create` and `org_person.update` (#30): the org's record of a person, and its custom
-// values (#116). Linking an account and profile sync are #115's.
+// values (#116). Linking an account and profile sync are in sync.ts (#115).
 import { schema, uuidv7 } from '@tactus/db';
 import {
   CustomValuesPatch,
