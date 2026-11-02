@@ -442,6 +442,21 @@ In [`src/people.ts`](src/people.ts). Each takes any Drizzle executor (`DbExecuto
 - `actorOrgPersonId(db, { actor })` is the actor's own OrgPerson in the current tenant, or `null` for an unlinked person and any actor that isn't a person.
 - `isPlatformOperator(db, actor)` is true for a person with a `platform_operator` row.
 
+### Policy bindings (#154)
+
+`policy_binding` is an audited, forced-RLS tenant table with `directory` policy
+and audience columns. Its unique `(org_id, policy)` index permits one binding
+per Phase 0 policy: `login_access`, `directory_listing`, `attendance_tracked`.
+The audience is the versioned domain AST. The backfill supplies missing
+defaults, preserving existing bindings, and clears the per-org tenant setting.
+New orgs and `seedOrgs()` receive the same domain defaults.
+
+`getPolicyAudience(db, policy)` returns the current tenant's parsed binding, or
+null if absent, in one query. No tenant/org throws `NoCurrentOrgError`; malformed
+stored JSON throws a fixed-message `TypeError`. Missing login access must fail
+closed. `login_access` cannot be removed through commands; live wall-clock
+evaluation is #144.
+
 ## Structure
 
 Ensembles, sections, section assignments, and seasons ([domain model §2](../../docs/domain-model.md#2-structure-ensembles-sections-seasons), #31) are declared in [`src/schema/structure.ts`](src/schema/structure.ts). Their input contracts, `seasonRange()`, and `dateRangeToInstants()` are in `@tactus/domain`; the commands that write them are in [`@tactus/commands`](../commands/README.md#structure). Every column is `directory`.

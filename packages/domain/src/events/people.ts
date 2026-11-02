@@ -4,11 +4,18 @@ import {
   ORG_PERSON_UPDATED_FIELDS,
   ORG_SETTING_FIELDS,
   ORG_UPDATABLE_FIELDS,
+  POLICY_KINDS,
   SHARED_PROFILE_FIELDS,
 } from '../people/index.ts';
 import { defineEvent } from './define.ts';
 
 export const orgCreated = defineEvent('org.created', { orgId: z.uuid() });
+export const policyBindingSet = defineEvent('policy_binding.set', {
+  policy: z.enum(POLICY_KINDS),
+});
+export const policyBindingCleared = defineEvent('policy_binding.cleared', {
+  policy: z.enum(POLICY_KINDS),
+});
 
 export const orgUpdated = defineEvent('org.updated', {
   changed: z.array(z.enum(ORG_UPDATABLE_FIELDS)),
@@ -69,6 +76,8 @@ export const orgPersonUnlinked = defineEvent('org_person.unlinked', {
 
 export const peopleEvents = [
   orgCreated,
+  policyBindingSet,
+  policyBindingCleared,
   orgUpdated,
   orgSettingsUpdated,
   orgPersonCreated,

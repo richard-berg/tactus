@@ -24,6 +24,15 @@ export {
 export { createPerson, createPersonCommand } from './persons.ts';
 export { operatorOnly } from './policies.ts';
 export {
+  setPolicyBinding,
+  setPolicyBindingCommand,
+  SetPolicyBindingInput,
+  clearPolicyBinding,
+  clearPolicyBindingCommand,
+  ClearPolicyBindingInput,
+  validatePolicyAudience,
+} from './policy-binding.ts';
+export {
   clearOverride,
   clearOverrideCommand,
   ClearOverrideInput,
@@ -54,6 +63,10 @@ import {
 } from './org-persons.ts';
 import { createPersonCommand } from './persons.ts';
 import {
+  setPolicyBindingCommand,
+  clearPolicyBindingCommand,
+} from './policy-binding.ts';
+import {
   clearOverrideCommand,
   deletePersonCommand,
   linkOrgPersonCommand,
@@ -73,4 +86,6 @@ export const peopleCommands = [
   clearOverrideCommand,
   updateProfileCommand,
   deletePersonCommand,
+  setPolicyBindingCommand,
+  clearPolicyBindingCommand,
 ] as const;

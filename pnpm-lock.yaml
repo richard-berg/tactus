@@ -278,6 +278,9 @@ importers:
 
   packages/commands:
     dependencies:
+      '@tactus/audience':
+        specifier: workspace:*
+        version: link:../audience
       '@tactus/clock':
         specifier: workspace:*
         version: link:../clock

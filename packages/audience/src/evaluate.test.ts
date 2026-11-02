@@ -366,6 +366,14 @@ describe('live tenant-local membership', () => {
           evaluateAudience(app, memberExpression(rootSection), ctx()),
         ).rejects.toMatchObject({ code: 'tenantMismatch' });
         expect(calls).toHaveBeenCalledTimes(1);
+        calls.mockClear();
+        await expect(
+          loadAudienceCatalog(drizzle({ client: app }), {
+            orgId: ORG_A,
+            expr: memberExpression(rootSection),
+          }),
+        ).rejects.toMatchObject({ code: 'tenantMismatch' });
+        expect(calls).toHaveBeenCalledTimes(1);
       });
       calls.mockRestore();
     },

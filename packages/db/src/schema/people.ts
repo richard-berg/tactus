@@ -3,7 +3,7 @@
 // The check constraints' lists are literals, because Drizzle Kit can't inline bound values into a
 // CHECK. Each mirrors a list in @tactus/domain (ORG_STATUSES, HOME_REGIONS, ABSENCE_ROUNDING,
 // SHARED_PROFILE_FIELDS); packages/test-db/src/people.test.ts compares the constraints with them.
-import type { PostalAddress } from '@tactus/domain';
+import type { AudienceExpression, PostalAddress } from '@tactus/domain';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -198,5 +198,25 @@ export const platformOperator = globalTable(
   (t) => [
     globalForeignKey({ columns: [t.personId], foreignTable: person }),
     uniqueIndex('platform_operator_person_key').on(t.personId),
+  ],
+);
+
+/** Phase 0 policy audiences (#154); defaults and command guards keep login_access required. */
+export const policyBinding = tenantTable(
+  'policy_binding',
+  {
+    policy: dataClass('directory', text('policy').notNull()),
+    audience: dataClass(
+      'directory',
+      jsonb('audience').$type<AudienceExpression>().notNull(),
+    ),
+  },
+  (t) => [
+    tenantUniqueIndex(t, 'policy_binding_policy_key').on(t.policy),
+    // Mirrors POLICY_KINDS; Drizzle Kit cannot put bound values in a CHECK.
+    check(
+      'policy_binding_policy_check',
+      sql`${t.policy} in ('login_access', 'directory_listing', 'attendance_tracked')`,
+    ),
   ],
 );

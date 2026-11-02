@@ -4,6 +4,7 @@
 // @tactus/test-db can't depend on @tactus/commands. Seeding through the command layer is #41's.
 import { Temporal } from '@tactus/clock';
 import { schema } from '@tactus/db';
+import { DEFAULT_POLICY_BINDINGS, POLICY_KINDS } from '@tactus/domain';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, PoolClient } from 'pg';
 import { asTenant, SYNTHETIC_NOW, withNow } from '../index.ts';
@@ -210,6 +211,17 @@ export async function seedOrgs(migrator: Client | PoolClient): Promise<void> {
       await db
         .insert(schema.orgPerson)
         .values([...people])
+        .onConflictDoNothing();
+      await db
+        .insert(schema.policyBinding)
+        .values(
+          POLICY_KINDS.map((policy, i) => ({
+            orgId,
+            id: `01920000-0000-7000-8000-${(0x7000 + (orgId === ORG_A ? 0 : 0x100) + i).toString(16).padStart(12, '0')}`,
+            policy,
+            audience: DEFAULT_POLICY_BINDINGS[policy],
+          })),
+        )
         .onConflictDoNothing();
     });
   }

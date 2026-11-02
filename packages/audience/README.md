@@ -74,6 +74,9 @@ their tables and implementations exist.
 
 - `loadAudienceCatalog(client, { orgId, expr })`: load only reachable groups and
   field definitions, plus tenant-local structure, positions, and seasons.
+  It also accepts `AudienceCatalogReader` (a Drizzle executor's `select` method)
+  for command-local validation (#154), retaining the tenant check and the same
+  queries without exposing a command's raw connection.
 - `compileAudience(resolved, { orgId, now })`: return `{ query, text, params }`.
   `query` is embeddable Drizzle SQL selecting `org_person_id`.
 - `evaluateAudience(client, expr, { orgId, now, subject? })`: resolve and run one

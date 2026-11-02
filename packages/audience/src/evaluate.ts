@@ -1,6 +1,7 @@
 import type { Temporal } from '@tactus/clock';
 import {
   DATA_CLASSES,
+  type DbExecutor,
   decodeInstant,
   decodePlainDate,
   productionAnchors,
@@ -32,6 +33,8 @@ export interface EvaluationContext {
   subject?: { productionId: string };
 }
 
+export type AudienceCatalogReader = Pick<DbExecutor, 'select'>;
+
 // pg-proxy supports ClientBase without pretending it is a PoolClient. Only SELECT builders use it;
 // date projections are text so pg never constructs Date values before the Temporal codecs run.
 function database(client: ClientBase) {
@@ -45,7 +48,21 @@ function database(client: ClientBase) {
   });
 }
 
-async function assertTenant(client: ClientBase, orgId: string): Promise<void> {
+async function assertTenant(
+  client: ClientBase | AudienceCatalogReader,
+  orgId: string,
+): Promise<void> {
+  if ('select' in client) {
+    const [row] = await client
+      .select({
+        orgId: sql<
+          string | null
+        >`current_setting(${SESSION_SETTINGS.orgId}::text, true)`,
+      })
+      .from(sql`(select 1) audience_context`);
+    if (row?.orgId !== orgId) throw new AudienceError('tenantMismatch');
+    return;
+  }
   const query = new PgDialect().sqlToQuery(
     sql`select current_setting(${SESSION_SETTINGS.orgId}::text, true) as org_id`,
   );
@@ -67,12 +84,13 @@ function parse(input: unknown): AudienceExpression {
 }
 
 export async function loadAudienceCatalog(
-  client: ClientBase,
+  client: ClientBase | AudienceCatalogReader,
   args: { orgId: string; expr: AudienceExpression },
 ): Promise<AudienceCatalog> {
   await assertTenant(client, args.orgId);
   const expression = parse(args.expr);
-  const db = database(client);
+  const db: AudienceCatalogReader =
+    'select' in client ? client : database(client);
   const tenant = sql`${args.orgId}::uuid`;
   const [org] = await db
     .select({ timeZone: schema.org.timeZone })

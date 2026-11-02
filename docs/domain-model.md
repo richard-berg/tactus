@@ -79,6 +79,7 @@ erDiagram
 **Rules:**
 - There is at most one OrgPerson per `(org, person)` (invariant 44).
 - **Org access (interview, 2026-11-01):** a person can use an org only if the org's `login_access` PolicyBinding includes their OrgPerson. This applies from Phase 0, and it's evaluated live for that one person through the audience compiler.
+  - **Built (2026-11, #154):** `policy_binding` is an audited, forced-RLS tenant table, unique on `(org_id, policy)`, whose versioned `audience` AST is classed `directory` (F2). Phase 0 policies are `login_access` (required), `directory_listing`, and `attendance_tracked`; `dues_payable` waits for the ledger. Org creation, the preserving backfill, and `seedOrgs()` install the shared `DEFAULT_POLICY_BINDINGS`: login/directory are `Or(HasRole(org_admin), HasRole(member))`, attendance is `HasRole(member)`, with omitted times defaulting to now. `policy_binding.set` / `clear` validate structure and tenant references, reject sensitive fields, and initially require the operator (C12). Clear refuses `login_access`; identical sets and absent optional clears are no-ops. Events carry only the policy. `getPolicyAudience()` returns the parsed audience or null, never another tenant's binding. Missing access grants nobody; live wall-clock checks follow in #144.
 - **Syncing the shared profile:**
   - **Linking (interview, 2026-11-01):** when an account is linked to an OrgPerson, the person's values replace the org's copy, except for fields an admin has overridden.
   - While an OrgPerson is linked, the person's edits to shared fields propagate to that org's copy, but only for fields marked `shared`. The sync runs in the same transaction as the edit, org by org (interview, 2026-11-01).
@@ -647,6 +648,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The tests (2026-11, #117) are "invariant 46" in [`packages/test-db/src/leave.test.ts`](../packages/test-db/src/leave.test.ts): two active leaves over one date fail with `23P01` (the partial exclusion constraint `leave_active_no_overlap`); denied, withdrawn, and adjacent ones succeed. Through `leave.request` it's `leave_overlap` ([`packages/commands/src/leave/leave.test.ts`](../packages/commands/src/leave/leave.test.ts)).
 47. A person's edit reaches an org's copy only for fields the person shares with that org and the org hasn't overridden. (NEW-30b-1 in #115's spec.)
     - The tests (2026-11, #115) are "person.update_profile (invariant 47)" and the sharing and override tests in [`packages/commands/src/people/sync.test.ts`](../packages/commands/src/people/sync.test.ts).
+48. Every org has exactly one `login_access` binding, and it can be changed but never removed. (NEW-policy-binding-1 in #154's spec.)
+    - Defaults, backfill, uniqueness and fixture coverage are in [`packages/test-db/src/policy-binding.test.ts`](../packages/test-db/src/policy-binding.test.ts); same-transaction org creation and `required_policy` command guards are in [`packages/commands/src/people/policy-binding.test.ts`](../packages/commands/src/people/policy-binding.test.ts). Migration/purge operations remain privileged maintenance paths.
 
 ## Open questions
 None. New ones get added here as they come up.

@@ -2,12 +2,14 @@
 import { schema, uuidv7 } from '@tactus/db';
 import {
   ABSENCE_ROUNDING,
+  DEFAULT_POLICY_BINDINGS,
   HOME_REGIONS,
   IanaTimeZone,
   LocaleTag,
   ORG_SETTING_FIELDS,
   ORG_UPDATABLE_FIELDS,
   OrgSlug,
+  POLICY_KINDS,
   type OrgSettingField,
   type OrgUpdatableField,
 } from '@tactus/domain';
@@ -20,7 +22,8 @@ import { isUniqueViolation } from '../pg-error.ts';
 import { operatorOnly } from './policies.ts';
 import { tenantOf } from './profile.ts';
 
-const { attendanceValueDef, org, orgSettings, position } = schema;
+const { attendanceValueDef, org, orgSettings, policyBinding, position } =
+  schema;
 
 const nonEmpty = (value: object) =>
   Object.values(value).some((v) => v !== undefined);
@@ -48,7 +51,7 @@ export const DEFAULT_ORG_SETTINGS = {
 
 /**
  * Inserts the `org` (in `evaluation`), then, in `forOrg()`, its `org_settings` with the defaults and
- * `org.created`. Call it from a platform command, outside `forOrg()`. A taken slug throws
+ * the policy defaults and `org.created`. Call it from a platform command, outside `forOrg()`. A taken slug throws
  * `CommandRejected('slug_taken')`; a taken ID is a unique violation (`CommandConflictError`).
  */
 export async function createOrg(
@@ -77,6 +80,14 @@ export async function createOrg(
     await inOrg
       .insert(orgSettings)
       .values({ orgId, id: orgId, ...DEFAULT_ORG_SETTINGS });
+    await inOrg.insert(policyBinding).values(
+      POLICY_KINDS.map((policy) => ({
+        orgId,
+        id: uuidv7(ctx.clock),
+        policy,
+        audience: DEFAULT_POLICY_BINDINGS[policy],
+      })),
+    );
     await inOrg.emit({ type: 'org.created', orgId });
   });
   return { orgId };

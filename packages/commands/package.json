@@ -22,6 +22,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tactus/audience": "workspace:*",
     "@tactus/clock": "workspace:*",
     "@tactus/db": "workspace:*",
     "@tactus/domain": "workspace:*",

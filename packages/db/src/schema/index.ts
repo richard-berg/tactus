@@ -13,6 +13,7 @@ export {
   person,
   personOrgLink,
   platformOperator,
+  policyBinding,
 } from './people.ts';
 export {
   productionSectionOverride,

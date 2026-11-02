@@ -7,7 +7,7 @@ export {
   isInExpressionGroup,
   loadAudienceCatalog,
 } from './evaluate.ts';
-export type { EvaluationContext } from './evaluate.ts';
+export type { AudienceCatalogReader, EvaluationContext } from './evaluate.ts';
 export { resolveProdRef, resolveSeasonRef } from './references.ts';
 export { resolveAudience } from './resolve.ts';
 export * from './types.ts';

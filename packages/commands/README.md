@@ -152,6 +152,31 @@ In [`src/people/sync.ts`](src/people/sync.ts), each also exported as an operatio
 
 - **Erasure gap.** `person.delete` removes the global row, but the person's old values stay in `global_audit_log`'s `old_row` until the person-purge task (C11).
 
+## Policy bindings
+
+`policy_binding.set` and `policy_binding.clear` (#154) are org commands and
+transaction-level operations `setPolicyBinding()` / `clearPolicyBinding()`.
+Both authorize with `operatorOnly` until #118 widens org administration.
+
+- Set: `{ policy, audience }`, system purposes `seed.synthetic`, `import.commit`.
+  Structural parsing, tenant-local group checks, and full catalog validation
+  run before writes. An invalid expression is `invalid_audience` (422) with
+  paths/codes only; a foreign or missing group is `unknown_group` (422).
+  Sensitive custom fields are rejected. Returns `{ changed }`.
+- Clear: `{ policy }`, system purpose `seed.synthetic` only. Clearing
+  `login_access` is `required_policy` (409); a missing optional binding is a
+  no-op. Returns `{ cleared }`.
+- Events contain only the policy name: `policy_binding.set` /
+  `policy_binding.cleared`. Identical sets do not update or emit.
+- `DEFAULT_POLICY_BINDINGS` in `@tactus/domain` is shared by org creation and
+  fixture seeding. Login access and directory listing default to
+  `or(hasRole(org_admin), hasRole(member))`; attendance tracking to
+  `hasRole(member)`. `org.create` inserts all three in its existing `forOrg()`,
+  under the same transaction and `org.created` event.
+
+There is no binding-editing API or UI yet. #144 evaluates login access live for
+one person using the wall clock; a missing binding grants nothing.
+
 ## Structure
 
 The structure commands (#31) are in [`src/structure/`](src/structure). Each is also exported as a transaction-level operation named after it, so #51's import commit and #41's generator can call several in one command. Inputs are the Zod contracts from `@tactus/domain` (`CreateEnsembleInput`, …, `HexColor`, `IsoDate`, `IsoInstant`). Every one is `scope: 'org'` and authorized by `operatorOnly`; the create commands and `section.assign` also list `seed.synthetic` (C5). No route exposes them until #118 widens them to org members with the capability. IDs come from `uuidv7(ctx.clock)`, and every create returns its new row's ID (F5).

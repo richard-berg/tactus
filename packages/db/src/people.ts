@@ -1,7 +1,14 @@
 // Read helpers for people and orgs (#30). Each takes any Drizzle executor (a `CommandTx`, a read
 // transaction's database, or a fixture's) and binds every value.
 import type { Clock } from '@tactus/clock';
-import type { AbsenceRounding, HomeRegion, OrgStatus } from '@tactus/domain';
+import {
+  parseAudienceExpression,
+  type AbsenceRounding,
+  type AudienceExpression,
+  type HomeRegion,
+  type OrgStatus,
+  type PolicyKind,
+} from '@tactus/domain';
 import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, PoolClient } from 'pg';
@@ -12,6 +19,7 @@ import {
   orgSettings,
   personOrgLink,
   platformOperator,
+  policyBinding,
 } from './schema/people.ts';
 import { SESSION_SETTINGS, type Actor } from './session.ts';
 import { encodeInstant } from './temporal.ts';
@@ -86,6 +94,30 @@ export async function getOrgSettings(db: DbExecutor): Promise<OrgSettings> {
     .where(eq(orgSettings.orgId, currentOrgId));
   if (!row) throw new NoCurrentOrgError();
   return { ...row, absenceRounding: row.absenceRounding as AbsenceRounding };
+}
+
+/** The current tenant's parsed binding, or null; no tenant (or org) is an error. */
+export async function getPolicyAudience(
+  db: DbExecutor,
+  policy: PolicyKind,
+): Promise<AudienceExpression | null> {
+  const [row] = await db
+    .select({ audience: policyBinding.audience })
+    .from(org)
+    .leftJoin(
+      policyBinding,
+      and(
+        eq(policyBinding.orgId, org.id),
+        eq(policyBinding.orgId, currentOrgId),
+        eq(policyBinding.policy, policy),
+      ),
+    )
+    .where(eq(org.id, currentOrgId));
+  if (!row) throw new NoCurrentOrgError();
+  if (row.audience === null) return null;
+  const parsed = parseAudienceExpression(row.audience);
+  if (!parsed.ok) throw new TypeError('Stored policy audience is invalid');
+  return parsed.value;
 }
 
 /**

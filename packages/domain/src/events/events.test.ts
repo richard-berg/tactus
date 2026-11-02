@@ -111,6 +111,8 @@ describe('the product event union', () => {
     // One example per definition; each task that adds events adds its examples here.
     const examples: Record<string, object> = {
       'org.created': { orgId: ID },
+      'policy_binding.set': { policy: 'login_access' },
+      'policy_binding.cleared': { policy: 'directory_listing' },
       'org.updated': { changed: ['name', 'locale'] },
       'org_settings.updated': { changed: ['absence_rounding'] },
       'org_person.created': { orgPersonId: ID },
