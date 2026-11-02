@@ -68,7 +68,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `apps/api`: HTTP API. The worker uses the same image with a different entrypoint.
   - `apps/web`: React SPA.
   - `apps/mobile`: Expo app.
-  - `packages/domain`: Zod schemas and domain types.
+  - `packages/domain`: Zod schemas and domain types, including the versioned audience AST contract (`src/audience/`, 2026-11, #37). The pure resolver lives in `packages/audience`; neither the schema nor the resolver depends on the database.
   - `packages/commands`: the command layer (ADR-022), server-only (interview, 2026-11-01).
   - `packages/db`: Drizzle schema and migrations.
   - `packages/test-db`: the Postgres test harness (ADR-020). Packages use it only as a devDependency.

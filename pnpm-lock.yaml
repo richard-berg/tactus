@@ -242,7 +242,14 @@ importers:
         specifier: ^0.17.0
         version: 0.17.0
 
-  packages/audience: {}
+  packages/audience:
+    dependencies:
+      '@tactus/clock':
+        specifier: workspace:*
+        version: link:../clock
+      '@tactus/domain':
+        specifier: workspace:*
+        version: link:../domain
 
   packages/clock:
     dependencies:
