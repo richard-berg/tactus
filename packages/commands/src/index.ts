@@ -1,5 +1,6 @@
 export type { CommandContext, HandlerContext, TimeTravel } from './context.ts';
 export * from './attendance/index.ts';
+export * from './auditions/index.ts';
 export * from './custom-fields/index.ts';
 export {
   COMMAND_TYPE_PATTERN,

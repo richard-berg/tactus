@@ -562,6 +562,27 @@ In [`src/queries/rosters.ts`](src/queries/rosters.ts), built with the `sql` temp
 - `effectiveSection(orgPersonId, productionId)` is its scalar form: the section ID, or NULL.
 - `eventSections({ eventId?, at? })` is a subquery of `(org_person_id, event_id, section_id)`: for a production event, `effectiveSections()` of its production (`at` doesn't apply); for a standalone event, the person's assignment in the org's default ensemble active at `at`, which defaults to the event's `starts_at`. The debrief's section subtotals use it.
 
+## Auditions
+
+Audition stages and auditions ([domain model §6](../../docs/domain-model.md#6-tasks-forms-auditions), #36) are declared in [`src/schema/auditions.ts`](src/schema/auditions.ts). Their value list (`AUDITION_CATEGORIES`) and input contracts are in `@tactus/domain`; the commands are in [`@tactus/commands`](../commands/README.md#auditions).
+
+### Tables
+
+| Table                | What it holds                                                                                                                                                                                                                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `audition_stage_def` | An org-named stage: `name` (unique per org, `audition_stage_def_name_idx`), `sort_order`, and `category` (`audition_stage_def_category_check`, mirroring `AUDITION_CATEGORIES`). Every column is `directory`.                                                                                                                                                  |
+| `audition`           | `org_person_id`, `ensemble_id`, `season_id`, `audition_stage_def_id` (the current stage), `section_id` (the voice part, nullable), `inquired_at`, `scheduled_at` (all `directory`), and `audition_notes` (`sensitive`). One per `(org_person_id, ensemble_id, season_id)` (`audition_key`). Indexed on `(season_id, audition_stage_def_id)`. |
+
+- **Same ensemble.** `audition_section_fkey` is `(org_id, section_id, ensemble_id) → section (org_id, id, ensemble_id)` (`section_ensemble_key`), so the voice part is in the audition's ensemble; it's `MATCH SIMPLE`, so a NULL `section_id` isn't checked.
+- **`audition_notes`, not `notes`:** redaction is by key, and a bare `notes` would redact every `notes` field in every log. `sensitiveColumns(schema)` lists it, so the invariant-10 test plants a canary in it automatically.
+- **Migrations.** `0050_auditions` is generated. `0051` and `0052` are the `<table>_rls_audit` recipes.
+
+### SQL builders
+
+In [`src/queries/auditions.ts`](src/queries/auditions.ts), built with the `sql` template only.
+
+- `auditionStages({ seasonId?, ensembleId? })` is a parenthesized subquery of `(audition_id, org_person_id, ensemble_id, season_id, audition_stage_def_id, category)`: each audition's current stage. The filters may be bound IDs or column expressions (join `LATERAL` for an outer column). It never selects `audition_notes`. #38 compiles `AuditionStage(stage category, season?)` on it.
+
 ## Custom fields
 
 Custom fields ([domain model §1](../../docs/domain-model.md#1-people-and-orgs), #116) are declared in [`src/schema/custom-fields.ts`](src/schema/custom-fields.ts). Their value lists and contracts (`CUSTOM_FIELD_ENTITIES`, `CUSTOM_FIELD_TYPES`, `CUSTOM_FIELD_VISIBILITY`, `CUSTOM_FIELD_KEY_PATTERN`, `CustomFieldOption`, `CustomValuesPatch`) are in `@tactus/domain`; the commands and `validateCustomValues()` are in [`@tactus/commands`](../commands/README.md#custom-fields).

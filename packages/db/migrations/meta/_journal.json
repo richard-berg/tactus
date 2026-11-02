@@ -351,6 +351,27 @@
       "when": 1793578233987,
       "tag": "0049_rosters_constraints",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1793579482654,
+      "tag": "0050_auditions",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1793579483562,
+      "tag": "0051_audition_stage_def_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1793579484478,
+      "tag": "0052_audition_rls_audit",
+      "breakpoints": true
     }
   ]
 }

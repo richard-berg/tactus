@@ -303,6 +303,33 @@ describe('the product event union', () => {
         fromSectionId: null,
         toSectionId: ID,
       },
+      'audition_stage_def.defined': {
+        auditionStageDefId: ID,
+        name: 'Waitlist',
+        category: 'waitlisted',
+      },
+      'audition_stage_def.changed': {
+        auditionStageDefId: ID,
+        changedFields: ['name'],
+      },
+      'audition.created': {
+        auditionId: ID,
+        orgPersonId: ID,
+        ensembleId: ID,
+        seasonId: ID,
+        sectionId: null,
+        stage: { auditionStageDefId: ID, category: 'inquiry' },
+      },
+      'audition.changed': {
+        auditionId: ID,
+        changedFields: ['scheduled_at', 'audition_notes'],
+      },
+      'audition.stage_changed': {
+        auditionId: ID,
+        orgPersonId: ID,
+        from: { auditionStageDefId: ID, category: 'inquiry' },
+        to: { auditionStageDefId: ID, category: 'scheduled' },
+      },
     };
     expect(types).toEqual(Object.keys(examples));
     for (const [type, payload] of Object.entries(examples)) {

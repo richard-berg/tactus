@@ -123,6 +123,16 @@ dbTest('reads as org A', async ({ db }) => {
 - **Section overrides** (`SYNTHETIC_SECTION_OVERRIDES`): org A's tenor (assigned T2) sings T1 in winter; org B's soprano sings S2 in winter.
 - [src/rosters.test.ts](src/rosters.test.ts) covers coverage, isolation, invariant 1, the checks and list checks, invariants 3 and 42 for `roster_entry`, invariant 11 and the cascades, every builder (including the scalar and set forms agreeing on every pair, and composition with a column `at`), and `seedRosters()` itself.
 
+## Product fixtures: auditions
+
+[src/fixtures/product/auditions.ts](src/fixtures/product/auditions.ts), exported from `@tactus/test-db/fixtures`, seeds audition stages and auditions (#36) on top of `seedStructure()`. IDs use four-digit suffixes starting `2` (`…000000002001`). Notes are obviously synthetic (`'synthetic audition note A1'`); tests use `canary()`.
+
+- `seedAuditions(migrator)` runs `seedStructure()`, then writes org A's applicant and each org's stages and auditions inside `asTenant()` at `SYNTHETIC_NOW`. It's idempotent within a database, and it writes directly.
+- **Applicant:** `ORG_A_APPLICANT` is a new unlinked OrgPerson in org A, as an inquiry creates; there aren't enough of #30's unlinked people to cover every category in one season otherwise.
+- **Stages** (`ORG_A_AUDITION_STAGES`, `ORG_B_AUDITION_STAGES`): one per category, with Monday-like names: Inquiry, Scheduled, Auditioned, Accepted, Waitlist (`waitlisted`), Rejected (`declined`), and Cancelled (`withdrawn`).
+- **Auditions** (`ORG_A_AUDITIONS`, `SYNTHETIC_AUDITIONS`): org A's 2026-27 auditions cover every category across the chorus and the chamber ensemble. The alto's chorus audition is Accepted for A1, with dates and notes; the bass is Scheduled after `SYNTHETIC_NOW`; the applicant is an Inquiry with notes, and also withdrew in 2025-26. Org B's soprano has an Inquiry with notes.
+- [src/auditions.test.ts](src/auditions.test.ts) covers coverage, isolation, invariant 1, uniqueness, the same-ensemble voice part, the category list, `auditionStages()` (including that its SQL never mentions `audition_notes`), and `seedAuditions()` itself.
+
 ## Product fixtures: custom fields
 
 [src/fixtures/product/custom-fields.ts](src/fixtures/product/custom-fields.ts), exported from `@tactus/test-db/fixtures`, seeds custom fields (#116) on top of `seedOrgs()`. Values are synthetic.

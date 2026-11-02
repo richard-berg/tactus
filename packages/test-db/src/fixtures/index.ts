@@ -19,6 +19,7 @@ import { syntheticRows } from './synthetic-rows.ts';
 import * as syntheticSchema from './synthetic-schema.ts';
 
 export * from './product/attendance.ts';
+export * from './product/auditions.ts';
 export * from './product/custom-fields.ts';
 export * from './product/orgs.ts';
 export * from './product/rosters.ts';

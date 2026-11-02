@@ -334,6 +334,13 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - **Public form submissions** create or match an OrgPerson (e.g., an audition inquiry creates an applicant).
 - **Auditions (interview, 2026-11-01):** the voice part and `inquired_at` come from the Monday board. The stage, voice part, and dates are `directory`; only the notes are `sensitive`, readable with `auditions:read_sensitive` (§5).
 
+**Built (2026-11, #36):** the tables are `audition_stage_def` and `audition`, forced-RLS tenant tables with the audit recipe; see "Auditions" in [`packages/db/README.md`](../packages/db/README.md#auditions) and [`packages/commands/README.md`](../packages/commands/README.md#auditions).
+- **Stages** are org-named, unique per org, each with a fixed category (`inquiry`, `scheduled`, `auditioned`, `accepted`, `waitlisted`, `declined`, `withdrawn`). **A stage's category can't change once any audition uses it** (`audition_stage_in_use`), as for roster states (§3); its name and order can.
+- **One audition per `(org_person, ensemble, season)`** (the unique index `audition_key`). A person who re-inquires in the same season moves the same audition back through the stages; the stage history is the audit log and `audition.stage_changed` events.
+- **Two columns beyond the original model**, both from the Monday board: `section_id`, the voice part, which must be in the audition's ensemble (`(org_id, section_id, ensemble_id) → section (org_id, id, ensemble_id)`), and `inquired_at`. Bio, website, and "how they heard" are OrgPerson custom fields.
+- **Data classes:** the stage, voice part, and dates are `directory`; **`audition_notes` is `sensitive`**. It's named for its column, not `notes`, because log redaction is by key: `audition_notes` and `auditionNotes` are redacted at any depth, and a bare `notes` would redact every `notes` field. No event, rejection, or error carries it, and `auditionStages()` never selects it; it reaches only `audit_log`'s `sensitive` row columns (#27), so a future history view must filter it.
+- `auditionStages()` in `@tactus/db` is each audition's current stage and category; #38 compiles `AuditionStage` on it.
+
 ## 7. Music, assets, programs
 
 | Entity | Key fields |
