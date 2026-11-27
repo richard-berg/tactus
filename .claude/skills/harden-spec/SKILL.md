@@ -17,7 +17,7 @@ So the brief must leave **nothing to judge**. Every name, path, signature, and d
 Do one issue at a time. For each issue:
 
 ## 1. Gate
-- `pwsh scripts/agent-queue.ps1 -Blocked` and `gh issue view <n> --comments`. Harden only issues that are Ready, Executor = Agent, and **have every blocker closed**. Contracts can't be verified against unlanded code. If blockers are open, say so and skip the issue.
+- `pwsh scripts/agent-queue.ps1 -Blocked`, `gh issue view <n>` (the body), and `gh issue view <n> --comments`. Outside a terminal, `--comments` prints only the comments: nothing at all when there are none. Harden only issues that are Ready, Executor = Agent, and **have every blocker closed**. Contracts can't be verified against unlanded code. If blockers are open, say so and skip the issue.
 - Skip `external` issues.
 - If it already has `agent-brief`, check whether `main` has moved under the brief (step 2); refresh the brief or leave it.
 

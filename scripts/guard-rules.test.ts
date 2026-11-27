@@ -53,6 +53,38 @@ test('destructive git and tracker changes need a yes', () => {
   expect(bash('gh issue close 62')).toBe('ask');
 });
 
+test('reading GitHub is allowed; printing or changing gh credentials is refused', () => {
+  expect(bash('gh issue view 58')).toBe('allow');
+  expect(bash('gh issue view 58 --comments')).toBe('allow');
+  expect(bash('gh auth status')).toBe('allow');
+  expect(bash('gh run watch 123 --exit-status')).toBe('allow');
+  for (const command of [
+    'gh auth token',
+    'gh auth login --with-token',
+    'gh auth logout',
+    'gh secret list',
+    'gh repo delete richard-berg/tactus',
+  ])
+    expect(bash(command), command).toBe('block');
+});
+
+test('a refusal quotes the fragment that matched, so the model doesn’t blame another part', () => {
+  // From a real session: the old rule refused this whole line over `gh auth status`, and the
+  // model concluded `gh issue view` was operator-only.
+  expect(
+    bash('gh issue view 58 --comments 2>&1; echo "exit=$?"; gh auth status'),
+  ).toBe('allow');
+  const refused = decide(
+    { toolName: 'bash', command: 'gh issue view 58; gh auth token' },
+    isLanded,
+  );
+  expect(refused).toEqual({
+    action: 'block',
+    reason:
+      'Refused `gh auth token`: operator-only GitHub action. Nothing in this command ran; run the other parts on their own.',
+  });
+});
+
 test('force-push, skipped hooks, and snapshot reads are refused', () => {
   expect(bash('git push --force')).toBe('block');
   expect(bash('git push -f origin main')).toBe('block');

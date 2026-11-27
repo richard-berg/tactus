@@ -5,7 +5,10 @@ argument-hint: <issue number>
 Build GitHub issue #$1 with me. Follow AGENTS.md exactly. Work in these phases, and **stop where it says STOP**.
 
 ## 1. Check it's buildable
-Run `gh issue view $1 --comments` and `pwsh scripts/agent-queue.ps1 -Briefed`.
+Run these three commands:
+- `gh issue view $1`: the title, labels, and body (the brief is at the end of the body).
+- `gh issue view $1 --comments`: the comments **only**. It prints nothing when there are none; that's normal.
+- `pwsh scripts/agent-queue.ps1 -Briefed`.
 - If #$1 isn't in that list (not Ready, not Executor = Agent, has open blockers, or no `agent-brief` label), say why and STOP. Don't build an issue without an Agent brief.
 - The **Agent brief** at the end of the body is your spec. It wins over anything above it. Use the text above it only for details the brief points to.
 

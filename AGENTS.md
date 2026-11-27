@@ -31,6 +31,12 @@ These instructions are the same for every session. Follow them exactly. When som
 
 The database tests need Docker. If `pnpm verify` says Docker is down, stop and say so. Don't change tests.
 
+**Environment.** Pi sessions run in a Linux devcontainer, under bash.
+- `pwsh` is there only for `scripts/agent-queue.ps1`.
+- Use `node -e` for JSON. `python3` is unusable.
+- `gh` is logged in, and reading GitHub is normal work: `gh issue view <n>` (the body), `gh issue view <n> --comments` (comments only, and empty output when there are none), `gh run …`.
+- When the guard refuses a command, its message quotes the exact part it refused; nothing else in that command ran.
+
 ## Hard rules
 
 Lint enforces the starred rules, and no comment can disable them. If code truly needs an exception, stop and ask; never edit the ESLint config.

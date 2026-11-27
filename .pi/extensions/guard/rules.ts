@@ -63,7 +63,8 @@ const BASH_REFUSED: readonly [RegExp, string][] = [
     'interactive rebase needs a terminal',
   ],
   [
-    /\bgh\s+(secret|auth|repo\s+(delete|edit|rename))\b/,
+    // `gh auth status` is fine; `token` prints the credential, the rest change who gh is.
+    /\bgh\s+(secret|auth\s+(token|login|logout|refresh|switch|setup-git)|repo\s+(delete|edit|rename))\b/,
     'operator-only GitHub action',
   ],
   [
@@ -129,9 +130,16 @@ export function decide(
 
   if (call.toolName === 'bash' && call.command) {
     const command = call.command;
-    for (const [pattern, why] of BASH_REFUSED)
-      if (pattern.test(command))
-        return { action: 'block', reason: `Refused: ${why}.` };
+    // Quote what matched: a refused compound command runs none of its parts, and without the
+    // fragment a model blames the wrong one (it once took `gh issue view` for operator-only).
+    for (const [pattern, why] of BASH_REFUSED) {
+      const match = pattern.exec(command)?.[0];
+      if (match !== undefined)
+        return {
+          action: 'block',
+          reason: `Refused \`${match.trim()}\`: ${why}. Nothing in this command ran; run the other parts on their own.`,
+        };
+    }
     for (const [pattern, what] of BASH_ASK)
       if (pattern.test(command)) return { action: 'ask', what };
     if (BASH_WRITES.test(command.replace(HARMLESS_REDIRECTS, ''))) {
