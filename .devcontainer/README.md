@@ -1,34 +1,46 @@
 # Agent sandbox
 
-Pi runs with no permission prompts, so cheap-model sessions run in this container. It sees only this checkout and the GitHub token you give it, not your desktop's files or cached credentials. It has its own Docker engine for Testcontainers. `.pi/extensions/guard/` adds path and git guards on top.
+Pi runs with no permission prompts, so cheap-model sessions run in this container. The container works in **its own clone** of the repo, on a Docker volume (`tactus-agent-workspace`), never in your host checkout. So Pi can't touch `C:\Code\tactus`, your other files, or your cached credentials, and the Windows and Linux `node_modules` never collide. Work reaches the host through git: commit and push in the container, then pull on the host. The container has its own Docker engine for Testcontainers, and `.pi/extensions/guard/` adds path and git guards on top.
 
 ## One-time setup (host)
 
-1. Install Docker Desktop and VS Code's Dev Containers extension (or the CLI: `npm install -g @devcontainers/cli`).
-2. Choose the GitHub token. The operator's decision (2026-11-27) is to reuse the general `gh` token: tactus's work is safe in-repo, and branch protection isn't available on a free private repo anyway. That token can also reach your other private repos, though. If that ever matters, use a fine-grained token for this repo only (Contents and Issues read and write; Actions and Metadata read). That token can't edit user-owned Projects, so you'd set Status by hand.
-3. Create an OpenRouter key just for Tactus and give it a credit limit, so usage is tracked per project and a runaway loop stops at the cap.
-4. Set both as user environment variables on the host: `TACTUS_AGENT_GH_TOKEN` and `TACTUS_OPENROUTER_API_KEY`.
+1. Install Docker Desktop and VS Code's Dev Containers extension.
+2. Create an OpenRouter key just for Tactus, with a credit limit, so usage is tracked per project and a runaway loop stops at the cap. Store it as the user environment variable `OPENROUTER_API_KEY_TACTUS` (the operator names keys `<SERVICE>_<PROJECT>`, so each service's keys sort together). Restart VS Code completely so it sees the variable.
 
-Don't `/login` inside the container: a saved key (`~/.pi/agent/auth.json`) takes precedence over `OPENROUTER_API_KEY`, and usage would land on that key instead. Pi on the host keeps its own `/login` key for ad-hoc work. Other projects follow the same pattern with their own `<PROJECT>_OPENROUTER_API_KEY`.
+No GitHub token is configured. **The container uses the GitHub credentials VS Code forwards from the host** (your `gh` login, which is git's credential helper for github.com):
+- git clones, pulls, and pushes through VS Code's forwarded helper;
+- `gh` gets `GH_TOKEN` in each new shell, from the same helper (a line in the container's `~/.bashrc`). Nothing is stored.
 
-## Usage
+That's the operator's decision (2026-11-27): reuse the general token. Tactus's work is safe in-repo, and branch protection isn't available on a free private repo anyway. The token also reaches your other private repos. If that ever matters, give the container a fine-grained token for this repo only, by setting `GH_TOKEN` in `remoteEnv`. It can't edit user-owned Projects, so you'd set Status by hand.
 
-`pnpm pi:usage` reports cost, tokens, and cache-hit rate per issue, model, and day, from Pi's session logs (`--since YYYY-MM-DD`, `--all` for every project). Container sessions live on the container's volume, so run it inside the container. If the cache-hit rate drops sharply, something changed the prompt prefix (for example, an edit to `AGENTS.md`), or OpenRouter is routing away from DeepSeek.
+Because the credentials come from VS Code, **this container is VS Code-only**. With the `devcontainer` CLI, git and `gh` have no credentials (they fail fast; `GIT_TERMINAL_PROMPT=0`).
 
 ## Each session
 
-**VS Code:** run "Dev Containers: Reopen in Container", then open a terminal and run `pi` (then `/issue <n>`). Use the Source Control view to review diffs while pairing.
+1. In VS Code on the host checkout, run **"Dev Containers: Reopen in Container"**. The first time, it builds the image, clones the repo into the volume, and runs `pnpm install`; that takes several minutes. Later attaches are quick.
+2. Open a terminal and run `pi`. On first launch, trust the project. Then run `/issue <n>`.
+3. Review diffs in the Source Control view. Approve the push when `/issue` asks.
+4. Back on the host, `git pull` (and `pnpm install` if the lockfile changed).
 
-**CLI:** `devcontainer up --workspace-folder .`, then `devcontainer exec --workspace-folder . bash`, then `pi`.
+**Inside the container, after pulling others' work:** `git pull --rebase && pnpm install --frozen-lockfile`. `/issue` pulls before it starts, but only you run `pnpm install`.
+
+**To start fresh** (for example, the clone is in a bad state): close the container window, then remove the container and its workspace volume in PowerShell on the host, and reopen. Any unpushed work in the clone is lost. Docker won't delete a volume while any container uses it, even a stopped one.
+```powershell
+docker rm -f (docker ps -aq --filter "label=devcontainer.local_folder=c:\Code\tactus")
+docker volume rm tactus-agent-workspace
+```
 
 **What VS Code forwards, and what that means:**
-- **Your git credential helper and `.gitconfig`.** Harmless here: the container gets your GitHub token anyway, and `postCreateCommand` sets its own commit identity.
-- **Your SSH agent, with every key it has loaded.** The container hides it (`SSH_AUTH_SOCK` is empty, since git uses HTTPS). Check once per rebuild: `ssh-add -l` inside the container should say it can't connect. If it lists keys, the override didn't take. Before opening the container, either empty the host agent (`ssh-add -D`; reload your keys with `ssh-add` afterward) or stop the Windows `ssh-agent` service.
-- **VS Code's own integration with the container** (extensions running in the container, the `code` CLI). Treat VS Code as a convenience, not as a security boundary. The container still keeps Pi away from your files and cached credentials, which is the point.
+- **Your git credentials:** intended, as described above.
+- **Your `.gitconfig`:** harmless. The clone sets its own commit identity ("Tactus agent (Pi)"), so you can tell agent commits from yours.
+- **Your SSH agent, with every key it has loaded.** The container hides it (`SSH_AUTH_SOCK` is empty; git uses HTTPS). Check once per rebuild: `ssh-add -l` inside the container should say it can't connect. If it lists keys, the override didn't take. Before opening the container, empty the host agent (`ssh-add -D`, and reload your keys afterward) or stop the Windows `ssh-agent` service.
+- **VS Code's own integration with the container** (extensions running there, the `code` CLI). Treat VS Code as a convenience, not as a security boundary. What the container guarantees is that Pi only ever sees the clone.
+
+Don't `/login` inside the container: a saved key (`~/.pi/agent/auth.json`) takes precedence over `OPENROUTER_API_KEY`, and usage would land on that key instead. Pi on the host keeps its own `/login` key for ad-hoc work. Other projects follow the same pattern with their own `OPENROUTER_API_KEY_<PROJECT>`.
 
 ## Model setup (first run, inside the container)
 
-Pi 1.6.1 via OpenRouter. Pin dated or versioned IDs; the `~…-latest` aliases can change under you mid-epic. Put this in `~/.pi/agent/settings.json`, which is on the persisted volume, not in the repo:
+Pi 1.6.1 via OpenRouter. Pin dated or versioned IDs; the `~…-latest` aliases can change under you mid-epic. Put this in `~/.pi/agent/settings.json`, which is on the persisted `tactus-pi-home` volume, not in the repo:
 
 ```json
 {
@@ -44,3 +56,7 @@ Pi 1.6.1 via OpenRouter. Pin dated or versioned IDs; the `~…-latest` aliases c
 - Ctrl+P switches models. Use Pro (high thinking, the repo default) to plan and build, and Flash for mechanical fixes: formatting, renames, a failing import.
 - **Caching through OpenRouter.** Cheap input depends on DeepSeek's prompt cache, which you only get when OpenRouter routes to DeepSeek's own endpoint. If Pi's cache-miss notices fire on every turn, set DeepSeek as the preferred provider in your OpenRouter account settings.
 - `pi --list-models deepseek` shows what's available after a Pi upgrade.
+
+## Usage
+
+`pnpm pi:usage` reports cost, tokens, and cache-hit rate per issue, model, and day, from Pi's session logs (`--since YYYY-MM-DD`, `--all` for every project). Container sessions live on the `tactus-pi-home` volume, so run it inside the container. If the cache-hit rate drops sharply, something changed the prompt prefix (for example, an edit to `AGENTS.md`), or OpenRouter is routing away from DeepSeek.

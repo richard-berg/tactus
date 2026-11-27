@@ -1,7 +1,8 @@
 // The sandbox for cheap-model agent sessions (Pi). Pi has no permission system, so it runs here, not on
-// the host: it sees only this checkout and the GitHub token given to it (GH_TOKEN). VS Code's "Reopen in
-// Container" is fine, but it forwards the host's SSH agent; SSH_AUTH_SOCK below hides it from tools in
-// the container. See .devcontainer/README.md.
+// the host. The container works in ITS OWN CLONE of the repo, on a Docker volume: it never sees the host
+// checkout (C:\Code\tactus), so it can't touch your working copy or fight over node_modules (Windows
+// and Linux builds differ). Work reaches the host through git: push from here, pull there.
+// It sees only that clone and the tokens given to it. See .devcontainer/README.md.
 {
   "name": "tactus-agent",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
@@ -13,18 +14,30 @@
     // scripts/agent-queue.ps1
     "ghcr.io/devcontainers/features/powershell:1": {}
   },
+  // The clone lives on this volume and survives rebuilds; delete the volume to start fresh.
+  "workspaceMount": "source=tactus-agent-workspace,target=/workspaces/tactus,type=volume",
+  "workspaceFolder": "/workspaces/tactus",
+  // GitHub credentials come from VS Code: it forwards the host's git credential helper (the host's gh),
+  // so git just works. gh can't use git's helper itself, so each shell exports GH_TOKEN by asking that
+  // forwarded helper (the ~/.bashrc line below). Nothing is stored. Outside VS Code, git and gh have no
+  // credentials, so this container is VS Code-only.
   "remoteEnv": {
-    // Fine-grained PAT, this repo only: Contents RW, Issues RW, Actions R, plus Projects RW for Status.
-    "GH_TOKEN": "${localEnv:TACTUS_AGENT_GH_TOKEN}",
+    // Never prompt: without VS Code's helper, fail fast instead of hanging an agent's command.
+    "GIT_TERMINAL_PROMPT": "0",
     // A Tactus-only OpenRouter key, so usage and its credit limit are per project. Never /login inside
     // the container: a saved key in ~/.pi/agent/auth.json takes precedence over this variable.
-    "OPENROUTER_API_KEY": "${localEnv:TACTUS_OPENROUTER_API_KEY}",
+    "OPENROUTER_API_KEY": "${localEnv:OPENROUTER_API_KEY_TACTUS}",
     "TURBO_TELEMETRY_DISABLED": "1",
     // VS Code forwards the host's ssh-agent (every loaded key). Nothing here needs SSH: git uses
-    // HTTPS with GH_TOKEN. Check with `ssh-add -l` in the container: it should fail to connect.
+    // HTTPS with VS Code's forwarded credentials. Check with `ssh-add -l`: it should fail to connect.
     "SSH_AUTH_SOCK": ""
   },
-  "postCreateCommand": "npm install -g pnpm@12 @earendil-works/pi-coding-agent@1.6.1 && pnpm install --frozen-lockfile && gh auth setup-git && git config user.name 'Tactus agent (Pi)' && git config user.email 'agent@users.noreply.github.com'",
+  // Inline, not scripts: on first create the workspace volume is empty, so no repo file exists yet.
+  // postCreate needs no credentials: tools, the root-owned volumes' ownership, and the GH_TOKEN shell hook.
+  "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi; npm install -g pnpm@12 @earendil-works/pi-coding-agent@1.6.1; grep -q tactus-gh-token ~/.bashrc || echo \"export GH_TOKEN=\\\"\\$(printf \\\"protocol=https\\\\nhost=github.com\\\\n\\\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\\\" # tactus-gh-token\" >> ~/.bashrc'",
+  // Clone once, with VS Code attached (its credential forwarding is only certain then). Skipped when
+  // the clone already exists, so later attaches are instant; run `pnpm install` yourself after a pull.
+  "postAttachCommand": "bash -c '[ -d .git ] && exit 0; set -e; git clone https://github.com/richard-berg/tactus.git .; git config user.name \"Tactus agent (Pi)\"; git config user.email agent@users.noreply.github.com; pnpm install --frozen-lockfile'",
   // Pi keeps sessions and settings under ~/.pi; a named volume keeps them across rebuilds.
   "mounts": ["source=tactus-pi-home,target=/home/vscode/.pi,type=volume"],
   "remoteUser": "vscode"
