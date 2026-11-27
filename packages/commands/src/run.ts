@@ -22,18 +22,13 @@ import {
   TimeTravelActiveError,
 } from './errors.ts';
 import { extensions } from './internal.ts';
-import {
-  postgresError,
-  unwrapPostgresError,
-  UNIQUE_VIOLATION,
-} from './pg-error.ts';
+import { postgresError, UNIQUE_VIOLATION } from './pg-error.ts';
 // #114's extensions: the `system` opt-in and `tx.enqueue()`. Loaded with the runner, so every
 // `runCommand()` applies them.
 import './jobs.ts';
 import './system-purposes.ts';
 
 const EXCLUSION_VIOLATION = '23P01';
-const LOCK_NOT_AVAILABLE = '55P03';
 
 function sessionContext(
   ctx: Pick<CommandContext, 'orgId' | 'actor' | 'requestId'>,
@@ -58,9 +53,6 @@ function mapError(error: unknown): unknown {
       details: pg.constraint === undefined ? {} : { constraint: pg.constraint },
     });
   }
-  // A lock timeout reaches the caller as its own SQLSTATE, so it can retry (#58); every other
-  // unexpected Postgres error stays wrapped, as callers already rely on.
-  if (pg?.code === LOCK_NOT_AVAILABLE) return unwrapPostgresError(error);
   return error;
 }
 

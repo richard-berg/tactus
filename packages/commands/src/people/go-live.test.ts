@@ -308,7 +308,7 @@ describe('getOrgLifecycle() and requireEvaluation()', () => {
         await hold.isLocked;
         await expect(
           runCommand(pool, inOrg(), ungated, { confirmSlug: 'org-a' }),
-        ).rejects.toMatchObject({ code: LOCK_NOT_AVAILABLE });
+        ).rejects.toMatchObject({ cause: { code: LOCK_NOT_AVAILABLE } });
       } finally {
         hold.release();
       }
@@ -330,9 +330,7 @@ describe('getOrgLifecycle() and requireEvaluation()', () => {
         await hold.isLocked;
         await expect(
           runCommand(pool, inOrg(), check, {}),
-        ).rejects.toMatchObject({
-          code: LOCK_NOT_AVAILABLE,
-        });
+        ).rejects.toMatchObject({ cause: { code: LOCK_NOT_AVAILABLE } });
       } finally {
         hold.release();
       }
