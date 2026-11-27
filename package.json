@@ -15,7 +15,9 @@
     "lint:hard-rules": "eslint --no-inline-config --max-warnings 0 --config eslint.hard-rules.config.js .",
     "test": "turbo run test && vitest run --dir scripts",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "verify": "node scripts/verify.ts",
+    "check:migrations": "node scripts/check-migrations.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

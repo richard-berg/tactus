@@ -20,5 +20,6 @@
   { "name": "external", "color": "e99695", "description": "Filed by an outsider; not a spec. The operator rewrites it before it can become Ready" },
   { "name": "sensitive-data", "color": "b60205", "description": "Touches fields classed `sensitive` (ADR-017)" },
   { "name": "contract-change", "color": "0e8a16", "description": "Changes Zod schemas or the OpenAPI contract" },
-  { "name": "migration", "color": "0e8a16", "description": "Adds or changes a database migration (CODEOWNERS review)" }
+  { "name": "migration", "color": "0e8a16", "description": "Adds or changes a database migration (CODEOWNERS review)" },
+  { "name": "agent-brief", "color": "0e8a16", "description": "Hardened for a cheap model: the body ends with a verified Agent brief (.claude/skills/harden-spec)" }
 ]

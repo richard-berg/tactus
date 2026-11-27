@@ -4,6 +4,7 @@
 # agent work each issue transitively unblocks, then by number.
 #   -Issue <n> -SetStatus <name>  sets issue n's project Status instead (e.g. 'In progress').
 #   -Blocked                      also lists Ready agent issues that still have open blockers.
+#   -Briefed                      lists only issues labeled agent-brief (safe for cheap models; AGENTS.md).
 #   -Json                         emits JSON instead of a table.
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -13,6 +14,7 @@ param(
     [int]$Issue,
     [string]$SetStatus,
     [switch]$Blocked,
+    [switch]$Briefed,
     [switch]$Json
 )
 $ErrorActionPreference = 'Stop'
@@ -73,6 +75,7 @@ query($owner: String!, $repo: String!, $cursor: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title
+        labels(first: 30) { nodes { name } }
         parent { number title subIssuesSummary { total completed } }
         blockedBy(first: 50) { nodes { number state } }
       }
@@ -111,6 +114,8 @@ function Get-Reach([int]$n, [hashtable]$seen) {
 $rows = foreach ($n in $ready.Keys) {
     $isBlocked = $openBlockers[$n].Count -gt 0
     if ($isBlocked -and -not $Blocked) { continue }
+    $hasBrief = @($issues[$n].labels.nodes.name) -contains 'agent-brief'
+    if ($Briefed -and -not $hasBrief) { continue }
     $seen = @{}; Get-Reach $n $seen
     $p = $issues[$n].parent
     [pscustomobject]@{
@@ -118,6 +123,7 @@ $rows = foreach ($n in $ready.Keys) {
         Priority  = $ready[$n].priority.name
         Size      = $ready[$n].size.name
         Unblocks  = $seen.Count
+        Brief     = if ($hasBrief) { 'yes' } else { '' }
         Epic      = if ($p) { "#$($p.number) ($($p.subIssuesSummary.completed)/$($p.subIssuesSummary.total))" } else { '' }
         BlockedBy = ($openBlockers[$n] | ForEach-Object { "#$_" }) -join ' '
         Title     = $issues[$n].title -replace '^\[Task\]\s*', ''

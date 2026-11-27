@@ -1,0 +1,26 @@
+// The sandbox for cheap-model agent sessions (Pi). Pi has no permission system, so it runs here, not on
+// the host: it sees only this checkout, and it pushes with a fine-grained token scoped to this repo.
+// Start it with the devcontainer CLI, not VS Code's "Reopen in Container", which forwards your host git
+// credentials and SSH agent and so defeats the scoped token. See .devcontainer/README.md.
+{
+  "name": "tactus-agent",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "26" },
+    // Testcontainers needs a container engine; this is a private one inside the sandbox.
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    // scripts/agent-queue.ps1
+    "ghcr.io/devcontainers/features/powershell:1": {}
+  },
+  "remoteEnv": {
+    // Fine-grained PAT, this repo only: Contents RW, Issues RW, Actions R, plus Projects RW for Status.
+    "GH_TOKEN": "${localEnv:TACTUS_AGENT_GH_TOKEN}",
+    "OPENROUTER_API_KEY": "${localEnv:OPENROUTER_API_KEY}",
+    "TURBO_TELEMETRY_DISABLED": "1"
+  },
+  "postCreateCommand": "npm install -g pnpm@12 @earendil-works/pi-coding-agent@1.6.1 && pnpm install --frozen-lockfile && gh auth setup-git && git config user.name 'Tactus agent (Pi)' && git config user.email 'agent@users.noreply.github.com'",
+  // Pi keeps sessions and settings under ~/.pi; a named volume keeps them across rebuilds.
+  "mounts": ["source=tactus-pi-home,target=/home/vscode/.pi,type=volume"],
+  "remoteUser": "vscode"
+}

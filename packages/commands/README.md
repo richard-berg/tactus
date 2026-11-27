@@ -16,7 +16,8 @@ export const createThing = defineCommand({
   },
   async handler(tx, ctx, input) {
     const id = uuidv7(ctx.clock);
-    await tx.insert(thing).values({ orgId: ctx.orgId!, id, name: input.name });
+    const orgId = tenantOf(ctx); // from '../people/profile.ts'; never `ctx.orgId!`
+    await tx.insert(thing).values({ orgId, id, name: input.name });
     await tx.emit({ type: 'thing.created', thingId: id, name: input.name });
     return { id };
   },

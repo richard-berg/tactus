@@ -1,0 +1,5 @@
+# Keeps ripgrep-based search (agents' grep/find tools) out of generated files. Git still tracks them.
+packages/db/migrations/meta/*_snapshot.json
+pnpm-lock.yaml
+packages/api-client/openapi.json
+packages/api-client/src/generated/

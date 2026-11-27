@@ -14,7 +14,7 @@ Follow [AGENTS.md](../../AGENTS.md) and the agent workflow in ADR-020 ([technica
    - Serious drift: escalate (below).
 3. **Start.** Run `pwsh scripts/agent-queue.ps1 -Issue <n> -SetStatus 'In progress'`. Make sure `main` is clean and up to date (`git pull --rebase`).
 4. **Build.** Contracts first. Meet every Definition of Done item except "operator merged it". Each acceptance criterion gets a test (or a screenshot for UI). Update `docs/domain-model.md`, the ADRs, and the READMEs when the schema or a decision changes.
-5. **Validate locally:** `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm format:check`. These are the CI checks. All four must pass.
+5. **Validate locally:** `pnpm verify` while you work, and `pnpm verify --all` (exactly the CI checks) before you commit. It must pass.
 6. **Commit and push.** Write one commit in the style of `git log -5`: a title ending in `(#<n>)`, a bulleted body, `Closes #<n>`, and the Co-authored-by trailer. Justify any new dependency in the body. Then `git pull --rebase` and push to `main`. If the rebase conflicts in generated files, regenerate them rather than hand-merging:
    - Migrations: drop yours and re-run `drizzle-kit generate`.
    - `openapi.json` and the generated client: re-run the codegen.

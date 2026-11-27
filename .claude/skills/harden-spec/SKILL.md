@@ -1,0 +1,103 @@
+---
+name: harden-spec
+description: Turn a Ready Tactus issue into an Agent brief that a cheap model (DeepSeek via Pi) can build without judgment calls, by verifying every contract against the code, resolving every decision, and writing the acceptance tests up front. Use when the operator says "harden #N", "brief #N", or "prepare the next issues for Pi".
+argument-hint: <issue number> [more issue numbers]
+---
+
+# Harden a spec for a cheap builder
+
+The builder will be a cheap model. Assume it:
+- follows instructions literally and fills any gap with a confident guess;
+- doesn't know the domain, and reads everyday meanings into domain words;
+- will re-derive a rule inline rather than find the canonical function;
+- stops reading long documents early.
+
+So the brief must leave **nothing to judge**. Every name, path, signature, and decision is settled, and every acceptance criterion is a test that already exists. Your job is to do all the thinking the original spec delegated: "use the real names", "if X doesn't export Y", "adapt to drift", "keep the semantics".
+
+Do one issue at a time. For each issue:
+
+## 1. Gate
+- `pwsh scripts/agent-queue.ps1 -Blocked` and `gh issue view <n> --comments`. Harden only issues that are Ready, Executor = Agent, and **have every blocker closed**. Contracts can't be verified against unlanded code. If blockers are open, say so and skip the issue.
+- Skip `external` issues.
+- If it already has `agent-brief`, check whether `main` has moved under the brief (step 2); refresh the brief or leave it.
+
+## 2. Verify against the code at `origin/main`
+- Read the issue, its parent epic, and each blocker's closing commit (`git log --grep "Closes #<b>" --stat`, then `git show` the relevant parts).
+- For **every** symbol, table, column, file, and package the spec names or assumes, grep for it and record the real name, path, and signature. Where the spec says "assumed contracts", replace each assumption with what actually landed.
+- Read the canonical rule functions the work depends on (`.agents/skills/tactus-domain/SKILL.md` lists them). Name exactly which ones the builder must call.
+- Check the spec against AGENTS.md hard rules, the ADRs it cites, and `docs/domain-model.md`. On a real conflict, **stop and ask the operator**; don't paper over it.
+- **Find what the change will break.** Grep existing tests, fixtures, and migrations for values the new constraint, trigger, or rule forbids. Name each breakage in the brief, along with the exact fix, or the builder will either stall or "fix" your new code. (#58: a new trigger turned an existing test's `23514` into `P0001`.)
+- **Probe environment assumptions** that tests will rely on (role privileges, locks, settings, what counts as a write) with a throwaway `dbTest`, then delete it. Don't hand the builder a test technique you haven't seen work.
+- **Note when a package can't use a helper.** For example, `@tactus/test-db` can't import `@tactus/observability`, so it can't use `canary()`.
+- **Protected paths** (AGENTS.md) that the work must touch: give the builder the exact text to add. The guard will ask the operator, who approves verbatim text, not a judgment.
+- Anything that's the operator's to do (editing other issues, accounts) goes in an "Operator, after landing" line, never in the builder's steps.
+
+## 3. Decide everything
+Turn every conditional, option, and judgment in the spec into a decision. Record any decision that goes beyond the spec under "Decisions made while hardening", and post those as an issue comment too.
+
+## 4. Size
+The brief must fit about 8 steps and about 12 files. If it doesn't, propose a split to the operator (new issues, blocked-by links) instead of writing a brief.
+
+## 5. Write the acceptance tests
+- Write real Vitest files to `specs/<n>/<name>.test.ts`. Each file's first line is `// Target: <repo path where the builder must git mv it>`. Write them **as they'll exist at the target**: imports relative to the target path, the real fixtures from `@tactus/test-db/fixtures`, and the real helpers.
+- Cover every acceptance criterion, the tenancy and privacy cases, time boundaries, and each rejection code. Name each test after its criterion.
+- Assert behavior through public exports only, so the builder has room to implement.
+- Check them as far as you can before the implementation exists: temporarily copy a file to its target, run `pnpm --filter <pkg> exec tsc --noEmit` and the test, and confirm the only failures are the not-yet-built symbols. Then delete the copy. `specs/` is outside every typecheck and test glob, so committing it keeps CI green.
+
+## 6. Write the brief
+Append it to the issue body with `gh issue edit <n> --body-file <file>`. Keep the original spec above it, unchanged, followed by a line `---`. Use exactly this structure:
+
+```markdown
+## Agent brief
+Hardened against `<short sha of origin/main>` on <YYYY-MM-DD>. This brief wins over anything above it.
+
+**Read** (in full, before planning):
+- `.agents/skills/tactus-domain/SKILL.md`
+- `.agents/skills/<other skills this needs>/SKILL.md`
+- `<canonical example file to copy the shape of>`: <why>
+- `<doc path>#<anchor>`: <only if truly needed; say which paragraph>
+
+**Files**
+- create: `<path>`: <what goes in it>
+- modify: `<path>`: <what changes>
+- move: `specs/<n>/<file>` → `<target>`
+- do not touch: <anything nearby that's tempting but out of scope>
+
+**Contracts** (exact; copy them):
+```ts
+<every new exported type, const list, Zod schema, and function signature>
+```
+
+**Reuse; don't re-derive:** `<fn>` from `<@tactus/pkg>` for <rule>; …
+
+**Steps**
+1. <one small, checkable action, naming its files>. Check: `pnpm verify` passes, or "tests in X now compile".
+2. …
+
+**Acceptance tests:** `specs/<n>/…` (N tests). All must pass unmodified. Also: <any criterion only a screenshot or manual step can show>.
+
+**Traps**: specific ways a literal reader would get this wrong:
+- <e.g. "expected" means on_roster at the event's starts_at, not "has RSVP yes">
+- …
+
+**Docs:** <exact sections to update: package README section, domain-model "Built" note, invariant list>.
+
+**Stop and ask if:** <conditions specific to this issue>, plus the AGENTS.md list.
+
+**Commit:** `<title> (#<n>)`. Labels to confirm: <migration / sensitive-data / contract-change>.
+
+**Operator, after landing:** <edits to other issues, account steps; omit if none>
+```
+
+Also give the builder **exact SQL** for every custom migration, and **exact text** for every doc or protected-path edit. Exact text costs you a few lines, and paraphrased instructions are where cheap builders drift.
+
+## 7. Land the brief
+- Show the operator the brief and the test list, and get a yes before writing to GitHub.
+- Commit `specs/<n>/` to `main` as "Acceptance tests for #<n> (agent brief)", with the Co-Authored-By trailer, and push.
+- Append the brief: `gh issue view <n> --json body --jq .body > /tmp/body.md`, append the brief file, then `gh issue edit <n> --body-file /tmp/body.md --add-label agent-brief`.
+- Tell the operator what you decided and which traps you think are most likely, in a few lines.
+
+## Writing style for briefs
+- Imperative, concrete, one fact per bullet. Name files and symbols in backticks. No "consider", "ideally", "if appropriate", or "as needed".
+- Prefer "call `effectiveRosterCategory()`" over "determine whether the person is on the roster".
+- Never assume the builder remembers anything from another issue. Repeat what it needs.

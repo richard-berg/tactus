@@ -44,8 +44,20 @@ test.each([
   '/pnpm-workspace.yaml',
   '/renovate.json',
   '/AGENTS.md',
+  '/.agents/',
+  '/.claude/',
+  '/.pi/',
+  '/.devcontainer/',
 ])('CODEOWNERS gives %s to the operator', (path) => {
   expect(owners().get(path)).toEqual([OPERATOR]);
+});
+
+test('the Pi guard protects every CODEOWNERS path (work lands on main without review)', () => {
+  const guard = readFileSync('.pi/extensions/guard/rules.ts', 'utf8');
+  for (const pattern of owners().keys()) {
+    if (pattern === '/packages/db/migrations/') continue; // the guard refuses landed files outright
+    expect(guard, pattern).toContain(`'${pattern.replace(/^\//, '')}'`);
+  }
 });
 
 test('CODEOWNERS names no one but the operator', () => {

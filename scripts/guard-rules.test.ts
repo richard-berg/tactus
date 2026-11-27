@@ -1,0 +1,77 @@
+// Pins the Pi guard's decisions (.pi/extensions/guard/rules.ts, ADR-020 "Cheap-model builders").
+import { expect, test } from 'vitest';
+import { decide } from '../.pi/extensions/guard/rules.ts';
+
+const LANDED = 'packages/db/migrations/0056_policy_binding.sql';
+const isLanded = (path: string) =>
+  path === LANDED || path.endsWith('0056_snapshot.json');
+const bash = (command: string) =>
+  decide({ toolName: 'bash', command }, isLanded).action;
+const write = (path: string) =>
+  decide({ toolName: 'write', path }, isLanded).action;
+
+test('ordinary work is allowed', () => {
+  expect(write('packages/domain/src/thing.ts')).toBe('allow');
+  expect(write('docs/domain-model.md')).toBe('allow');
+  expect(bash('pnpm verify 2>&1 | tail -20')).toBe('allow');
+  expect(bash('grep -rn scripts packages > /dev/null')).toBe('allow');
+  expect(bash('git mv specs/62/a.test.ts packages/domain/src/a.test.ts')).toBe(
+    'allow',
+  );
+  expect(bash('git push')).toBe('allow');
+  expect(bash('git restore --staged packages/db/src/x.ts')).toBe('allow');
+  expect(bash('pnpm --filter @tactus/db db:generate')).toBe('allow');
+});
+
+test('landed migrations are refused; the builder’s own new ones are not', () => {
+  expect(write(LANDED)).toBe('block');
+  expect(decide({ toolName: 'edit', path: LANDED }, isLanded).action).toBe(
+    'block',
+  );
+  expect(write('packages/db/migrations/0059_thing_rls_audit.sql')).toBe(
+    'allow',
+  );
+  expect(write('packages/db/migrations/meta/_journal.json')).toBe('allow');
+  expect(bash(`rm ${LANDED}`)).toBe('block');
+  expect(bash('rm packages/db/migrations/0059_thing.sql')).toBe('allow');
+});
+
+test('operator paths need a yes, by tool or by shell', () => {
+  expect(write('AGENTS.md')).toBe('ask');
+  expect(write('eslint.config.js')).toBe('ask');
+  expect(write('.pi/extensions/guard.ts')).toBe('ask');
+  expect(write('docs/technical-design.md')).toBe('ask');
+  expect(bash("sed -i 's/a/b/' eslint.config.js")).toBe('ask');
+  expect(bash('echo x > scripts/verify.ts')).toBe('ask');
+});
+
+test('destructive git and tracker changes need a yes', () => {
+  expect(bash('git reset --hard origin/main')).toBe('ask');
+  expect(bash('git clean -fd')).toBe('ask');
+  expect(bash('git checkout -- .')).toBe('ask');
+  expect(bash('git commit --amend --no-edit')).toBe('ask');
+  expect(bash('gh issue close 62')).toBe('ask');
+});
+
+test('force-push, skipped hooks, and snapshot reads are refused', () => {
+  expect(bash('git push --force')).toBe('block');
+  expect(bash('git push -f origin main')).toBe('block');
+  expect(bash('git push --force-with-lease')).toBe('block');
+  expect(bash('git push origin +main')).toBe('block');
+  expect(bash('git commit --no-verify -m x')).toBe('block');
+  expect(bash('cat packages/db/migrations/meta/0056_snapshot.json')).toBe(
+    'block',
+  );
+  expect(
+    decide(
+      {
+        toolName: 'read',
+        path: 'packages/db/migrations/meta/0056_snapshot.json',
+      },
+      isLanded,
+    ).action,
+  ).toBe('block');
+  expect(
+    decide({ toolName: 'read', path: 'pnpm-lock.yaml' }, isLanded).action,
+  ).toBe('block');
+});

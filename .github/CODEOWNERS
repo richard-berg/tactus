@@ -17,5 +17,9 @@
 /pnpm-workspace.yaml @richard-berg
 /renovate.json @richard-berg
 
-# Agent instructions.
+# Agent instructions and harness (.pi/extensions/guard.ts mirrors this file for direct-to-main work).
 /AGENTS.md @richard-berg
+/.agents/ @richard-berg
+/.claude/ @richard-berg
+/.pi/ @richard-berg
+/.devcontainer/ @richard-berg

@@ -6,7 +6,7 @@ The goal is to be the "lichess to ChoirGenius's chess.com": one free, donation-f
 
 ## Status
 
-Early design. Product requirements and the v0 technical design are done, and the monorepo skeleton exists. The first target is Cantori New York, with a full migration planned for September 2027.
+Phase 0 (evaluation) is being built, due 2027-03-31. Planning is complete: [product requirements](docs/product-requirements.md), the [technical design](docs/technical-design.md) (ADR-001 to ADR-035), and the [domain model](docs/domain-model.md). The platform domain is `jointactus.com`. The first target is Cantori New York, replacing its ChoirGenius, Monday.com, and Python/Azure Functions stack, with a full migration planned for September 2027. Work is tracked in the "Tactus" GitHub Project ([ADR-020](docs/technical-design.md#adr-020-testing-and-the-agent-workflow)); agents follow [AGENTS.md](AGENTS.md).
 
 ## Development
 
@@ -20,6 +20,7 @@ Commands, run from the repo root:
 | Command             | What it does                                        |
 | ------------------- | --------------------------------------------------- |
 | `pnpm install`      | Install dependencies                                |
+| `pnpm verify`       | Format, then check only what changed (add `--all` for everything) |
 | `pnpm typecheck`    | Type-check every package (Turborepo, cached)        |
 | `pnpm lint`         | ESLint with typescript-eslint `strict-type-checked` |
 | `pnpm test`         | Vitest in every package                             |
