@@ -43,6 +43,7 @@ The brief must fit about 8 steps and about 12 files. If it doesn't, propose a sp
 - Write real Vitest files to `specs/<n>/<name>.test.ts`. Each file's first line is `// Target: <repo path where the builder must git mv it>`. Write them **as they'll exist at the target**: imports relative to the target path, the real fixtures from `@tactus/test-db/fixtures`, and the real helpers.
 - Cover every acceptance criterion, the tenancy and privacy cases, time boundaries, and each rejection code. Name each test after its criterion.
 - Assert behavior through public exports only, so the builder has room to implement.
+- **A test that holds a transaction open releases it in a `finally`**, then awaits the held promise with `.catch(() => undefined)`. These tests fail first against a half-built implementation, and a failed assertion that skips the release leaves the transaction open. (#58's concurrency tests did that, and `pnpm verify` hung for 20 minutes until `freshDb` cleanup learned to time out.)
 - Check them as far as you can before the implementation exists: temporarily copy a file to its target, run `pnpm --filter <pkg> exec tsc --noEmit` and the test, and confirm the only failures are the not-yet-built symbols. Then delete the copy. `specs/` is outside every typecheck and test glob, so committing it keeps CI green.
 
 ## 6. Write the brief

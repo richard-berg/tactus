@@ -31,6 +31,8 @@ These instructions are the same for every session. Follow them exactly. When som
 
 The database tests need Docker. If `pnpm verify` says Docker is down, stop and say so. Don't change tests.
 
+Run `pnpm verify` as is: don't pipe it into `tail`, `head`, or `grep`. It already prints only failures, and a pipe hides everything until it exits.
+
 **Environment.** Pi sessions run in a Linux devcontainer, under bash.
 - `pwsh` is there only for `scripts/agent-queue.ps1`.
 - Use `node -e` for JSON. `python3` is unusable.
