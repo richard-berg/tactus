@@ -1,7 +1,7 @@
 ---
 description: Work through the agent queue unattended, one issue at a time, committing to main. Stops only for serious gaps or a finished epic.
 agent: agent
-argument-hint: Optional scope, e.g. "epic #3", "#114 #30 #31", or "stop after 5"
+argument-hint: 'Optional scope, e.g. "epic #3", "#114 #30 #31", or "stop after 5"'
 ---
 Work through the Tactus agent queue unattended. Scope: ${input:scope:the whole queue}.
 

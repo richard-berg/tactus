@@ -1,6 +1,6 @@
 ---
 name: harden-spec
-description: Turn a Ready Tactus issue into an Agent brief that a cheap model (DeepSeek via Pi) can build without judgment calls, by verifying every contract against the code, resolving every decision, and writing the acceptance tests up front. Use when the operator says "harden #N", "brief #N", or "prepare the next issues for Pi".
+description: 'Turn a Ready Tactus issue into an Agent brief that a cheap model (DeepSeek via Pi) can build without judgment calls, by verifying every contract against the code, resolving every decision, and writing the acceptance tests up front. Use when the operator says "harden #N", "brief #N", or "prepare the next issues for Pi".'
 argument-hint: <issue number> [more issue numbers]
 ---
 

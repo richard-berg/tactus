@@ -1,5 +1,5 @@
 ---
-description: Build one hardened issue with the operator, plan first. Usage: /issue <number>
+description: "Build one hardened issue with the operator, plan first. Usage: /issue <number>"
 argument-hint: <issue number>
 ---
 Build GitHub issue #$1 with me. Follow AGENTS.md exactly. Work in these phases, and **stop where it says STOP**.
