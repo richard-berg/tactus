@@ -17,10 +17,12 @@
   // The clone lives on this volume and survives rebuilds; delete the volume to start fresh.
   "workspaceMount": "source=tactus-agent-workspace,target=/workspaces/tactus,type=volume",
   "workspaceFolder": "/workspaces/tactus",
-  // GitHub credentials come from VS Code: it forwards the host's git credential helper (the host's gh),
-  // so git just works. gh can't use git's helper itself, so each shell exports GH_TOKEN by asking that
-  // forwarded helper (the ~/.bashrc line below). Nothing is stored. Outside VS Code, git and gh have no
-  // credentials, so this container is VS Code-only.
+  // GitHub credentials come from VS Code: it forwards the host's git credential helper, so git just
+  // works. gh can't use git's helper itself, so /usr/local/bin/gh (written below) asks that forwarded
+  // helper for GH_TOKEN on every call. Per call, not per shell: Pi's commands run in non-interactive
+  // shells that inherit Pi's environment, and a terminal opened before forwarding was ready left gh
+  // with no token for a whole session (#58). Nothing is stored. Outside VS Code, git and gh have no
+  // credentials, so this container is VS Code-only. Which token that is: see the README.
   "remoteEnv": {
     // Never prompt: without VS Code's helper, fail fast instead of hanging an agent's command.
     "GIT_TERMINAL_PROMPT": "0",
@@ -38,10 +40,10 @@
     "SSH_AUTH_SOCK": ""
   },
   // Inline, not scripts: on first create the workspace volume is empty, so no repo file exists yet.
-  // postCreate needs no credentials: tools, the root-owned volumes' ownership, and the GH_TOKEN shell hook.
+  // postCreate needs no credentials: tools, the root-owned volumes' ownership, and the gh wrapper.
   // Pi is a managed install (pi.dev/install.sh: the latest release with its pinned dependency tree) on
   // the ~/.pi volume, installed only if the volume has none, so `pi update` persists across rebuilds.
-  "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi; npm install -g pnpm@12; [ -x ~/.pi/agent/bin/pi ] || { curl -fsSL https://pi.dev/install.sh -o /tmp/pi-install.sh && sh /tmp/pi-install.sh </dev/null; }; grep -q tactus-gh-token ~/.bashrc || echo \"export GH_TOKEN=\\\"\\$(printf \\\"protocol=https\\\\nhost=github.com\\\\n\\\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\\\" # tactus-gh-token\" >> ~/.bashrc'",
+  "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi; npm install -g pnpm@12; [ -x ~/.pi/agent/bin/pi ] || { curl -fsSL https://pi.dev/install.sh -o /tmp/pi-install.sh && sh /tmp/pi-install.sh </dev/null; }; printf \"%s\\n\" \"#!/bin/sh\" \"# tactus-gh-token: asks the git helper VS Code forwards for a token on every call (.devcontainer/README.md).\" \"[ -n \\\"\\$GH_TOKEN\\\" ] || GH_TOKEN=\\$(printf \\\"protocol=https\\nhost=github.com\\n\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\" \"export GH_TOKEN\" \"exec /usr/bin/gh \\\"\\$@\\\"\" | sudo tee /usr/local/bin/gh >/dev/null; sudo chmod 755 /usr/local/bin/gh'",
   // Clone once, with VS Code attached (its credential forwarding is only certain then). Skipped when
   // the clone already exists, so later attaches are instant; run `pnpm install` yourself after a pull.
   "postAttachCommand": "bash -c '[ -d .git ] && exit 0; set -e; git clone https://github.com/richard-berg/tactus.git .; git config user.name \"Tactus agent (Pi)\"; git config user.email agent@users.noreply.github.com; pnpm install --frozen-lockfile'",

@@ -6,10 +6,11 @@ Pi runs with no permission prompts, so cheap-model sessions run in this containe
 
 1. Install Docker Desktop and VS Code's Dev Containers extension.
 2. Create an OpenRouter key just for Tactus, with a credit limit, so usage is tracked per project and a runaway loop stops at the cap. Store it as the user environment variable `OPENROUTER_API_KEY_TACTUS` (the operator names keys `<SERVICE>_<PROJECT>`, so each service's keys sort together). Restart VS Code completely so it sees the variable.
+3. Make `gh` git's credential helper for github.com on the host: run `gh auth setup-git` once. Git for Windows ships Git Credential Manager as the system helper, and its token has only `repo`, `workflow`, `gist`, and `read:org`. Without this step the container gets that token, and `agent-queue.ps1` (which reads and sets the Project's Status) fails with `INSUFFICIENT_SCOPES`, as it did in #58's session. Your `gh` token also has `project`. To check, run `pwsh scripts/agent-queue.ps1 -Briefed` in the container: it should list issues.
 
-No GitHub token is configured. **The container uses the GitHub credentials VS Code forwards from the host** (your `gh` login, which is git's credential helper for github.com):
+No GitHub token is configured. **The container uses the GitHub credentials VS Code forwards from the host**, through the host's git credential helper (your `gh` login, after step 3):
 - git clones, pulls, and pushes through VS Code's forwarded helper;
-- `gh` gets `GH_TOKEN` in each new shell, from the same helper (a line in the container's `~/.bashrc`). Nothing is stored.
+- `gh` is a wrapper (`/usr/local/bin/gh`) that asks the same helper for `GH_TOKEN` on every call, so it works in Pi's non-interactive shells however the terminal was opened. Nothing is stored.
 
 That's the operator's decision (2026-11-27): reuse the general token. Tactus's work is safe in-repo, and branch protection isn't available on a free private repo anyway. The token also reaches your other private repos. If that ever matters, give the container a fine-grained token for this repo only, by setting `GH_TOKEN` in `remoteEnv`. It can't edit user-owned Projects, so you'd set Status by hand.
 
