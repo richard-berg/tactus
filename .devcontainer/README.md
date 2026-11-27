@@ -1,17 +1,11 @@
 # Agent sandbox
 
-Pi runs with no permission prompts, so cheap-model sessions run in this container. It sees only this checkout. It has its own Docker engine for Testcontainers, and it pushes with a token that can reach only this repo. `.pi/extensions/guard/` adds path and git guards on top.
+Pi runs with no permission prompts, so cheap-model sessions run in this container. It sees only this checkout and the GitHub token you give it, not your desktop's files or cached credentials. It has its own Docker engine for Testcontainers. `.pi/extensions/guard/` adds path and git guards on top.
 
 ## One-time setup (host)
 
-1. Install Docker Desktop and the devcontainer CLI: `npm install -g @devcontainers/cli`.
-2. Create a **fine-grained** GitHub token for `richard-berg/tactus` only, with:
-   - Contents: read and write
-   - Issues: read and write
-   - Actions: read
-   - Metadata: read
-
-   `agent-queue.ps1 -SetStatus` also needs Projects access. User-owned Projects v2 needs a classic token with `project` scope, so either skip status changes in the sandbox or add that classic token as `GH_TOKEN` knowingly.
+1. Install Docker Desktop and VS Code's Dev Containers extension (or the CLI: `npm install -g @devcontainers/cli`).
+2. Choose the GitHub token. The operator's decision (2026-11-27) is to reuse the general `gh` token: tactus's work is safe in-repo, and branch protection isn't available on a free private repo anyway. That token can also reach your other private repos, though. If that ever matters, use a fine-grained token for this repo only (Contents and Issues read and write; Actions and Metadata read). That token can't edit user-owned Projects, so you'd set Status by hand.
 3. Create an OpenRouter key just for Tactus and give it a credit limit, so usage is tracked per project and a runaway loop stops at the cap.
 4. Set both as user environment variables on the host: `TACTUS_AGENT_GH_TOKEN` and `TACTUS_OPENROUTER_API_KEY`.
 
@@ -23,14 +17,14 @@ Don't `/login` inside the container: a saved key (`~/.pi/agent/auth.json`) takes
 
 ## Each session
 
-```sh
-devcontainer up --workspace-folder .
-devcontainer exec --workspace-folder . bash
-# inside:
-pi            # then: /issue <n>
-```
+**VS Code:** run "Dev Containers: Reopen in Container", then open a terminal and run `pi` (then `/issue <n>`). Use the Source Control view to review diffs while pairing.
 
-Don't use VS Code's "Reopen in Container" for agent sessions: it copies your host git credentials and SSH agent into the container. Opening the folder in VS Code *on the host* to read the diffs is fine.
+**CLI:** `devcontainer up --workspace-folder .`, then `devcontainer exec --workspace-folder . bash`, then `pi`.
+
+**What VS Code forwards, and what that means:**
+- **Your git credential helper and `.gitconfig`.** Harmless here: the container gets your GitHub token anyway, and `postCreateCommand` sets its own commit identity.
+- **Your SSH agent, with every key it has loaded.** The container hides it (`SSH_AUTH_SOCK` is empty, since git uses HTTPS). Check once per rebuild: `ssh-add -l` inside the container should say it can't connect. If it lists keys, the override didn't take. Before opening the container, either empty the host agent (`ssh-add -D`; reload your keys with `ssh-add` afterward) or stop the Windows `ssh-agent` service.
+- **VS Code's own integration with the container** (extensions running in the container, the `code` CLI). Treat VS Code as a convenience, not as a security boundary. The container still keeps Pi away from your files and cached credentials, which is the point.
 
 ## Model setup (first run, inside the container)
 
