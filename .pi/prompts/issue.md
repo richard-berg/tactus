@@ -38,7 +38,7 @@ Run `git diff origin/main --stat` and `git diff origin/main`, and check every it
 - No rule is re-derived inline where `tactus-domain` lists a canonical function.
 - No `Date`, `console`, `any`, non-null `!`, `as` casts to silence errors, `TODO`, or commented-out code.
 - No error message, log line, or event payload contains an input value or personal data.
-- Docs named in the brief's **Docs** list are updated.
+- Docs named in the brief's **Docs** list are updated. List any nearby lines you also fixed so they match (AGENTS.md allows this; it doesn't need a question).
 - Nothing outside the brief's file list changed (explain any exception).
 
 Then show me the summary and the draft commit message, and STOP for my OK to push.

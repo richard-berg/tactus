@@ -102,7 +102,7 @@ Change these only with the operator's explicit yes. Pi's guard asks the operator
 - `docs/technical-design.md`, `docs/product-requirements.md`, `docs/decisions/`
 - Landed files in `packages/db/migrations/`; new ones are fine.
 
-You *should* update `docs/domain-model.md` and the package READMEs when the brief says so.
+You *should* update `docs/domain-model.md` and the package READMEs when the brief says so. In a doc the brief lists, you may also fix nearby lines that your change makes wrong (a table's columns, a list of constraints) without asking; name each one in self-review.
 
 ## Reference docs (read only the section a brief cites)
 
