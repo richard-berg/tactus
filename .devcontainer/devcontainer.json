@@ -16,7 +16,9 @@
   "remoteEnv": {
     // Fine-grained PAT, this repo only: Contents RW, Issues RW, Actions R, plus Projects RW for Status.
     "GH_TOKEN": "${localEnv:TACTUS_AGENT_GH_TOKEN}",
-    "OPENROUTER_API_KEY": "${localEnv:OPENROUTER_API_KEY}",
+    // A Tactus-only OpenRouter key, so usage and its credit limit are per project. Never /login inside
+    // the container: a saved key in ~/.pi/agent/auth.json takes precedence over this variable.
+    "OPENROUTER_API_KEY": "${localEnv:TACTUS_OPENROUTER_API_KEY}",
     "TURBO_TELEMETRY_DISABLED": "1"
   },
   "postCreateCommand": "npm install -g pnpm@12 @earendil-works/pi-coding-agent@1.6.1 && pnpm install --frozen-lockfile && gh auth setup-git && git config user.name 'Tactus agent (Pi)' && git config user.email 'agent@users.noreply.github.com'",
