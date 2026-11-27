@@ -40,7 +40,9 @@ Don't `/login` inside the container: a saved key (`~/.pi/agent/auth.json`) takes
 
 ## Model setup (first run, inside the container)
 
-Pi 1.6.1 via OpenRouter. Pin dated or versioned IDs; the `~…-latest` aliases can change under you mid-epic. Put this in `~/.pi/agent/settings.json`, which is on the persisted `tactus-pi-home` volume, not in the repo:
+Pi is a **managed install** (pi.dev's installer: the latest release, with its dependencies pinned), on the `tactus-pi-home` volume. The first create installs it; after that, upgrade with `pi update`, and the upgrade survives rebuilds. The guard extension's API was checked against 1.6.1 and 1.7.0. After an upgrade, check that the guard still refuses a snapshot read (`head -c 40 packages/db/migrations/meta/0056_snapshot.json` in a Pi session).
+
+Pi talks to OpenRouter. Pin dated or versioned IDs; the `~…-latest` aliases can change under you mid-epic. Put this in `~/.pi/agent/settings.json`, which is on the persisted `tactus-pi-home` volume, not in the repo:
 
 ```json
 {

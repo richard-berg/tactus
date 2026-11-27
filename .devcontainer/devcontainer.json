@@ -24,6 +24,8 @@
   "remoteEnv": {
     // Never prompt: without VS Code's helper, fail fast instead of hanging an agent's command.
     "GIT_TERMINAL_PROMPT": "0",
+    // The managed Pi's launcher lives on the ~/.pi volume (its ~/.local/bin link doesn't survive a rebuild).
+    "PATH": "/home/vscode/.pi/agent/bin:${containerEnv:PATH}",
     // A Tactus-only OpenRouter key, so usage and its credit limit are per project. Never /login inside
     // the container: a saved key in ~/.pi/agent/auth.json takes precedence over this variable.
     "OPENROUTER_API_KEY": "${localEnv:OPENROUTER_API_KEY_TACTUS}",
@@ -34,7 +36,9 @@
   },
   // Inline, not scripts: on first create the workspace volume is empty, so no repo file exists yet.
   // postCreate needs no credentials: tools, the root-owned volumes' ownership, and the GH_TOKEN shell hook.
-  "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi; npm install -g pnpm@12 @earendil-works/pi-coding-agent@1.6.1; grep -q tactus-gh-token ~/.bashrc || echo \"export GH_TOKEN=\\\"\\$(printf \\\"protocol=https\\\\nhost=github.com\\\\n\\\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\\\" # tactus-gh-token\" >> ~/.bashrc'",
+  // Pi is a managed install (pi.dev/install.sh: the latest release with its pinned dependency tree) on
+  // the ~/.pi volume, installed only if the volume has none, so `pi update` persists across rebuilds.
+  "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi; npm install -g pnpm@12; [ -x ~/.pi/agent/bin/pi ] || { curl -fsSL https://pi.dev/install.sh -o /tmp/pi-install.sh && sh /tmp/pi-install.sh </dev/null; }; grep -q tactus-gh-token ~/.bashrc || echo \"export GH_TOKEN=\\\"\\$(printf \\\"protocol=https\\\\nhost=github.com\\\\n\\\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\\\" # tactus-gh-token\" >> ~/.bashrc'",
   // Clone once, with VS Code attached (its credential forwarding is only certain then). Skipped when
   // the clone already exists, so later attaches are instant; run `pnpm install` yourself after a pull.
   "postAttachCommand": "bash -c '[ -d .git ] && exit 0; set -e; git clone https://github.com/richard-berg/tactus.git .; git config user.name \"Tactus agent (Pi)\"; git config user.email agent@users.noreply.github.com; pnpm install --frozen-lockfile'",
