@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 .",
     "test": "vitest run --config ../../vitest.config.ts",
-    "db:generate": "drizzle-kit generate",
+    "db:generate": "pnpm --filter \"@tactus/db^...\" build && drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "db:migrate": "node src/bin/migrate.ts",
     "db:grant-operator": "node src/bin/grant-operator.ts"
