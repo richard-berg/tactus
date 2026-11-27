@@ -15,7 +15,11 @@ Pi runs with no permission prompts, so cheap-model sessions run in this containe
 3. Create an OpenRouter key just for Tactus and give it a credit limit, so usage is tracked per project and a runaway loop stops at the cap.
 4. Set both as user environment variables on the host: `TACTUS_AGENT_GH_TOKEN` and `TACTUS_OPENROUTER_API_KEY`.
 
-**Pi on the host** uses a key saved with `/login` (in `~/.pi/agent/auth.json`) ahead of `OPENROUTER_API_KEY`. To use the Tactus key there, pass it explicitly, for example with a PowerShell profile function: `function tpi { pi --api-key $env:TACTUS_OPENROUTER_API_KEY @args }`. Inside the container, don't `/login`, for the same reason.
+Don't `/login` inside the container: a saved key (`~/.pi/agent/auth.json`) takes precedence over `OPENROUTER_API_KEY`, and usage would land on that key instead. Pi on the host keeps its own `/login` key for ad-hoc work. Other projects follow the same pattern with their own `<PROJECT>_OPENROUTER_API_KEY`.
+
+## Usage
+
+`pnpm pi:usage` reports cost, tokens, and cache-hit rate per issue, model, and day, from Pi's session logs (`--since YYYY-MM-DD`, `--all` for every project). Container sessions live on the container's volume, so run it inside the container. If the cache-hit rate drops sharply, something changed the prompt prefix (for example, an edit to `AGENTS.md`), or OpenRouter is routing away from DeepSeek.
 
 ## Each session
 

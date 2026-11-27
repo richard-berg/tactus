@@ -17,7 +17,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "verify": "node scripts/verify.ts",
-    "check:migrations": "node scripts/check-migrations.ts"
+    "check:migrations": "node scripts/check-migrations.ts",
+    "pi:usage": "node scripts/pi-usage.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
