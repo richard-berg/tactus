@@ -36,7 +36,7 @@ dbTest('reads as org A', async ({ db }) => {
 ```
 
 - `db`: a `pg` client logged in as `tactus_app` in the shared test database, inside a transaction that's rolled back after the test. Use it for most tests. Don't `commit`; other tests share this database.
-- `freshDb`: a database of its own, cloned from the template and dropped after the test. `freshDb.app()` and `freshDb.migrator()` open connections as each role and are closed for you. `freshDb.appPool({ max? })` opens a `pg` pool of app-role connections, for code that takes a pool, such as `runCommand()` (#28); it's ended for you too. Use it when a test must commit, needs several connections (jobs, concurrency), or creates tables as the migrator (RLS tests).
+- `freshDb`: a database of its own, cloned from the template and dropped after the test. `freshDb.app()` and `freshDb.migrator()` open connections as each role and are closed for you. `freshDb.appPool({ max? })` opens a `pg` pool of app-role connections, for code that takes a pool, such as `runCommand()` (#28); it's ended for you too. If a client is still checked out 5 s after the test (a held transaction nobody released), the cleanup drops the database anyway and fails the test instead of hanging the run; so a test that holds a transaction open releases it in a `finally`. Use it when a test must commit, needs several connections (jobs, concurrency), or creates tables as the migrator (RLS tests).
 - Neither fixture can act as a superuser, so RLS always applies to `tactus_app`. Tenant tables force RLS, so it applies to the migrator as well.
 
 ## What's inside

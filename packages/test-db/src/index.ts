@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ROLES } from '@tactus/db';
 import { escapeIdentifier, Pool, type Client } from 'pg';
 import { inject, test } from 'vitest';
@@ -10,6 +11,22 @@ import {
 } from './config.ts';
 
 export type { TestDbConfig } from './config.ts';
+
+/** How long freshDb's cleanup waits for its connections to close before failing the test. */
+const CLEANUP_TIMEOUT_MS = 5_000;
+
+/** Whether `work` settles within `ms`. It doesn't cancel `work`. */
+async function settledWithin(work: Promise<unknown>, ms: number) {
+  const timer = new AbortController();
+  try {
+    return await Promise.race([
+      work.then(() => true),
+      delay(ms, false, { signal: timer.signal }),
+    ]);
+  } finally {
+    timer.abort();
+  }
+}
 
 export interface FreshDb {
   name: string;
@@ -53,13 +70,23 @@ export const dbTest = test
         // pg-pool's end() resolves before its idle clients finish disconnecting, so the forced drop
         // below can terminate one mid-goodbye (57P01), which the pool re-emits as an 'error' event.
         for (const pool of pools) pool.on('error', () => undefined);
-        await Promise.allSettled([
-          ...clients.map((client) => client.end()),
-          ...pools.map((pool) => pool.end()),
-        ]);
+        // A pool's end() waits for every checked-out client, so a test that leaves one checked out
+        // (say, a held transaction whose release an earlier failed assertion skipped) would hang the
+        // whole run here. Give up after a while, drop the database anyway, and fail the test.
+        const ended = await settledWithin(
+          Promise.allSettled([
+            ...clients.map((client) => client.end()),
+            ...pools.map((pool) => pool.end()),
+          ]),
+          CLEANUP_TIMEOUT_MS,
+        );
         await admin.query(
           `drop database if exists ${escapeIdentifier(name)} with (force)`,
         );
+        if (!ended)
+          throw new Error(
+            'freshDb: a connection was still checked out after the test. Release held transactions in a finally block.',
+          );
       } finally {
         await admin.end();
       }
