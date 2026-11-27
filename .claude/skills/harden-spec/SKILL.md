@@ -44,7 +44,9 @@ The brief must fit about 8 steps and about 12 files. If it doesn't, propose a sp
 - Cover every acceptance criterion, the tenancy and privacy cases, time boundaries, and each rejection code. Name each test after its criterion.
 - Assert behavior through public exports only, so the builder has room to implement.
 - **A test that holds a transaction open releases it in a `finally`**, then awaits the held promise with `.catch(() => undefined)`. These tests fail first against a half-built implementation, and a failed assertion that skips the release leaves the transaction open. (#58's concurrency tests did that, and `pnpm verify` hung for 20 minutes until `freshDb` cleanup learned to time out.)
-- Check them as far as you can before the implementation exists: temporarily copy a file to its target, run `pnpm --filter <pkg> exec tsc --noEmit` and the test, and confirm the only failures are the not-yet-built symbols. Then delete the copy. `specs/` is outside every typecheck and test glob, so committing it keeps CI green.
+- **Assert errors the way existing tests do.** A Postgres error that `runCommand()`'s `mapError` doesn't translate stays wrapped by Drizzle, so its SQLSTATE is on `.cause`: `rejects.toMatchObject({ cause: { code } })`, as in `packages/test-db/src/policy-binding.test.ts`. #58's lock tests expected `code` on the error itself, and the builder changed shared error mapping to fit them.
+- **Raw SQL in a test runs with that role's privileges.** `tactus_app` can't execute `public.tactus_now()` (0006 revokes it); use `current_setting('tactus.now')::timestamptz`. #58's app-role cases all died with `42501` before reaching the trigger they tested.
+- **Prove the tests against a reference implementation before you publish.** On a scratch branch, `git mv` the tests to their targets and build the brief yourself, quickly, from its own contracts, SQL, and steps. Run `pnpm verify` until it passes. Every change you needed beyond the brief is a bug in the brief or the tests: fix it there. Then throw the branch away, and commit only `specs/<n>/`. Compiling the tests against unbuilt symbols isn't enough: all four of #58's spec bugs (the `'closed'` insert, the unreleased lock, `tactus_now()` as the app, and the `.cause` code) compiled fine and failed only at run time, each costing the operator a round trip. `specs/` is outside every typecheck and test glob, so committing it keeps CI green.
 
 ## 6. Write the brief
 Append it to the issue body with `gh issue edit <n> --body-file <file>`. Keep the original spec above it, unchanged, followed by a line `---`. Use exactly this structure:
@@ -98,6 +100,7 @@ Also give the builder **exact SQL** for every custom migration, and **exact text
 - Commit `specs/<n>/` to `main` as "Acceptance tests for #<n> (agent brief)", with the Co-Authored-By trailer, and push.
 - Append the brief: `gh issue view <n> --json body --jq .body > /tmp/body.md`, append the brief file, then `gh issue edit <n> --body-file /tmp/body.md --add-label agent-brief`.
 - Tell the operator what you decided and which traps you think are most likely, in a few lines.
+- If you amend a brief after a builder has started on it, the builder won't re-read the issue. Give the operator the exact change as a message to paste into the builder's session.
 
 ## Writing style for briefs
 - Imperative, concrete, one fact per bullet. Name files and symbols in backticks. No "consider", "ideally", "if appropriate", or "as needed".

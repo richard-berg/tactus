@@ -69,6 +69,12 @@ const BASH_REFUSED: readonly [RegExp, string][] = [
     'operator-only GitHub action',
   ],
   [
+    // `2>&1` is fine. A pipe or a redirect to a file shows nothing until the run exits: #58's
+    // builder piped it into tail, a hung run sat silent for 20 minutes, and then it redirected instead.
+    /\bpnpm\s+(?:run\s+)?verify\b(?:[^\n|;&>]|\d*>&\d)*(?:\||&>|>(?!&))/,
+    'run `pnpm verify` as is: it already prints only failures, and a pipe or a redirect hides its progress until it exits',
+  ],
+  [
     /\b(cat|head|tail|less|more|sed|awk|grep|rg)\b[^\n|;&]*_snapshot\.json/,
     'Drizzle snapshots are generated; read packages/db/src/schema instead',
   ],

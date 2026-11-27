@@ -27,10 +27,11 @@ Reply with:
 Then STOP and wait for my OK.
 
 ## 4. Build
-1. `pwsh scripts/agent-queue.ps1 -Issue $1 -SetStatus 'In progress'`, then `git pull --rebase`.
+1. `pwsh scripts/agent-queue.ps1 -Issue $1 -SetStatus 'In progress'`, then `git pull --rebase`. If the status change fails, mention it in your next report and carry on; don't debug `gh` credentials.
 2. If the brief lists files in `specs/$1/`, `git mv` each into its target path first. They are the contract: make them pass, and never weaken, skip, or delete them.
-3. Follow the brief's **Steps** in order. After each step that compiles, run `pnpm verify`.
-4. If the same check fails 3 times in a row, or a fix would need anything under **Stop and ask** in the brief or AGENTS.md, STOP and explain what you tried.
+3. Follow the brief's **Steps** in order. After each step that compiles, run `pnpm verify` exactly as written, with no pipe and no redirect.
+4. STOP and explain what you tried if the same check fails 3 times in a row, or a fix would need anything under **Stop and ask** in the brief or AGENTS.md.
+5. Also STOP before you change a file that isn't in the brief's **Files** list (docs lines that AGENTS.md lets you fix are the exception). If a provided test fails and the fix would be in shared code the brief doesn't name, such as `runCommand`, error mapping, or a test harness, the test may be wrong. Show me the failing assertion and the code it depends on, and let me decide.
 
 ## 5. Self-review, then STOP
 Run `git diff origin/main --stat` and `git diff origin/main`, and check every item:
@@ -41,7 +42,7 @@ Run `git diff origin/main --stat` and `git diff origin/main`, and check every it
 - Docs named in the brief's **Docs** list are updated. List any nearby lines you also fixed so they match (AGENTS.md allows this; it doesn't need a question).
 - Nothing outside the brief's file list changed (explain any exception).
 
-Then show me the summary and the draft commit message, and STOP for my OK to push.
+Then show me the summary and the draft commit message, and STOP for my OK to push. Only a reply that tells you to push or land (such as "push" or "OK to push") is that OK. Anything else, such as a question, a fix, or news that a tool works again, isn't: deal with it, then ask again.
 
 ## 6. Land
 Commit in the style of `git log -5`: a title ending in `(#$1)`, a bulleted body, a "Spec adaptations:" paragraph if anything differed from the brief, `Closes #$1`, and the trailer `Co-authored-by: Pi <noreply@pi.dev>`. Then `git pull --rebase`, `git push`, and watch CI with `gh run watch --exit-status $(gh run list --branch main --limit 1 --json databaseId --jq '.[0].databaseId')`. If CI goes red, fix forward before anything else.

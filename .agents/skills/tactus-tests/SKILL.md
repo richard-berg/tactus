@@ -24,7 +24,8 @@ Reference: `packages/test-db/README.md`. Canonical example: `packages/commands/s
 ## What to cover for a feature
 
 - The happy path, asserting state **and** the emitted events.
-- Each rejection, asserting the exact `code`.
+- Each rejection, asserting the exact `code`. A Postgres error that `runCommand()` doesn't map (see `mapError` in `packages/commands/src/run.ts`) stays wrapped by Drizzle, so assert its SQLSTATE on `.cause`: `rejects.toMatchObject({ cause: { code: '23514' } })`.
+- A test that holds a transaction open releases it in a `finally`, or a failed assertion leaves it open and `freshDb` cleanup fails.
 - Tenancy: org B's rows are invisible or refused (404 or not found).
 - Time: boundaries at exactly `starts_at` and `ends_at` (half-open ranges), and as-of reads before and after `recorded_at`.
 - Privacy: for any new `sensitive` value, plant a `canary()` and `expectNoCanaries()` over logs and errors (`@tactus/observability/testing`).

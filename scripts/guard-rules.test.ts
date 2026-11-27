@@ -13,7 +13,9 @@ const write = (path: string) =>
 test('ordinary work is allowed', () => {
   expect(write('packages/domain/src/thing.ts')).toBe('allow');
   expect(write('docs/domain-model.md')).toBe('allow');
-  expect(bash('pnpm verify 2>&1 | tail -20')).toBe('allow');
+  expect(bash('pnpm verify')).toBe('allow');
+  expect(bash('pnpm verify --all 2>&1')).toBe('allow');
+  expect(bash('pnpm verify && echo ok > /tmp/done')).toBe('allow');
   expect(bash('grep -rn scripts packages > /dev/null')).toBe('allow');
   expect(bash('git mv specs/62/a.test.ts packages/domain/src/a.test.ts')).toBe(
     'allow',
@@ -21,6 +23,18 @@ test('ordinary work is allowed', () => {
   expect(bash('git push')).toBe('allow');
   expect(bash('git restore --staged packages/db/src/x.ts')).toBe('allow');
   expect(bash('pnpm --filter @tactus/db db:generate')).toBe('allow');
+});
+
+test('pnpm verify runs as is: no pipe, no redirect to a file', () => {
+  // The first two are from #58's session.
+  for (const command of [
+    'pnpm verify 2>&1 | tail -60',
+    'pnpm verify > /tmp/verify.log 2>&1; echo "exit=$?"',
+    'pnpm verify --all >> /tmp/verify-all.log',
+    'pnpm verify &> /tmp/verify.log',
+    'pnpm run verify | grep FAIL',
+  ])
+    expect(bash(command), command).toBe('block');
 });
 
 test('landed migrations are refused; the builder’s own new ones are not', () => {
