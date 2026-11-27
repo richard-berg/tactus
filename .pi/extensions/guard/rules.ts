@@ -20,6 +20,7 @@ export const OPERATOR_PATHS = [
   'scripts/',
   'apps/api/src/auth/',
   'packages/audience/',
+  'packages/commands/src/people/go-live-gates.ts',
   'eslint.config.js',
   'eslint.hard-rules.config.js',
   'tooling/eslint-plugin-tactus/',

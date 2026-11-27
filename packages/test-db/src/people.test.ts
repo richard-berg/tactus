@@ -196,10 +196,10 @@ describe('the people tables', () => {
     async ({ freshDb }) => {
       const { app } = await seeded(freshDb);
       for (const sql of [
+        // An UPDATE, because #58's status trigger rejects any non-evaluation INSERT before the CHECK.
+        `update org set status = 'closed' where id = '${ORG_A}'`,
         `insert into org (id, slug, name, home_region, time_zone, locale, status)
-           values ('${NEW_ORG_PERSON}', 'org-c', 'C', 'us', 'UTC', 'en', 'closed')`,
-        `insert into org (id, slug, name, home_region, time_zone, locale, status)
-           values ('${NEW_ORG_PERSON}', 'org-c', 'C', 'eu', 'UTC', 'en', 'live')`,
+           values ('${NEW_ORG_PERSON}', 'org-c', 'C', 'eu', 'UTC', 'en', 'evaluation')`,
       ]) {
         expect(await codeOf(app, null, sql), sql).toBe(CHECK_VIOLATION);
       }

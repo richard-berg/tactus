@@ -63,6 +63,8 @@ export const org = globalTable(
     timeZone: dataClass('directory', text('time_zone').notNull()),
     locale: dataClass('directory', text('locale').notNull()),
     status: dataClass('directory', text('status').notNull()),
+    /** When the org went live (#58); NULL while it's in `evaluation`. */
+    wentLiveAt: dataClass('directory', instant('went_live_at')),
   },
   (t) => [
     uniqueIndex('org_slug_key').on(t.slug),
@@ -70,6 +72,11 @@ export const org = globalTable(
     check('org_home_region_check', sql`${t.homeRegion} in ('us')`),
     // Mirrors ORG_STATUSES.
     check('org_status_check', sql`${t.status} in ('evaluation', 'live')`),
+    // #58: the two columns agree, so an org is live exactly when it has a go-live instant.
+    check(
+      'org_went_live_check',
+      sql`(${t.status} = 'live') = (${t.wentLiveAt} is not null)`,
+    ),
   ],
 );
 

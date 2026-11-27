@@ -60,7 +60,8 @@ dbTest('reads as org A', async ({ db }) => {
 
 [src/fixtures/product/orgs.ts](src/fixtures/product/orgs.ts), exported from `@tactus/test-db/fixtures`, seeds the people-and-orgs tables (#30) for product tests. Everything is synthetic: fixed UUIDv7 IDs, `@example.test` emails, and `555-01xx` phone numbers.
 
-- `seedOrgs(migrator)` writes the persons, the orgs, and the operator's `platform_operator` row with `withNow()`, then each org's `org_settings` and `org_person` rows inside `asTenant()`, all at `SYNTHETIC_NOW`. It's idempotent within a database (existing rows are left alone), and it writes directly, because this package can't depend on `@tactus/commands`. Seeding through the command layer is #41's, with the transaction-level operations.
+- `seedOrgs(migrator, { live? })` writes the persons, the orgs, and the operator's `platform_operator` row with `withNow()`, then each org's `org_settings` and `org_person` rows inside `asTenant()`, all at `SYNTHETIC_NOW`. It's idempotent within a database (existing rows are left alone), and it writes directly, because this package can't depend on `@tactus/commands`. Seeding through the command layer is #41's, with the transaction-level operations.
+  - `live: [ORG_B]` then moves those orgs from `evaluation` to `live` with `went_live_at = SYNTHETIC_NOW` (#58), the one direction the status trigger allows; a second call is a no-op.
 - **Persons:** `SYNTHETIC_OPERATOR` (`…000000000301`), a person with a `platform_operator` row; `PERSON_LINKED` (`…302`), linked in both orgs; `PERSON_UNLINKED` (`…303`), with no OrgPerson. `SYNTHETIC_PERSONS` has their rows.
 - **Orgs** (`SYNTHETIC_ORGS`, `SYNTHETIC_ORG_SETTINGS`), both in `evaluation` and reusing `ORG_A` and `ORG_B`:
   - `ORG_A`: slug `org-a`, `America/New_York`, `en-US`, rounding `floor`, partial RSVPs on.

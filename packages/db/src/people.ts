@@ -1,6 +1,6 @@
 // Read helpers for people and orgs (#30). Each takes any Drizzle executor (a `CommandTx`, a read
 // transaction's database, or a fixture's) and binds every value.
-import type { Clock } from '@tactus/clock';
+import type { Clock, Temporal } from '@tactus/clock';
 import {
   parseAudienceExpression,
   type AbsenceRounding,
@@ -77,6 +77,30 @@ export async function getOrg(db: DbExecutor): Promise<Org> {
     status: row.status as OrgStatus,
     homeRegion: row.homeRegion as HomeRegion,
   };
+}
+
+export interface OrgLifecycle {
+  status: OrgStatus;
+  wentLiveAt: Temporal.Instant | null;
+}
+
+/**
+ * The current tenant's lifecycle (#58). With `lock: 'share'`, reads the org row FOR SHARE, so a
+ * concurrent org.go_live (FOR UPDATE) waits until the caller's transaction ends, and vice versa.
+ * With no tenant set it throws `NoCurrentOrgError`, like getOrg().
+ */
+export async function getOrgLifecycle(
+  db: DbExecutor,
+  options: { lock?: 'share' | 'none' } = {},
+): Promise<OrgLifecycle> {
+  const query = db
+    .select({ status: org.status, wentLiveAt: org.wentLiveAt })
+    .from(org)
+    .where(eq(org.id, currentOrgId));
+  const [row] =
+    options.lock === 'share' ? await query.for('share') : await query;
+  if (!row) throw new NoCurrentOrgError();
+  return { status: row.status as OrgStatus, wentLiveAt: row.wentLiveAt };
 }
 
 /** The current tenant's settings. Throws `NoCurrentOrgError` if no tenant is set or it has no settings row. */

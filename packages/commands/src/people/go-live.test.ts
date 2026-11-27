@@ -304,11 +304,14 @@ describe('getOrgLifecycle() and requireEvaluation()', () => {
       await shortLockTimeout(migrator);
       const hold = holding('require_evaluation');
       const held = runCommand(pool, inOrg(), hold.command, {});
-      await hold.isLocked;
-      await expect(
-        runCommand(pool, inOrg(), ungated, { confirmSlug: 'org-a' }),
-      ).rejects.toMatchObject({ code: LOCK_NOT_AVAILABLE });
-      hold.release();
+      try {
+        await hold.isLocked;
+        await expect(
+          runCommand(pool, inOrg(), ungated, { confirmSlug: 'org-a' }),
+        ).rejects.toMatchObject({ code: LOCK_NOT_AVAILABLE });
+      } finally {
+        hold.release();
+      }
       await held;
       await expect(
         runCommand(pool, inOrg(), ungated, { confirmSlug: 'org-a' }),
@@ -323,11 +326,16 @@ describe('getOrgLifecycle() and requireEvaluation()', () => {
       await shortLockTimeout(migrator);
       const hold = holding('go_live');
       const held = runCommand(pool, inOrg(), hold.command, {});
-      await hold.isLocked;
-      await expect(runCommand(pool, inOrg(), check, {})).rejects.toMatchObject({
-        code: LOCK_NOT_AVAILABLE,
-      });
-      hold.release();
+      try {
+        await hold.isLocked;
+        await expect(
+          runCommand(pool, inOrg(), check, {}),
+        ).rejects.toMatchObject({
+          code: LOCK_NOT_AVAILABLE,
+        });
+      } finally {
+        hold.release();
+      }
       await held;
       await expect(runCommand(pool, inOrg(), check, {})).rejects.toMatchObject({
         code: 'org_not_in_evaluation',

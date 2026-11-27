@@ -12,6 +12,7 @@
 /eslint.config.js @richard-berg
 /eslint.hard-rules.config.js @richard-berg
 /tooling/eslint-plugin-tactus/ @richard-berg
+/packages/commands/src/people/go-live-gates.ts @richard-berg
 
 # Supply chain.
 /pnpm-workspace.yaml @richard-berg

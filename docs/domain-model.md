@@ -88,7 +88,7 @@ erDiagram
 - **Person-reference custom fields** (e.g., the "Buddies" preset) point to an OrgPerson in the same org.
 
 **Built (2026-11, #30):** the tables are `person`, `org`, `org_settings`, `org_person`, `person_org_link`, and `platform_operator`; see "People and orgs" in [`packages/db/README.md`](../packages/db/README.md#people-and-orgs) and [`packages/commands/README.md`](../packages/commands/README.md#people-and-orgs).
-- **Org is two tables.** The global `org` row has `slug` (unique; no command changes it), `name`, `home_region`, `time_zone`, `locale`, and `status`. The tenant `org_settings` row (one per org: its `id` is the org's) has `rsvp_partial_enabled`, `rsvp_virtual_enabled`, `leave_approval_required`, and `absence_rounding`; #35 added `help_position_id` and #117 `leave_attendance_value_id`.
+- **Org is two tables.** The global `org` row has `slug` (unique; no command changes it), `name`, `home_region`, `time_zone`, `locale`, `status`, and `went_live_at` (NULL until live; set once). The tenant `org_settings` row (one per org: its `id` is the org's) has `rsvp_partial_enabled`, `rsvp_virtual_enabled`, `leave_approval_required`, and `absence_rounding`; #35 added `help_position_id` and #117 `leave_attendance_value_id`.
 - **Deferred columns** go to the tasks that own their targets: the mail allowlist (#60, its own table), help position (#35) and the leave attendance value (#117) on `org_settings`, tier, enforcement state, and `last_login_at` (a Phase 1 governance task), photo (the storage task), secondary emails, and the login identity (#71).
 - **Person** has one profile email for now; the login identity is #71's. Name, pronouns, and bio are `directory`; email, phone, address, birthday, time zone, locale, and the calendar preference are `personal`.
 - **Shareable fields** (`SHARED_PROFILE_FIELDS`) are `name`, `pronouns`, `email`, `phone`, `address`, `birthday`, and `bio`. `name` is one unit covering the given, family, and preferred names. OrgPerson's per-field `shared` flag is `shared_fields`, a subset of that list, empty while unlinked; `overridden_fields` lists the fields an admin edited.
@@ -604,7 +604,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 13. Seasons don't overlap within an org.
     - The tests (2026-11, #31) are "invariant 13: seasons" in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts) (the `season_no_overlap` exclusion constraint) and the `season_overlap` rejections in [`packages/commands/src/structure/structure.test.ts`](../packages/commands/src/structure/structure.test.ts).
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
-15. Wipe-and-reimport is rejected for a `live` org.
+15. Wipe-and-reimport is rejected for a `live` org. The guard #128 uses is `requireEvaluation()` (#58).
 16. Every command fails while a time-travel instant is set.
     - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock. The end-to-end tests are #59's.
 17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule). Better Auth's internal reads are a documented library exception (ADR-009).
@@ -650,6 +650,10 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The tests (2026-11, #115) are "person.update_profile (invariant 47)" and the sharing and override tests in [`packages/commands/src/people/sync.test.ts`](../packages/commands/src/people/sync.test.ts).
 48. Every org has exactly one `login_access` binding, and it can be changed but never removed. (NEW-policy-binding-1 in #154's spec.)
     - Defaults, backfill, uniqueness and fixture coverage are in [`packages/test-db/src/policy-binding.test.ts`](../packages/test-db/src/policy-binding.test.ts); same-transaction org creation and `required_policy` command guards are in [`packages/commands/src/people/policy-binding.test.ts`](../packages/commands/src/people/policy-binding.test.ts). Migration/purge operations remain privileged maintenance paths.
+49. Every org starts in `evaluation`, and its `status` only moves from `evaluation` to `live`, once. (NEW-58-1 in #58's spec.)
+    - The tests (2026-11, #58) are [`packages/test-db/src/org-lifecycle.test.ts`](../packages/test-db/src/org-lifecycle.test.ts) for the database guard, and "org.go_live" in [`packages/commands/src/people/go-live.test.ts`](../packages/commands/src/people/go-live.test.ts) for the command.
+50. No org goes live while a go-live gate is unmet. (NEW-58-2 in #58's spec.)
+    - The tests (2026-11, #58) are "go-live gates" in [`packages/commands/src/people/go-live.test.ts`](../packages/commands/src/people/go-live.test.ts), plus [`packages/commands/src/people/go-live-structure.test.ts`](../packages/commands/src/people/go-live-structure.test.ts), which keeps an ungated `goLive()` call out of shipped code.
 
 ## Open questions
 None. New ones get added here as they come up.

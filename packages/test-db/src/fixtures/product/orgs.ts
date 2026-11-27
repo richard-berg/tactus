@@ -5,6 +5,7 @@
 import { Temporal } from '@tactus/clock';
 import { schema } from '@tactus/db';
 import { DEFAULT_POLICY_BINDINGS, POLICY_KINDS } from '@tactus/domain';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, PoolClient } from 'pg';
 import { asTenant, SYNTHETIC_NOW, withNow } from '../index.ts';
@@ -176,10 +177,14 @@ export const ORG_B_PEOPLE: readonly OrgPersonRow[] = [
 /**
  * Writes the persons, orgs, and the operator's `platform_operator` row with only `tactus.now` set,
  * then each org's `org_settings` and `org_person` rows with that org as the tenant, all at
- * `SYNTHETIC_NOW`. Idempotent within a database: rows that exist are left alone. Run it as the
- * migrator.
+ * `SYNTHETIC_NOW`. Idempotent within a database: rows that exist are left alone. Finally, each ID
+ * in `options.live` is moved from `evaluation` to `live` at `SYNTHETIC_NOW` (#58), so a second call
+ * is a no-op. Run it as the migrator.
  */
-export async function seedOrgs(migrator: Client | PoolClient): Promise<void> {
+export async function seedOrgs(
+  migrator: Client | PoolClient,
+  options: { live?: readonly string[] } = {},
+): Promise<void> {
   const db = drizzle({ client: migrator });
   await withNow(migrator, async () => {
     await db
@@ -224,5 +229,15 @@ export async function seedOrgs(migrator: Client | PoolClient): Promise<void> {
         )
         .onConflictDoNothing();
     });
+  }
+  for (const orgId of options.live ?? []) {
+    await withNow(migrator, () =>
+      db
+        .update(schema.org)
+        .set({ status: 'live', wentLiveAt: SYNTHETIC_NOW })
+        .where(
+          and(eq(schema.org.id, orgId), eq(schema.org.status, 'evaluation')),
+        ),
+    );
   }
 }

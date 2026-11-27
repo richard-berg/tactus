@@ -2,6 +2,16 @@
 // `(tx, ctx, input) => output`, so #41's seeding and #51's import commit can call several of them
 // in one command.
 export {
+  goLive,
+  goLiveCommand,
+  GoLiveInput,
+  makeGoLiveCommand,
+} from './go-live.ts';
+export type { GoLiveOptions } from './go-live.ts';
+export { GO_LIVE_GATES } from './go-live-gates.ts';
+export type { GoLiveGate } from './go-live-gates.ts';
+export { requireEvaluation } from './lifecycle.ts';
+export {
   createOrg,
   createOrgCommand,
   CreateOrgInput,
@@ -52,6 +62,7 @@ export {
 } from './sync.ts';
 export type { LinkPersonArgs } from './sync.ts';
 
+import { goLiveCommand } from './go-live.ts';
 import {
   createOrgCommand,
   updateOrgCommand,
@@ -79,6 +90,7 @@ export const peopleCommands = [
   createOrgCommand,
   updateOrgCommand,
   updateOrgSettingsCommand,
+  goLiveCommand,
   createOrgPersonCommand,
   updateOrgPersonCommand,
   linkOrgPersonCommand,

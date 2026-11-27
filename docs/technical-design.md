@@ -780,6 +780,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
     - Imported RSVPs have no history, so they show their final values at every instant.
       - **Interview (2026-11-01):** they're marked `rsvp.source = 'import'` and exempt from the hiding, but keep a real `recorded_at` (the import's), so a later member answer still wins (ADR-030).
 - **Org lifecycle:** an org's `status` goes from `evaluation` to `live`, one way only.
+  - **Built (2026-11, #58):** `org.go_live` (operator-only until #118, C12) takes `{ confirmSlug }`, which must equal the org's slug exactly. It refuses while any `GO_LIVE_GATES` entry (R8; the three #88 features) is unmet, and refuses a second go-live (`org_already_live`). A trigger makes every org start in `evaluation` and never leave `live`, and sets `went_live_at` once, for every role. `requireEvaluation()` (for wipes) and `getOrgLifecycle({ lock: 'share' })` read the status `FOR SHARE`, so a go-live can't land mid-transaction. Invariants 14 and 15 get their tests in #60 and #128, using this guard.
   - **Who confirms it (interview, 2026-11-01):** the operator for now; org admins too once the permission checker lands.
   - **Go-live gate (interview, 2026-11-01):** notification preferences, one-click unsubscribe, and open tracking (ADR-026) are deferred to #88, but must ship before any org goes live.
   - Only an `evaluation` org can be wiped and re-imported.

@@ -63,7 +63,7 @@ async function setup(freshDb: FreshDb) {
 async function makeLive(migrator: Client, orgId = ORG_B) {
   await withNow(migrator, () =>
     migrator.query(
-      `update org set status = 'live', went_live_at = public.tactus_now() where id = $1`,
+      `update org set status = 'live', went_live_at = current_setting('tactus.now')::timestamptz where id = $1`,
       [orgId],
     ),
   );
@@ -72,7 +72,7 @@ async function makeLive(migrator: Client, orgId = ORG_B) {
 const insertOrg = (status: string, name = 'New Org', slug = 'org-new') =>
   [
     `insert into org (id, slug, name, home_region, time_zone, locale, status, went_live_at)
-   values ($1, $2, $3, 'us', 'UTC', 'en-US', $4, case when $4 = 'live' then public.tactus_now() end)`,
+   values ($1, $2, $3, 'us', 'UTC', 'en-US', $4, case when $4 = 'live' then current_setting('tactus.now')::timestamptz end)`,
     [NEW_ORG, slug, name, status],
   ] as const;
 
@@ -129,7 +129,7 @@ describe('the org status guard (NEW-58-1)', () => {
           await failure(() =>
             as(
               role,
-              `update org set went_live_at = public.tactus_now() where id = $1`,
+              `update org set went_live_at = current_setting('tactus.now')::timestamptz where id = $1`,
               [ORG_A],
             ),
           ),
@@ -152,7 +152,7 @@ describe('the org status guard (NEW-58-1)', () => {
           await failure(() =>
             as(
               role,
-              `update org set status = 'live', went_live_at = public.tactus_now() where id = $1`,
+              `update org set status = 'live', went_live_at = current_setting('tactus.now')::timestamptz where id = $1`,
               [ORG_A],
             ),
           ),

@@ -114,6 +114,7 @@ describe('the product event union', () => {
       'policy_binding.set': { policy: 'login_access' },
       'policy_binding.cleared': { policy: 'directory_listing' },
       'org.updated': { changed: ['name', 'locale'] },
+      'org.went_live': { orgId: ID },
       'org_settings.updated': { changed: ['absence_rounding'] },
       'org_person.created': { orgPersonId: ID },
       'org_person.updated': { orgPersonId: ID, changed: ['name', 'custom'] },

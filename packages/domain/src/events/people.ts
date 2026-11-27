@@ -21,6 +21,9 @@ export const orgUpdated = defineEvent('org.updated', {
   changed: z.array(z.enum(ORG_UPDATABLE_FIELDS)),
 });
 
+/** #58: the org moved from `evaluation` to `live`, one way only. */
+export const orgWentLive = defineEvent('org.went_live', { orgId: z.uuid() });
+
 export const orgSettingsUpdated = defineEvent('org_settings.updated', {
   changed: z.array(z.enum(ORG_SETTING_FIELDS)),
 });
@@ -79,6 +82,7 @@ export const peopleEvents = [
   policyBindingSet,
   policyBindingCleared,
   orgUpdated,
+  orgWentLive,
   orgSettingsUpdated,
   orgPersonCreated,
   orgPersonUpdated,

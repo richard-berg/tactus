@@ -1,0 +1,2 @@
+ALTER TABLE "org" ADD COLUMN "went_live_at" timestamptz;--> statement-breakpoint
+ALTER TABLE "org" ADD CONSTRAINT "org_went_live_check" CHECK (("org"."status" = 'live') = ("org"."went_live_at" is not null));
