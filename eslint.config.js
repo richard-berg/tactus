@@ -19,6 +19,7 @@ export const hardRules = defineConfig(
       'no-console': 'error',
       'tactus/no-date': 'error',
       'tactus/no-disable': 'error',
+      'tactus/no-dynamic-error-message': 'error',
       'tactus/no-raw-http': 'error',
       'tactus/no-raw-sql': 'error',
       'tactus/no-system-clock': 'error',
@@ -42,6 +43,19 @@ export const hardRules = defineConfig(
     // Dev-time CLIs and lint tooling; they never handle member data.
     files: ['scripts/**', 'tooling/**'],
     rules: { 'no-console': 'off' },
+  },
+  {
+    // Literal error messages (#104) bind runtime code. Tests, fixtures, and the test-only entry points
+    // build messages from test values on purpose, and dev-time tooling never handles member data.
+    files: [
+      'scripts/**',
+      'tooling/**',
+      'packages/test-db/**',
+      '**/*.test.ts',
+      '**/src/testing.ts',
+      '**/src/fixtures/**',
+    ],
+    rules: { 'tactus/no-dynamic-error-message': 'off' },
   },
   DATE_ADAPTERS.length > 0
     ? { files: DATE_ADAPTERS, rules: { 'tactus/no-date': 'off' } }

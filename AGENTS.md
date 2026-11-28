@@ -48,7 +48,7 @@ Lint enforces the starred rules, and no comment can disable them. If code truly 
 3. **IDs:** `uuidv7(ctx.clock)` from `@tactus/db`. Never `crypto.randomUUID()`.
 4. **Data classes:** every column is wrapped in `dataClass('directory' | 'personal' | 'sensitive', …)`. `sensitive` values never go in logs, errors, events, emails, push, ICS, or webhooks.
 5. **Writes** go only through commands (`defineCommand` + `runCommand`), each emitting a domain event. Event and job payloads hold only IDs, enums, booleans, numbers, instants, and `directoryText()`.
-6. **Errors and logs:** messages are fixed literals; never interpolate input values. Log only via `@tactus/observability`\*; no `console`\* outside `scripts/` and `tooling/`.
+6. **Errors and logs:** messages are fixed literals\*; never interpolate input values. Put values in `AppError` `details` (`@tactus/observability`), or as properties of the error in packages that don't depend on it. Log only via `@tactus/observability`\*; no `console`\* outside `scripts/` and `tooling/`.
 7. **SQL\*:** Drizzle and the `sql` tag with bound values only. Never build SQL strings.
 8. **Outbound HTTP\*** to any tenant-, third-party-, or import-supplied URL goes through the guarded client.
 9. **No shared cross-request caches** (module-level mutable state, memoized tenant data).
