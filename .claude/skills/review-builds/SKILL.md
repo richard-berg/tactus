@@ -11,13 +11,21 @@ A brief leaves nothing to judge, so a build goes wrong in one of two ways: it dr
 ## 1. Collect
 - `git log --stat -<n>`. Each build commit names its issue as `(#n)`. The spec commit ("Acceptance tests for #n") comes before it.
 - For each issue: `gh issue view <n>` (the brief is at the end of the body) and `gh issue view <n> --comments` (decisions, and any stops by the builder).
-- `gh run list --branch main --limit <n+2>` for CI on each commit.
+- CI for each commit by its SHA: `gh run list --commit <full sha>`. Don't trust the newest run on `main`: it's the previous commit's until GitHub starts the new one. The builders used to watch `--limit 1` and dodged that race only with an improvised `sleep`. Also check that each issue is closed and Done on the Project (`gh issue view <n> --json state,projectItems`).
+- **The Pi session logs** are on the `tactus-pi-home` Docker volume. Copy them into the scratchpad (Git Bash; `MSYS_NO_PATHCONV=1` stops it rewriting the container paths), then condense each one:
+  ```bash
+  MSYS_NO_PATHCONV=1 docker run --rm -v tactus-pi-home:/v -v "<scratchpad, as C:/…>:/out" alpine \
+    sh -c 'cp /v/agent/sessions/--workspaces-tactus--/*.jsonl /out/'
+  node .claude/skills/review-builds/condense.mjs <scratchpad>/<session>.jsonl > <scratchpad>/<session>.txt
+  ```
+  The header gives the model, the cost, the cache-hit rate, each operator turn, every tool error, and every guard refusal. Read the whole transcript. Every stop, workaround, and operator question is a gap upstream (step 4). A long gap between a CALL and its RESULT on an edit is usually the guard waiting for the operator, so report it apart from the builder's time. When builders disagree about one instruction (honest-onions: one pushed on "ok", the next refused it), the instruction is ambiguous.
 
 ## 2. Check fidelity (mechanical)
 - Every `specs/<n>/` file moved unchanged: `git show --stat -M <sha>` shows `{specs/<n> => …}` with no `+` or `-`. Any edit to a provided test is a finding, whatever its reason.
 - Extract each Contract and Docs block that the brief gives verbatim into the scratchpad, and `diff` it against the committed file.
 - Every file outside the brief's **Files** list, and every "Spec adaptations:" paragraph in the commit, needs a reason.
 - The commit message's claims (test counts, "no runtime file is exempt") match the diff.
+- Comments the builder wrote describe the code beside them. In honest-onions, #134's builder put the description of the *waiting* draws on the field that holds every rest taker, and its self-review missed it.
 
 ## 3. Review adversarially (where the time goes)
 When a build matches its brief, what you're really reviewing is the brief's design. Until now, only its hardener has read that code critically.
