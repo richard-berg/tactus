@@ -174,9 +174,11 @@ describe('bootstrapRoles()', () => {
         migrator: bad,
       }).catch((thrown: unknown) => thrown);
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toBe(
-        'bootstrapRoles(): the migrator password must be non-empty printable ASCII',
-      );
+      expect(error).toMatchObject({
+        message:
+          'bootstrapRoles(): each password must be non-empty printable ASCII',
+        role: 'migrator',
+      });
     }
     expect(await roles(admin)).toEqual(before);
   });

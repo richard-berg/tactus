@@ -137,12 +137,16 @@ describe('declarations', () => {
       tenantTable('clash', {
         orgId: dataClass('directory', uuid('org_id')),
       } as never),
-    ).toThrow('clash: `orgId` is added by tenantTable()');
+    ).toThrow(
+      "tenantTable() and globalTable() add this column; don't declare it",
+    );
     expect(() =>
       globalTable('clash', {
         id: dataClass('directory', uuid('id')),
       } as never),
-    ).toThrow('clash: `id` is added by globalTable()');
+    ).toThrow(
+      "tenantTable() and globalTable() add this column; don't declare it",
+    );
   });
 
   test('every column reports the data class it declared', () => {
@@ -241,7 +245,7 @@ describe('foreign keys and indexes', () => {
       ],
     );
     expect(() => getTableConfig(toGlobal)).toThrow(
-      "tenantForeignKey(): person isn't a tenant table; use globalForeignKey()",
+      "tenantForeignKey(): the referenced table isn't a tenant table; use globalForeignKey()",
     );
     const toTenant = tenantTable(
       'to_tenant',
@@ -254,7 +258,7 @@ describe('foreign keys and indexes', () => {
       ],
     );
     expect(() => getTableConfig(toTenant)).toThrow(
-      "globalForeignKey(): parent isn't a global table; use tenantForeignKey()",
+      "globalForeignKey(): the referenced table isn't a global table; use tenantForeignKey()",
     );
   });
 

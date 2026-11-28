@@ -261,7 +261,7 @@ dbTest(
       );
       await expect(
         db.select().from(temporalProbe).where(eq(temporalProbe.id, id)),
-      ).rejects.toThrow(/expected/);
+      ).rejects.toThrow('a Postgres value could not be decoded');
     }
   },
 );

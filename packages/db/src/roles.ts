@@ -62,8 +62,11 @@ export async function bootstrapRoles(
   for (const key of ['migrator', 'app'] as const) {
     // Empty means no password to Postgres, which would block login. The message never includes it.
     if (!/^[\x20-\x7e]+$/.test(passwords[key])) {
-      throw new Error(
-        `bootstrapRoles(): the ${key} password must be non-empty printable ASCII`,
+      throw Object.assign(
+        new Error(
+          'bootstrapRoles(): each password must be non-empty printable ASCII',
+        ),
+        { role: key },
       );
     }
   }

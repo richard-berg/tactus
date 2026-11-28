@@ -24,10 +24,16 @@ const INSTANT = new RegExp(`^${DATE} ${TIME}${OFFSET}${ERA}$`);
 const INSTANT_RANGE = /^\["([^"]*)",(?:"([^"]*)")?\)$/;
 
 class DecodeError extends RangeError {
+  /** The decoder that refused the value, such as `'decodeInstant'`. */
+  readonly fn: string;
+  /** What it accepts, such as `'a finite ISO timestamptz'`. */
+  readonly expected: string;
   constructor(fn: string, expected: string) {
     // The value isn't included: a column of any data class can reach here, and errors get logged.
-    super(`${fn}(): expected ${expected}`);
+    super('a Postgres value could not be decoded');
     this.name = 'DecodeError';
+    this.fn = fn;
+    this.expected = expected;
   }
 }
 

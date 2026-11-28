@@ -36,7 +36,10 @@ function visit(schema: z.core.$ZodType, path: string): void {
   switch (def.type) {
     case 'object': {
       if (def.catchall !== undefined && defOf(def.catchall).type !== 'never') {
-        throw new TypeError(`event payload field ${path} allows unknown keys`);
+        throw Object.assign(
+          new TypeError('an event payload field allows unknown keys'),
+          { path },
+        );
       }
       for (const [key, value] of Object.entries(def.shape ?? {})) {
         visit(value, `${path}.${key}`);
@@ -65,16 +68,20 @@ function visit(schema: z.core.$ZodType, path: string): void {
     default:
       if (SAFE_LEAVES.has(def.type)) return;
   }
-  throw new TypeError(
-    `event payload field ${path} may hold only IDs, enums, instants, numbers, flags, or directoryText()`,
+  throw Object.assign(
+    new TypeError(
+      'an event payload field may hold only IDs, enums, instants, numbers, flags, or directoryText()',
+    ),
+    { path },
   );
 }
 
 /**
- * Throws a `TypeError` naming the field path unless every leaf of `shape` is allowed by the payload
- * rule (C2): `z.uuid()`, `z.enum()`, `z.literal()`, `z.boolean()`, `z.number()` / `z.int()`,
- * `z.null()`, `z.iso.datetime()` (UTC), `z.iso.date()`, or `directoryText()`, inside any
- * `z.object()`, `z.array()`, `.optional()`, or `.nullable()`. Shared with job payloads (#114).
+ * Throws a `TypeError`, with the field path as its `path` property, unless every leaf of `shape` is
+ * allowed by the payload rule (C2): `z.uuid()`, `z.enum()`, `z.literal()`, `z.boolean()`,
+ * `z.number()` / `z.int()`, `z.null()`, `z.iso.datetime()` (UTC), `z.iso.date()`, or
+ * `directoryText()`, inside any `z.object()`, `z.array()`, `.optional()`, or `.nullable()`. Shared
+ * with job payloads (#114).
  */
 export function assertPayloadShape(shape: z.ZodRawShape): void {
   for (const [key, value] of Object.entries(shape)) visit(value, key);

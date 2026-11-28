@@ -168,8 +168,11 @@ function declare(
 ): PgTable {
   for (const key of Object.keys(keys)) {
     if (Object.hasOwn(columns, key)) {
-      throw new Error(
-        `${name}: \`${key}\` is added by ${kind}Table(); don't declare it`,
+      throw Object.assign(
+        new Error(
+          "tenantTable() and globalTable() add this column; don't declare it",
+        ),
+        { table: name, column: key, kind },
       );
     }
   }
@@ -302,8 +305,11 @@ export function tenantForeignKey(
 ): ForeignKeyBuilder {
   const { foreignTable, columns } = config;
   if (tableKind(foreignTable) !== 'tenant') {
-    throw new Error(
-      `tenantForeignKey(): ${getTableName(foreignTable)} isn't a tenant table; use globalForeignKey()`,
+    throw Object.assign(
+      new Error(
+        "tenantForeignKey(): the referenced table isn't a tenant table; use globalForeignKey()",
+      ),
+      { table: getTableName(foreignTable) },
     );
   }
   const foreignColumns = config.foreignColumns ?? [foreignTable.id];
@@ -320,8 +326,11 @@ export function globalForeignKey(
 ): ForeignKeyBuilder {
   const { foreignTable, columns } = config;
   if (tableKind(foreignTable) !== 'global') {
-    throw new Error(
-      `globalForeignKey(): ${getTableName(foreignTable)} isn't a global table; use tenantForeignKey()`,
+    throw Object.assign(
+      new Error(
+        "globalForeignKey(): the referenced table isn't a global table; use tenantForeignKey()",
+      ),
+      { table: getTableName(foreignTable) },
     );
   }
   return foreignKey({

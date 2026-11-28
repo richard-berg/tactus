@@ -104,7 +104,7 @@ The rules:
 
 - **Microseconds.** Postgres stores microseconds. Finer values are truncated toward the past before they're written (`…56.123456789` is stored as `…56.123456`), so a round trip is deterministic and a range bound never moves later.
 - **Strict ranges.** Only `[from,to)` and `[from,)` are written or read. Writing throws `RangeError` if `to <= from` after truncation. Reading throws on `empty`, any other bound types, and `±infinity` bounds.
-- **No coercion.** Decoding throws on `infinity` and `-infinity` and on anything that isn't Postgres's canonical ISO output (the default `DateStyle`). Error messages don't include the value.
+- **No coercion.** Decoding throws on `infinity` and `-infinity` and on anything that isn't Postgres's canonical ISO output (the default `DateStyle`). Errors don't include the value: decoding throws a `RangeError` named `DecodeError` with the literal message `a Postgres value could not be decoded`, and its `fn` and `expected` properties name the decoder and what it accepts.
 - **Time zones.** Instants are written in UTC and read correctly in any session time zone, including historical offsets with seconds such as `-04:56:02`.
 
 The builders use exported codecs, which are pure string ⇄ Temporal functions: `encodeInstant` / `decodeInstant`, `encodePlainDateTime` / `decodePlainDateTime`, `encodePlainDate` / `decodePlainDate`, `encodePlainTime` / `decodePlainTime`, and `encodeInstantRange` / `decodeInstantRange`. Raw-SQL callers, such as the audience compiler, use them for bound parameters and results; `pg`'s own parsers for raw `client.query` results aren't changed. `interval`, `daterange`, `tsrange`, and zoned date-times don't have builders yet; add one when a table needs it.

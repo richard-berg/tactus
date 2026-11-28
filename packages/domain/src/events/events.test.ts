@@ -54,7 +54,7 @@ describe('the payload rule', () => {
   ])('rejects %s, naming the field path', (_, shape, path) => {
     expect(() => {
       assertPayloadShape(shape);
-    }).toThrow(new RegExp(`field ${path.replaceAll(/[[\].]/g, '\\$&')} `));
+    }).toThrow(expect.objectContaining({ path }));
   });
 
   test('a directoryText() schema is only allowed as itself, not as an equal z.string()', () => {
@@ -99,7 +99,7 @@ describe('defineEvent()', () => {
 
   test('rejects a payload that breaks the payload rule', () => {
     expect(() => defineEvent('synthetic.added', { note: z.string() })).toThrow(
-      /field note /,
+      expect.objectContaining({ path: 'note' }),
     );
   });
 });

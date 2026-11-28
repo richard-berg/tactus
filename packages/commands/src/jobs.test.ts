@@ -302,13 +302,13 @@ describe('defineTask()', () => {
 
   test('rejects a z.string() leaf, which could carry any value', () => {
     expect(() => defineTask('synthetic.ping', { note: z.string() })).toThrow(
-      /note/,
+      expect.objectContaining({ path: 'note' }),
     );
     expect(() =>
       defineTask('synthetic.ping', {
         nested: z.object({ notes: z.array(z.string()) }),
       }),
-    ).toThrow(/nested\.notes\[\]/);
+    ).toThrow(expect.objectContaining({ path: 'nested.notes[]' }));
   });
 
   for (const name of [

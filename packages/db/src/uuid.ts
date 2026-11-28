@@ -10,8 +10,11 @@ const MAX_TIMESTAMP = 2 ** 48 - 1;
 export function uuidv7(clock: Clock): string {
   const ms = clock.now().epochMilliseconds;
   if (!(ms >= 0 && ms <= MAX_TIMESTAMP)) {
-    throw new RangeError(
-      `uuidv7(): ${String(ms)} ms is outside the 48-bit range [0, 2^48 - 1]`,
+    throw Object.assign(
+      new RangeError(
+        'uuidv7(): the clock is outside the 48-bit millisecond range',
+      ),
+      { ms },
     );
   }
   const bytes = new Uint8Array(16);
