@@ -31,6 +31,7 @@ Fields, `child()` bindings, and `err` all pass through `redact()` first. It retu
 - **`custom`** is redacted wholesale, whatever its contents (#116). Each custom value's class is in its org's `CustomFieldDef`, and the logger has no per-org definitions and must never need a database read. The `custom` columns are also classed `sensitive` (`customColumn()`), so they're redacted by key too.
 - Everything else, including `personal` and `directory` values, passes through. A non-sensitive key that normalizes to one of the keys above is redacted too, on purpose.
 - **Errors** become `{ type, message, stack, cause?, errors? }` plus their own enumerable properties, following `cause` chains and `AggregateError.errors`.
+- **An `AppError`** (#104) becomes `{ type, message, stack, cause?, details }`. `type` is its class name, and `details` is redacted by key like any other property.
 - **Database errors** are scrubbed by shape, because their text echoes row values:
   - A Drizzle query error (a string `query` and an array `params`) loses `params`, and its `message` and `stack` become `Failed query: <query>`, keeping the stack frames.
   - Any other string with `Failed query: …\nparams:` loses everything from `\nparams:` on, except the stack-frame lines that end the string. Params are joined raw, so only lines shaped like real V8 frames are kept.
@@ -41,7 +42,8 @@ Fields, `child()` bindings, and `err` all pass through `redact()` first. It retu
 ## Rules for callers
 
 - **Messages are string literals.** `log.info('saved')` and `log.info({ count }, 'saved')` compile; `` log.info(`saved ${count}`) ``, `'saved ' + id`, and `log.info(someString)` don't. Redaction works on keys, so a value in the message would get past it. Put values in fields. There are no printf-style arguments.
-- **Don't interpolate field values into `Error` messages.** ``new Error(`no member ${email}`)`` puts the value in a string, where key-based redaction can't see it. Throw a literal message and attach the values as properties: `Object.assign(new Error('no member'), { email })`. #104 will enforce this; until then it's on review.
+- **Don't interpolate field values into `Error` messages.** ``new Error(`no member ${email}`)`` puts the value in a string, where key-based redaction can't see it. Throw an `AppError` with a literal message and put the values in `details`: `new AppError('no member', { details: { email } })`. A subclass declares its messages: `class ImportRowError extends AppError<'import row rejected' | 'import row duplicated'> {}`. `AppError`'s constructor takes `Message<M>`, so an interpolated template or a `string` doesn't compile. Packages that don't depend on this one attach the values to a plain error instead: `Object.assign(new Error('no member'), { email })`. #163 adds the lint rule that enforces this everywhere; until then it's on review.
+- **Put each `details` value under the key of the field it came from,** such as `{ privateNote }` or `{ orgPersonId }`, never a generic key like `value` or `input`. Redaction matches keys against `sensitive` column names, so a generic key would let a `sensitive` value through.
 - **Don't write to `console`.** `no-console` is a hard rule outside `scripts/` and `tooling/` (ADR-021).
 
 ## Adding a sink to the invariant-10 test
@@ -58,6 +60,8 @@ A second test covers the audit trail (#27). It trips each of the audit trigger's
 
 A third test covers custom fields (#116). It writes a canary into a real `org_person.custom` (seeded by `seedCustomFields()`), reads the row back through Drizzle and `pg`, and logs it whole, inside an array, as `custom` alone, in `child()` bindings, and inside a real Drizzle error whose params echo it. `sensitiveColumns(schema)` includes `org_person.custom`, so the first test plants canaries in it too.
 
+A fourth test file, [`src/invariant-10-app-error.test.ts`](src/invariant-10-app-error.test.ts), covers `AppError` (#104). For every `sensitive` column it puts a canary in `details`, under the column's property name and under its SQL name, in nested `details` (an object inside an array), and in a `cause`. It also logs an `AppError` whose `cause` is a real Drizzle or pg error that echoes a canary.
+
 To add a sink:
 
 1. Capture what the sink emits: a Sentry transport, a mail outbox, a push payload.
@@ -67,7 +71,7 @@ To add a sink:
 
 ## Exports
 
-- `@tactus/observability`: `createLogger`, `redact`, `redactionPolicy`, `REDACTED`, and the types `Logger`, `LogFn`, `LogLevel`, `Message`, `LoggerOptions`, `RedactionPolicy`.
+- `@tactus/observability`: `AppError`, `createLogger`, `redact`, `redactionPolicy`, `REDACTED`, and the types `AppErrorOptions`, `Logger`, `LogFn`, `LogLevel`, `Message`, `LoggerOptions`, `RedactionPolicy`.
 - `@tactus/observability/testing`: `canary`, `expectNoCanaries`, `captureLogs`. For tests only.
 
 The package depends at runtime only on `@tactus/clock` and `pino`, not on `@tactus/db`, `drizzle-orm`, or `pg`. It recognizes database errors by shape.

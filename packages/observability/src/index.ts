@@ -1,3 +1,4 @@
+export { AppError, type AppErrorOptions } from './app-error.ts';
 export {
   createLogger,
   type LogFn,
