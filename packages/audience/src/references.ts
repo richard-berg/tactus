@@ -26,7 +26,7 @@ function eligible(ensembleId: string | null, ctx: AudienceContext) {
     .sort(
       (a, b) =>
         Temporal.Instant.compare(a.anchor.start, b.anchor.start) ||
-        a.id.localeCompare(b.id),
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
 }
 
@@ -85,7 +85,7 @@ export function resolveSeasonRef(
   const list = [...ctx.catalog.seasons].sort(
     (a, b) =>
       Temporal.PlainDate.compare(a.startsOn, b.startsOn) ||
-      a.id.localeCompare(b.id),
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
   const k = list.findLastIndex(
     (s) => Temporal.PlainDate.compare(s.startsOn, today) <= 0,
