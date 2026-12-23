@@ -5,7 +5,7 @@
 # The workspace packages whose programs the image ships, with their runtime dependencies.
 ARG IMAGE_ROOTS="@tactus/api"
 
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS build
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 # The exact version in package.json's packageManager. Node no longer bundles Corepack. Skipping install scripts
 # leaves a placeholder that Turbo can't execute, so link the platform binary over it, as pnpm's script would.
 RUN npm install --global --ignore-scripts pnpm@12.15.0 \
@@ -35,7 +35,7 @@ RUN set -eu; \
     pnpm turbo run build "$@"
 
 # Assembles /out: the monorepo layout with only what the roots need at runtime.
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS prod
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS prod
 RUN npm install --global --ignore-scripts pnpm@12.15.0 \
     && ln -sf "$(npm root --global)/pnpm/node_modules/@pnpm/exe.linux-$(node -p process.arch)/pnpm" /usr/local/bin/pnpm
 ARG IMAGE_ROOTS
@@ -84,7 +84,7 @@ RUN --mount=type=bind,from=build,source=/repo,target=/built \
     find /out/node_modules -xtype l -delete
 
 # No shell and no package manager. Files stay owned by root, so the process can't change its own code.
-FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
 ARG REVISION=""
 LABEL org.opencontainers.image.source="https://github.com/richard-berg/tactus" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \

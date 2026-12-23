@@ -18,6 +18,9 @@
 # Supply chain.
 /pnpm-workspace.yaml @richard-berg
 /renovate.json @richard-berg
+/Dockerfile @richard-berg
+/.dockerignore @richard-berg
+/.grype.yaml @richard-berg
 
 # Agent instructions and harness (.pi/extensions/guard/rules.ts mirrors this file).
 /AGENTS.md @richard-berg

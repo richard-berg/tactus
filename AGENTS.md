@@ -103,7 +103,7 @@ They're in `.agents/skills/<name>/SKILL.md`.
 Change these only with the operator's explicit yes. Pi's guard asks the operator, or refuses when no one is there. The driver may change them as an issue needs, through a green PR and the deep-review queue, except the harness (the first two lines), which it changes only for a build that failed or a stumble seen in 3 or more builds.
 
 - `.github/`, `scripts/`, `.pi/`, `.agents/`, `.claude/`, `.devcontainer/`, `AGENTS.md`
-- `eslint.config.js`, `eslint.hard-rules.config.js`, `tooling/eslint-plugin-tactus/`, `pnpm-workspace.yaml`, `renovate.json`
+- `eslint.config.js`, `eslint.hard-rules.config.js`, `tooling/eslint-plugin-tactus/`, `pnpm-workspace.yaml`, `renovate.json`, `Dockerfile`, `.dockerignore`, `.grype.yaml`
 - `infra/`, `packages/audience/`, `apps/api/src/auth/`, `packages/commands/src/people/go-live-gates.ts`
 - `docs/technical-design.md`, `docs/product-requirements.md`, `docs/decisions/`
 - Landed files in `packages/db/migrations/`, for everyone; new ones are fine.
