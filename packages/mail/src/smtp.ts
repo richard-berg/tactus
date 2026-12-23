@@ -84,19 +84,21 @@ export function createSmtpMailProvider(
       // A closed pool never answers.
       if (closed) throw new MailSendError('unavailable');
       const to = [...mail.to, ...(mail.cc ?? []), ...(mail.bcc ?? [])];
+      let refused: number;
       try {
-        await transport.sendMail({
+        const info = await transport.sendMail({
           raw: Buffer.from(built.raw),
           envelope: {
             from: mail.from.address,
             to: to.map((entry) => entry.address),
           },
         });
+        refused = info.rejected.length;
       } catch (error) {
         throw smtpError(error);
       }
       // Not the server's queue ID, which would be parsed from reply text that can echo input.
-      return built.messageId;
+      return { id: built.messageId, refused };
     },
   });
 

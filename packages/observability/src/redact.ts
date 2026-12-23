@@ -82,12 +82,19 @@ const PARAMS = '\nparams:';
 const STACK_FRAME =
   /^ {4}at (?:.* \((?:.*:\d+:\d+|native|<anonymous>|index \d+)\)|.*:\d+:\d+|<anonymous>)$/;
 
+/** Longer lines aren't frames. `STACK_FRAME` takes quadratic time on a line made to be slow. */
+const MAX_FRAME_LENGTH = 1024;
+
 /** Where the run of stack-frame lines that ends `text` begins, if it begins after `from`. */
 export function trailingFrames(text: string, from: number): number {
   let start = text.length;
   for (;;) {
     const newline = text.lastIndexOf('\n', start - 1);
-    if (newline < from || !STACK_FRAME.test(text.slice(newline + 1, start))) {
+    if (
+      newline < from ||
+      start - newline > MAX_FRAME_LENGTH ||
+      !STACK_FRAME.test(text.slice(newline + 1, start))
+    ) {
       return start;
     }
     start = newline;

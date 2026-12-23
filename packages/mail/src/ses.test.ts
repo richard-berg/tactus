@@ -148,6 +148,9 @@ describe('SES', () => {
     [reply(403, 'AccessDeniedException'), 'auth_failed', false, 403],
     [reply(404, 'NotFoundException'), 'config', false, 404],
     [reply(429), 'throttled', true, 429],
+    [reply(400, 'ThrottlingException'), 'throttled', true, 400],
+    [reply(408, 'RequestTimeoutException'), 'unavailable', true, 408],
+    [reply(401, 'NotAuthorized'), 'auth_failed', false, 401],
     [reply(400, 'TooManyRequestsException'), 'throttled', true, 400],
     [
       reply(400, 'com.amazonaws.sesv2#LimitExceededException'),

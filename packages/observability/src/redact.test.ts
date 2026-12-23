@@ -354,6 +354,15 @@ describe('errors', () => {
 });
 
 describe('hostile and unusual input', () => {
+  test('a param line made to be slow for the stack-frame pattern is dropped quickly', () => {
+    const line = `    at ${' ('.repeat(30_000)}`;
+    const started = performance.now();
+    expect(redact(`Failed query: q\nparams: x\n${line}`, policy)).toBe(
+      'Failed query: q',
+    );
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   test('each case becomes a JSON-safe placeholder', () => {
     const input = hostileInputs();
     const out = redact(input, policy) as Record<string, unknown>;

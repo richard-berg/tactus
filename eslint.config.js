@@ -11,17 +11,25 @@ import tseslint from 'typescript-eslint';
 const DATE_ADAPTERS = /** @type {string[]} */ ([]);
 /**
  * Network SDKs for operator-configured infrastructure endpoints, which don't need the guarded HTTP
- * client (ADR-021, S4). Exact module specifiers; a task that adds such an SDK appends it here.
+ * client (ADR-021, S4), and the only files that may import each. Exact module specifiers; a task
+ * that adds such an SDK appends it here. No file may be in two entries: the later one would win.
  */
-const INFRASTRUCTURE_MODULES = /** @type {string[]} */ ([
-  // @tactus/mail (#66): SES request signing, and SMTP and MIME. SES itself is called through the
-  // guarded client.
-  'aws4fetch',
-  'nodemailer',
-  'nodemailer/lib/mail-composer',
-  // The Sentry SDK and its transport to the operator's DSN (#50).
-  '@sentry/node',
-]);
+const INFRASTRUCTURE_MODULES = [
+  {
+    // SES request signing, and SMTP and MIME (#66). SES itself is called through the guarded client.
+    files: ['packages/mail/src/**'],
+    modules: ['aws4fetch', 'nodemailer', 'nodemailer/lib/mail-composer'],
+  },
+  {
+    // The Sentry SDK and its transport to the operator's DSN (#50).
+    files: [
+      'packages/observability/src/**',
+      'apps/api/src/instrument.ts',
+      'apps/api/src/main.ts',
+    ],
+    modules: ['@sentry/node'],
+  },
+];
 
 const TESTING_ENTRY_POINT =
   'Only tests may import @tactus/http-guard/testing: it lets requests reach loopback addresses. See packages/http-guard/README.md.';
@@ -67,15 +75,22 @@ const RAW_HTML_BAN = {
 // `window.document.write()`: no-restricted-properties sees only a plain `document`.
 const DOCUMENT_WRITE_BAN = {
   selector:
-    "MemberExpression[object.property.name='document'][property.name=/^write(ln)?$/]",
+    "MemberExpression[object.property.name='document']:matches([property.name=/^write(ln)?$/], [property.value=/^write(ln)?$/])",
   message: 'Raw HTML is banned in apps/web (ADR-021).',
 };
 // An iframe's srcDoc runs as our origin unless it's sandboxed (#138 shows a preview in one).
 const SRCDOC_BAN = {
-  selector:
-    "JSXOpeningElement:not(:has(> JSXAttribute[name.name='sandbox'][value.value=/^(?!.*allow-(scripts|same-origin))/])) > JSXAttribute[name.name='srcDoc']",
+  selector: [
+    // Sandbox tokens ignore case, and may be on separate lines.
+    "JSXOpeningElement:not(:has(> JSXAttribute[name.name='sandbox'][value.value=/^(?![^]*allow-(scripts|same-origin))/i])) > JSXAttribute[name.name='srcDoc']",
+    // A spread could replace the sandbox.
+    "JSXOpeningElement:has(> JSXSpreadAttribute) > JSXAttribute[name.name='srcDoc']",
+    // As a prop object, for a spread or createElement().
+    "Property[key.name='srcDoc']",
+    "Property[key.value='srcDoc']",
+  ].join(', '),
   message:
-    'srcDoc needs a literal sandbox attribute without allow-scripts or allow-same-origin (ADR-021).',
+    'srcDoc must be a JSX attribute, beside a literal sandbox without allow-scripts or allow-same-origin, and no spread (ADR-021).',
 };
 const RAW_HTML_BANS = [RAW_HTML_BAN, DOCUMENT_WRITE_BAN, SRCDOC_BAN];
 const RAW_HTML_PROPERTIES = [
@@ -113,10 +128,7 @@ export const hardRules = defineConfig(
       'tactus/no-date': 'error',
       'tactus/no-disable': 'error',
       'tactus/no-dynamic-error-message': 'error',
-      'tactus/no-raw-http': [
-        'error',
-        { infrastructureModules: INFRASTRUCTURE_MODULES },
-      ],
+      'tactus/no-raw-http': 'error',
       'tactus/no-raw-sql': 'error',
       'tactus/no-system-clock': 'error',
       // The guarded client's test switches must not reach runtime code (ADR-021).
@@ -127,6 +139,12 @@ export const hardRules = defineConfig(
       'no-restricted-syntax': ['error', TESTING_IMPORT_BAN],
     },
   },
+  INFRASTRUCTURE_MODULES.map(({ files, modules }) => ({
+    files,
+    rules: {
+      'tactus/no-raw-http': ['error', { infrastructureModules: modules }],
+    },
+  })),
   {
     // Inside the package, the production modules can't use or re-export the switches either.
     files: ['packages/http-guard/src/**'],

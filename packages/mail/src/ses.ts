@@ -2,7 +2,7 @@
 // through `deps.fetch`: the guarded client in production (W1).
 import { AwsV4Signer } from 'aws4fetch';
 import { checkSesConfig, type SesConfig } from './config.ts';
-import { createProvider, type Built } from './provider.ts';
+import { createProvider, type Built, type Delivered } from './provider.ts';
 import {
   MailSendError,
   type MailDeps,
@@ -38,13 +38,14 @@ function errorCode(status: number, type: string): MailErrorCode {
   if (
     status === 429 ||
     type === 'TooManyRequestsException' ||
+    type === 'ThrottlingException' || // a 400, from AWS's common errors
     type === 'LimitExceededException'
   ) {
     return 'throttled';
   }
-  if (status === 403) return 'auth_failed';
+  if (status === 401 || status === 403) return 'auth_failed';
   if (status === 404) return 'config';
-  if (status >= 500) return 'unavailable';
+  if (status === 408 || status >= 500) return 'unavailable';
   return 'rejected';
 }
 
@@ -74,7 +75,7 @@ export function createSesMailProvider(
     checkSesConfig(config);
   const url = `https://email.${region}.amazonaws.com/v2/email/outbound-emails`;
 
-  async function deliver(mail: OutboundMail, built: Built): Promise<string> {
+  async function deliver(mail: OutboundMail, built: Built): Promise<Delivered> {
     const { tenantName, configurationSetName } = sesNames(
       namePrefix,
       mail.origin,
@@ -123,7 +124,7 @@ export function createSesMailProvider(
         redirect: 'error',
       }),
     );
-    if (response.ok) return messageId(response);
+    if (response.ok) return { id: await messageId(response) };
     response.body?.cancel().catch(() => {});
     const type = errorType(response.headers.get('x-amzn-errortype'));
     throw new MailSendError(errorCode(response.status, type), response.status);

@@ -76,6 +76,74 @@ describe('each field gets its treatment', () => {
     expect(out.exception?.values?.[0]?.value).toBe('Failed query: insert $1');
   });
 
+  // Sentry reports an Error it finds in a thrown object, and the `errors` of any error.
+  test.each(['a property', 'an errors array', 'a copy', 'a named copy'])(
+    'a database error thrown as %s is still redacted',
+    (shape) => {
+      const note = canary('private_note');
+      const message = `invalid input syntax for type uuid: "${note}"`;
+      const fields = { code: '22P02', severity: 'ERROR' };
+      const root = Object.assign(new Error(message), fields);
+      const thrown = {
+        'a property': { reason: root },
+        'an errors array': Object.assign(new Error('all failed'), {
+          errors: [root],
+        }),
+        'a copy': { message, ...fields },
+        'a named copy': { message, ...fields },
+      }[shape];
+      const value =
+        shape === 'a named copy'
+          ? `'DatabaseError' captured as exception with message '${message}'`
+          : message;
+      const out = scrubEvent(
+        { exception: { values: [{ value }] } },
+        { originalException: thrown },
+        policy,
+      );
+      expectNoCanaries(out, [note]);
+      expect(out.exception.values[0]?.value).toContain('invalid input syntax');
+    },
+  );
+
+  test('headers whose names suggest a credential are redacted', () => {
+    const value = canary('token');
+    const credentials = [
+      'x-api-key',
+      'X-CSRF-Token',
+      'x-session-id',
+      'x-goog-iap-jwt-assertion',
+      'x-serverless-authorization',
+    ];
+    const headers = Object.fromEntries(credentials.map((k) => [k, value]));
+    const out = scrubEvent(
+      {
+        request: {
+          headers: {
+            ...headers,
+            'x-original-url': `/a?t=${value}`,
+            'user-agent': 'kept',
+          },
+        },
+        contexts: {
+          trace: {
+            trace_id: 't',
+            span_id: 's',
+            data: { 'http.request.header.x_api_key': value },
+          },
+        },
+      },
+      undefined,
+      policy,
+    );
+    expectNoCanaries(out, [value]);
+    expect(out.request.headers).toEqual({
+      ...Object.fromEntries(credentials.map((k) => [k, REDACTED])),
+      'x-original-url': '/a',
+      'user-agent': 'kept',
+    });
+  });
+
   test('stack frame vars are deleted', () => {
     const note = canary('private_note');
     const out = scrubEvent(
