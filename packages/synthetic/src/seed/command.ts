@@ -1,0 +1,84 @@
+import {
+  CommandForbidden,
+  CommandRejected,
+  defineCommand,
+  type CommandDefinition,
+} from '@tactus/commands';
+import { schema } from '@tactus/db';
+import { Temporal } from '@tactus/clock';
+import { eq, or } from 'drizzle-orm';
+import { z } from 'zod';
+import { SEED_STEPS } from '../pipeline.ts';
+import { SYNTHETIC_TABLE_KEYS, type SyntheticOrg } from '../types.ts';
+import { validateSyntheticOrg } from '../validate.ts';
+import { IdMap } from './ids.ts';
+
+/** The last order that runs before the org exists. */
+const LAST_PLATFORM_ORDER = 20;
+
+/** The plan's outline only: the validation rules check its rows. */
+const Outline = z.object({
+  orgId: z.uuid(),
+  anchor: z.instanceof(Temporal.Instant),
+  status: z.enum(['evaluation', 'live']),
+  rows: z.object(
+    Object.fromEntries(
+      SYNTHETIC_TABLE_KEYS.map((key) => [key, z.array(z.looseObject({}))]),
+    ),
+  ),
+  handles: z.looseObject({}),
+});
+const Plan = z.custom<SyntheticOrg>(
+  (value) => Outline.safeParse(value).success,
+);
+
+/**
+ * Seeds one planned org, running `SEED_STEPS` in one transaction. Only the `system` actor with
+ * purpose `seed.synthetic` may run it, and it isn't in the product's `commands` registry, so no
+ * route or job can reach it. It refuses an existing org ID or slug (`org_exists`) and a plan that
+ * fails validation (`invalid_plan`).
+ */
+export const seedOrgCommand: CommandDefinition<
+  'synthetic.seed_org',
+  SyntheticOrg,
+  { planToActual: Record<string, string> }
+> = defineCommand({
+  type: 'synthetic.seed_org',
+  scope: 'platform',
+  input: Plan,
+  system: ['seed.synthetic'],
+  authorize: () => Promise.reject(new CommandForbidden()),
+  async handler(tx, ctx, plan) {
+    const slug = plan.rows.org[0]?.slug;
+    const [existing] = await tx
+      .select({ id: schema.org.id })
+      .from(schema.org)
+      .where(
+        or(
+          eq(schema.org.id, plan.orgId),
+          slug === undefined ? undefined : eq(schema.org.slug, slug),
+        ),
+      )
+      .limit(1);
+    if (existing) throw new CommandRejected('org_exists', { status: 409 });
+    const problems = validateSyntheticOrg(plan);
+    if (problems.length > 0) {
+      throw new CommandRejected('invalid_plan', {
+        status: 422,
+        details: { problems },
+      });
+    }
+
+    const ids = new IdMap();
+    const steps = [...SEED_STEPS].sort((a, b) => a.order - b.order);
+    for (const step of steps.filter((s) => s.order <= LAST_PLATFORM_ORDER)) {
+      await step.run(tx, ctx, plan, ids);
+    }
+    await tx.forOrg(ids.get(plan.orgId), async (inOrg, orgCtx) => {
+      for (const step of steps.filter((s) => s.order > LAST_PLATFORM_ORDER)) {
+        await step.run(inOrg, orgCtx, plan, ids);
+      }
+    });
+    return { planToActual: Object.fromEntries(ids.entries()) };
+  },
+});
