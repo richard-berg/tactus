@@ -161,7 +161,7 @@ Row-level security (RLS) is the second line of defense against cross-tenant acce
 | `tactus_app`      | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`       | nothing                                                          | nothing   |
 | `tactus_worker`   | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`       | nothing                                                          | nothing   |
 
-`tactus_worker` (#156) is graphile-worker's login in the [worker](../../apps/api/README.md#the-worker). Its privileges, from migration `0061_worker_role`, are all in `graphile_worker`: `USAGE` on the schema; `SELECT, INSERT, UPDATE, DELETE` on its tables, except that it may only read `migrations`; `USAGE, SELECT` on its sequences; `EXECUTE` on its functions; the same by default on what graphile-worker adds later; and a `tactus_worker` policy on each table graphile-worker turns row level security on for. It can't read or write a tenant row, or migrate the queue's schema. `checkRolePosture(client, 'worker')` applies the app role's rules.
+`tactus_worker` (#156) is graphile-worker's login in the [worker](../../apps/api/README.md#the-worker). Its privileges, from migration `0061_worker_role`, are all in `graphile_worker`: `USAGE` on the schema; `SELECT, INSERT, UPDATE, DELETE` on its tables, except that it may only read `migrations`; `USAGE, SELECT` on its sequences; `EXECUTE` on its functions; the same by default on what graphile-worker adds later; and a `tactus_worker` policy on each table graphile-worker turns row level security on for. It can't read or write a tenant row, or migrate the queue's schema. `checkRolePosture(client, 'worker')` applies the app role's rules, and reports `CREATE` on the database.
 
 Roles are cluster-wide, so migrations can't create them. The order is:
 
@@ -329,7 +329,7 @@ It runs as either role, and the harness runs it on the migrated template alongsi
 - Any of those three tables without its `<table>_actor_purpose_check` (#114).
 - A `tactus_enqueue_job()` that's missing, isn't `SECURITY DEFINER`, isn't owned by `tactus_migrator`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC` or any role but `tactus_app` (#114).
 - A missing `graphile_worker` schema, one not owned by `tactus_migrator`, or any privilege `tactus_app` holds in it, directly or through `PUBLIC`: `USAGE` or `CREATE` on the schema, or anything on a table, view, sequence, or function in it (#114).
-- Anything `tactus_worker` holds in `public` (a table, column, or sequence privilege, `EXECUTE` granted to it or on a `SECURITY DEFINER` function, or a grant on the schema), `CREATE` it holds on any schema, no `USAGE` on `graphile_worker`, or a `graphile_worker` table with row level security and no policy for it (#156).
+- Anything `tactus_worker` holds in `public` (a table, column, or sequence privilege, `EXECUTE` granted to it or on a `SECURITY DEFINER` function, or a grant on the schema), `CREATE` it holds on the database or any schema, no `USAGE` on `graphile_worker`, or a `graphile_worker` table with row level security and no policy for it (#156).
 
 ## Jobs
 

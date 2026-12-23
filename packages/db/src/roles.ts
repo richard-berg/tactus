@@ -169,6 +169,16 @@ export async function checkRolePosture(
   for (const parent of current.member_of) {
     problems.push(`${name} is a member of ${parent}`);
   }
+  if (role === 'worker') {
+    // It would let the queue's role make schemas of its own.
+    const { rows: database } = await client.query<{ name: string }>(
+      `select current_database() as name
+       where has_database_privilege(current_database(), 'CREATE')`,
+    );
+    for (const row of database) {
+      problems.push(`${name} has CREATE on database ${row.name}`);
+    }
+  }
   if (role === 'app' || role === 'worker') {
     for (const object of await ownedObjects(client, name)) {
       problems.push(`${name} owns ${object}`);

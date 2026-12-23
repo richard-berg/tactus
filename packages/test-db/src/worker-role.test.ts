@@ -1,6 +1,6 @@
 // The queue's role (#156, ADR-021): tactus_worker may work graphile-worker's queue and nothing else,
 // and checkCommandLayer() reports any widening.
-import { checkCommandLayer, ROLES } from '@tactus/db';
+import { checkCommandLayer, checkRolePosture, ROLES } from '@tactus/db';
 import { describe, expect } from 'vitest';
 import { createSyntheticTables } from './fixtures/index.ts';
 import { dbTest } from './index.ts';
@@ -41,6 +41,18 @@ describe('tactus_worker', () => {
 describe('checkCommandLayer() and tactus_worker', () => {
   dbTest('passes on the migrated template', async ({ freshDb }) => {
     expect(await checkCommandLayer(await freshDb.migrator())).toEqual([]);
+  });
+
+  dbTest('reports CREATE on the database', async ({ freshDb }) => {
+    const migrator = await freshDb.migrator();
+    await migrator.query(
+      `grant create on database ${freshDb.name} to ${ROLES.worker}`,
+    );
+    const problem = `${ROLES.worker} has CREATE on database ${freshDb.name}`;
+    expect(await checkCommandLayer(migrator)).toEqual([problem]);
+    expect(await checkRolePosture(await freshDb.worker(), 'worker')).toEqual([
+      problem,
+    ]);
   });
 
   for (const [name, ddl, problem] of [

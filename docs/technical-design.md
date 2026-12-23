@@ -171,6 +171,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
     - **`tactus_worker`** has `USAGE` on `graphile_worker`; `SELECT, INSERT, UPDATE, DELETE` on its tables (only `SELECT` on `migrations`, so only `migrate()` changes the schema); `USAGE, SELECT` on its sequences; `EXECUTE` on its functions; default privileges for what graphile-worker adds later; and a policy on each table graphile-worker turns row level security on for, which would otherwise hide every row from it. It has nothing in `public`, and `CREATE` nowhere.
     - **Two pools:** graphile-worker's as `tactus_worker`, and commands' as `tactus_app`, so job writes get RLS, the audit trail, and the command layer.
     - **Jobs write as `system`,** with the purpose `job.<task>`, and only through commands that list it. The enqueuer is recorded, never used for authorization.
+    - **Errors:** a failed job's `last_error` is the literal `job failed`, never the thrown message, which can quote `sensitive` values.
     - **Log adapter:** graphile-worker's messages and metadata quote errors and payloads, so only the level and scope label reach the log.
     - **Library clock:** graphile-worker times cron and backoff with its own timer and compares `run_at` with the database clock. Those reads are the library's; our code reads only the injected clock.
     - **A payload that fails to parse** is logged and completes without a retry, which couldn't fix it.

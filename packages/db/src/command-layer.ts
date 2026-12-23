@@ -228,7 +228,7 @@ async function workerSchema(client: ClientBase): Promise<string[]> {
 /**
  * `tactus_worker` (#156) works graphile-worker's queue and nothing else: no privilege in `public`
  * (its own grants; what `PUBLIC` has counts only for data and `SECURITY DEFINER` functions),
- * no `CREATE` on any schema, and `USAGE` on `graphile_worker`. graphile-worker turns row level
+ * no `CREATE` on the database or any schema, and `USAGE` on `graphile_worker`. graphile-worker turns row level
  * security on for its tables, so each needs a policy for the role, or it sees no jobs.
  */
 async function workerRole(client: ClientBase): Promise<string[]> {
@@ -262,6 +262,9 @@ async function workerRole(client: ClientBase): Promise<string[]> {
      select $1 || ' has CREATE on schema ' || n.nspname
      from pg_namespace n
      where n.nspname !~ '^pg_temp|^pg_toast_temp' and has_schema_privilege($1, n.oid, 'CREATE')
+     union all
+     select $1 || ' has CREATE on database ' || current_database()
+     where has_database_privilege($1, current_database(), 'CREATE')
      union all
      select $1 || ' lacks USAGE on schema ' || n.nspname
      from pg_namespace n

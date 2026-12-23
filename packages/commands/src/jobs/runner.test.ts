@@ -448,6 +448,116 @@ describe('a queued job', () => {
   );
 });
 
+// graphile-worker stores a thrown error's message in last_error, which has no row level security or
+// audit trail, and a query failure's message quotes every bound parameter (hard rule 4).
+describe('a failed job', () => {
+  const lastErrors = async (
+    migrator: Awaited<ReturnType<typeof setup>>['migrator'],
+  ) =>
+    (
+      await migrator.query<{ last_error: string }>(
+        'select last_error from graphile_worker.jobs',
+      )
+    ).rows.map((row) => row.last_error);
+
+  const note = canary('private_note');
+  const email = `${canary('email')}@example.test`;
+  /** Fails its foreign key, with a `sensitive` value among the bound parameters. */
+  const addOrphan = defineCommand<
+    'synthetic.add_orphan',
+    object,
+    null,
+    SyntheticEvent
+  >({
+    type: 'synthetic.add_orphan',
+    scope: 'org',
+    input: z.object({}),
+    system: ['job.synthetic.ping', 'job.synthetic.tick'],
+    authorize: () => Promise.resolve(),
+    async handler(tx, ctx) {
+      await tx.insert(syntheticSchema.syntheticChild).values({
+        orgId: ctx.orgId ?? '',
+        id: NEW_PARENT,
+        parentId: NEW_PARENT_2,
+        phone: email,
+        privateNote: note,
+      });
+      return null;
+    },
+  });
+
+  /** Runs the command, keeping what it threw, so a test can show it quoted the values. */
+  async function addAndKeep(job: JobContext, thrown: unknown[]) {
+    try {
+      await job.run(addOrphan, {}, { orgId: ORG_A });
+    } catch (error) {
+      thrown.push(error);
+      throw error;
+    }
+  }
+
+  for (const kind of ['queued', 'cron'] as const) {
+    dbTest(
+      `(${kind}) on a failed query stores no value in last_error, and is retried`,
+      async ({ freshDb }) => {
+        const thrown: unknown[] = [];
+        const t = await setup(
+          freshDb,
+          kind === 'queued'
+            ? {
+                tasks: [
+                  defineTaskHandler(ping, (_payload, job) =>
+                    addAndKeep(job, thrown),
+                  ),
+                ],
+              }
+            : {
+                crons: [
+                  defineCron({
+                    name: 'synthetic.tick',
+                    pattern: '0 7 * * *',
+                    handler: (_args, job) => addAndKeep(job, thrown),
+                  }),
+                ],
+              },
+        );
+        if (kind === 'queued') await t.enqueue();
+        else {
+          await t.add('synthetic.tick', {
+            _cron: { ts: '2026-11-01T07:00:00.000Z', backfilled: false },
+          });
+        }
+        await t.drain();
+
+        // Positive control: the query's own error quotes both.
+        const [error] = thrown;
+        expect(error).toBeInstanceOf(Error);
+        expect(String(error)).toContain(note);
+        expect(String(error)).toContain(email);
+        expect(await lastErrors(t.migrator)).toEqual(['job failed']);
+        expectNoCanaries(t.capture.text(), [note, email]);
+
+        await t.due();
+        await t.drain();
+        expect(thrown).toHaveLength(2);
+        expect(await t.jobs()).toMatchObject([{ attempts: 2 }]);
+      },
+    );
+  }
+
+  dbTest('stores no thrown message in last_error', async ({ freshDb }) => {
+    const leak = canary('thrown');
+    const t = await setup(freshDb, {
+      tasks: [
+        defineTaskHandler(ping, () => Promise.reject(new TypeError(leak))),
+      ],
+    });
+    await t.enqueue();
+    await t.drain();
+    expect(await lastErrors(t.migrator)).toEqual(['job failed']);
+  });
+});
+
 describe('a cron job', () => {
   dbTest(
     'gets firesAt, no org, a fresh request ID, and source system',

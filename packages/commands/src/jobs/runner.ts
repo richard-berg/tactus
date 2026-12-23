@@ -82,7 +82,8 @@ interface Parsed {
 /**
  * The graphile-worker options that run `taskHandlers` and `cronHandlers`. A payload that fails to
  * parse is logged and completes, since a retry can't fix it. A handler that throws is logged
- * without its message, stack, or payload, and rethrown so graphile-worker retries it. Throws a
+ * without its message, stack, or payload, and an error with a fixed message is thrown in its place,
+ * so graphile-worker retries the job and stores nothing of the original. Throws a
  * `TypeError` if the handlers and crons clash (`jobRegistryProblems()`).
  */
 export function createJobRunner(options: JobRunnerOptions) {
@@ -137,34 +138,34 @@ export function createJobRunner(options: JobRunnerOptions) {
     (task: string, parse: (payload: unknown) => Parsed | undefined) =>
     async (payload: unknown, helpers: JobHelpers): Promise<void> => {
       const { id: jobId, attempts: attempt } = helpers.job;
-      const parsed = parse(payload);
-      if (!parsed) {
-        log.warn(
-          { task, jobId, reason: 'invalid_payload' },
-          'job payload is invalid',
-        );
-        return;
-      }
-      const job = context(task, helpers, parsed.origin);
+      let requestId: string | undefined;
       try {
-        await parsed.invoke(job);
+        const parsed = parse(payload);
+        if (!parsed) {
+          log.warn(
+            { task, jobId, reason: 'invalid_payload' },
+            'job payload is invalid',
+          );
+          return;
+        }
+        ({ requestId } = parsed.origin);
+        await parsed.invoke(context(task, helpers, parsed.origin));
       } catch (error) {
+        const failure = {
+          errorName: error instanceof Error ? error.name : typeof error,
+          ...(error instanceof CommandRejected ||
+          error instanceof CommandForbidden ||
+          error instanceof CommandMisuseError
+            ? { code: error.code }
+            : {}),
+        };
         log.error(
-          {
-            task,
-            jobId,
-            requestId: job.requestId,
-            attempt,
-            errorName: error instanceof Error ? error.name : typeof error,
-            ...(error instanceof CommandRejected ||
-            error instanceof CommandForbidden ||
-            error instanceof CommandMisuseError
-              ? { code: error.code }
-              : {}),
-          },
+          { task, jobId, requestId, attempt, ...failure },
           'job failed',
         );
-        throw error;
+        // Never the error itself, or as a cause: graphile-worker stores the message in last_error,
+        // which has no RLS or audit trail, and a failed query's message quotes its bound values.
+        throw Object.assign(new Error('job failed'), failure);
       }
     };
 

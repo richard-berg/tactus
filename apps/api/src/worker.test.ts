@@ -70,7 +70,10 @@ const records = (output: string) =>
   output
     .split('\n')
     .filter((line) => line !== '')
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
+    .map((line) => {
+      if (!line.startsWith('{')) throw new Error(`not a log line:\n${output}`);
+      return JSON.parse(line) as Record<string, unknown>;
+    });
 
 async function setup(freshDb: FreshDb) {
   const migrator = await freshDb.migrator();
