@@ -1,7 +1,14 @@
+import { Linter } from 'eslint';
+import type { Rule } from 'eslint';
+import { describe, expect, test } from 'vitest';
 import { runRule } from '../rule-tester.ts';
 import rule from './no-raw-http.ts';
 
 const error = (api: string) => ({ messageId: 'rawHttp', data: { api } });
+const sdk = (module: string) => ({
+  messageId: 'infrastructureSdk',
+  data: { module },
+});
 const untracked = (module: string) => ({
   messageId: 'untracked',
   data: { module },
@@ -124,5 +131,69 @@ runRule('no-raw-http', rule, {
       errors: [error('http.request')],
     },
     { code: "wrap(require('node:http'));", errors: [untracked('node:http')] },
+    ...[
+      '@google-cloud/secret-manager',
+      '@aws-sdk/client-s3',
+      '@sentry/node',
+      '@opentelemetry/exporter-trace-otlp-http',
+      'nodemailer',
+      'aws4fetch',
+    ].map((module) => ({
+      code: `import x from '${module}';`,
+      errors: [sdk(module)],
+    })),
   ],
+});
+
+const options = [{ infrastructureModules: ['@google-cloud/secret-manager'] }];
+const listed = (code: string) => ({ code, options });
+const unlisted = (code: string, module: string) => ({
+  code,
+  options,
+  errors: [sdk(module)],
+});
+
+runRule('no-raw-http infrastructureModules', rule, {
+  valid: [
+    listed("import { X } from '@google-cloud/secret-manager';"),
+    listed("await import('@google-cloud/secret-manager');"),
+    listed("import type { S3 } from '@aws-sdk/client-s3';"),
+    listed("import { trace } from '@opentelemetry/api';"),
+  ],
+  invalid: [
+    ...[
+      '@google-cloud/storage',
+      '@aws-sdk/client-s3',
+      'nodemailer',
+      '@sentry/node',
+      // Exact specifiers only: a subpath isn't the listed module.
+      '@google-cloud/secret-manager/build/src',
+    ].map((module) => unlisted(`import x from '${module}';`, module)),
+    unlisted("export * from 'nodemailer';", 'nodemailer'),
+    unlisted("await import('@sentry/node');", '@sentry/node'),
+    unlisted("const n = require('nodemailer');", 'nodemailer'),
+    {
+      code: "import x from '@google-cloud/secret-manager'; fetch(u);",
+      options,
+      errors: [error('fetch')],
+    },
+  ],
+});
+
+describe('no-raw-http options', () => {
+  const lint = (infrastructureModules: string[]) =>
+    new Linter().verify('', {
+      plugins: { t: { rules: { r: rule as unknown as Rule.RuleModule } } },
+      rules: { 't/r': ['error', { infrastructureModules }] },
+    });
+
+  test.each(['', '@aws-sdk/*', 'nodemaile?', '@sentry/{node,bun}', '[a]'])(
+    'rejects %j',
+    (entry) => {
+      expect(() => lint([entry])).toThrow(/should match pattern/);
+    },
+  );
+  test('accepts an exact specifier', () => {
+    expect(lint(['@aws-sdk/lib-storage'])).toEqual([]);
+  });
 });

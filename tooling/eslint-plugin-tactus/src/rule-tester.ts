@@ -13,7 +13,7 @@ type Valid = string | RuleTester.ValidTestCase;
 /** Runs RuleTester with TypeScript parsing; cases default to a .ts filename. */
 export function runRule(
   name: string,
-  rule: TSESLint.RuleModule<string>,
+  rule: TSESLint.RuleModule<string, readonly unknown[]>,
   tests: { valid: Valid[]; invalid: RuleTester.InvalidTestCase[] },
   config: Linter.Config = {},
 ): void {

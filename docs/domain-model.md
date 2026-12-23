@@ -619,7 +619,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 25. An UploadLink accepts exactly one upload, before it expires, for its one engagement and purpose.
 26. `Roster(...)` audiences never include a person only because they have an Engagement.
 27. An API credential never exceeds its owner's permissions, and reads an area's `sensitive` values only with that area's `read_sensitive` (per area since the interview, 2026-11-01).
-28. A webhook URL that resolves to a private, link-local, or metadata address is rejected when subscribing and at delivery.
+28. A webhook URL that resolves to a private, link-local, or metadata address is rejected when subscribing and at delivery. The address rules are `classifyAddress()` and `checkUrl()` in `@tactus/http-guard`, tested there; the webhook task adds the subscribe and delivery tests.
 29. Webhook payloads never include `sensitive` values.
 30. Reusing an Idempotency-Key with a different request body returns 422, not a second write.
 31. No list mail reaches a person before their AddedNotice was sent.

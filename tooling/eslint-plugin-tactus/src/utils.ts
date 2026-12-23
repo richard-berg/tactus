@@ -10,10 +10,13 @@ const ruleCreator = ESLintUtils.RuleCreator(
     `https://github.com/richard-berg/tactus/blob/main/tooling/eslint-plugin-tactus/docs/rules/${name}.md`,
 );
 
-/** The hard rules take no options, so `Options` is fixed to `[]` and no rule declares `defaultOptions`. */
-export const createRule = <MessageIds extends string>(
-  rule: Readonly<ESLintUtils.RuleWithMetaAndName<[], MessageIds>>,
-) => ruleCreator<[], MessageIds>(rule);
+/** Most hard rules take no options, so `Options` defaults to `[]` and they declare no `defaultOptions`. */
+export const createRule = <
+  MessageIds extends string,
+  Options extends readonly unknown[] = [],
+>(
+  rule: Readonly<ESLintUtils.RuleWithMetaAndName<Options, MessageIds>>,
+) => ruleCreator<Options, MessageIds>(rule);
 
 type Context = Readonly<TSESLint.RuleContext<string, readonly unknown[]>>;
 

@@ -39,13 +39,40 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
       ['tooling/eslint-plugin-tactus/src/index.ts', ['no-console']],
       ['packages/observability/src/index.ts', []],
       ['packages/clock/src/index.ts', ['tactus/no-system-clock']],
-      ['packages/http-guard/src/index.ts', ['tactus/no-raw-http']],
+      ['packages/http-guard/src/index.ts', []],
+      ['packages/http-guard/src/client.ts', []],
+      ['packages/http-guard/src/transport.ts', ['tactus/no-raw-http']],
       ['packages/api-client/src/index.ts', ['tactus/no-raw-http']],
       ['apps/web/src/index.ts', ['tactus/no-raw-http']],
       ['apps/mobile/src/index.ts', ['tactus/no-raw-http']],
       ['packages/audience/src/index.ts', []],
     ])('%s: hard rules off = %j', async (file, off) => {
       expect(await offRules(file)).toEqual(off);
+    });
+
+    test.each([
+      ['fetch(u);', 'packages/http-guard/src/client.ts', true],
+      [
+        "import { Agent } from 'undici';",
+        'packages/http-guard/src/client.ts',
+        true,
+      ],
+      [
+        "import { Agent } from 'undici';",
+        'packages/http-guard/src/transport.ts',
+        false,
+      ],
+    ])('%s in %s is reported: %s', async (code, filePath, reported) => {
+      // The package's typed project needs a real file, so lint without type information.
+      const results = await new ESLint({
+        cwd: root,
+        overrideConfigFile: 'eslint.hard-rules.config.js',
+      }).lintText(code, { filePath });
+      expect(
+        results.flatMap((result) =>
+          result.messages.map((message) => message.ruleId),
+        ),
+      ).toEqual(reported ? ['tactus/no-raw-http'] : []);
     });
 
     test('audience compiler cannot splice raw SQL', async () => {
