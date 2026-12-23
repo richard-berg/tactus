@@ -1,0 +1,15 @@
+# The build context is the whole monorepo (Dockerfile). Keep local and generated files out of it.
+**/node_modules
+**/dist
+**/coverage
+**/.turbo
+.git
+.github
+**/*.tsbuildinfo
+.env*
+**/.env*
+**/*.log
+docs/
+# Not in a clean checkout: agent worktrees and pnpm's in-checkout store.
+.claude/worktrees
+.pnpm-store

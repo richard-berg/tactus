@@ -1,0 +1,98 @@
+# The one image, `app` (ADR-002, ADR-021, #24). The build context is the repo root:
+#   docker build -t tactus-app:dev .
+# It runs the API by default; other programs run by passing their path as args (apps/api/README.md).
+
+# The workspace packages whose programs the image ships, with their runtime dependencies.
+ARG IMAGE_ROOTS="@tactus/api"
+
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS build
+# The exact version in package.json's packageManager. Node no longer bundles Corepack. Skipping install scripts
+# leaves a placeholder that Turbo can't execute, so link the platform binary over it, as pnpm's script would.
+RUN npm install --global --ignore-scripts pnpm@12.15.0 \
+    && ln -sf "$(npm root --global)/pnpm/node_modules/@pnpm/exe.linux-$(node -p process.arch)/pnpm" /usr/local/bin/pnpm
+ARG IMAGE_ROOTS
+ENV TURBO_TELEMETRY_DISABLED=1 pnpm_config_store_dir=/pnpm/store pnpm_config_cache_dir=/pnpm/cache
+WORKDIR /repo
+# Manifests first, so the install layer is reused until a dependency changes. Every workspace package needs a
+# line here and in `prod` (scripts/dockerfile.test.ts checks).
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/api-client/package.json packages/api-client/
+COPY packages/audience/package.json packages/audience/
+COPY packages/clock/package.json packages/clock/
+COPY packages/commands/package.json packages/commands/
+COPY packages/db/package.json packages/db/
+COPY packages/domain/package.json packages/domain/
+COPY packages/observability/package.json packages/observability/
+COPY packages/test-db/package.json packages/test-db/
+COPY packages/ui-tokens/package.json packages/ui-tokens/
+COPY tooling/eslint-plugin-tactus/package.json tooling/eslint-plugin-tactus/
+RUN pnpm install --frozen-lockfile
+COPY . .
+RUN set -eu; \
+    for root in $IMAGE_ROOTS; do set -- "$@" "--filter=$root..."; done; \
+    pnpm turbo run build "$@"
+
+# Assembles /out: the monorepo layout with only what the roots need at runtime.
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS prod
+RUN npm install --global --ignore-scripts pnpm@12.15.0 \
+    && ln -sf "$(npm root --global)/pnpm/node_modules/@pnpm/exe.linux-$(node -p process.arch)/pnpm" /usr/local/bin/pnpm
+ARG IMAGE_ROOTS
+ENV pnpm_config_store_dir=/pnpm/store pnpm_config_cache_dir=/pnpm/cache
+WORKDIR /repo
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/api-client/package.json packages/api-client/
+COPY packages/audience/package.json packages/audience/
+COPY packages/clock/package.json packages/clock/
+COPY packages/commands/package.json packages/commands/
+COPY packages/db/package.json packages/db/
+COPY packages/domain/package.json packages/domain/
+COPY packages/observability/package.json packages/observability/
+COPY packages/test-db/package.json packages/test-db/
+COPY packages/ui-tokens/package.json packages/ui-tokens/
+COPY tooling/eslint-plugin-tactus/package.json tooling/eslint-plugin-tactus/
+# Offline, from the store and registry metadata the build stage fetched (pnpm re-checks the lockfile against
+# the 7-day release age). --filter-prod follows only runtime workspace dependencies. The bind mount is writable
+# because pnpm updates the store's index; the writes are discarded.
+RUN --mount=type=bind,from=build,source=/pnpm,target=/pnpm,rw \
+    set -eu; \
+    for root in $IMAGE_ROOTS; do set -- "$@" "--filter-prod=$root..."; done; \
+    pnpm install --prod --frozen-lockfile --offline "$@"
+# Copy the root manifests, then each selected package's manifest, node_modules, build output, and (for
+# @tactus/db) migrations. Sources and tests that third-party packages publish are dropped: Node runs their
+# built files. Hoisted links to workspace packages that don't ship are dropped too.
+RUN --mount=type=bind,from=build,source=/repo,target=/built \
+    set -eu; \
+    for root in $IMAGE_ROOTS; do set -- "$@" "--filter-prod=$root..."; done; \
+    mkdir /out; \
+    cp -a package.json pnpm-workspace.yaml pnpm-lock.yaml node_modules /out/; \
+    pnpm "$@" list --depth -1 --parseable > /tmp/packages; \
+    while read -r dir; do \
+      rel="${dir#/repo/}"; \
+      [ "$rel" != "$dir" ] || continue; \
+      mkdir -p "/out/$rel"; \
+      cp -a "$dir/package.json" "/out/$rel/"; \
+      if [ -d "$dir/node_modules" ]; then cp -a "$dir/node_modules" "/out/$rel/"; fi; \
+      cp -a "/built/$rel/dist" "/out/$rel/"; \
+      if [ -d "/built/$rel/migrations" ]; then cp -a "/built/$rel/migrations" "/out/$rel/"; fi; \
+    done < /tmp/packages; \
+    find /out/node_modules \( -path '*/src/*.ts' -o -name '*.test.*' -o -name '*.tsbuildinfo' -o -name '.env*' \) \
+      ! -type d -delete; \
+    find /out/node_modules -xtype l -delete
+
+# No shell and no package manager. Files stay owned by root, so the process can't change its own code.
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9
+ARG REVISION=""
+LABEL org.opencontainers.image.source="https://github.com/richard-berg/tactus" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.title="app" \
+      org.opencontainers.image.revision="$REVISION"
+WORKDIR /app
+COPY --from=prod /out /app
+ENV NODE_ENV=production
+USER 65532:65532
+EXPOSE 8080
+CMD ["apps/api/dist/main.js"]

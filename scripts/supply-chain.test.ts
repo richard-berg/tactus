@@ -79,34 +79,52 @@ test('CI installs from the frozen lockfile', () => {
   expect(setup).toMatch(/^\s*- run: pnpm install --frozen-lockfile\s*$/m);
 });
 
+test('Renovate never proposes a new Node major for the image: it moves with .nvmrc', () => {
+  expect(renovate['packageRules']).toContainEqual(
+    expect.objectContaining({
+      matchDatasources: ['docker'],
+      matchDepNames: ['node'],
+      matchUpdateTypes: ['major'],
+      enabled: false,
+    }),
+  );
+});
+
 interface CustomManager {
   managerFilePatterns: string[];
   matchStrings: string[];
   datasourceTemplate: string;
 }
 
-test('Renovate updates workflow *_IMAGE digests and nothing exempts them from the release-age delay', () => {
+// The same generic manager covers every *_IMAGE env in a workflow (#19 reuses it).
+test.each([
+  ['.github/workflows/ci.yml', ['BUILDKIT_IMAGE', 'SYFT_IMAGE', 'GRYPE_IMAGE']],
+  [
+    '.github/workflows/image-rescan.yml',
+    ['BUILDKIT_IMAGE', 'SYFT_IMAGE', 'GRYPE_IMAGE'],
+  ],
+])('Renovate updates every *_IMAGE digest in %s', (file, names) => {
   const managers = renovate['customManagers'] as CustomManager[];
-  const manager = managers.find((entry) =>
-    entry.matchStrings.some((pattern) => pattern.includes('_IMAGE')),
+  const manager = managers.find((m) =>
+    m.managerFilePatterns.some((pattern) =>
+      new RegExp(pattern.slice(1, -1)).test(file),
+    ),
   );
   expect(manager?.datasourceTemplate).toBe('docker');
-  expect(manager?.managerFilePatterns).toEqual([
-    '/^\\.github/workflows/[^/]+\\.ya?ml$/',
-  ]);
-  const text = readFileSync('.github/workflows/code-scanning.yml', 'utf8');
+  const text = readFileSync(file, 'utf8');
   const matched = (manager?.matchStrings ?? []).flatMap((source) => [
     ...text.matchAll(new RegExp(source, 'g')),
   ]);
-  expect(matched.map((match) => match.groups?.['envName'])).toEqual([
-    'SEMGREP_IMAGE',
-  ]);
-  expect(matched[0]?.groups?.['depName']).toBe('semgrep/semgrep');
-  expect(matched[0]?.groups?.['currentDigest']).toMatch(
-    /^sha256:[0-9a-f]{64}$/,
-  );
-  const rules = renovate['packageRules'] as Record<string, unknown>[];
-  for (const rule of rules) {
-    expect(rule).not.toHaveProperty('minimumReleaseAge');
+  expect(matched.map((m) => m.groups?.['envName'])).toEqual(names);
+  for (const m of matched) {
+    expect(m.groups?.['depName']).toMatch(
+      /^(moby\/buildkit|anchore\/(syft|grype))$/,
+    );
+    expect(m.groups?.['currentValue']).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(m.groups?.['currentDigest']).toMatch(/^sha256:[0-9a-f]{64}$/);
   }
+  // Nothing exempts them from the 7-day delay.
+  const rules = renovate['packageRules'] as Record<string, unknown>[];
+  for (const rule of rules)
+    expect(rule).not.toHaveProperty('minimumReleaseAge');
 });

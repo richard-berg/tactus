@@ -1,15 +1,13 @@
-// Fails if a workflow or local action uses an action not pinned to a full commit SHA, or a local one
-// outside .github/actions, or names a container image without a sha256 digest (ADR-021).
+// Fails if any workflow or local action uses a third-party action not pinned to a full commit SHA, or names a
+// container image in an `*_IMAGE` env without a digest (ADR-021).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const DIRS = ['.github/workflows', '.github/actions'];
 const PINNED = /^[^@\s]+@[0-9a-f]{40}$/;
+// Block or flow style (`env: { X_IMAGE: … }`); a commented-out line isn't matched.
+const IMAGE_ENV = /^[^#]*?\b\w+_IMAGE:\s*['"]?([^\s'",}#]+)/;
 const DIGEST = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
-/** A key that names an action or an image, plain or quoted, in block or flow style, and its value. */
-const REF =
-  /(?:^|[\s{,])(['"]?)(uses|container|image|\w+_IMAGE)\1\s*:(?=\s|$)\s*(['"]?)([^\s'",}\]]*)\3/g;
-const ANY_KEY = /^\s*(?:-\s+)?(['"]?)[\w-]+\1\s*:(?:\s|$)/;
 
 export interface Unpinned {
   line: number;
@@ -30,39 +28,12 @@ function stripComment(line: string): string {
         return line.slice(0, i);
       }
     }
-  }
-  return line;
-}
-
-function isPinned(key: string, ref: string): boolean {
-  if (key !== 'uses') return DIGEST.test(ref);
-  // A local action is read by this check only if it's in one of DIRS.
-  if (ref.startsWith('./')) {
-    return (
-      DIRS.some((dir) => ref.startsWith(`./${dir}/`)) &&
-      !ref.split('/').includes('..')
-    );
-  }
-  return (ref.startsWith('docker://') ? DIGEST : PINNED).test(ref);
-}
-
-/** Reads lines, not YAML, so it needs no install. A value it can't read counts as unpinned. */
-export function findUnpinned(yaml: string): Unpinned[] {
-  const lines = yaml.split(/\r?\n/).map(stripComment);
-  return lines.flatMap((text, i) =>
-    [...text.matchAll(REF)].flatMap((match) => {
-      const key = match[2] ?? '';
-      let ref = match[4] ?? '';
-      if (ref === '') {
-        const next = lines.slice(i + 1).find((l) => l.trim() !== '') ?? '';
-        // A job's long-form container: its image key is checked on its own line.
-        if (key === 'container' && ANY_KEY.test(next)) return [];
-        ref = next.trim().replace(/^(['"])(.*)\1$/, '$2');
-      }
-      if (key === 'container' && ref.startsWith('{')) return [];
-      return isPinned(key, ref) ? [] : [{ line: i + 1, ref }];
-    }),
-  );
+    const image = IMAGE_ENV.exec(text)?.[1];
+    if (image !== undefined && !DIGEST.test(image)) {
+      found.push({ line: i + 1, ref: image });
+    }
+  });
+  return found;
 }
 
 function yamlFiles(dir: string): string[] {

@@ -1,0 +1,7 @@
+# Vulnerability gate for the container image (ADR-021, apps/api/README.md "Container image").
+# Every High or Critical finding fails, fixable or not. The only exceptions are `ignore` entries, each
+# for one vulnerability and one package, with its three comment lines; the operator approves each one.
+# Grype reads package.name as a regular expression: escape `.` and `+` (libstdc\+\+6).
+fail-on-severity: high
+only-fixed: false
+ignore: []

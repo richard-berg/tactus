@@ -189,3 +189,83 @@ pnpm --filter @tactus/api generate:openapi
 ```
 
 It rewrites `packages/api-client/openapi.json` and `packages/api-client/src/generated/schema.ts` from `createApp(…)`, formatted with Prettier. A drift test fails, naming this command, if either committed file is stale. Because `@tactus/api` depends on `@tactus/api-client`, editing those files also changes the Turborepo hash for `@tactus/api#test`.
+
+## Container image
+
+The root [`Dockerfile`](../../Dockerfile) builds one minimal image, `app`, which holds Node, our built code, and its production dependencies ([ADR-002](../../docs/technical-design.md#adr-002-monorepo), [ADR-021](../../docs/technical-design.md#adr-021-security-prevent-app-server-compromise)). It keeps the monorepo layout under `/app`. The entrypoint is Node, and the container's args choose the program:
+
+| Program | Path | Added by |
+|---|---|---|
+| API (default) | `apps/api/dist/main.js` | #24 |
+| Worker | `apps/api/dist/worker.js` | #156 |
+| Migrator | `apps/api/dist/bin/migrate.js` | #45 |
+| DB bootstrap | `apps/api/dist/bin/db-bootstrap.js` | #49 |
+| Synthetic seed | `packages/synthetic/dist/bin/seed.js` | #122 (ships in the production image, behind its own guard) |
+
+### Build and run
+
+From the repo root, on a clean checkout:
+
+```sh
+docker build -t tactus-app:dev .
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:8080:8080 tactus-app:dev
+docker run --rm -e DATABASE_URL tactus-app:dev packages/db/dist/bin/migrate.js
+```
+
+The build needs BuildKit (the default since Docker 23).
+
+### Adding a program or a root
+
+- A program in a package the image already ships needs nothing: build it into that package's `dist/`, and run it by path.
+- A new root is a workspace package whose program ships, along with its runtime workspace dependencies. Add it to `ARG IMAGE_ROOTS` at the top of the Dockerfile (space-separated). #122 adds `@tactus/synthetic`.
+- Every new workspace package, root or not, needs a `COPY …/package.json` line in both the `build` and `prod` stages. `scripts/dockerfile.test.ts` fails until it has one.
+- Only each package's `package.json`, `dist/`, `node_modules/`, and `migrations/` ship. A program that reads another folder at run time needs the `prod` stage to copy it.
+- The `prod` stage deletes `src/**/*.ts`, `*.test.*`, `*.tsbuildinfo`, and `.env*` files that third-party packages publish.
+
+### Hardening
+
+The `image` job in [`ci.yml`](../../.github/workflows/ci.yml) proves each property on the built image:
+
+| Smoke test | What it proves |
+|---|---|
+| Runs locked down | The API serves `/api/v1/health` with a read-only filesystem and no tmpfs, no capabilities, and no new privileges |
+| Graceful stop | `docker stop` ends with exit code 0 |
+| Non-root by default | The image's user, and the process's UID, are 65532 |
+| Can't modify itself on a writable filesystem | The code is root-owned, so writing it fails with `EACCES` even without `--read-only` |
+| Read-only means read-only | With `--read-only`, writing fails with `EROFS` |
+| No shell | Neither `/bin/sh` nor `/busybox/sh` exists |
+| Bad config fails fast | `PORT=0` exits 1 |
+| Other programs run by path | The migrator runs, and every migration ships next to `dist/` |
+| Node version | The runtime's major is `.nvmrc`'s |
+| Contents, and the SBOM | No tests, sources, `.env` files, or development packages ship |
+
+Cloud Run can't enforce a read-only root filesystem, so there the file ownership protects the code.
+
+### What CI produces
+
+The composite action [`build-image`](../../.github/actions/build-image/action.yml) takes a `revision` (the commit SHA), builds once, and loads the image as `tactus-app:ci`. The calling job sets the digest-pinned `BUILDKIT_IMAGE` and `SYFT_IMAGE`. Its outputs:
+
+- `oci-archive`: the path to `app.oci.tar`.
+- `digest`: `sha256:…` of the image manifest in the archive, also written to `digest.txt`.
+- `sbom`: the path to `sbom.spdx.json` (SPDX 2.3, from Syft).
+
+A run that passes the gate uploads all three files as the artifact `app-image`, kept 30 days. #45 promotes that archive by digest, and #46 deploys previews from it. The image is dated by its commit, so rebuilding the same commit with a warm cache gives the same digest.
+
+### Vulnerability policy
+
+Grype scans the SBOM and fails on **every** High or Critical finding, whether or not a fix exists. [`image-rescan.yml`](../../.github/workflows/image-rescan.yml) repeats the scan on `main` weekly. Findings also appear under code scanning, category `image`.
+
+Fix a finding by updating the dependency or the base image's digest. If neither can fix it, propose an entry under `ignore` in [`.grype.yaml`](../../.grype.yaml) in a PR, for the operator to approve. Each entry is exactly this shape, for one vulnerability and one package:
+
+```yaml
+ignore:
+  # reason: <why it's unexploitable here, or why there's no fix>
+  # approved-by: operator
+  # review-by: YYYY-MM-DD
+  - vulnerability: CVE-0000-0000
+    package:
+      name: libexample\+\+
+      type: deb
+```
+
+Grype reads `name` as a regular expression that must match the whole name, so escape `.` and `+`. Unescaped, `libstdc++6` matches nothing.

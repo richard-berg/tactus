@@ -66,6 +66,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - Packages build to `dist/` with `tsc`. Their `exports` also have a `@tactus/source` condition that points at `src/`. tsc, ESLint, and Vitest resolve through it, so typecheck, lint, and test never wait for a build. Node uses `dist/` at runtime.
 - Layout:
   - `apps/api`: HTTP API. The worker uses the same image with a different entrypoint.
+    - **Built (2026-11, #24):** there is one image, `app`. Its entrypoint is Node, and the container's args choose the program ([`apps/api/README.md`](../apps/api/README.md#container-image)).
   - `apps/web`: React SPA.
   - `apps/mobile`: Expo app.
   - `packages/domain`: Zod schemas and domain types, including the versioned audience AST contract (`src/audience/`, 2026-11, #37). The pure resolver lives in `packages/audience`; neither the schema nor the resolver depends on the database.
@@ -379,6 +380,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 
 ## ADR-016 Self-host artifact
 - **Docker Compose stack:** app, worker, Postgres, Garage, Caddy. Built from the same images as production.
+  - **2026-11, #24:** #49 builds the Compose app and worker from the root `Dockerfile`, the one production uses.
   - Until the web app exists (#70), Caddy serves a placeholder page (interview, 2026-11-01).
 - **Open defaults for each adapter:** SMTP for mail, S3 API for storage, and Expo push or direct APNs/FCM.
 - CI boots the Compose stack and runs smoke tests on every release, so the self-host exit can't quietly rot.
@@ -442,6 +444,13 @@ Likely attack vectors for this project, most likely first:
   - Minimal (distroless) container images, running as non-root with a read-only filesystem.
   - Image scanning and an SBOM for each image.
     - **Interview (2026-11-01):** Grype fails the build on **every** High-or-above finding, fixable or not. Unfixable base-image CVEs go in a documented exceptions file that the operator reviews. Provenance and SBOM attestations start once the repo is public (#98).
+    - **Built (2026-11, #24):** see [`apps/api/README.md`](../apps/api/README.md#container-image).
+      - **Base images:** `node:26-trixie-slim` builds and `gcr.io/distroless/nodejs26-debian13:nonroot` runs, both pinned by digest. The runtime has no shell or package manager.
+      - **Non-root:** the process is UID 65532. The files are root-owned, so it can't change its own code.
+      - **Read-only:** CI proves the image serves requests under `docker run --read-only`, with no tmpfs. Cloud Run, as far as we know, can't enforce a read-only root filesystem, so there file ownership is what protects the code.
+      - **SBOM:** Syft writes SPDX JSON from the OCI archive, the same archive that's promoted.
+      - **Gate:** Grype scans that SBOM and fails on every High-or-above finding. The only exceptions are reviewed `.grype.yaml` entries, each for one vulnerability and one package.
+      - **Rescan:** `image-rescan.yml` scans `main`'s image weekly.
 - **Pipeline:**
   - `main` is protected: changes land only through a PR with green CI. **The driver merges them (operator's decision, 2026-12-23; revisit before the first import of real Cantori data, #83).** It replaces "only the operator merges".
   - Changes to CODEOWNERS paths (`.github/`, `infra/`, migrations, auth code, the audience compiler, and the rest below) get a **deep review after they land**, by a strong model and then the operator (ADR-020, "Deep reviews"). The queue must be empty before that first import.

@@ -102,3 +102,141 @@ jobs:
           name: web-e2e
           path: apps/web/test-results/
           retention-days: 14
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # for the SARIF upload
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILDKIT_IMAGE: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      SYFT_IMAGE: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+      GRYPE_IMAGE: anchore/grype:v0.122.1@sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: image
+        uses: ./.github/actions/build-image
+        with:
+          revision: ${{ github.sha }}
+
+      - name: The outputs name the archive's manifest, and the loaded image is that build
+        env:
+          ARCHIVE: ${{ steps.image.outputs.oci-archive }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          SBOM: ${{ steps.image.outputs.sbom }}
+        run: |
+          test -s "$ARCHIVE"
+          test -s "$SBOM"
+          test "$(cat digest.txt)" = "$DIGEST"
+          blob() { tar -xOf "$ARCHIVE" "blobs/sha256/${1#sha256:}"; }
+          test "sha256:$(blob "$DIGEST" | sha256sum | cut -d' ' -f1)" = "$DIGEST"
+          test "$(blob "$DIGEST" | jq -r .mediaType)" = application/vnd.oci.image.manifest.v1+json
+          config=$(blob "$DIGEST" | jq -r .config.digest)
+          test "$(blob "$config" | jq -c .rootfs.diff_ids)" = "$(docker inspect tactus-app:ci | jq -c '.[0].RootFS.Layers')"
+
+      - name: Runs locked down
+        run: |
+          docker run -d --name app-smoke --read-only --cap-drop ALL --security-opt no-new-privileges -e PORT=8080 -p 127.0.0.1:8080:8080 tactus-app:ci
+          deadline=$((SECONDS + 30))
+          until response=$(curl -sS --max-time 2 -w ' %{http_code}' http://127.0.0.1:8080/api/v1/health); do
+            if ((SECONDS >= deadline)); then docker logs app-smoke; exit 1; fi
+            sleep 1
+          done
+          echo "$response"
+          test "$response" = '{"status":"ok"} 200'
+      - name: Graceful stop
+        run: |
+          docker stop -t 10 app-smoke
+          test "$(docker inspect -f '{{.State.ExitCode}}' app-smoke)" = 0
+          docker rm app-smoke
+      - name: Non-root by default
+        run: |
+          test "$(docker inspect -f '{{.Config.User}}' tactus-app:ci)" = 65532:65532
+          docker run --rm tactus-app:ci -e "process.stdout.write(require('node:fs').readFileSync('/proc/self/status', 'utf8'))" > status.txt
+          grep -P '^Uid:\t65532\t65532\t65532\t65532$' status.txt
+      - name: Can't modify itself on a writable filesystem
+        run: |
+          if docker run --rm tactus-app:ci -e "require('node:fs').appendFileSync('/app/apps/api/dist/main.js', '//')" 2> stderr.txt; then exit 1; fi
+          cat stderr.txt
+          grep -q EACCES stderr.txt
+      - name: Read-only means read-only
+        run: |
+          if docker run --rm --read-only tactus-app:ci -e "require('node:fs').writeFileSync('/tmp/x', 'x')" 2> stderr.txt; then exit 1; fi
+          cat stderr.txt
+          grep -q EROFS stderr.txt
+      - name: No shell
+        run: |
+          for shell in /bin/sh /busybox/sh; do
+            code=0
+            docker run --rm --entrypoint "$shell" tactus-app:ci -c true || code=$?
+            # 127 is Docker's "no such program".
+            test "$code" = 127
+          done
+      - name: Bad config fails fast
+        run: |
+          code=0
+          timeout 30 docker run --rm -e PORT=0 tactus-app:ci || code=$?
+          test "$code" = 1
+      - name: Other programs run by path
+        run: |
+          if docker run --rm tactus-app:ci packages/db/dist/bin/migrate.js 2> stderr.txt; then exit 1; fi
+          cat stderr.txt
+          grep -q 'Set DATABASE_URL' stderr.txt
+          docker run --rm tactus-app:ci -e "const fs = require('node:fs'); fs.accessSync('/app/packages/db/migrations/meta/_journal.json'); console.log(fs.readdirSync('/app/packages/db/migrations').filter((f) => f.endsWith('.sql')).sort().join('\\n'))" > image-sql.txt
+          (cd packages/db/migrations && printf '%s\n' *.sql | LC_ALL=C sort) | diff - image-sql.txt
+      - name: Node version
+        run: |
+          version=$(docker run --rm tactus-app:ci -p process.versions.node)
+          echo "$version"
+          major=$(cut -d. -f1 .nvmrc)
+          [[ $version == "$major".* ]]
+      - name: Nothing but the program in the filesystem
+        run: |
+          docker create --name app-files tactus-app:ci
+          docker export app-files | tar -t > files.txt
+          docker rm app-files
+          grep -q '^app/apps/api/dist/main\.js$' files.txt
+          if grep -E '\.test\.[^/]*/?$|/src/.*\.ts$|(^|/)\.git/|(^|/)\.env[^/]*/?$|\.tsbuildinfo$|apps/web|packages/test-db|(^|/)tooling/' files.txt; then
+            echo 'These paths must not be in the image.'
+            exit 1
+          fi
+      - name: The SBOM lists what ships, and no development tools
+        run: |
+          jq -e '.spdxVersion == "SPDX-2.3"' sbom.spdx.json
+          jq -r '.packages[].name' sbom.spdx.json > packages.txt
+          for name in hono pg pino drizzle-orm; do grep -qx "$name" packages.txt || { echo "missing: $name"; exit 1; }; done
+          jq -e '[.packages[].externalRefs[]?.referenceLocator | select(startswith("pkg:deb/debian/"))] | length > 0' sbom.spdx.json
+          if grep -xE 'vitest|typescript|typescript-eslint|eslint|prettier|turbo|drizzle-kit|testcontainers|openapi-typescript|@tactus/test-db|@tactus/eslint-plugin|fast-check' packages.txt; then
+            echo 'These development packages must not be in the image.'
+            exit 1
+          fi
+
+      # The gate (S7): Grype exits non-zero on any High-or-above finding that .grype.yaml doesn't except.
+      - name: Scan the SBOM
+        run: docker run --rm -v "$PWD:/w:ro" "$GRYPE_IMAGE" sbom:/w/sbom.spdx.json --config /w/.grype.yaml -o sarif > grype.sarif
+      - name: Show the findings
+        if: always()
+        run: |
+          [ -s grype.sarif ] || exit 0
+          jq -r '.runs[].results | "\(length) findings", (.[] | "\(.ruleId): \(.message.text)")' grype.sarif
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: always()
+        with:
+          sarif_file: grype.sarif
+          category: image
+      # #45 promotes this archive by digest, and #46 deploys previews from it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-image
+          path: |
+            app.oci.tar
+            digest.txt
+            sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 30

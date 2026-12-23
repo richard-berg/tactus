@@ -1,0 +1,43 @@
+name: Image rescan
+
+# Scans main's image every week, so a vulnerability published after its merge still surfaces (ADR-021).
+on:
+  schedule:
+    - cron: '0 11 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  image-rescan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILDKIT_IMAGE: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      SYFT_IMAGE: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+      GRYPE_IMAGE: anchore/grype:v0.122.1@sha256:661583704a253c0448ed63998b5ea2cd9d5a76ee71eedc4aed439b8ce3e93a1c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-image
+        with:
+          revision: ${{ github.sha }}
+      - name: Scan the SBOM
+        run: docker run --rm -v "$PWD:/w:ro" "$GRYPE_IMAGE" sbom:/w/sbom.spdx.json --config /w/.grype.yaml -o sarif > grype.sarif
+      - name: Show the findings
+        if: always()
+        run: |
+          [ -s grype.sarif ] || exit 0
+          jq -r '.runs[].results | "\(length) findings", (.[] | "\(.ruleId): \(.message.text)")' grype.sarif
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: always()
+        with:
+          sarif_file: grype.sarif
+          category: image
