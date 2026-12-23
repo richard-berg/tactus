@@ -8,7 +8,13 @@ import tseslint from 'typescript-eslint';
 /** Adapters that convert between Date and Temporal at a library boundary (ADR-025). */
 const DATE_ADAPTERS = /** @type {string[]} */ ([]);
 
-export const ignores = ['**/dist/', '**/coverage/'];
+export const ignores = [
+  '**/dist/',
+  '**/coverage/',
+  // The driver's subagents build in worktrees here (.claude/agents/builder.md).
+  '.claude/worktrees/',
+  '.pnpm-store/',
+];
 
 /** Also run by eslint.hard-rules.config.js, which ignores inline disable comments. */
 export const hardRules = defineConfig(

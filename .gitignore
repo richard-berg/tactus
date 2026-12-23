@@ -4,3 +4,7 @@ coverage/
 .turbo/
 *.tsbuildinfo
 .eslintcache
+# The driver's subagents build in worktrees here (.claude/agents/builder.md).
+.claude/worktrees/
+# pnpm puts its store here when the checkout is on another volume than the home folder (the devcontainer).
+.pnpm-store/

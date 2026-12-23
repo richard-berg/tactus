@@ -32,6 +32,9 @@
     // the container: a saved key in ~/.pi/agent/auth.json takes precedence over this variable.
     "OPENROUTER_API_KEY": "${localEnv:OPENROUTER_API_KEY_TACTUS}",
     "TURBO_TELEMETRY_DISABLED": "1",
+    // Claude Code (the driver, scripts/drive.sh) keeps its login, settings, and logs in ~/.claude, a volume, so
+    // `claude` + /login once survives rebuilds. CLAUDE_CONFIG_DIR puts its ~/.claude.json there too.
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
     // Pi copies through the terminal (OSC 52), which VS Code hands to the host clipboard. VS Code sets
     // WAYLAND_DISPLAY to its own socket, so without this Pi tries wl-copy (not installed) and gives up.
     "PI_CLIPBOARD_OSC52": "1",
@@ -43,11 +46,19 @@
   // postCreate needs no credentials: tools, the root-owned volumes' ownership, and the gh wrapper.
   // Pi is a managed install (pi.dev/install.sh: the latest release with its pinned dependency tree) on
   // the ~/.pi volume, installed only if the volume has none, so `pi update` persists across rebuilds.
-  "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi; npm install -g pnpm@12; [ -x ~/.pi/agent/bin/pi ] || { curl -fsSL https://pi.dev/install.sh -o /tmp/pi-install.sh && sh /tmp/pi-install.sh </dev/null; }; printf \"%s\\n\" \"#!/bin/sh\" \"# tactus-gh-token: asks the git helper VS Code forwards for a token on every call (.devcontainer/README.md).\" \"[ -n \\\"\\$GH_TOKEN\\\" ] || GH_TOKEN=\\$(printf \\\"protocol=https\\nhost=github.com\\n\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\" \"export GH_TOKEN\" \"exec /usr/bin/gh \\\"\\$@\\\"\" | sudo tee /usr/local/bin/gh >/dev/null; sudo chmod 755 /usr/local/bin/gh'",
-  // Clone once, with VS Code attached (its credential forwarding is only certain then). Skipped when
+  "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi /home/vscode/.claude /home/vscode/.tactus; npm install -g pnpm@12 @anthropic-ai/claude-code; [ -x ~/.pi/agent/bin/pi ] || { curl -fsSL https://pi.dev/install.sh -o /tmp/pi-install.sh && sh /tmp/pi-install.sh </dev/null; }; printf \"%s\\n\" \"#!/bin/sh\" \"# tactus-gh-token: asks the git helper VS Code forwards for a token on every call (.devcontainer/README.md).\" \"[ -n \\\"\\$GH_TOKEN\\\" ] || GH_TOKEN=\\$(printf \\\"protocol=https\\nhost=github.com\\n\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\" \"export GH_TOKEN\" \"exec /usr/bin/gh \\\"\\$@\\\"\" | sudo tee /usr/local/bin/gh >/dev/null; sudo chmod 755 /usr/local/bin/gh'",
+  // Every attach: drop the github.com credential sections VS Code copies in from the host's .gitconfig (`gh auth
+  // setup-git` points them at gh.exe). They reset git's helper list, so every pull and push tried gh.exe and printed
+  // two "not found" lines into every agent's output before falling back to VS Code's helper, which stays.
+  // Then clone once, with VS Code attached (its credential forwarding is only certain then). Skipped when
   // the clone already exists, so later attaches are instant; run `pnpm install` yourself after a pull.
-  "postAttachCommand": "bash -c '[ -d .git ] && exit 0; set -e; git clone https://github.com/richard-berg/tactus.git .; git config user.name \"Tactus agent (Pi)\"; git config user.email agent@jointactus.com; pnpm install --frozen-lockfile'",
+  "postAttachCommand": "bash -c 'for s in github.com gist.github.com; do git config --global --remove-section credential.https://$s 2>/dev/null; done; [ -d .git ] && exit 0; set -e; git clone https://github.com/richard-berg/tactus.git .; git config user.name \"Tactus agent (Pi, deepseek-flash)\"; git config user.email pi-deepseek-flash@jointactus.com; pnpm install --frozen-lockfile'",
   // Pi keeps sessions and settings under ~/.pi; a named volume keeps them across rebuilds.
-  "mounts": ["source=tactus-pi-home,target=/home/vscode/.pi,type=volume"],
+  "mounts": [
+    "source=tactus-pi-home,target=/home/vscode/.pi,type=volume",
+    "source=tactus-claude-home,target=/home/vscode/.claude,type=volume",
+    // The driver's logs, STOP file, and review queue (scripts/drive.sh).
+    "source=tactus-state,target=/home/vscode/.tactus,type=volume"
+  ],
   "remoteUser": "vscode"
 }

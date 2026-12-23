@@ -52,7 +52,7 @@ test.each([
   expect(owners().get(path)).toEqual([OPERATOR]);
 });
 
-test('the Pi guard protects every CODEOWNERS path (work lands on main without review)', () => {
+test('the Pi guard protects every CODEOWNERS path (builds land without a person reading them)', () => {
   const guard = readFileSync('.pi/extensions/guard/rules.ts', 'utf8');
   for (const pattern of owners().keys()) {
     if (pattern === '/packages/db/migrations/') continue; // the guard refuses landed files outright

@@ -9,32 +9,42 @@ export interface ToolCall {
   toolName: string;
   /** Repo-relative, forward slashes (read, write, edit). */
   path?: string | undefined;
-  /** bash */
+  /** bash, powershell */
   command?: string | undefined;
 }
 
-/** Need the operator's yes. Mirrors .github/CODEOWNERS; scripts/review-gates.test.ts checks that. */
-export const OPERATOR_PATHS = [
+/** The agent harness and the gates: not a Pi driver's to change either (scripts/driver-guard.ts). */
+export const HARNESS_PATHS = [
   '.github/',
-  'infra/',
   'scripts/',
-  'apps/api/src/auth/',
-  'packages/audience/',
-  'packages/commands/src/people/go-live-gates.ts',
   'eslint.config.js',
   'eslint.hard-rules.config.js',
   'tooling/eslint-plugin-tactus/',
   'pnpm-workspace.yaml',
   'renovate.json',
   'AGENTS.md',
-  // Settled decisions and the agent harness itself.
-  'docs/technical-design.md',
-  'docs/product-requirements.md',
-  'docs/decisions/',
   '.pi/',
   '.agents/',
   '.claude/',
   '.devcontainer/',
+] as const;
+
+/** Security-sensitive code: a strong model writes it, and it goes through the deep-review queue (ADR-021). */
+export const SENSITIVE_PATHS = [
+  'infra/',
+  'apps/api/src/auth/',
+  'packages/audience/',
+  'packages/commands/src/people/go-live-gates.ts',
+] as const;
+
+/** Need the operator's yes. Mirrors .github/CODEOWNERS; scripts/review-gates.test.ts checks that. */
+export const OPERATOR_PATHS = [
+  ...HARNESS_PATHS,
+  ...SENSITIVE_PATHS,
+  // Settled decisions.
+  'docs/technical-design.md',
+  'docs/product-requirements.md',
+  'docs/decisions/',
 ] as const;
 
 const UNREADABLE: readonly [RegExp, string][] = [
@@ -52,11 +62,41 @@ const UNREADABLE: readonly [RegExp, string][] = [
   ],
 ];
 
+/** Never allowed, for a builder or a driver (scripts/driver-guard.ts), on either harness. */
+export const SHARED_REFUSED: readonly [RegExp, string][] = [
+  [
+    // `2>&1` is fine. A pipe or a redirect to a file shows nothing until the run exits: #58's
+    // builder piped it into tail, a hung run sat silent for 20 minutes, and then it redirected instead.
+    /\bpnpm\s+(?:run\s+)?verify\b(?:[^\n|;&>]|\d*>&\d)*(?:\||&>|>(?!&))/,
+    'run `pnpm verify` as is: it already prints only failures, and a pipe or a redirect hides its progress until it exits',
+  ],
+  [
+    // A pipe hands on tail's exit code, so `git pull --rebase | tail && git push | tail` pushes after a
+    // failed rebase and reports success either way (seen in honest-onions). `||` and `2>&1` are fine.
+    /\bgit\s+(?:push|pull)\b(?:[^\n|;&>]|\d*>&\d)*(?:\|(?!\|)|&>|>(?!&))/,
+    'run `git pull` and `git push` as is: a pipe or a redirect hides their exit code, so a failed pull or push looks like success',
+  ],
+  [
+    /--suppress-(all|rule)\b|--prune-suppressions\b/,
+    'lint suppressions are the operator’s; fix the code or stop and ask',
+  ],
+];
+
 /** Never allowed. */
 const BASH_REFUSED: readonly [RegExp, string][] = [
   [
     /\bgit\s+push\b[^\n]*(--force|\s-f\b|\s\+\S)/,
     'force-push rewrites shared history',
+  ],
+  [
+    // Builds land as PRs (ADR-020): a builder pushes its own branch only.
+    /\bgit\s+push\b(?![^\n|;&]*\sorigin\s+pi\/\d+(?:\s+(?:-[\w-]+|\d*>&\d))*\s*(?:$|[\n;&|]))/,
+    'push only your own branch, `git push -u origin pi/<n>`: never main',
+  ],
+  [
+    // Other sessions may be editing the same checkout: stage the paths you changed, by name.
+    /\bgit\s+(add\s+(-A\b|--all\b|-u\b|--update\b|\.(?=\s|$|;|&))|commit\s+[^\n]*?(?<=\s)-[a-zA-Z]*a)/,
+    'commit with explicit paths (`git add <path> …`), never everything',
   ],
   [/--no-verify\b/, 'hooks and checks are never skipped'],
   [
@@ -65,22 +105,17 @@ const BASH_REFUSED: readonly [RegExp, string][] = [
   ],
   [
     // `gh auth status` is fine; `token` prints the credential, the rest change who gh is.
-    /\bgh\s+(secret|auth\s+(token|login|logout|refresh|switch|setup-git)|repo\s+(delete|edit|rename))\b/,
+    /\bgh\s+(secret|auth\s+(token|login|logout|refresh|switch|setup-git)|repo\s+(delete|edit|rename)|pr\s+merge)\b/,
     'operator-only GitHub action',
   ],
-  [
-    // `2>&1` is fine. A pipe or a redirect to a file shows nothing until the run exits: #58's
-    // builder piped it into tail, a hung run sat silent for 20 minutes, and then it redirected instead.
-    /\bpnpm\s+(?:run\s+)?verify\b(?:[^\n|;&>]|\d*>&\d)*(?:\||&>|>(?!&))/,
-    'run `pnpm verify` as is: it already prints only failures, and a pipe or a redirect hides its progress until it exits',
-  ],
+  ...SHARED_REFUSED,
   [
     /\b(cat|head|tail|less|more|sed|awk|grep|rg)\b[^\n|;&]*_snapshot\.json/,
     'Drizzle snapshots are generated; read packages/db/src/schema instead',
   ],
 ];
 
-/** Allowed only with the operator's yes: these discard or rewrite work, or change the tracker. */
+/** Allowed only with the operator's yes: these discard or rewrite work, or change dependencies or the tracker. */
 const BASH_ASK: readonly [RegExp, string][] = [
   [/\bgit\s+reset\s+--hard\b/, 'git reset --hard'],
   [/\bgit\s+clean\s+-[a-z]*f/, 'git clean'],
@@ -89,6 +124,10 @@ const BASH_ASK: readonly [RegExp, string][] = [
     'discarding uncommitted changes',
   ],
   [/\bgit\s+commit\b[^\n]*--amend\b/, 'amending a commit'],
+  [
+    /\b(pnpm|npm|yarn)\b[^\n|;&]*?\s(add|remove|rm|uninstall|update|up|upgrade|i\s+(?!-)\S|install\s+(?!-)\S)/,
+    'changing dependencies',
+  ],
   [
     /\bgh\s+(issue\s+(close|delete|edit)|project\s|api\s+-X\s*(DELETE|PATCH|PUT|POST))/,
     'changing GitHub issues or the project',
@@ -99,6 +138,17 @@ const BASH_ASK: readonly [RegExp, string][] = [
 const BASH_WRITES =
   /(>|\btee\b|\bsed\s+-i|\bmv\b|\brm\b|\bcp\b|\btruncate\b|\bperl\s+-i)/;
 const HARMLESS_REDIRECTS = /\d*>>?\s*&\d|\d*>>?\s*\/dev\/null/g;
+/**
+ * Heredoc bodies and quoted strings: text, not shell. A `=>` in a `node -e '…'` read, or "mv" in a commit message,
+ * isn't a write (honest-onions builders were refused for both, and reworded messages to dodge it).
+ */
+const QUOTED =
+  /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\2(?=\n|$)|'[^']*'|"(?:[^"\\]|\\.)*"/g;
+/**
+ * Heredoc bodies alone: the path a write names is looked for outside them. Quoted text still counts there, since
+ * `> "scripts/x.ts"` is a write to it.
+ */
+const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\2(?=\n|$)/g;
 const MIGRATION_PATHS = /packages\/db\/migrations\/[\w./-]+/g;
 
 export function isOperatorPath(path: string): boolean {
@@ -135,7 +185,11 @@ export function decide(
     if (isOperatorPath(call.path)) return { action: 'ask', what: call.path };
   }
 
-  if (call.toolName === 'bash' && call.command) {
+  // Pi on a Windows host runs commands through a `powershell` tool with the same `command` input.
+  if (
+    (call.toolName === 'bash' || call.toolName === 'powershell') &&
+    call.command
+  ) {
     const command = call.command;
     // Quote what matched: a refused compound command runs none of its parts, and without the
     // fragment a model blames the wrong one (it once took `gh issue view` for operator-only).
@@ -149,11 +203,16 @@ export function decide(
     }
     for (const [pattern, what] of BASH_ASK)
       if (pattern.test(command)) return { action: 'ask', what };
-    if (BASH_WRITES.test(command.replace(HARMLESS_REDIRECTS, ''))) {
-      for (const path of command.match(MIGRATION_PATHS) ?? [])
+    if (
+      BASH_WRITES.test(
+        command.replace(QUOTED, "''").replace(HARMLESS_REDIRECTS, ''),
+      )
+    ) {
+      const shell = command.replace(HEREDOC, '');
+      for (const path of shell.match(MIGRATION_PATHS) ?? [])
         if (landed(path))
           return { action: 'block', reason: landedMigrationMessage(path) };
-      const named = OPERATOR_PATHS.find((p) => command.includes(p));
+      const named = OPERATOR_PATHS.find((p) => shell.includes(p));
       if (named) return { action: 'ask', what: `${named} (via bash)` };
     }
   }

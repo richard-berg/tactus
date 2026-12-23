@@ -5,7 +5,8 @@
 //   pnpm pi:usage --since 2026-12-01  only calls on or after that UTC date
 //   pnpm pi:usage --all               every project on this machine (grouped by project too)
 // Sessions live in $PI_CODING_AGENT_DIR/sessions, else ~/.pi/agent/sessions. Inside the devcontainer
-// they're on its own volume, so run it there to see container sessions.
+// they're on its own volume, so run it there to see container sessions. Unattended builds (`pnpm pi:runs`)
+// run in worktrees outside the repo, but their sessions sit in sessions/runs/<issue>/, so they count too.
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -52,6 +53,11 @@ function text(content: unknown): string {
         : '',
     )
     .join(' ');
+}
+
+/** The issue of an unattended build's session, from its path under sessions/ (runs/<issue>/…), if it is one. */
+export function runsIssue(relativePath: string): string | undefined {
+  return /^runs[\\/](\d+)[\\/]/.exec(relativePath)?.[1];
 }
 
 /** The billed calls in one session file (every branch of the session tree was billed). */
@@ -183,7 +189,14 @@ if (import.meta.main) {
   );
   const calls = readdirSync(sessions, { recursive: true, encoding: 'utf8' })
     .filter((name) => name.endsWith('.jsonl'))
-    .flatMap((name) => sessionCalls(readFileSync(join(sessions, name), 'utf8')))
+    .flatMap((name) => {
+      const calls = sessionCalls(readFileSync(join(sessions, name), 'utf8'));
+      const issue = runsIssue(name);
+      // pi:runs builds this repo, in a worktree: count it as the repo, under the issue it built.
+      return issue === undefined
+        ? calls
+        : calls.map((c) => ({ ...c, project: root, issue: `#${issue}` }));
+    })
     .filter((c) => all || resolve(c.project) === root)
     .filter(
       (c) =>

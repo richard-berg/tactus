@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { sessionCalls, summarize } from './pi-usage.js';
+import { runsIssue, sessionCalls, summarize } from './pi-usage.js';
 
 const session = [
   { type: 'session', cwd: 'C:\\Code\\tactus' },
@@ -73,4 +73,10 @@ test('summarizes cost and the share of input served from cache, most expensive f
     calls: 2,
     cost: 0.003,
   });
+});
+
+test('an unattended build’s session counts under its issue', () => {
+  expect(runsIssue('runs/173/2026-12-20T12-32-01-1/x.jsonl')).toBe('173');
+  expect(runsIssue('runs\\173\\2026-12-20T12-32-01-1\\x.jsonl')).toBe('173');
+  expect(runsIssue('--workspaces-tactus--/x.jsonl')).toBeUndefined();
 });

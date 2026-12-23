@@ -423,11 +423,10 @@ Likely attack vectors for this project, most likely first:
   - Image scanning and an SBOM for each image.
     - **Interview (2026-11-01):** Grype fails the build on **every** High-or-above finding, fixable or not. Unfixable base-image CVEs go in a documented exceptions file that the operator reviews. Provenance and SBOM attestations start once the repo is public (#98).
 - **Pipeline:**
-  - `main` is protected and **only the operator merges**.
-  - CODEOWNERS require the operator's review on `.github/`, `infra/`, migrations, auth code, and the audience compiler.
+  - `main` is protected: changes land only through a PR with green CI. **The driver merges them (operator's decision, 2026-12-23; revisit before the first import of real Cantori data, #83).** It replaces "only the operator merges".
+  - Changes to CODEOWNERS paths (`.github/`, `infra/`, migrations, auth code, the audience compiler, and the rest below) get a **deep review after they land**, by a strong model and then the operator (ADR-020, "Deep reviews"). The queue must be empty before that first import.
     - **Paths (2026-10-11, #18):** `.github/`, `infra/`, `scripts/`, `packages/db/migrations/`, `apps/api/src/auth/`, `packages/audience/`, the hard-rule lint setup (`eslint.config.js`, `eslint.hard-rules.config.js`, `tooling/eslint-plugin-tactus/`), the supply-chain config (`pnpm-workspace.yaml`, `renovate.json`), and `AGENTS.md`.
-    - **Not enforced yet:** the repo is private on GitHub Free, which offers neither branch protection nor CODEOWNERS. Also, agent PRs are opened from the operator's own account, and GitHub never asks an author to review their own PR. Enforcement needs a public repo and a separate agent identity.
-      - **Interview (2026-11-01):** #98 makes the repo public, which code scanning needs too. GitHub Pro is dropped as an option: it adds neither code scanning nor dependency review.
+    - **What this doesn't stop:** the driver acts with the operator's own GitHub token, so the ruleset can't tell them apart, and `scripts/driver-guard.ts` stops mistakes, not an adversary with a shell. A separate agent identity (#98) would close that gap, and would let GitHub enforce CODEOWNERS review before a merge.
   - Agent environments hold no staging or production secrets.
   - Production deploys go through a GitHub Environment that requires approval.
   - Workload Identity Federation is scoped to `main` plus that environment.
@@ -563,17 +562,20 @@ Likely attack vectors for this project, most likely first:
     - Every new invariant has a test.
     - Every new dependency is justified in the PR.
     - UI PRs include screenshots.
-    - The operator merged it.
-  - **Interim: unattended queue runs (2026-11-01).** Until release or outside collaboration, there are no PRs: agents commit validated work straight to `main` and close the issue. The operator's review moves to epic recaps.
-    - An agent session works through the queue in order with `.github/prompts/work-queue.prompt.md`, using `scripts/agent-queue.ps1` to find the next issue.
-    - The agent does the post-merge spec re-check itself. It adapts to small drift and records it.
-    - It stops for the operator only for a serious gap: a conflict with an ADR or hard rule, an open question, a needed lint exception, an operator action, or CI it can't fix. Otherwise it stops when an epic is done, with a recap.
+    - Its PR is merged with green CI, and a code-owned or `sensitive-data` change is in the deep-review queue.
+  - **The driver (2026-12-23).** An autonomous session works through the queue: `pnpm drive` in the devcontainer, one fresh session per iteration (`scripts/drive.sh`, `.claude/skills/drive`). It replaces the interim queue runs of 2026-11-01, which committed straight to `main`. It's ported from honest-onions.
+    - **Everything lands as a squashed PR, and the driver merges every PR that's green,** migrations and auth code included (operator's decision, 2026-12-23). CI is the gate before the merge; reviews come after it. **Revisit this before the first import of real Cantori data (#83).**
+    - **Who builds:** Pi, from Agent briefs, or Claude Code subagents straight from the issue (`--agent pi|claude`). Each issue gets one attempt and one retry. After that a strong model looks at it (`needs-review`).
+    - **Who drives:** Claude, or Pi when Claude's usage is spent (`--driver claude|pi`). A Pi driver leaves reviews, the harness, and security-sensitive code to Claude.
+    - **What doesn't change:** only the operator sets new work to Ready (the agent gate above), and the driver returns an issue to Ready only for a retry.
+    - **What it asks the operator:** real decisions and intractable problems, as issues labeled `needs-operator`. It never waits for the answer; it works on something else.
+    - **Deep reviews (operator's decision, 2026-12-23).** Merged changes that deserve more than the sampled review wait in a queue: every PR that touches a `.github/CODEOWNERS` path, or whose issue is `sensitive-data`. `scripts/deep-review.ts` finds them from git history, so no merge can skip the queue, and labels on the PR say where each stands: `deep-review` (a strong model attacks it and comments what it found and what it wants to ask), `operator-interview` (the operator goes through it with `/deep-review`), then `deep-reviewed`. The driver can't finish one: `scripts/driver-guard.ts` refuses that label. **The queue must be empty before the first import of real Cantori data (#83).**
   - **Cheap-model builders (2026-11-27).** Routine building moves to inexpensive models (DeepSeek, driven from Pi), paired with the operator. Strong models (Claude) prepare and review the work but don't build it. Because a cheap builder fills gaps with guesses, the judgment moves upstream:
     - **The Agent brief.** Before a cheap model builds an issue, a strong model hardens it with `.claude/skills/harden-spec` once its blockers have landed. It verifies every contract against `main`, makes every decision, and writes the acceptance tests to `specs/<n>/`. Then it appends an Agent brief (exact reads, files, contracts, steps, and traps) and labels the issue `agent-brief`. Cheap models build only issues that `agent-queue.ps1 -Briefed` lists. This replaces the agent's own post-merge spec re-check for those issues.
     - **Provided tests are the contract.** The builder `git mv`s them into place and may not weaken them, so any change to one shows as a rename with edits in review.
     - **Harness.** `AGENTS.md` is short and stable: rules with the "how", and an index of docs instead of required reading. That keeps the cached prompt prefix identical across sessions. Recipes live in `.agents/skills/`, and `/issue <n>` (`.pi/prompts/issue.md`) is the pairing flow. Its gates are: plan → operator OK → build → self-review → operator OK → push. `pnpm verify` is the single check. It formats, scopes to the changed packages, and prints only failures. Pi has no permission system, so `.pi/extensions/guard/` gates CODEOWNERS paths, landed migrations, and destructive git, and sessions run in `.devcontainer/` with a repo-scoped token.
     - **Mechanical gates replace review where they can.** For example, CI fails on any edit to a landed migration (`scripts/check-migrations.ts`). A domain rule a cheap model keeps getting wrong should become a lint rule, a schema check, or a test, not more prose.
-    - **Review cadence.** The operator reviews each diff while pairing. Each week, a strong-model session runs `/code-review` over the week's commits and hardens the next briefs.
+    - **Review cadence (revised 2026-12-23).** A strong model reviews a sample after every 10 builds, and any build that failed twice (`.claude/skills/review-builds`). The driver starts these reviews, and the deep reviews, itself.
   - **Views, created by hand because the API can't create them:**
 
     | View | Layout | Filter / grouping |
