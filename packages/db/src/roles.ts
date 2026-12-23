@@ -6,11 +6,13 @@ import { escapeIdentifier, escapeLiteral, type ClientBase } from 'pg';
 export const ROLES = {
   app: 'tactus_app',
   migrator: 'tactus_migrator',
+  /** graphile-worker's queue (#156): no privileges outside `graphile_worker`. */
+  worker: 'tactus_worker',
 } as const;
 
 export type RoleKey = keyof typeof ROLES;
 
-// Both roles get exactly these attributes. Keys are `pg_roles` columns.
+// Every role gets exactly these attributes. Keys are `pg_roles` columns.
 const ATTRIBUTES = [
   ['rolcanlogin', 'LOGIN', true],
   ['rolsuper', 'SUPERUSER', false],
@@ -51,15 +53,16 @@ async function scramVerifier(password: string): Promise<string> {
 }
 
 /**
- * Creates `tactus_app` and `tactus_migrator`, or corrects their attributes and resets their
- * passwords if they exist (ADR-021). Run it as an admin before `migrate()`. It's idempotent.
+ * Creates `tactus_app`, `tactus_migrator`, and `tactus_worker`, or corrects their attributes and resets their
+ * passwords if they exist (ADR-021). Run it as an admin before `migrate()`. It's idempotent, and
+ * it takes `tactus_worker` out of any role it was made a member of.
  * Passwords must be non-empty printable ASCII; only their SCRAM verifiers are sent to Postgres.
  */
 export async function bootstrapRoles(
   admin: ClientBase,
-  passwords: { app: string; migrator: string },
+  passwords: { app: string; migrator: string; worker: string },
 ): Promise<void> {
-  for (const key of ['migrator', 'app'] as const) {
+  for (const key of ['migrator', 'app', 'worker'] as const) {
     // Empty means no password to Postgres, which would block login. The message never includes it.
     if (!/^[\x20-\x7e]+$/.test(passwords[key])) {
       throw Object.assign(
@@ -70,7 +73,7 @@ export async function bootstrapRoles(
       );
     }
   }
-  for (const key of ['migrator', 'app'] as const) {
+  for (const key of ['migrator', 'app', 'worker'] as const) {
     const role = ROLES[key];
     const password = `PASSWORD ${escapeLiteral(await scramVerifier(passwords[key]))}`;
     const { rows } = await admin.query<Record<Attribute, boolean>>(
@@ -92,6 +95,23 @@ export async function bootstrapRoles(
     ).map(([, name, on]) => keyword(name, on));
     await admin.query(
       `ALTER ROLE ${escapeIdentifier(role)} WITH ${[...changes, password].join(' ')}`,
+    );
+  }
+  await revokeMemberships(admin, ROLES.worker);
+}
+
+/** Takes `role` out of every role it's a member of (#156: the queue's role is a member of none). */
+async function revokeMemberships(admin: ClientBase, role: string) {
+  const { rows } = await admin.query<{ parent: string }>(
+    `select p.rolname as parent from pg_auth_members m
+     join pg_roles p on p.oid = m.roleid
+     join pg_roles r on r.oid = m.member
+     where r.rolname = $1`,
+    [role],
+  );
+  for (const { parent } of rows) {
+    await admin.query(
+      `REVOKE ${escapeIdentifier(parent)} FROM ${escapeIdentifier(role)}`,
     );
   }
 }
@@ -149,7 +169,17 @@ export async function checkRolePosture(
   for (const parent of current.member_of) {
     problems.push(`${name} is a member of ${parent}`);
   }
-  if (role === 'app') {
+  if (role === 'worker') {
+    // It would let the queue's role make schemas of its own.
+    const { rows: database } = await client.query<{ name: string }>(
+      `select current_database() as name
+       where has_database_privilege(current_database(), 'CREATE')`,
+    );
+    for (const row of database) {
+      problems.push(`${name} has CREATE on database ${row.name}`);
+    }
+  }
+  if (role === 'app' || role === 'worker') {
     for (const object of await ownedObjects(client, name)) {
       problems.push(`${name} owns ${object}`);
     }

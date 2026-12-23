@@ -21,6 +21,13 @@ export type {
   TaskDefinition,
   TaskPayload,
 } from './jobs.ts';
+export {
+  defineCron,
+  defineTaskHandler,
+  jobRegistryProblems,
+} from './jobs/define.ts';
+export type { CronHandler, JobContext, TaskHandler } from './jobs/define.ts';
+export { cronHandlers, taskHandlers } from './jobs/registry.ts';
 export * from './leave/index.ts';
 export * from './people/index.ts';
 export { commands } from './registry.ts';

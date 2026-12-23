@@ -225,7 +225,69 @@ async function workerSchema(client: ClientBase): Promise<string[]> {
   return problems;
 }
 
-/** The command layer's catalog checks. #156 appends its own. */
+/**
+ * `tactus_worker` (#156) works graphile-worker's queue and nothing else: no privilege in `public`
+ * (its own grants; what `PUBLIC` has counts only for data and `SECURITY DEFINER` functions),
+ * no `CREATE` on the database or any schema, and `USAGE` on `graphile_worker`. graphile-worker turns row level
+ * security on for its tables, so each needs a policy for the role, or it sees no jobs.
+ */
+async function workerRole(client: ClientBase): Promise<string[]> {
+  const held = await client.query<{ problem: string }>(
+    `select c.oid::regclass::text || ': ' || $1 || ' has ' || p.privilege as problem
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     cross join unnest($2::text[]) as p(privilege)
+     where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+       and case when p.privilege in ('UPDATE', 'REFERENCES', 'SELECT', 'INSERT')
+             then has_any_column_privilege($1, c.oid, p.privilege)
+             else has_table_privilege($1, c.oid, p.privilege)
+           end
+     union all
+     select c.oid::regclass::text || ': ' || $1 || ' has ' || p.privilege
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     cross join unnest($3::text[]) as p(privilege)
+     where n.nspname = 'public' and c.relkind = 'S' and has_sequence_privilege($1, c.oid, p.privilege)
+     union all
+     select f.oid::regprocedure::text || ': ' || $1 || ' has EXECUTE'
+     from pg_proc f join pg_namespace n on n.oid = f.pronamespace
+     where n.nspname = 'public' and has_function_privilege($1, f.oid, 'EXECUTE')
+       -- enqueueFunction() reports who else may run tactus_enqueue_job(), PUBLIC included.
+       and ((f.prosecdef and f.oid is distinct from to_regprocedure($5)) or exists (
+         select from aclexplode(f.proacl) a
+         where a.grantee = $1::regrole and a.privilege_type = 'EXECUTE'))
+     union all
+     select $1 || ' has ' || a.privilege_type || ' on schema public'
+     from pg_namespace n cross join lateral aclexplode(n.nspacl) a
+     where n.nspname = 'public' and a.grantee = $1::regrole and a.privilege_type = 'USAGE'
+     union all
+     select $1 || ' has CREATE on schema ' || n.nspname
+     from pg_namespace n
+     where n.nspname !~ '^pg_temp|^pg_toast_temp' and has_schema_privilege($1, n.oid, 'CREATE')
+     union all
+     select $1 || ' has CREATE on database ' || current_database()
+     where has_database_privilege($1, current_database(), 'CREATE')
+     union all
+     select $1 || ' lacks USAGE on schema ' || n.nspname
+     from pg_namespace n
+     where n.nspname = $4 and not has_schema_privilege($1, n.oid, 'USAGE')
+     union all
+     select c.oid::regclass::text || ': row level security has no policy for ' || $1
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = $4 and c.relrowsecurity
+       and not exists (select from pg_policy y
+                       where y.polrelid = c.oid and $1::regrole = any(y.polroles))
+     order by 1`,
+    [
+      ROLES.worker,
+      TABLE_PRIVILEGES,
+      SEQUENCE_PRIVILEGES,
+      WORKER_SCHEMA,
+      ENQUEUE_FUNCTION,
+    ],
+  );
+  return held.rows.map(({ problem }) => problem);
+}
+
+/** The command layer's catalog checks. */
 export const COMMAND_LAYER_CHECKS: readonly CommandLayerCheck[] = [
   { name: 'domain_event privileges', run: appPrivileges },
   { name: 'tactus_now()', run: nowFunction },
@@ -233,6 +295,7 @@ export const COMMAND_LAYER_CHECKS: readonly CommandLayerCheck[] = [
   { name: 'actor_purpose checks', run: actorPurposeChecks },
   { name: 'tactus_enqueue_job()', run: enqueueFunction },
   { name: 'graphile_worker privileges', run: workerSchema },
+  { name: 'tactus_worker privileges', run: workerRole },
 ];
 
 /**
@@ -246,6 +309,8 @@ export const COMMAND_LAYER_CHECKS: readonly CommandLayerCheck[] = [
  *   `search_path`, and be executable only by `tactus_app` (and its owner).
  * - The `graphile_worker` schema must exist, be owned by `tactus_migrator`, and give `tactus_app`
  *   no privilege on it or anything in it.
+ * - `tactus_worker` must hold nothing in `public`, `CREATE` on no schema, and `USAGE` on
+ *   `graphile_worker`, with a policy on each of its row-level-secured tables (#156).
  *
  * Returns one message per problem; an empty array means the database conforms.
  */

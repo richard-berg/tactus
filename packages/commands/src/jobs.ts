@@ -1,4 +1,4 @@
-// Jobs (#114, ADR-005, C4): task definitions and `tx.enqueue()`. Running jobs is #156's.
+// Jobs (#114, ADR-005, C4): task definitions and `tx.enqueue()`. Running jobs is jobs/ (#156).
 import { Temporal } from '@tactus/clock';
 import { encodeInstant, SESSION_SETTINGS, type Actor } from '@tactus/db';
 import { assertPayloadShape, type EventSource } from '@tactus/domain';
@@ -11,11 +11,14 @@ import { extensions } from './internal.ts';
 export const TASK_NAME_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 export const MAX_TASK_NAME_LENGTH = 128;
 
+const TASK = Symbol.for('tactus.task');
+
 /** A job type: its graphile-worker task identifier and its payload schema. */
 export interface TaskDefinition<
   N extends string = string,
   S extends z.ZodRawShape = z.ZodRawShape,
 > {
+  readonly [TASK]: true;
   readonly name: N;
   /** Parses the payload. Unknown keys are stripped. */
   readonly schema: z.ZodObject<S>;
@@ -40,7 +43,11 @@ export function defineTask<N extends string, S extends z.ZodRawShape>(
     );
   }
   assertPayloadShape(shape);
-  return { name, schema: z.object(shape) };
+  return { [TASK]: true, name, schema: z.object(shape) };
+}
+
+export function isTaskDefinition(value: unknown): value is TaskDefinition {
+  return typeof value === 'object' && value !== null && TASK in value;
 }
 
 export interface EnqueueOptions {

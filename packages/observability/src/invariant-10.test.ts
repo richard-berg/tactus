@@ -24,9 +24,15 @@ import {
 } from '@tactus/test-db/fixtures';
 import { and, DrizzleQueryError, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { Logger as GraphileLogger, runOnce } from 'graphile-worker';
 import type { Client } from 'pg';
 import { expect } from 'vitest';
-import { createLogger, redactionPolicy, type Logger } from './index.ts';
+import {
+  createLogger,
+  graphileLogFactory,
+  redactionPolicy,
+  type Logger,
+} from './index.ts';
 import { canary, captureLogs, expectNoCanaries } from './testing.ts';
 
 // Fixed, synthetic UUIDv7 values.
@@ -532,5 +538,69 @@ dbTest(
         }) as unknown,
       }),
     );
+  },
+);
+
+// Scenario "worker" (#156): graphile-worker quotes a failed job's error, and hands its logger the
+// job, payload included. Both go to the adapter, which keeps only the level and the scope's label.
+dbTest(
+  "invariant 10: graphile-worker's log lines never carry payloads or error text",
+  async ({ freshDb }) => {
+    const capture = captureLogs();
+    const log = createLogger({
+      clock: new FixedClock(Temporal.Instant.from('2026-11-01T12:00:00Z')),
+      policy: redactionPolicy([]),
+      level: 'trace',
+      destination: capture.destination,
+    });
+    const payload = canary('job_payload');
+    const message = canary('error_message');
+    const unfiltered: unknown[] = [];
+    const logger = new GraphileLogger((scope) => {
+      const write = graphileLogFactory(log)(scope);
+      return (level, text, meta) => {
+        unfiltered.push(text, meta);
+        write(level);
+      };
+    });
+    const worker = await freshDb.worker();
+    const add = (fail: boolean) =>
+      worker.query(
+        `select graphile_worker.add_job('synthetic.ping', $1::json)`,
+        [JSON.stringify({ note: payload, fail })],
+      );
+    const pool = freshDb.workerPool();
+    const drain = () =>
+      runOnce({
+        pgPool: pool,
+        logger,
+        noHandleSignals: true,
+        taskList: {
+          'synthetic.ping': (job) => {
+            if ((job as { fail: boolean }).fail) throw new Error(message);
+          },
+        },
+      });
+    await add(false);
+    await add(true);
+    await drain();
+    // The retry.
+    await worker.query(
+      `update graphile_worker._private_jobs set run_at = now() - interval '1 second'`,
+    );
+    await drain();
+
+    // Positive control: graphile-worker really did hand both to its logger.
+    const handed = JSON.stringify(unfiltered);
+    expect(handed).toContain(payload);
+    expect(handed).toContain(message);
+    expect(capture.records()).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        msg: 'graphile-worker',
+        scope: 'worker',
+      }) as unknown,
+    );
+    expectNoCanaries(capture.text(), [payload, message]);
   },
 );

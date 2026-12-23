@@ -30,6 +30,7 @@
     "@tactus/test-db": "workspace:*",
     "@types/pg": "^8.23.1",
     "drizzle-orm": "^0.45.3",
+    "graphile-worker": "^0.18.0",
     "pg": "^8.23.1"
   }
 }

@@ -64,6 +64,7 @@ async function bootstrap(
     },
     app: { user: ROLES.app, password: randomSecret() },
     migrator: { user: ROLES.migrator, password: randomSecret() },
+    worker: { user: ROLES.worker, password: randomSecret() },
   };
   const template = escapeIdentifier(TEMPLATE_DATABASE);
   const migrator = escapeIdentifier(ROLES.migrator);
@@ -77,6 +78,7 @@ async function bootstrap(
     await bootstrapRoles(admin, {
       app: config.app.password,
       migrator: config.migrator.password,
+      worker: config.worker.password,
     });
     // The migrator owns the databases, so it owns `public` too.
     await admin.query(`create database ${template} owner ${migrator}`);

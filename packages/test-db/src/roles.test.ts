@@ -45,7 +45,7 @@ async function roles(admin: Client): Promise<RoleRow[]> {
        r.rolcreaterole, r.rolreplication,
        array(select m.roleid::regrole::text from pg_auth_members m where m.member = r.oid) as member_of
      from pg_roles r where r.rolname = any($1) order by r.rolname`,
-    [[ROLES.app, ROLES.migrator]],
+    [[ROLES.app, ROLES.migrator, ROLES.worker]],
   );
   return rows;
 }
@@ -68,6 +68,7 @@ describe('bootstrapRoles()', () => {
       },
       app: { user: ROLES.app, password: '' },
       migrator: { user: ROLES.migrator, password: '' },
+      worker: { user: ROLES.worker, password: '' },
     };
     admin = await connect(config, config.superuser, config.superuser.database);
   }, 120_000);
@@ -94,18 +95,23 @@ describe('bootstrapRoles()', () => {
     }
   }
 
-  test('creates both roles with exactly the attributes; a second run changes nothing', async () => {
+  test('creates the three roles with exactly the attributes; a second run changes nothing', async () => {
     expect(await roles(admin)).toEqual([]);
-    const passwords = { app: AWKWARD_PASSWORD, migrator: randomSecret() };
+    const passwords = {
+      app: AWKWARD_PASSWORD,
+      migrator: randomSecret(),
+      worker: randomSecret(),
+    };
     await bootstrapRoles(admin, passwords);
     const created = await roles(admin);
     expect(created).toEqual([
       expectedRole(ROLES.app),
       expectedRole(ROLES.migrator),
+      expectedRole(ROLES.worker),
     ]);
     const { rows: oids } = await admin.query<{ oid: number }>(
       'select oid from pg_roles where rolname = any($1) order by rolname',
-      [[ROLES.app, ROLES.migrator]],
+      [[ROLES.app, ROLES.migrator, ROLES.worker]],
     );
 
     await bootstrapRoles(admin, passwords);
@@ -114,12 +120,12 @@ describe('bootstrapRoles()', () => {
       (
         await admin.query(
           'select oid from pg_roles where rolname = any($1) order by rolname',
-          [[ROLES.app, ROLES.migrator]],
+          [[ROLES.app, ROLES.migrator, ROLES.worker]],
         )
       ).rows,
     ).toEqual(oids);
 
-    for (const key of ['app', 'migrator'] as const) {
+    for (const key of ['app', 'migrator', 'worker'] as const) {
       const credentials = { user: ROLES[key], password: passwords[key] };
       expect(
         await as(credentials, (client) => checkRolePosture(client, key)),
@@ -128,7 +134,11 @@ describe('bootstrapRoles()', () => {
   });
 
   test('corrects wrong attributes and resets the passwords', async () => {
-    const old = { app: randomSecret(), migrator: randomSecret() };
+    const old = {
+      app: randomSecret(),
+      migrator: randomSecret(),
+      worker: randomSecret(),
+    };
     await bootstrapRoles(admin, old);
     for (const role of Object.values(ROLES)) {
       await admin.query(
@@ -138,15 +148,21 @@ describe('bootstrapRoles()', () => {
     expect((await roles(admin)).map((r) => r.rolbypassrls)).toEqual([
       true,
       true,
+      true,
     ]);
 
-    const passwords = { app: randomSecret(), migrator: AWKWARD_PASSWORD };
+    const passwords = {
+      app: randomSecret(),
+      migrator: AWKWARD_PASSWORD,
+      worker: randomSecret(),
+    };
     await bootstrapRoles(admin, passwords);
     expect(await roles(admin)).toEqual([
       expectedRole(ROLES.app),
       expectedRole(ROLES.migrator),
+      expectedRole(ROLES.worker),
     ]);
-    for (const key of ['app', 'migrator'] as const) {
+    for (const key of ['app', 'migrator', 'worker'] as const) {
       const user = ROLES[key];
       expect(
         await as({ user, password: passwords[key] }, async (client) => {
@@ -162,16 +178,54 @@ describe('bootstrapRoles()', () => {
     }
   });
 
+  // #156: the queue's role, drifted by hand.
+  test('corrects a drifted tactus_worker, and reports each drift', async () => {
+    const passwords = {
+      app: randomSecret(),
+      migrator: randomSecret(),
+      worker: randomSecret(),
+    };
+    await bootstrapRoles(admin, passwords);
+    const credentials = { user: ROLES.worker, password: passwords.worker };
+    const posture = () =>
+      as(credentials, (client) => checkRolePosture(client, 'worker'));
+    expect(await posture()).toEqual([]);
+
+    await admin.query(`alter role ${ROLES.worker} createdb`);
+    expect(await posture()).toEqual([`${ROLES.worker} has CREATEDB`]);
+    await bootstrapRoles(admin, passwords);
+    expect(await posture()).toEqual([]);
+
+    await admin.query(`grant pg_read_all_data to ${ROLES.worker}`);
+    expect(await posture()).toEqual([
+      `${ROLES.worker} is a member of pg_read_all_data`,
+    ]);
+    await bootstrapRoles(admin, passwords);
+    expect(await posture()).toEqual([]);
+
+    await admin.query('create table owned_by_worker (id uuid)');
+    await admin.query(`alter table owned_by_worker owner to ${ROLES.worker}`);
+    try {
+      expect(await posture()).toEqual([
+        `${ROLES.worker} owns table owned_by_worker`,
+      ]);
+    } finally {
+      await admin.query('drop table owned_by_worker');
+    }
+  });
+
   test('rejects an empty or non-ASCII password without touching the roles or echoing it', async () => {
     await bootstrapRoles(admin, {
       app: randomSecret(),
       migrator: randomSecret(),
+      worker: randomSecret(),
     });
     const before = await roles(admin);
     for (const bad of ['', 'pässwörd-synthetic']) {
       const error: unknown = await bootstrapRoles(admin, {
         app: randomSecret(),
         migrator: bad,
+        worker: randomSecret(),
       }).catch((thrown: unknown) => thrown);
       expect(error).toBeInstanceOf(Error);
       expect(error).toMatchObject({
@@ -184,7 +238,11 @@ describe('bootstrapRoles()', () => {
   });
 
   test('never sends a cleartext password to Postgres, only its SCRAM verifier', async () => {
-    const passwords = { app: AWKWARD_PASSWORD, migrator: randomSecret() };
+    const passwords = {
+      app: AWKWARD_PASSWORD,
+      migrator: randomSecret(),
+      worker: randomSecret(),
+    };
     const query = vi.spyOn(admin, 'query');
     try {
       await bootstrapRoles(admin, passwords);
@@ -208,13 +266,13 @@ describe('bootstrapRoles()', () => {
     }
     const { rows } = await admin.query<{ verifier: string }>(
       `select rolpassword as verifier from pg_authid where rolname = any($1)`,
-      [[ROLES.app, ROLES.migrator]],
+      [[ROLES.app, ROLES.migrator, ROLES.worker]],
     );
     for (const { verifier } of rows) {
       expect(verifier).toMatch(/^SCRAM-SHA-256\$4096:[^$]+\$[^:]+:.+$/);
     }
     // The verifiers work: both roles log in with their passwords.
-    for (const key of ['app', 'migrator'] as const) {
+    for (const key of ['app', 'migrator', 'worker'] as const) {
       await as({ user: ROLES[key], password: passwords[key] }, () =>
         Promise.resolve(),
       );
@@ -223,12 +281,15 @@ describe('bootstrapRoles()', () => {
 });
 
 dbTest(
-  'checkRolePosture() passes both bootstrapped roles',
+  'checkRolePosture() passes the bootstrapped roles',
   async ({ db, freshDb }) => {
     expect(await checkRolePosture(db, 'app')).toEqual([]);
     expect(
       await checkRolePosture(await freshDb.migrator(), 'migrator'),
     ).toEqual([]);
+    expect(await checkRolePosture(await freshDb.worker(), 'worker')).toEqual(
+      [],
+    );
   },
 );
 

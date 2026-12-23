@@ -34,8 +34,14 @@ export interface FreshDb {
   app(): Promise<Client>;
   /** A new connection logged in as the migrator role, which owns the schema. */
   migrator(): Promise<Client>;
+  /** A new connection logged in as the queue's role, `tactus_worker` (#156). */
+  worker(): Promise<Client>;
   /** A new pool of app-role connections (`max` defaults to 10), ended after the test. */
   appPool(options?: { max?: number }): Pool;
+  /** A new pool of `tactus_worker` connections, for graphile-worker, ended after the test. */
+  workerPool(options?: { max?: number }): Pool;
+  /** A connection string to this database, for code that reads one from its environment. */
+  url(role: 'app' | 'worker'): string;
 }
 
 export const dbTest = test
@@ -94,7 +100,19 @@ export const dbTest = test
     await admin.query(
       `create database ${escapeIdentifier(name)} template ${escapeIdentifier(TEMPLATE_DATABASE)} owner ${escapeIdentifier(ROLES.migrator)}`,
     );
-    const open = async (role: 'app' | 'migrator') => {
+    const poolOf = (role: 'app' | 'worker', max: number) => {
+      const pool = new Pool({
+        host: config.host,
+        port: config.port,
+        user: config[role].user,
+        password: config[role].password,
+        database: name,
+        max,
+      });
+      pools.push(pool);
+      return pool;
+    };
+    const open = async (role: 'app' | 'migrator' | 'worker') => {
       const client = await connect(config, config[role], name);
       clients.push(client);
       return client;
@@ -103,17 +121,12 @@ export const dbTest = test
       name,
       app: () => open('app'),
       migrator: () => open('migrator'),
-      appPool: ({ max = 10 } = {}) => {
-        const pool = new Pool({
-          host: config.host,
-          port: config.port,
-          user: config.app.user,
-          password: config.app.password,
-          database: name,
-          max,
-        });
-        pools.push(pool);
-        return pool;
+      worker: () => open('worker'),
+      appPool: ({ max = 10 } = {}) => poolOf('app', max),
+      workerPool: ({ max = 10 } = {}) => poolOf('worker', max),
+      url: (role) => {
+        const { user, password } = config[role];
+        return `postgresql://${user}:${encodeURIComponent(password)}@${config.host}:${String(config.port)}/${name}`;
       },
     };
     return freshDb;

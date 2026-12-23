@@ -8,7 +8,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 .",
-    "test": "vitest run --config ../../vitest.config.ts",
+    "test": "vitest run",
     "generate:openapi": "node --conditions=@tactus/source src/codegen/generate-client.ts"
   },
   "dependencies": {
@@ -18,12 +18,16 @@
     "@tactus/commands": "workspace:*",
     "@tactus/db": "workspace:*",
     "@tactus/observability": "workspace:*",
+    "graphile-worker": "^0.18.0",
     "hono": "^4.13.13",
+    "pg": "^8.23.1",
     "swagger-ui-dist": "^5.34.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tactus/api-client": "workspace:*",
+    "@tactus/test-db": "workspace:*",
+    "@types/pg": "^8.23.1",
     "openapi-typescript": "^7.13.0",
     "prettier": "^3.9.10"
   }

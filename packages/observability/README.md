@@ -60,6 +60,8 @@ A second test covers the audit trail (#27). It trips each of the audit trigger's
 
 A third test covers custom fields (#116). It writes a canary into a real `org_person.custom` (seeded by `seedCustomFields()`), reads the row back through Drizzle and `pg`, and logs it whole, inside an array, as `custom` alone, in `child()` bindings, and inside a real Drizzle error whose params echo it. `sensitiveColumns(schema)` includes `org_person.custom`, so the first test plants canaries in it too.
 
+A fifth scenario, `worker` (#156), runs a real graphile-worker with a canary in a payload and in a thrown error's message, through `graphileLogFactory()`.
+
 A fourth test file, [`src/invariant-10-app-error.test.ts`](src/invariant-10-app-error.test.ts), covers `AppError` (#104). For every `sensitive` column it puts a canary in `details`, under the column's property name and under its SQL name, in nested `details` (an object inside an array), and in a `cause`. It also logs an `AppError` whose `cause` is a real Drizzle or pg error that echoes a canary.
 
 To add a sink:
@@ -71,7 +73,7 @@ To add a sink:
 
 ## Exports
 
-- `@tactus/observability`: `AppError`, `createLogger`, `redact`, `redactionPolicy`, `REDACTED`, and the types `AppErrorOptions`, `Logger`, `LogFn`, `LogLevel`, `Message`, `LoggerOptions`, `RedactionPolicy`.
+- `@tactus/observability`: `AppError`, `createLogger`, `graphileLogFactory` (graphile-worker's log sink, which keeps only the level and scope label), `redact`, `redactionPolicy`, `REDACTED`, and the types `AppErrorOptions`, `Logger`, `LogFn`, `LogLevel`, `Message`, `LoggerOptions`, `RedactionPolicy`.
 - `@tactus/observability/testing`: `canary`, `expectNoCanaries`, `captureLogs`. For tests only.
 
 The package depends at runtime only on `@tactus/clock` and `pino`, not on `@tactus/db`, `drizzle-orm`, or `pg`. It recognizes database errors by shape.
