@@ -83,7 +83,7 @@ const STACK_FRAME =
   /^ {4}at (?:.* \((?:.*:\d+:\d+|native|<anonymous>|index \d+)\)|.*:\d+:\d+|<anonymous>)$/;
 
 /** Where the run of stack-frame lines that ends `text` begins, if it begins after `from`. */
-function trailingFrames(text: string, from: number): number {
+export function trailingFrames(text: string, from: number): number {
   let start = text.length;
   for (;;) {
     const newline = text.lastIndexOf('\n', start - 1);

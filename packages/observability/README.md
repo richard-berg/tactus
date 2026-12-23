@@ -39,6 +39,38 @@ Fields, `child()` bindings, and `err` all pass through `redact()` first. It retu
   - A pg data exception (SQLSTATE class `22`) also quotes the rejected input in its `message`, as in `invalid input syntax for type uuid: "<value>"`. The message is cut at the first `: `, any remaining quoted text becomes `"[redacted]"`, and the `stack` is rewritten to match, or dropped if it can't be.
 - **Hostile input:** circular references become `'[circular]'`, nesting deeper than 10 levels `'[truncated]'`, Buffers and typed arrays `'[binary <n> bytes]'`, BigInts strings, and throwing getters, `toJSON`s, and Proxies `'[unserializable]'`. Functions and symbols are omitted.
 
+## Cloud Logging format
+
+`createLogger({ …, format: 'cloud-logging', gcpProjectId, traceContext })` adds the fields [Cloud Logging reads](../../docs/technical-design.md#adr-014-hosting-gcp-cloud-run--cloud-sql). The default, `'tactus'`, is unchanged.
+
+- `severity`: `trace` and `debug` are `DEBUG`, `info` is `INFO`, `warn` is `WARNING`, `error` is `ERROR`, and `fatal` is `CRITICAL`.
+- `message`: a copy of `msg`.
+- `logging.googleapis.com/trace` (`projects/<gcpProjectId>/traces/<traceId>`), `…/spanId`, and `…/trace_sampled`, from `traceContext()`. They're added after redaction, and left out when it returns `undefined`, throws, or gives an ID that isn't valid hex.
+- `gcpProjectId` is required with `traceContext`. The package's logger doesn't depend on OpenTelemetry: the caller injects `traceContext`.
+
+## Sentry
+
+Two subpaths, so that the logger doesn't load the SDK:
+
+- **`@tactus/observability/sentry`:** `sentryOptions()` for `Sentry.init()`, `createSentryReporter()`, `noopErrorReporter`, and the `ErrorReporter` type. The options set `sendDefaultPii: false`, no local variables, no console integration, `extraErrorDataIntegration`, no trace headers on outgoing requests, and the four hooks. An unhandled rejection still ends the process, as it does without the SDK.
+- **`@tactus/observability/sentry-scrub`:** `scrubEvent`, `scrubBreadcrumb`, `scrubSpan`, and `stripUrl`. It imports only types from `@sentry/core`, so browser error reporting (#147) reuses it: **use these scrubbers for every Sentry client**, never a second copy.
+
+The hooks are the only path to Sentry:
+
+| Field | Treatment |
+|---|---|
+| `exception.values[*].value` | The `message` of the matching error (by its raw message, through `cause` and `errors`) after `redact()`; with no match, `redact()` of the string |
+| Stack frames | `vars` deleted. With an error to compare with, only frames from the stack's own frame lines are kept: Sentry's parser reads `at …` anywhere in a message as a frame |
+| `message`, `extra`, `contexts`, `tags`, `user` | `redact()`. Any object with a `query` string loses its `params`, and the context `extraErrorDataIntegration` builds is rebuilt from the redacted error |
+| `breadcrumbs` | `console` ones dropped; `message` and `data` redacted |
+| `request` | `headers` redacted; `data`, `cookies`, and `query_string` deleted |
+| URLs: `request.url`, `Referer`, `Location`, `transaction` (also in the envelope header), span descriptions, and `url`, `http.url`, `url.full`, `http.target` in data | Query, fragment, and userinfo removed |
+| Data keys for queries, fragments, bodies, and cookies | Deleted |
+
+Scrubbing never drops an event and never throws. If it fails, the event sent is `event_id`, `level`, the exception's type with the value `'[redacted]'`, and `tags.scrub_failed`.
+
+Redaction is by key here too, so a value in an error message is removed only where the message's shape gives it away (database errors). Keep messages literal, as below.
+
 ## Rules for callers
 
 - **Messages are string literals.** `log.info('saved')` and `log.info({ count }, 'saved')` compile; `` log.info(`saved ${count}`) ``, `'saved ' + id`, and `log.info(someString)` don't. Redaction works on keys, so a value in the message would get past it. Put values in fields. There are no printf-style arguments.
@@ -48,7 +80,7 @@ Fields, `child()` bindings, and `err` all pass through `redact()` first. It retu
 
 ## Adding a sink to the invariant-10 test
 
-Invariant 10 says `sensitive` values never reach logs, Sentry, email, or push. [`src/invariant-10.test.ts`](src/invariant-10.test.ts) enforces it for logs, and each new sink adds its scenario there (Sentry #50, mail #66 and #68, push #88). The harness is in `@tactus/observability/testing`:
+Invariant 10 says `sensitive` values never reach logs, Sentry, email, or push. [`src/invariant-10.test.ts`](src/invariant-10.test.ts) enforces it for logs and Sentry (#50, done: the real SDK with a capturing transport), and each new sink adds its scenario there (mail #66 and #68, push #88). The harness is in `@tactus/observability/testing`:
 
 - `canary(label)` returns a unique, recognizable stand-in for a sensitive value, such as `tactus-canary-private-note-1f3a9c2b`.
 - `expectNoCanaries(output, canaries)` searches strings, nested objects, Errors (including `stack` and `cause`), Maps, Sets, and Buffers, and fails naming each leaked canary with where it was found and the text around it.
@@ -75,9 +107,10 @@ To add a sink:
 
 ## Exports
 
-- `@tactus/observability`: `AppError`, `createLogger`, `graphileLogFactory` (graphile-worker's log sink, which keeps only the level and scope label), `redact`, `redactionPolicy`, `REDACTED`, and the types `AppErrorOptions`, `Logger`, `LogFn`, `LogLevel`, `Message`, `LoggerOptions`, `RedactionPolicy`.
+- `@tactus/observability/sentry` and `@tactus/observability/sentry-scrub`: see [Sentry](#sentry).
+- `@tactus/observability`: `AppError`, `createLogger`, `graphileLogFactory` (graphile-worker's log sink, which keeps only the level and scope label), `redact`, `redactionPolicy`, `REDACTED`, and the types `AppErrorOptions`, `Logger`, `LogFn`, `LogLevel`, `Message`, `LoggerOptions`, `RedactionPolicy`, `TraceContext`.
 - `@tactus/observability/testing`: `canary`, `expectNoCanaries`, `captureLogs`. For tests only.
 
-The package depends at runtime only on `@tactus/clock` and `pino`, not on `@tactus/db`, `drizzle-orm`, or `pg`. It recognizes database errors by shape.
+The package depends at runtime only on `@tactus/clock`, `pino`, and, for the `sentry` subpath, `@sentry/node`; not on `@tactus/db`, `drizzle-orm`, or `pg`. It recognizes database errors by shape.
 
 The tests need Docker for the database scenarios ([`@tactus/test-db`](../test-db/README.md)).

@@ -19,6 +19,8 @@ const INFRASTRUCTURE_MODULES = /** @type {string[]} */ ([
   'aws4fetch',
   'nodemailer',
   'nodemailer/lib/mail-composer',
+  // The Sentry SDK and its transport to the operator's DSN (#50).
+  '@sentry/node',
 ]);
 
 const TESTING_ENTRY_POINT =

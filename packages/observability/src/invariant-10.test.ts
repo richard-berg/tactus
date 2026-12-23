@@ -1,5 +1,6 @@
 // Invariant 10 (docs/domain-model.md): `sensitive` values never appear in logs, Sentry events,
-// emails, or push payloads. This test covers logs. Each sink adds its scenario here (README.md).
+// emails, or push payloads. This test covers logs and
+// Sentry. Each sink adds its scenario here (README.md).
 import { FixedClock, Temporal } from '@tactus/clock';
 import {
   encodeInstant,
@@ -8,6 +9,7 @@ import {
   SESSION_SETTINGS,
   type SensitiveColumn,
 } from '@tactus/db';
+import * as Sentry from '@sentry/node';
 import { dbTest } from '@tactus/test-db';
 import {
   asTenant,
@@ -28,11 +30,14 @@ import { Logger as GraphileLogger, runOnce } from 'graphile-worker';
 import type { Client } from 'pg';
 import { expect } from 'vitest';
 import {
+  AppError,
   createLogger,
   graphileLogFactory,
   redactionPolicy,
   type Logger,
+  type RedactionPolicy,
 } from './index.ts';
+import { sentryOptions } from './sentry.ts';
 import { canary, captureLogs, expectNoCanaries } from './testing.ts';
 
 // Fixed, synthetic UUIDv7 values.
@@ -603,4 +608,256 @@ dbTest(
     );
     expectNoCanaries(capture.text(), [payload, message]);
   },
+);
+
+// The Sentry sink (#50): the real SDK, built from sentryOptions(), with a capturing transport.
+
+const DSN = 'https://public@o0.ingest.invalid/0';
+
+/** A logger that writes nothing, to build each scenario's input. */
+const silent = createLogger({
+  clock: new FixedClock(Temporal.Instant.from('2026-11-01T12:00:00Z')),
+  policy: redactionPolicy([]),
+  destination: { write: () => undefined },
+});
+
+type Envelopes = string[];
+
+function startSentry(policy: RedactionPolicy, hooks: boolean): Envelopes {
+  const envelopes: Envelopes = [];
+  const options = sentryOptions({
+    dsn: DSN,
+    environment: 'test',
+    release: 'test',
+    tracesSampleRate: 1,
+    policy,
+    transport: () => ({
+      send: (envelope) => {
+        envelopes.push(JSON.stringify(envelope));
+        return Promise.resolve({});
+      },
+      flush: () => Promise.resolve(true),
+    }),
+  });
+  if (!hooks) {
+    delete options.beforeSend;
+    delete options.beforeSendTransaction;
+    delete options.beforeBreadcrumb;
+    delete options.beforeSendSpan;
+  }
+  Sentry.getCurrentScope().clearBreadcrumbs();
+  Sentry.getIsolationScope().clearBreadcrumbs();
+  Sentry.init(options);
+  return envelopes;
+}
+
+/** Everything the Sentry sink gets, for one canary. Returns once it's all sent. */
+async function sendToSentry(c: Case, errors: unknown[]): Promise<void> {
+  const value = c.canary;
+  const { key, name } = c.column;
+  const row = { [key]: value };
+  for (const run of Object.values(scenarios)) {
+    const input = run(silent, c) as { err?: unknown };
+    Sentry.captureException(input.err ?? new Error('scenario'), {
+      extra: { input },
+    });
+  }
+  for (const err of errors) Sentry.captureException(err);
+  // extraErrorDataIntegration copies an error's own properties into a context.
+  Sentry.captureException(Object.assign(new Error('own properties'), row));
+  Sentry.captureException(
+    Object.assign(new Error('own snake_case'), { [name]: value, row }),
+  );
+  Sentry.captureException(
+    new AppError('synthetic save failed', {
+      details: { ...row, rows: [{ [name]: value }] },
+      cause: new AppError('synthetic save failed', { details: row }),
+    }),
+  );
+  // Sentry's stack parser reads `at …` anywhere in a message as a frame.
+  Sentry.captureException(
+    new Error(`Failed query: select 1\nparams: met at ${value}`),
+  );
+
+  Sentry.addBreadcrumb({
+    category: 'http',
+    data: { url: `https://app.invalid/a?q=${value}`, ...row },
+  });
+  Sentry.addBreadcrumb({ category: 'console', message: value });
+  Sentry.addBreadcrumb({ category: 'custom', message: 'c', data: row });
+  Sentry.withScope((scope) => {
+    scope.addEventProcessor((event) => ({
+      ...event,
+      request: {
+        method: 'POST',
+        url: `https://app.invalid/a?q=${value}`,
+        headers: { cookie: value, ...row },
+        cookies: { session: value },
+        data: row,
+        query_string: `q=${value}`,
+      },
+    }));
+    Sentry.captureMessage('a literal message', {
+      extra: row,
+      contexts: { row },
+      tags: row,
+      user: row,
+    });
+  });
+  Sentry.startSpan(
+    {
+      name: `GET /a?q=${value}`,
+      op: 'http.server',
+      attributes: {
+        'url.full': `https://app.invalid/a?q=${value}`,
+        // As the SDK records an incoming request's cookies.
+        'http.request.header.cookie.session': value,
+        ...row,
+      },
+    },
+    () => {
+      Sentry.startSpan(
+        {
+          name: `GET https://app.invalid/a?q=${value}`,
+          attributes: { 'http.url': `/a?q=${value}`, ...row },
+        },
+        () => undefined,
+      );
+    },
+  );
+  await Sentry.flush(5000);
+}
+
+dbTest(
+  'invariant 10: sensitive values never appear in Sentry events',
+  async ({ freshDb }) => {
+    const synthetic = sensitiveColumns(syntheticSchema);
+    const production = sensitiveColumns(schema);
+    expect(production).toContainEqual({
+      table: 'audit_log',
+      key: 'newRow',
+      name: 'new_row',
+    });
+    const policy = redactionPolicy([...synthetic, ...production]);
+    const cases: Case[] = [...synthetic, ...production].map((column) => ({
+      column,
+      canary: canary(column.name),
+    }));
+
+    const migrator = await freshDb.migrator();
+    await createSyntheticTables(migrator);
+    await seedSyntheticRows(migrator);
+    await migrator.query(
+      'alter table synthetic_child no force row level security',
+    );
+    /** Real Drizzle and pg errors echoing `value`, each also at the end of a chain of causes. */
+    const realErrors = async (value: string) => {
+      const found: unknown[] = [];
+      for (const parentId of [null, value]) {
+        const viaDrizzle = await failure(
+          drizzle({ client: migrator })
+            .insert(syntheticChild)
+            .values({
+              orgId: ORG_A,
+              id: ROW,
+              parentId: parentId as string,
+              phone: PHONE,
+              privateNote: value,
+            }),
+        );
+        const viaPg = await failure(
+          migrator.query(
+            `insert into synthetic_child (org_id, id, parent_id, phone, private_note)
+             values ($1, $2, $3, $4, $5)`,
+            [ORG_B, ROW, parentId, PHONE, value],
+          ),
+        );
+        for (const err of [viaDrizzle, viaPg]) {
+          found.push(
+            err,
+            new Error('outer', {
+              cause: new Error('middle', { cause: err }),
+            }),
+            Object.assign(new Error('holds it'), { inner: err }),
+            new AggregateError([err], 'several'),
+          );
+        }
+      }
+      return found;
+    };
+
+    // The audit-trail scenario (#27): a trigger error, and an audit row read back.
+    const app = await freshDb.app();
+    const parent = syntheticRows.parents.find((row) => row.orgId === ORG_A);
+    if (!parent) throw new Error('the synthetic rows changed shape');
+    const auditValue = canary('private_note');
+    const insert = `insert into synthetic_child (org_id, id, parent_id, phone, private_note)
+       values ($1, $2, $3, $4, $5)`;
+    const values = [ORG_A, ROW, parent.id, PHONE, auditValue];
+    await app.query('begin');
+    await app.query('select set_config($1, $2, true)', [
+      SESSION_SETTINGS.orgId,
+      ORG_A,
+    ]);
+    const triggerError = await failure(app.query(insert, values));
+    await app.query('rollback');
+    await app.query('begin');
+    for (const [name, setting] of [
+      [SESSION_SETTINGS.orgId, ORG_A],
+      [SESSION_SETTINGS.actorKind, 'person'],
+      [SESSION_SETTINGS.actorId, SYNTHETIC_ACTOR],
+      [SESSION_SETTINGS.requestId, SYNTHETIC_REQUEST_ID],
+      [
+        SESSION_SETTINGS.now,
+        encodeInstant(Temporal.Instant.from('2026-11-01T12:00:00Z')),
+      ],
+    ] as const) {
+      await app.query('select set_config($1, $2, true)', [name, setting]);
+    }
+    await app.query(insert, values);
+    await app.query('commit');
+    const audit = (
+      await asTenant(app, ORG_A, () =>
+        app.query('select * from audit_log where row_id = $1', [ROW]),
+      )
+    ).rows[0] as Record<string, unknown>;
+    expect(JSON.stringify(audit)).toContain(auditValue);
+    const sendAudit = async () => {
+      Sentry.captureException(triggerError);
+      Sentry.captureException(Object.assign(new Error('audit'), { audit }), {
+        extra: { row: audit, change: audit['new_row'] },
+      });
+      await Sentry.flush(5000);
+    };
+
+    const errors = new Map<Case, unknown[]>();
+    for (const c of cases) {
+      if (c.column.table === 'synthetic_child') {
+        errors.set(c, await realErrors(c.canary));
+      }
+    }
+    expect(errors.size).toBeGreaterThan(0);
+    const run = async (envelopes: Envelopes) => {
+      for (const c of cases) await sendToSentry(c, errors.get(c) ?? []);
+      await sendAudit();
+      await Sentry.close(5000);
+      return envelopes;
+    };
+    const canaries = [...cases.map((c) => c.canary), auditValue];
+
+    // Positive control: without the hooks, every canary reaches the transport.
+    const raw = (await run(startSentry(policy, false))).join('\n');
+    expect(canaries.filter((value) => !raw.includes(value))).toEqual([]);
+
+    const sent = await run(startSentry(policy, true));
+    expectNoCanaries(sent, canaries);
+    const text = sent.join('\n');
+    // Quoted as in a tag or a message: Sentry's source context quotes this file too.
+    expect(text).not.toContain('"scrub_failed":"true"');
+    expect(text).toContain('"message":"a literal message"');
+    expect(text).toContain('"value":"synthetic save failed"');
+    expect(text).toContain('"type":"transaction"');
+    expect(text).toContain(PHONE);
+  },
+  120_000,
 );

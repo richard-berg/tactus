@@ -1,0 +1,402 @@
+// The Sentry hooks' scrubbers (#50; ADR-017, invariant 10). SDK-agnostic: only types come from
+// @sentry/core, so browser error reporting (#147) can reuse them. Events are redacted by key, like
+// log fields, and everything that could carry a request body, cookie, or query string is removed.
+// None of them throws or drops an event.
+import type { Breadcrumb, Event, EventHint, SpanJSON } from '@sentry/core';
+import {
+  redact,
+  REDACTED,
+  trailingFrames,
+  type RedactionPolicy,
+} from './redact.ts';
+
+type Bag = Record<string, unknown>;
+type Exception = NonNullable<NonNullable<Event['exception']>['values']>[number];
+type Frame = NonNullable<
+  NonNullable<Exception['stacktrace']>['frames']
+>[number];
+
+/** Keys in breadcrumb, span, and trace data that hold a URL. */
+const URL_KEYS = new Set(['url', 'http.url', 'url.full', 'http.target']);
+/**
+ * Keys that hold only a query string, a fragment, a body, or cookies. The SDK records each cookie
+ * under its own name, which redaction by key can't match.
+ */
+const DROPPED_KEYS =
+  /^(query_string|(http|url)\.(query|fragment)|http\.(request|response)\.(body|header\.(set[-_])?cookie)(\..*)?)$/;
+/** Headers the SDK records as span attributes, one key each. */
+const HEADER_ATTRIBUTE = /^http\.(?:request|response)\.header\.(.+)$/;
+/** Headers whose value is a URL. */
+const URL_HEADERS = /^(referer|location)$/i;
+const MAX_ERRORS = 100;
+
+/** Drops a URL's query, fragment, and userinfo. */
+export function stripUrl(url: string): string {
+  const cut = url.search(/[?#]/);
+  return (cut < 0 ? url : url.slice(0, cut)).replace(/(:\/\/)[^/\s@]*@/, '$1');
+}
+
+function isBag(value: unknown): value is Bag {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Sentry's integrations copy an error's properties into plain objects, where `redact()` can't
+ * recognize a Drizzle error by its class. Its `params` go, by shape.
+ */
+function dropParams(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(dropParams);
+  if (!isBag(value)) return value;
+  const drizzle = typeof value['query'] === 'string';
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !(drizzle && key === 'params'))
+      .map(([key, item]) => [key, dropParams(item)]),
+  );
+}
+
+/**
+ * A redacted, JSON-safe copy. It keeps the value's shape, except that redacted or unserializable
+ * parts become strings, which Sentry accepts anywhere in an event.
+ */
+function safe<T>(value: T, policy: RedactionPolicy): T {
+  return dropParams(redact(value, policy)) as T;
+}
+
+/** `data` of a breadcrumb, a span, or the trace context. */
+function scrubData<T>(data: T, policy: RedactionPolicy): T {
+  const redacted: unknown = safe(data, policy);
+  if (!isBag(redacted)) return redacted as T;
+  const entries: [string, unknown][] = [];
+  for (const [key, value] of Object.entries(redacted)) {
+    if (DROPPED_KEYS.test(key)) continue;
+    const header = HEADER_ATTRIBUTE.exec(key)?.[1];
+    if (header !== undefined) {
+      entries.push([key, scrubHeaders({ [header]: value }, policy)[header]]);
+    } else if (URL_KEYS.has(key) && typeof value === 'string') {
+      entries.push([key, stripUrl(value)]);
+    } else {
+      entries.push([key, value]);
+    }
+  }
+  return Object.fromEntries(entries) as T;
+}
+
+/** Headers redacted by key, with the URLs among them stripped. */
+function scrubHeaders(headers: unknown, policy: RedactionPolicy): Bag {
+  const redacted = safe(headers, policy);
+  if (!isBag(redacted)) return {};
+  return Object.fromEntries(
+    Object.entries(redacted).map(([key, value]) => [
+      key,
+      URL_HEADERS.test(key) && typeof value === 'string'
+        ? stripUrl(value)
+        : value,
+    ]),
+  );
+}
+
+/** Drops `console` breadcrumbs, which hold whatever was printed. */
+export function scrubBreadcrumb(
+  breadcrumb: Breadcrumb,
+  policy: RedactionPolicy,
+): Breadcrumb | null {
+  try {
+    if (breadcrumb.category === 'console') return null;
+    const { message, data } = breadcrumb;
+    return {
+      ...breadcrumb,
+      ...(message === undefined ? {} : { message: safe(message, policy) }),
+      ...(data === undefined ? {} : { data: scrubData(data, policy) }),
+    };
+  } catch {
+    return { message: REDACTED };
+  }
+}
+
+export function scrubSpan(span: SpanJSON, policy: RedactionPolicy): SpanJSON {
+  try {
+    const { description, data, links } = span;
+    return {
+      ...span,
+      ...(description === undefined
+        ? {}
+        : { description: safe(stripUrl(description), policy) }),
+      data: scrubData(data, policy),
+      ...(links === undefined ? {} : { links: safe(links, policy) }),
+    };
+  } catch {
+    const { span_id, trace_id, start_timestamp, timestamp } = span;
+    return {
+      span_id,
+      trace_id,
+      start_timestamp,
+      ...(timestamp === undefined ? {} : { timestamp }),
+      data: {},
+    };
+  }
+}
+
+function isError(value: unknown): value is Error {
+  try {
+    return value instanceof Error;
+  } catch {
+    return false;
+  }
+}
+
+/** `error` and every error reachable from it through `cause` and `AggregateError.errors`. */
+function errorsFrom(...roots: unknown[]): Error[] {
+  const found = new Set<Error>();
+  const queue = [...roots];
+  while (queue.length > 0 && found.size < MAX_ERRORS) {
+    const next = queue.shift();
+    if (!isError(next) || found.has(next)) continue;
+    found.add(next);
+    queue.push(next.cause);
+    if (next instanceof AggregateError) queue.push(...(next.errors as []));
+  }
+  return [...found];
+}
+
+/** An exception's `value` is an error's message, possibly cut short with `...`. */
+function isMessageOf(value: string, message: string): boolean {
+  if (value === message) return true;
+  return value.endsWith('...') && message.startsWith(value.slice(0, -3));
+}
+
+/**
+ * The redacted form of an exception value: the message of the matching error after `redact()`,
+ * which knows the error's class and fields. Without one, `redact()` of the string.
+ */
+function exceptionValue(
+  value: string,
+  errors: Error[],
+  policy: RedactionPolicy,
+): string {
+  for (const error of errors) {
+    if (!isMessageOf(value, error.message)) continue;
+    const redacted = redact(error, policy);
+    if (isBag(redacted) && typeof redacted['message'] === 'string') {
+      return redacted['message'];
+    }
+    return REDACTED;
+  }
+  return safe(value, policy);
+}
+
+/**
+ * The real stack-frame lines of the errors: those after the message. Sentry's parser matches `at `
+ * anywhere in a line, so a message holding a value can become a frame.
+ */
+function frameLines(errors: Error[]): string[] {
+  return errors.flatMap(({ message, stack }) => {
+    if (typeof stack !== 'string') return [];
+    const at = message === '' ? -1 : stack.indexOf(message);
+    const after = at < 0 ? 0 : at + message.length;
+    return stack.slice(trailingFrames(stack, after)).split('\n').slice(1);
+  });
+}
+
+function isRealFrame(frame: Frame, lines: string[]): boolean {
+  const { filename, lineno, colno, function: name } = frame;
+  const location =
+    lineno === undefined
+      ? ''
+      : `:${String(lineno)}:${colno === undefined ? '' : String(colno)}`;
+  // Sentry strips `file://`, and writes `?` or `Type.?` for a function it can't name.
+  const method = name?.split('.').at(-1) ?? '?';
+  return lines.some(
+    (line) =>
+      line.includes(`${filename ?? ''}${location}`) &&
+      (method === '?' || line.includes(method)),
+  );
+}
+
+function scrubException(
+  exception: Exception,
+  errors: Error[],
+  lines: string[] | undefined,
+  policy: RedactionPolicy,
+): Exception {
+  const { value, stacktrace, mechanism } = exception;
+  const frames = stacktrace?.frames
+    ?.filter((frame) => lines === undefined || isRealFrame(frame, lines))
+    .map((frame) => {
+      const kept = { ...frame };
+      delete kept.vars;
+      return kept;
+    });
+  return {
+    ...exception,
+    ...(value === undefined
+      ? {}
+      : { value: exceptionValue(value, errors, policy) }),
+    ...(frames === undefined ? {} : { stacktrace: { ...stacktrace, frames } }),
+    ...(mechanism === undefined ? {} : { mechanism: safe(mechanism, policy) }),
+  };
+}
+
+/**
+ * `extraErrorDataIntegration` copies the error's properties into a context named for it, turning
+ * nested errors into strings that redaction can't read. Rebuild it from the redacted error.
+ */
+function errorContext(
+  contexts: NonNullable<Event['contexts']>,
+  error: unknown,
+  policy: RedactionPolicy,
+): NonNullable<Event['contexts']> {
+  if (!isError(error)) return contexts;
+  const name = error.name || error.constructor.name;
+  if (contexts[name] === undefined) return contexts;
+  const redacted = redact(error, policy);
+  if (!isBag(redacted)) return { ...contexts, [name]: {} };
+  const own = { ...redacted };
+  delete own['type'];
+  delete own['message'];
+  delete own['stack'];
+  return { ...contexts, [name]: own };
+}
+
+function scrubContexts(
+  contexts: NonNullable<Event['contexts']>,
+  hint: EventHint | undefined,
+  policy: RedactionPolicy,
+): NonNullable<Event['contexts']> {
+  const out = safe(
+    errorContext(contexts, hint?.originalException, policy),
+    policy,
+  );
+  const data = out.trace?.data;
+  return data === undefined
+    ? out
+    : ({
+        ...out,
+        trace: { ...out.trace, data: scrubData(data, policy) },
+      } as typeof out);
+}
+
+function scrubRequest(
+  request: NonNullable<Event['request']>,
+  policy: RedactionPolicy,
+): NonNullable<Event['request']> {
+  const out = { ...request };
+  delete out.data;
+  delete out.cookies;
+  delete out.query_string;
+  const { url, headers, env } = out;
+  return {
+    ...out,
+    ...(url === undefined ? {} : { url: stripUrl(url) }),
+    ...(headers === undefined
+      ? {}
+      : { headers: scrubHeaders(headers, policy) as typeof headers }),
+    ...(env === undefined ? {} : { env: safe(env, policy) }),
+  };
+}
+
+/**
+ * The SDK copies the transaction name from here into the envelope header, after `beforeSend` has
+ * run on the event itself.
+ */
+function scrubMetadata(
+  metadata: NonNullable<Event['sdkProcessingMetadata']>,
+  policy: RedactionPolicy,
+): NonNullable<Event['sdkProcessingMetadata']> {
+  const context = metadata.dynamicSamplingContext;
+  if (context?.transaction === undefined) return metadata;
+  return {
+    ...metadata,
+    dynamicSamplingContext: {
+      ...context,
+      transaction: safe(stripUrl(context.transaction), policy),
+    },
+  };
+}
+
+function scrub<E extends Event>(
+  event: E,
+  hint: EventHint | undefined,
+  policy: RedactionPolicy,
+): E {
+  const out: E = { ...event };
+  const errors = errorsFrom(hint?.originalException);
+  // With no error to compare with, frames can't have come from a message.
+  const stacks = errorsFrom(hint?.originalException, hint?.syntheticException);
+  const lines = stacks.length === 0 ? undefined : frameLines(stacks);
+  const exceptions = (values: Exception[]) =>
+    values.map((value) => scrubException(value, errors, lines, policy));
+
+  if (out.exception?.values !== undefined) {
+    out.exception = { values: exceptions(out.exception.values) };
+  }
+  if (out.threads !== undefined) out.threads = { values: [] };
+  if (out.message !== undefined) out.message = safe(out.message, policy);
+  if (out.logentry !== undefined) out.logentry = safe(out.logentry, policy);
+  if (out.transaction !== undefined) {
+    out.transaction = safe(stripUrl(out.transaction), policy);
+  }
+  if (out.fingerprint !== undefined) {
+    out.fingerprint = safe(out.fingerprint, policy);
+  }
+  if (out.extra !== undefined) out.extra = safe(out.extra, policy);
+  if (out.tags !== undefined) out.tags = safe(out.tags, policy);
+  if (out.user !== undefined) out.user = safe(out.user, policy);
+  if (out.contexts !== undefined) {
+    out.contexts = scrubContexts(out.contexts, hint, policy);
+  }
+  if (out.request !== undefined) {
+    out.request = scrubRequest(out.request, policy);
+  }
+  if (out.sdkProcessingMetadata !== undefined) {
+    out.sdkProcessingMetadata = scrubMetadata(
+      out.sdkProcessingMetadata,
+      policy,
+    );
+  }
+  if (out.breadcrumbs !== undefined) {
+    out.breadcrumbs = out.breadcrumbs.flatMap(
+      (crumb) => scrubBreadcrumb(crumb, policy) ?? [],
+    );
+  }
+  if (out.spans !== undefined) {
+    out.spans = out.spans.map((span) => scrubSpan(span, policy));
+  }
+  return out;
+}
+
+function read(get: () => unknown): string | undefined {
+  try {
+    const value = get();
+    return typeof value === 'string' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What's sent when an event can't be scrubbed: never the raw one, and never nothing. */
+function minimal(event: Event): Event {
+  const id = read(() => event.event_id);
+  const level = read(() => event.level);
+  const type = read(() => event.exception?.values?.[0]?.type);
+  return {
+    ...(id === undefined ? {} : { event_id: id }),
+    ...(level === undefined ? {} : { level: level as Event['level'] & string }),
+    exception: { values: [{ type: type ?? 'Error', value: REDACTED }] },
+    tags: { scrub_failed: 'true' },
+  };
+}
+
+/** For `beforeSend` and `beforeSendTransaction`. */
+export function scrubEvent<E extends Event>(
+  event: E,
+  hint: EventHint | undefined,
+  policy: RedactionPolicy,
+): E {
+  try {
+    return scrub(event, hint, policy);
+  } catch {
+    // An error event's shape, whatever was sent: the SDK needs no other field.
+    return minimal(event) as E;
+  }
+}

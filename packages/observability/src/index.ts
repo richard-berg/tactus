@@ -7,6 +7,7 @@ export {
   type LoggerOptions,
   type LogLevel,
   type Message,
+  type TraceContext,
 } from './logger.ts';
 export {
   REDACTED,

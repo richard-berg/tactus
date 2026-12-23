@@ -186,7 +186,7 @@ test.each(['x.js', 'x.mts', 'x.test.ts', 'x.test.tsx'])(
 test('no inline comment lets an unlisted infrastructure SDK through', async () => {
   expect(
     await ruleIds(
-      "// eslint-disable-next-line tactus/no-raw-http\nimport * as Sentry from '@sentry/node';",
+      "// eslint-disable-next-line tactus/no-raw-http\nimport * as Sentry from '@sentry/browser';",
     ),
   ).toEqual(['tactus/no-disable', 'tactus/no-raw-http']);
 });

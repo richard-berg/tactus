@@ -9,6 +9,16 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./sentry": {
+      "@tactus/source": "./src/sentry.ts",
+      "types": "./dist/sentry.d.ts",
+      "default": "./dist/sentry.js"
+    },
+    "./sentry-scrub": {
+      "@tactus/source": "./src/sentry-scrub.ts",
+      "types": "./dist/sentry-scrub.d.ts",
+      "default": "./dist/sentry-scrub.js"
+    },
     "./testing": {
       "@tactus/source": "./src/testing.ts",
       "types": "./dist/testing.d.ts",
@@ -22,6 +32,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@opentelemetry/api": "~1.9.1",
+    "@sentry/core": "^10.78.1",
+    "@sentry/node": "^10.78.1",
     "@tactus/clock": "workspace:*",
     "pino": "^10.4.0"
   },

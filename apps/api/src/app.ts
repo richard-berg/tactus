@@ -8,7 +8,11 @@ import {
   TimeTravelActiveError,
 } from '@tactus/commands';
 import { uuidv7 } from '@tactus/db';
-import type { Context } from 'hono';
+import {
+  noopErrorReporter,
+  type ErrorReporter,
+} from '@tactus/observability/sentry';
+import type { Context, Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { matchedRoutes } from 'hono/route';
@@ -29,6 +33,7 @@ import { registerHealth } from './routes/health.ts';
 /** 1 MiB, applied before any parsing. */
 export const MAX_BODY_BYTES = 1_048_576;
 const REQUEST_ID_HEADER = 'X-Request-Id';
+const HEALTH_ROUTE = '/api/v1/health';
 const INTERNAL_ERROR_DETAIL =
   'An unexpected error occurred. Quote the instance when reporting it.';
 
@@ -37,6 +42,7 @@ const INTERNAL_ERROR_DETAIL =
  * composition root (`main.ts`) supplies the real clock and logger.
  */
 export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
+  const reporter = deps.errorReporter ?? noopErrorReporter;
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (result, c) => {
       // JSON operations accept exactly application/json; the library lets `+json` types and an
@@ -68,10 +74,12 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
       await next();
     } catch (thrown) {
       // Hono hands only Error instances to onError; anything else ends up here.
-      c.res = internalError(c, thrown);
+      c.res = internalError(c, thrown, reporter);
     }
     c.res.headers.set(REQUEST_ID_HEADER, requestId);
   });
+
+  app.use(accessLog);
 
   app.use(
     bodyLimit({
@@ -89,7 +97,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
       const slug = slugForStatus(err.status);
       if (slug !== undefined) return problem(c, slug, details[slug] ?? {});
     }
-    return internalError(c, err);
+    return internalError(c, err, reporter);
   });
 
   app.openAPIRegistry.register('Problem', ProblemSchema);
@@ -167,12 +175,62 @@ function commandProblem(c: Context<AppEnv>, err: Error): Response | undefined {
   return undefined;
 }
 
-/** Logs fixed fields only: never the message, stack, cause, headers, or body (ADR-017). */
-function internalError(c: Context<AppEnv>, thrown: unknown): Response {
+/**
+ * One `request` record for each request, with the route's pattern, never its path or query. A
+ * successful health check writes none: the platform sends one every few seconds.
+ */
+async function accessLog(c: Context<AppEnv>, next: Next): Promise<void> {
+  const start = performance.now();
+  // A thrown non-Error passes through here to the context middleware, which answers 500.
+  let status: number = problemTypes['internal-error'].status;
+  try {
+    await next();
+    status = c.res.status;
+  } finally {
+    const { method } = c.req;
+    const route = matchedRoute(c);
+    const healthy =
+      method === 'GET' &&
+      route === HEALTH_ROUTE &&
+      status >= 200 &&
+      status < 300;
+    if (!healthy) {
+      c.var.ctx.log.info(
+        {
+          method,
+          route: route ?? 'unmatched',
+          status,
+          durationMs: Math.round(performance.now() - start),
+        },
+        'request',
+      );
+    }
+  }
+}
+
+/**
+ * Logs fixed fields only: never the message, stack, cause, headers, or body (ADR-017). The reporter
+ * gets the error itself, which its hooks scrub.
+ */
+function internalError(
+  c: Context<AppEnv>,
+  thrown: unknown,
+  reporter: ErrorReporter,
+): Response {
+  const route = matchedRoute(c);
+  try {
+    reporter.capture(thrown, {
+      requestId: c.var.ctx.requestId,
+      method: c.req.method,
+      ...(route === null ? {} : { route }),
+    });
+  } catch {
+    // Reporting is best-effort: the response and the log record don't depend on it.
+  }
   c.var.ctx.log.error(
     {
       method: c.req.method,
-      route: matchedRoute(c),
+      route,
       status: problemTypes['internal-error'].status,
       errorName: errorName(thrown),
     },

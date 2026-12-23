@@ -1,13 +1,17 @@
 // The composition root: the only place the real clock and logger are created (ADR-014, ADR-018).
+// Run with `--import ./dist/instrument.js`, which starts Sentry first.
+import * as Sentry from '@sentry/node';
 import { SystemClock } from '@tactus/clock';
 import { schema, sensitiveColumns } from '@tactus/db';
-import { createLogger, redactionPolicy } from '@tactus/observability';
+import { redactionPolicy } from '@tactus/observability';
+import { createSentryReporter } from '@tactus/observability/sentry';
 import { createApp } from './app.ts';
+import { createAppLogger } from './logging.ts';
 import { PORT_MESSAGE, parsePort, startServer } from './server.ts';
 
 async function main(): Promise<void> {
   const clock = new SystemClock();
-  const logger = createLogger({
+  const logger = createAppLogger(process.env, {
     clock,
     policy: redactionPolicy(sensitiveColumns(schema)),
   });
@@ -21,7 +25,14 @@ async function main(): Promise<void> {
     return;
   }
 
-  const server = await startServer(createApp({ clock, logger }), { port });
+  const app = createApp({
+    clock,
+    logger,
+    ...(Sentry.isInitialized()
+      ? { errorReporter: createSentryReporter() }
+      : {}),
+  });
+  const server = await startServer(app, { port });
   logger.info({ port: server.port }, 'listening');
 
   let stopping = false;

@@ -4,7 +4,7 @@ The HTTP API: Hono and `@hono/zod-openapi` on Node, served at `/api/v1/…` ([AD
 
 ```sh
 pnpm --filter @tactus/api build
-PORT=8080 pnpm --filter @tactus/api start
+PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js dist/main.js
 ```
 
 | Route | In the spec? | |
@@ -18,13 +18,14 @@ The app serves the full `/api/v1` path itself, so local, self-host, preview, and
 
 ## Composition root and `createApp`
 
-[`src/main.ts`](src/main.ts) is the only place that creates the API's real dependencies (the [worker](#the-worker) has its own composition root):
+[`src/main.ts`](src/main.ts) is the place that creates the API's real dependencies ([`src/instrument.ts`](#sentry) runs before it) (the [worker](#the-worker) has its own composition root):
 
-- It creates the `SystemClock` and the redacting logger from `@tactus/observability`.
+- It creates the `SystemClock` and the redacting logger from `@tactus/observability`, in the [Cloud Logging format](../../packages/observability/README.md#cloud-logging-format) with trace fields when `GOOGLE_CLOUD_PROJECT` is set.
+- When Sentry was started, it gives the app an `ErrorReporter` that sends to it.
 - It reads `PORT`, an integer from 1 to 65535 that defaults to 8080, and exits 1 with a clear message if `PORT` is invalid.
 - It serves the app with `@hono/node-server`. On `SIGTERM` or `SIGINT` it stops accepting connections, lets in-flight requests finish, and exits 0.
 
-`createApp({ clock, logger })` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock`, and call them in process with `app.request()` or `app.fetch()`, never over a socket (`tactus/no-raw-http`). `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
+`createApp({ clock, logger, errorReporter? })` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock`, and call them in process with `app.request()` or `app.fetch()`, never over a socket (`tactus/no-raw-http`). `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
 
 ## The worker
 
@@ -136,13 +137,39 @@ The API sends no CORS headers. Unknown routes are 404, never 405.
 
 ## Logging
 
-The app logs through the injected `@tactus/observability` logger, which redacts `sensitive` values (ADR-017, ADR-018). Each 5xx writes exactly one record:
+The app logs through the injected `@tactus/observability` logger, which redacts `sensitive` values (ADR-017, ADR-018).
+
+**Access log.** Each request writes one `info` record, except a 2xx `GET /api/v1/health`:
+
+```json
+{ "level": "info", "time": "…", "msg": "request", "requestId": "…", "method": "GET", "route": "/api/v1/things/:id", "status": 200, "durationMs": 4 }
+```
+
+`route` is the matched route pattern, or `"unmatched"`, never the path or query.
+
+**Errors.** Each 500 also writes exactly one record:
 
 ```json
 { "level": "error", "time": "…", "msg": "unhandled error", "requestId": "…", "method": "GET", "route": "/api/v1/things/:id", "status": 500, "errorName": "TypeError" }
 ```
 
-`route` is the matched route pattern, or `null`. The error's message, stack, and cause, and the request's headers and body, are never logged: an error message can carry member data that key-based redaction can't see. 4xx responses log nothing. Request logging, OpenTelemetry, and Sentry come with #50.
+Here `route` is the pattern, or `null`. The error's message, stack, and cause, and the request's headers and body, are never logged: an error message can carry member data that key-based redaction can't see. A 4xx writes only the access record.
+
+**`ErrorReporter`.** The thrown value also goes to `deps.errorReporter`, once, with `{ requestId, method, route }`; the default does nothing, and a reporter that throws changes nothing. A 4xx isn't reported.
+
+## Sentry
+
+[`src/instrument.ts`](src/instrument.ts) starts the Sentry SDK, and with it OpenTelemetry, before the app's modules load. The image and Compose must run `node --import ./dist/instrument.js dist/main.js`.
+
+| Variable | |
+|---|---|
+| `SENTRY_DSN` | Sentry or any compatible endpoint, such as GlitchTip. Unset or empty: nothing starts |
+| `SENTRY_TRACES_SAMPLE_RATE` | 0 to 1; default 0. Anything else logs a fatal record and exits 1 |
+| `TACTUS_ENV` | Sentry's environment; default `local` |
+| `TACTUS_RELEASE` | Sentry's release; default `unknown` |
+| `GOOGLE_CLOUD_PROJECT` | Turns on the Cloud Logging format |
+
+Every event passes through [the scrubbers](../../packages/observability/README.md#sentry). The SDK's own timestamps are wall-clock, outside the injected clock (ADR-024).
 
 ## Docs UI
 
