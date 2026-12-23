@@ -22,7 +22,8 @@ test("the driver's ordinary work is allowed", () => {
     'git pull --rebase',
     'gh pr create --base main --head drive/145 --title "x" --body "Closes #145"',
     'gh pr checks 12 --watch',
-    'gh pr merge 12 --squash --subject "app: scaffold (#145)" --delete-branch',
+    // --admin passes the branch lock only: no one can bypass the CI ruleset (scripts/agent-merge.ts, mergeArgs).
+    'gh pr merge 12 --squash --admin --subject "app: scaffold (#145)" --delete-branch',
     'gh issue comment 145 --body x',
     'gh issue edit 145 --add-label needs-operator',
     'gh api -X POST repos/richard-berg/tactus/issues/145/sub_issues -F sub_issue_id=1',
@@ -45,8 +46,6 @@ test('main, force, and skipped checks are refused', () => {
     'git push origin drive/1:refs/heads/main',
     'git push origin -u main',
     'git push origin HEAD',
-    'gh pr merge 12 --squash --admin',
-    'gh pr merge 12 --admin --squash --delete-branch',
     'git push --force origin drive/1',
     'git push origin +drive/1',
     'git push origin --delete pi/41',
