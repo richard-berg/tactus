@@ -1,0 +1,75 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": { "name": "CodeQL", "rules": [] },
+        "extensions": [
+          {
+            "name": "codeql/javascript-queries",
+            "rules": [
+              {
+                "id": "js/redos",
+                "defaultConfiguration": { "enabled": true, "level": "error" }
+              },
+              {
+                "id": "js/request-forgery",
+                "defaultConfiguration": { "enabled": true, "level": "error" }
+              },
+              {
+                "id": "js/indirect-command-line-injection",
+                "defaultConfiguration": { "enabled": true, "level": "warning" }
+              }
+            ]
+          },
+          { "name": "codeql/javascript-all" },
+          { "name": "codeql/threat-models" }
+        ]
+      },
+      "invocations": [{ "executionSuccessful": true }],
+      "results": [
+        {
+          "ruleId": "js/redos",
+          "rule": { "id": "js/redos", "toolComponent": { "index": 0 } },
+          "message": {
+            "text": "This part of the regular expression may cause exponential backtracking on strings containing many repetitions of 'a'."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "proof-codeql.ts",
+                  "uriBaseId": "%SRCROOT%",
+                  "index": 1
+                },
+                "region": { "startLine": 8, "startColumn": 13, "endColumn": 15 }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "js/indirect-command-line-injection",
+          "rule": {
+            "id": "js/indirect-command-line-injection",
+            "toolComponent": { "index": 0 }
+          },
+          "message": {
+            "text": "This command depends on an unsanitized [command-line argument](1)."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "proof-codeql.ts",
+                  "uriBaseId": "%SRCROOT%",
+                  "index": 1
+                },
+                "region": { "startLine": 4, "startColumn": 8, "endColumn": 29 }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
