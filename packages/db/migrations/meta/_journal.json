@@ -435,6 +435,27 @@
       "when": 1798018536836,
       "tag": "0061_worker_role",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1798042007178,
+      "tag": "0062_attendance_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798042010177,
+      "tag": "0063_escalation_ladder_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1798042013365,
+      "tag": "0064_escalation_step_rls_audit",
+      "breakpoints": true
     }
   ]
 }

@@ -114,6 +114,12 @@ dbTest('reads as org A', async ({ db }) => {
 - [src/attendance.test.ts](src/attendance.test.ts) covers coverage, isolation, invariants 1, 4, 5, 6, and 19 (including a concurrent cancellation), the arithmetic property test, `countedAttendance()`, `recordedAsOf()`, and `seedAttendance()` itself.
 - `seedLeave(migrator)` (#117), in the same file, runs `seedAttendance()` and `seedRosters()`, sets each org's `org_settings.leave_attendance_value_id` to Excused, and writes `SYNTHETIC_LEAVES` and `SYNTHETIC_LEAVE_MARKS` (IDs with four-digit suffixes starting `3`). Org A (`ORG_A_LEAVES`): the linked person's approved leave over winter rehearsals 1 and 2 (approved at `LEAVE_APPROVED_AT`), where rehearsal 1 already has her real Late mark, so its only leave mark is rehearsal 2; the tenor's requested leave; and the bass's leave, approved on 10-20 and withdrawn on 10-28. Org B (`ORG_B_LEAVES`): the linked person's approved leave with one leave mark. Reasons are obviously synthetic. [src/leave.test.ts](src/leave.test.ts) covers the table, invariants 1 and 46, the checks, the reason in constraint errors, covered events (including a DST day), `onApprovedLeave()` and `approvedLeaves()` as of an instant (K8), and `seedLeave()` itself.
 
+## Product fixtures: attendance policy
+
+[src/fixtures/product/policy.ts](src/fixtures/product/policy.ts) seeds the cantori-attendance parity scenarios (#62), all synthetic.
+
+- `seedPolicyScenarios(migrator)` runs `seedAttendance()` and `seedRosters()`, then adds org A's "Synthetic Policy Ensemble" (`POLICY_ENSEMBLE`) with one 2026-27 production per scenario (`POLICY_PRODUCTIONS`, `POLICY_EVENTS`: late is free, retreat weighting, at-risk totals, and marked vs. AWOL), people named by role (`POLICY_PEOPLE`), their roster entries, one off-roster override, marks, and RSVPs from before and after their events, one imported. It writes no ladder.
+
 ## Product fixtures: rosters
 
 [src/fixtures/product/rosters.ts](src/fixtures/product/rosters.ts), exported from `@tactus/test-db/fixtures`, seeds roster states, entries, and overrides (#33) on top of `seedSchedule()`. IDs use four-digit suffixes starting `1` (`…000000001001`), clear of the other fixtures'.

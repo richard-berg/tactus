@@ -9,6 +9,13 @@ export {
 } from './marks.ts';
 export type { ImportAttendanceInput, WriteLeaveMarkInput } from './marks.ts';
 export {
+  ConfigureAttendancePolicyInput,
+  configureAttendancePolicy,
+  configureAttendancePolicyCommand,
+  evaluateAttendancePolicy,
+} from './policy.ts';
+export type { ReadTx } from './policy.ts';
+export {
   clampRecordedAt,
   importRsvp,
   recordRsvp,
@@ -23,6 +30,7 @@ export {
 } from './values.ts';
 
 import { recordAttendanceCommand } from './marks.ts';
+import { configureAttendancePolicyCommand } from './policy.ts';
 import { recordRsvpCommand } from './rsvps.ts';
 import {
   createAttendanceValueDefCommand,
@@ -34,4 +42,5 @@ export const attendanceCommands = [
   updateAttendanceValueDefCommand,
   recordRsvpCommand,
   recordAttendanceCommand,
+  configureAttendancePolicyCommand,
 ] as const;

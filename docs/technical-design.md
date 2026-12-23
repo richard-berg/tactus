@@ -777,6 +777,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - **Escalation ladder, as guidance only:** each step has a point threshold, a name, and guidance text. Points are counted per production, per season, or over a rolling window. Tracked cases come later.
   - **At-risk threshold,** which can include projected absences.
     - **Interview (2026-11-01):** the threshold and whether projected absences count are set on the ladder, and a report schedule may override them. A `partial` RSVP projects a credit of 0.5.
+  - **Built (2026-12, #62):** an expected person with no mark at a past event counts as absent, flagged `unmarked`; an RSVP `partial` projects credit 0.5 and `no` projects 0; and a "prior" `no` is one recorded by the event's start, with imported RSVPs exempt. See "Escalation" in [domain-model.md](domain-model.md#escalation).
   - **Report schedules,** with recipients given as audiences or positions.
     - **Interview (2026-11-01):** report emails contain no member email addresses; names link to the app. There are no staff CC copies: the recipients are recorded in the app.
   - **What each Cantori report becomes:**

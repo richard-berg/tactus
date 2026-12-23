@@ -4,6 +4,13 @@
 // error message here is fixed text that never quotes the input.
 import { Temporal } from '@tactus/clock';
 import { z } from 'zod';
+import {
+  CREDIT_SCALE,
+  fromUnits,
+  PRODUCT_SCALE,
+  scaled,
+  WEIGHT_SCALE,
+} from './decimal.ts';
 import type { AbsenceRounding } from './people/index.ts';
 import { HexColor, IsoInstant } from './structure.ts';
 
@@ -49,35 +56,6 @@ export const ATTENDANCE_VALUE_DEF_FIELDS = [
 export type AttendanceValueDefField =
   (typeof ATTENDANCE_VALUE_DEF_FIELDS)[number];
 
-// Exact arithmetic (decision 7): credits have 3 decimals and weights 2, so a product is a whole number
-// of 1e-5 units. Plain numbers hold every product exactly (at most 1000 × 99999).
-const CREDIT_SCALE = 1000;
-const WEIGHT_SCALE = 100;
-const PRODUCT_SCALE = CREDIT_SCALE * WEIGHT_SCALE;
-
-/** A non-negative decimal string as an integer number of `1 / scale` units. */
-function scaled(value: string, scale: number): number {
-  const match = /^(\d+)(?:\.(\d*))?$/.exec(value.trim());
-  if (!match) throw new TypeError('expected a non-negative decimal string');
-  const digits = Math.log10(scale);
-  const fraction = (match[2] ?? '').padEnd(digits, '0');
-  if (fraction.length > digits && /[1-9]/.test(fraction.slice(digits))) {
-    throw new TypeError('too many decimal places');
-  }
-  return Number(match[1]) * scale + Number(fraction.slice(0, digits) || '0');
-}
-
-/** `units / PRODUCT_SCALE` as a normalized decimal string: `'0'`, `'0.5'`, `'2'`. */
-function decimal(units: number): string {
-  const sign = units < 0 ? '-' : '';
-  const abs = Math.abs(units);
-  const whole = Math.floor(abs / PRODUCT_SCALE);
-  const fraction = String(abs % PRODUCT_SCALE)
-    .padStart(5, '0')
-    .replace(/0+$/, '');
-  return `${sign}${String(whole)}${fraction ? `.${fraction}` : ''}`;
-}
-
 /**
  * The absence points one mark costs: `(1 − credit) × weight`, floored per event when `rounding` is
  * `floor`. NULL credit (excluded, such as Excused) costs nothing. Exact: `(1 − 0.9) × 10` is `'1'`.
@@ -92,7 +70,7 @@ export function absencePoints(args: {
   const units =
     (CREDIT_SCALE - scaled(args.credit, CREDIT_SCALE)) *
     scaled(args.weight, WEIGHT_SCALE);
-  return decimal(
+  return fromUnits(
     args.rounding === 'floor'
       ? Math.floor(units / PRODUCT_SCALE) * PRODUCT_SCALE
       : units,
@@ -105,7 +83,7 @@ export function weightedCredit(args: {
   weight: string;
 }): string | null {
   if (args.credit === null) return null;
-  return decimal(
+  return fromUnits(
     scaled(args.credit, CREDIT_SCALE) * scaled(args.weight, WEIGHT_SCALE),
   );
 }

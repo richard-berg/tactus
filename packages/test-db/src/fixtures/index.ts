@@ -22,6 +22,7 @@ export * from './product/attendance.ts';
 export * from './product/auditions.ts';
 export * from './product/custom-fields.ts';
 export * from './product/orgs.ts';
+export * from './product/policy.ts';
 export * from './product/rosters.ts';
 export * from './product/schedule.ts';
 export * from './product/structure.ts';
