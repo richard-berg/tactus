@@ -196,7 +196,7 @@ The root [`Dockerfile`](../../Dockerfile) builds one minimal image, `app`, which
 
 | Program | Path | Added by |
 |---|---|---|
-| API (default) | `apps/api/dist/main.js` | #24 |
+| API (default) | `--import ./apps/api/dist/instrument.js apps/api/dist/main.js` | #24, #50 |
 | Worker | `apps/api/dist/worker.js` | #156 |
 | Migrator | `apps/api/dist/bin/migrate.js` | #45 |
 | DB bootstrap | `apps/api/dist/bin/db-bootstrap.js` | #49 |
@@ -253,7 +253,9 @@ A run that passes the gate uploads all three files as the artifact `app-image`, 
 
 ### Vulnerability policy
 
-Grype scans the SBOM and fails on **every** High or Critical finding, whether or not a fix exists. [`image-rescan.yml`](../../.github/workflows/image-rescan.yml) repeats the scan on `main` weekly. Findings also appear under code scanning, category `image`.
+Grype scans the SBOM and fails on **every** High or Critical finding, whether or not a fix exists. By operator decision (2026-12-23, #24), [`.grype.yaml`](../../.grype.yaml) ignores `wont-fix` findings for `deb` packages only; `npm` and other package types still fail. PR findings appear under code scanning, category `image`.
+
+[`image-rescan.yml`](../../.github/workflows/image-rescan.yml) runs nightly and on published releases without ignore rules or `--ignore-states`, uploading the full SARIF report (including Debian `wont-fix` findings) under code scanning category `image-rescan`. It then runs the `.grype.yaml` gate so non-ignored High-or-above findings still fail, and published releases attach an OpenVEX document (`openvex.json`) built by [`scripts/grype-vex.ts`](../../scripts/grype-vex.ts) listing the ignored `deb` `wont-fix` findings.
 
 Fix a finding by updating the dependency or the base image's digest. If neither can fix it, propose an entry under `ignore` in [`.grype.yaml`](../../.grype.yaml) in a PR, for the operator to approve. Each entry is exactly this shape, for one vulnerability and one package:
 

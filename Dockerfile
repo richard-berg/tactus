@@ -25,7 +25,9 @@ COPY packages/commands/package.json packages/commands/
 COPY packages/db/package.json packages/db/
 COPY packages/domain/package.json packages/domain/
 COPY packages/http-guard/package.json packages/http-guard/
+COPY packages/mail/package.json packages/mail/
 COPY packages/observability/package.json packages/observability/
+COPY packages/synthetic/package.json packages/synthetic/
 COPY packages/test-db/package.json packages/test-db/
 COPY packages/ui-tokens/package.json packages/ui-tokens/
 COPY tooling/eslint-plugin-tactus/package.json tooling/eslint-plugin-tactus/
@@ -52,7 +54,9 @@ COPY packages/commands/package.json packages/commands/
 COPY packages/db/package.json packages/db/
 COPY packages/domain/package.json packages/domain/
 COPY packages/http-guard/package.json packages/http-guard/
+COPY packages/mail/package.json packages/mail/
 COPY packages/observability/package.json packages/observability/
+COPY packages/synthetic/package.json packages/synthetic/
 COPY packages/test-db/package.json packages/test-db/
 COPY packages/ui-tokens/package.json packages/ui-tokens/
 COPY tooling/eslint-plugin-tactus/package.json tooling/eslint-plugin-tactus/
@@ -98,4 +102,4 @@ WORKDIR /app
 ENV NODE_ENV=production
 USER 65532:65532
 EXPOSE 8080
-CMD ["apps/api/dist/main.js"]
+CMD ["--import", "./apps/api/dist/instrument.js", "apps/api/dist/main.js"]

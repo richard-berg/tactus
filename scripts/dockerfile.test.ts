@@ -91,7 +91,9 @@ test("pnpm is installed at packageManager's exact version, without scripts", () 
 
 test('the runtime stage is non-root, runs the API, and adds only root-owned files', () => {
   expect(only(final, 'USER')).toEqual(['65532:65532']);
-  expect(only(final, 'CMD')).toEqual(['["apps/api/dist/main.js"]']);
+  expect(only(final, 'CMD')).toEqual([
+    '["--import", "./apps/api/dist/instrument.js", "apps/api/dist/main.js"]',
+  ]);
   expect(only(final, 'ENTRYPOINT')).toEqual([]);
   expect(only(final, 'RUN')).toEqual([]);
   expect(only(final, 'ADD')).toEqual([]);
@@ -163,8 +165,18 @@ interface Exception {
   type: string;
 }
 
+interface PolicyRule {
+  fixState: string;
+  type: string;
+}
+
+interface IgnoreConfig {
+  policy: PolicyRule[];
+  exceptions: Exception[];
+}
+
 /** The `ignore` entries of a Grype config. Throws on any entry that isn't the documented shape. */
-function exceptions(yaml: string): Exception[] {
+function ignoreConfig(yaml: string): IgnoreConfig {
   const lines = yaml.split(/\r?\n/);
   const starts = lines.flatMap((line, i) => (/^ignore:/.test(line) ? [i] : []));
   const [start, ...more] = starts;
@@ -179,26 +191,39 @@ function exceptions(yaml: string): Exception[] {
   if (/^ignore:\s*\[\s*\]\s*$/.test(head)) {
     if (block.some((line) => !line.trim().startsWith('#')))
       throw new Error('entries under an empty list');
-    return [];
+    return { policy: [], exceptions: [] };
   }
   if (!/^ignore:\s*$/.test(head))
     throw new Error('ignore must be a block list');
 
-  const found: Exception[] = [];
+  const result: IgnoreConfig = { policy: [], exceptions: [] };
   const text = block.join('\n');
+  // The one operator-approved rule ignores Debian's wont-fix findings, and only for deb packages.
+  const policy =
+    /^(?: {2}#.*\n)* {2}- fix-state: (\S+)\n {4}package:\n {6}type: (\S+)(?:\n {4}reason: \S.*)?(?:\n|$)/;
   // Grype reads a package name as a regular expression, so `.` and `+` are escaped and nothing else is allowed.
   const entry =
     /^ {2}# reason: \S.*\n {2}# approved-by: operator\n {2}# review-by: (\d{4}-\d{2}-\d{2})\n {2}- vulnerability: ((?:CVE|GHSA)-[\w-]+)\n {4}package:\n {6}name: ((?:[\w@/-]|\\[.+])+)\n {6}type: ([\w-]+)(?:\n|$)/;
   let remaining = text;
   while (remaining !== '') {
+    const policyMatch = policy.exec(remaining);
+    if (policyMatch) {
+      const [, fixState = '', type = ''] = policyMatch;
+      if (fixState !== 'wont-fix' || type !== 'deb')
+        throw new Error('the policy rule ignores only deb wont-fix findings');
+      if (result.policy.length > 0) throw new Error('duplicate policy rule');
+      result.policy.push({ fixState, type });
+      remaining = remaining.slice(policyMatch[0].length);
+      continue;
+    }
     const match = entry.exec(remaining);
     if (!match) throw new Error('an entry is not in the documented shape');
     const [whole, date = '', vulnerability = '', name = '', type = ''] = match;
     if (!isDate(date)) throw new Error('review-by is not a date');
-    found.push({ vulnerability, name, type });
+    result.exceptions.push({ vulnerability, name, type });
     remaining = remaining.slice(whole.length);
   }
-  return found;
+  return result;
 }
 
 test('Grype fails on every High-or-above finding, fixable or not', () => {
@@ -208,10 +233,24 @@ test('Grype fails on every High-or-above finding, fixable or not', () => {
   expect(keys).toEqual(['fail-on-severity', 'only-fixed', 'ignore']);
 });
 
-test('every Grype exception names one vulnerability and one package, with its three comment lines', () => {
-  expect(() => exceptions(grype)).not.toThrow();
+test('Grype ignores wont-fix findings for deb packages only, never npm', () => {
+  expect(ignoreConfig(grype)).toEqual({
+    policy: [{ fixState: 'wont-fix', type: 'deb' }],
+    exceptions: [],
+  });
 });
 
+test('every Grype exception names one vulnerability and one package, with its three comment lines', () => {
+  expect(() => ignoreConfig(grype)).not.toThrow();
+});
+
+const POLICY = [
+  '  # Debian will not fix this package.',
+  '  - fix-state: wont-fix',
+  '    package:',
+  '      type: deb',
+  '    reason: "Debian marks the base-image package won\'t-fix"',
+];
 const ENTRY = [
   '  # reason: no fix is published',
   '  # approved-by: operator',
@@ -223,13 +262,38 @@ const ENTRY = [
 ];
 const config = (entry: string[]) => ['ignore:', ...entry, ''].join('\n');
 
-test('the exception check accepts the documented shape', () => {
-  expect(exceptions(config([...ENTRY, ...ENTRY]))).toHaveLength(2);
+test('the check accepts the deb wont-fix policy rule and documented exceptions', () => {
+  expect(ignoreConfig(config(POLICY)).policy).toHaveLength(1);
+  expect(ignoreConfig(config([...POLICY, ...ENTRY])).exceptions).toHaveLength(
+    1,
+  );
+  expect(ignoreConfig(config([...ENTRY, ...ENTRY])).exceptions).toHaveLength(2);
   const escaped = ENTRY.map((l) =>
     l.replace('libexample1', String.raw`libstdc\+\+6`),
   );
-  expect(exceptions(config(escaped))).toHaveLength(1);
-  expect(exceptions('ignore: []\n')).toEqual([]);
+  expect(ignoreConfig(config(escaped)).exceptions).toHaveLength(1);
+  expect(ignoreConfig('ignore: []\n')).toEqual({ policy: [], exceptions: [] });
+});
+
+test.each<[string, string[]]>([
+  ['an npm package', POLICY.map((l) => l.replace('type: deb', 'type: npm'))],
+  ['an apk package', POLICY.map((l) => l.replace('type: deb', 'type: apk'))],
+  ['a missing package type', POLICY.filter((l) => !l.includes('type:'))],
+  [
+    'a different fix state',
+    POLICY.map((l) => l.replace('wont-fix', 'not-fixed')),
+  ],
+  [
+    'a package name restriction',
+    [...POLICY.slice(0, 4), '      name: libexample1', ...POLICY.slice(4)],
+  ],
+  [
+    'a vulnerability-specific rule',
+    [POLICY[0] ?? '', '  - vulnerability: CVE-2026-0001', ...POLICY.slice(1)],
+  ],
+  ['a duplicate policy rule', [...POLICY, ...POLICY.slice(1)]],
+])('the deb wont-fix policy rule rejects %s', (_case, entry) => {
+  expect(() => ignoreConfig(config(entry))).toThrow();
 });
 
 test.each<[string, string[]]>([
@@ -257,5 +321,5 @@ test.each<[string, string[]]>([
   ['a second key', [...ENTRY, '    fix-state: not-fixed']],
   ['an undocumented entry', [...ENTRY, ...ENTRY.slice(3)]],
 ])('the exception check rejects %s', (_case, entry) => {
-  expect(() => exceptions(config(entry))).toThrow();
+  expect(() => ignoreConfig(config(entry))).toThrow();
 });

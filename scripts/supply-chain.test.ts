@@ -96,35 +96,39 @@ interface CustomManager {
   datasourceTemplate: string;
 }
 
-// The same generic manager covers every *_IMAGE env in a workflow (#19 reuses it).
 test.each([
   ['.github/workflows/ci.yml', ['BUILDKIT_IMAGE', 'SYFT_IMAGE', 'GRYPE_IMAGE']],
   [
     '.github/workflows/image-rescan.yml',
     ['BUILDKIT_IMAGE', 'SYFT_IMAGE', 'GRYPE_IMAGE'],
   ],
-])('Renovate updates every *_IMAGE digest in %s', (file, names) => {
-  const managers = renovate['customManagers'] as CustomManager[];
-  const manager = managers.find((m) =>
-    m.managerFilePatterns.some((pattern) =>
-      new RegExp(pattern.slice(1, -1)).test(file),
-    ),
-  );
-  expect(manager?.datasourceTemplate).toBe('docker');
-  const text = readFileSync(file, 'utf8');
-  const matched = (manager?.matchStrings ?? []).flatMap((source) => [
-    ...text.matchAll(new RegExp(source, 'g')),
-  ]);
-  expect(matched.map((m) => m.groups?.['envName'])).toEqual(names);
-  for (const m of matched) {
-    expect(m.groups?.['depName']).toMatch(
-      /^(moby\/buildkit|anchore\/(syft|grype))$/,
+  ['.github/workflows/code-scanning.yml', ['SEMGREP_IMAGE']],
+])(
+  'Renovate updates every *_IMAGE digest in %s and nothing exempts them from the release-age delay',
+  (file, names) => {
+    const managers = renovate['customManagers'] as CustomManager[];
+    const manager = managers.find((entry) =>
+      entry.matchStrings.some((pattern) => pattern.includes('_IMAGE')),
     );
-    expect(m.groups?.['currentValue']).toMatch(/^v\d+\.\d+\.\d+$/);
-    expect(m.groups?.['currentDigest']).toMatch(/^sha256:[0-9a-f]{64}$/);
-  }
-  // Nothing exempts them from the 7-day delay.
-  const rules = renovate['packageRules'] as Record<string, unknown>[];
-  for (const rule of rules)
-    expect(rule).not.toHaveProperty('minimumReleaseAge');
-});
+    expect(manager?.datasourceTemplate).toBe('docker');
+    expect(manager?.managerFilePatterns).toEqual([
+      '/^\\.github/workflows/[^/]+\\.ya?ml$/',
+    ]);
+    const text = readFileSync(file, 'utf8');
+    const matched = (manager?.matchStrings ?? []).flatMap((source) => [
+      ...text.matchAll(new RegExp(source, 'g')),
+    ]);
+    expect(matched.map((match) => match.groups?.['envName'])).toEqual(names);
+    for (const match of matched) {
+      expect(match.groups?.['depName']).toMatch(
+        /^(moby\/buildkit|anchore\/(syft|grype)|semgrep\/semgrep)$/,
+      );
+      expect(match.groups?.['currentValue']).toMatch(/^v?\d+\.\d+\.\d+$/);
+      expect(match.groups?.['currentDigest']).toMatch(/^sha256:[0-9a-f]{64}$/);
+    }
+    const rules = renovate['packageRules'] as Record<string, unknown>[];
+    for (const rule of rules) {
+      expect(rule).not.toHaveProperty('minimumReleaseAge');
+    }
+  },
+);

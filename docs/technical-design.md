@@ -449,8 +449,8 @@ Likely attack vectors for this project, most likely first:
       - **Non-root:** the process is UID 65532. The files are root-owned, so it can't change its own code.
       - **Read-only:** CI proves the image serves requests under `docker run --read-only`, with no tmpfs. Cloud Run, as far as we know, can't enforce a read-only root filesystem, so there file ownership is what protects the code.
       - **SBOM:** Syft writes SPDX JSON from the OCI archive, the same archive that's promoted.
-      - **Gate:** Grype scans that SBOM and fails on every High-or-above finding. The only exceptions are reviewed `.grype.yaml` entries, each for one vulnerability and one package.
-      - **Rescan:** `image-rescan.yml` scans `main`'s image weekly.
+      - **Gate:** Grype scans that SBOM and fails on every High-or-above finding, except `deb` packages marked `wont-fix` (operator decision, 2026-12-23; `npm` and other package types still fail) and reviewed `.grype.yaml` entries for one vulnerability and one package.
+      - **Rescan and release VEX:** `image-rescan.yml` runs nightly and on published releases without ignore rules or `--ignore-states`, uploading all findings to Code Scanning (`category: image-rescan`), enforcing the `.grype.yaml` gate, and attaching an OpenVEX document (`openvex.json`) for the ignored `deb` `wont-fix` findings to each published release.
 - **Pipeline:**
   - `main` is protected: changes land only through a PR with green CI. **The driver merges them (operator's decision, 2026-12-23; revisit before the first import of real Cantori data, #83).** It replaces "only the operator merges".
   - Changes to CODEOWNERS paths (`.github/`, `infra/`, migrations, auth code, the audience compiler, and the rest below) get a **deep review after they land**, by a strong model and then the operator (ADR-020, "Deep reviews"). The queue must be empty before that first import.
