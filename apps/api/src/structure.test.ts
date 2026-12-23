@@ -52,11 +52,11 @@ describe('module-level state', () => {
     expect(found).toEqual([]);
   });
 
-  test('only main.ts constructs SystemClock', async () => {
+  test('only the composition roots construct SystemClock', async () => {
     const found = (await sources())
       .filter(({ text }) => /new\s+SystemClock\b/.test(text))
       .map(({ file }) => file);
-    expect(found).toEqual(['main.ts']);
+    expect(found.sort()).toEqual(['main.ts', 'worker.ts']);
   });
 
   test('the check sees a module-level app', () => {
@@ -118,5 +118,42 @@ describe('the system actor (#114)', () => {
       'routes/z.ts',
       'routes/dynamic.ts',
     ]);
+  });
+});
+
+/** What `@tactus/commands/jobs` runs, it runs as a system actor, so only the worker may (#156). */
+function jobRunnerViolations(files: { file: string; text: string }[]) {
+  return files
+    .filter(
+      ({ file, text }) =>
+        !['worker.ts', 'run-worker.ts'].includes(file) &&
+        /['"`]@tactus\/commands\/jobs['"`]|run-worker\.ts/.test(text) &&
+        !file.startsWith('fixtures/'),
+    )
+    .map(({ file }) => file);
+}
+
+describe('the job runner (#156)', () => {
+  test('no request path can reach it', async () => {
+    expect(jobRunnerViolations(await sources())).toEqual([]);
+  });
+
+  test('the check catches a route that imports it', () => {
+    expect(
+      jobRunnerViolations([
+        {
+          file: 'routes/x.ts',
+          text: "import { createJobRunner } from '@tactus/commands/jobs';",
+        },
+        {
+          file: 'routes/y.ts',
+          text: "import { runWorker } from '../run-worker.ts';",
+        },
+        {
+          file: 'run-worker.ts',
+          text: "import { createJobRunner } from '@tactus/commands/jobs';",
+        },
+      ]),
+    ).toEqual(['routes/x.ts', 'routes/y.ts']);
   });
 });

@@ -15,6 +15,7 @@ export interface TestDbConfig {
   superuser: Credentials & { database: string };
   app: Credentials;
   migrator: Credentials;
+  worker: Credentials;
 }
 
 declare module 'vitest' {

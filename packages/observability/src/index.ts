@@ -1,4 +1,5 @@
 export { AppError, type AppErrorOptions } from './app-error.ts';
+export { graphileLogFactory, type GraphileLevel } from './graphile.ts';
 export {
   createLogger,
   type LogFn,

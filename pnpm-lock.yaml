@@ -220,9 +220,15 @@ importers:
       '@tactus/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      graphile-worker:
+        specifier: ^0.18.0
+        version: 0.18.0(supports-color@10.2.2)(typescript@6.0.3)
       hono:
         specifier: ^4.13.13
         version: 4.13.13
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       swagger-ui-dist:
         specifier: ^5.34.0
         version: 5.34.0
@@ -233,6 +239,12 @@ importers:
       '@tactus/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
+      '@tactus/test-db':
+        specifier: workspace:*
+        version: link:../../packages/test-db
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
       openapi-typescript:
         specifier: ^7.13.0
         version: 7.13.0(typescript@6.0.3)
@@ -370,6 +382,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
+      graphile-worker:
+        specifier: ^0.18.0
+        version: 0.18.0(supports-color@10.2.2)(typescript@6.0.3)
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -452,6 +467,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.3
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
+      graphile-worker:
+        specifier: ^0.18.0
+        version: 0.18.0(supports-color@10.2.2)(typescript@6.0.3)
       pg:
         specifier: ^8.23.1
         version: 8.23.1

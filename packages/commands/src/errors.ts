@@ -107,7 +107,8 @@ export type MisuseReason =
   | 'for_org_in_org_command'
   | 'nested_for_org'
   | 'invalid_job_payload'
-  | 'invalid_enqueue_options';
+  | 'invalid_enqueue_options'
+  | 'job_org_mismatch';
 
 /** The command layer was used incorrectly (a bug). */
 export class CommandMisuseError extends CommandError {

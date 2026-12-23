@@ -1,0 +1,182 @@
+// The worker process (#156, ADR-005): graphile-worker's queue as tactus_worker, and jobs' commands
+// as tactus_app. The environment is checked here; worker.ts supplies the clock, logger, and jobs.
+import { EventEmitter } from 'node:events';
+import type { Clock } from '@tactus/clock';
+import type { CronHandler, TaskHandler } from '@tactus/commands';
+import { createJobRunner } from '@tactus/commands/jobs';
+import { checkRolePosture, type RoleKey } from '@tactus/db';
+import type { Logger } from '@tactus/observability';
+import { run, runOnce, type WorkerEvents } from 'graphile-worker';
+import { Pool } from 'pg';
+import { z } from 'zod';
+
+const DatabaseUrl = z.string().regex(/^postgres(ql)?:\/\/./);
+const Concurrency = z
+  .string()
+  .regex(/^[0-9]+$/)
+  .transform(Number)
+  .pipe(z.number().int().min(1).max(32))
+  .default(5);
+
+export interface WorkerOptions {
+  env: Readonly<Record<string, string | undefined>>;
+  /** The command line after the script: nothing, or `--once`. */
+  args: readonly string[];
+  clock: Clock;
+  log: Logger;
+  /** `process`, for `SIGTERM` and `SIGINT`. */
+  signals: { once(signal: 'SIGTERM' | 'SIGINT', stop: () => void): unknown };
+  taskHandlers: readonly TaskHandler[];
+  cronHandlers: readonly CronHandler[];
+}
+
+/** The settings, or the literal message for the first bad one. */
+function parseSettings({ env, args }: WorkerOptions) {
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--once')) {
+    return { problem: 'the only argument is --once' } as const;
+  }
+  const queueUrl = DatabaseUrl.safeParse(env['DATABASE_URL_WORKER']);
+  if (!queueUrl.success) {
+    return {
+      problem: 'DATABASE_URL_WORKER must be a postgres:// connection string',
+    } as const;
+  }
+  const appUrl = DatabaseUrl.safeParse(env['DATABASE_URL']);
+  if (!appUrl.success) {
+    return {
+      problem: 'DATABASE_URL must be a postgres:// connection string',
+    } as const;
+  }
+  const concurrency = Concurrency.safeParse(env['TACTUS_WORKER_CONCURRENCY']);
+  if (!concurrency.success) {
+    return {
+      problem: 'TACTUS_WORKER_CONCURRENCY must be an integer from 1 to 32',
+    } as const;
+  }
+  return {
+    once: args.length === 1,
+    queueUrl: queueUrl.data,
+    appUrl: appUrl.data,
+    concurrency: concurrency.data,
+  };
+}
+
+/** An error's name and code, never its message: database errors can quote values. */
+function errorFields(error: unknown) {
+  const code: unknown =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? error.code
+      : undefined;
+  return {
+    errorName: error instanceof Error ? error.name : typeof error,
+    ...(typeof code === 'string' ? { code } : {}),
+  };
+}
+
+function openPool(connectionString: string, max: number, log: Logger): Pool {
+  const pool = new Pool({ connectionString, max });
+  const failed = (error: unknown) => {
+    log.error(errorFields(error), 'a database connection failed');
+  };
+  // Both, or an idle connection's error ends the process, and graphile-worker warns on the console.
+  pool.on('error', failed);
+  pool.on('connect', (client) => client.on('error', failed));
+  return pool;
+}
+
+async function postureProblems(pool: Pool, role: RoleKey) {
+  const client = await pool.connect();
+  try {
+    return await checkRolePosture(client, role);
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Runs the worker until it's signalled, or with `--once`, until no job is due. Returns the exit
+ * code. On `SIGTERM` or `SIGINT`, running jobs finish and no other starts. `--once` schedules no
+ * cron items: graphile-worker does that only in a long-running worker.
+ */
+export async function runWorker(options: WorkerOptions): Promise<number> {
+  const { clock, log, signals, taskHandlers, cronHandlers } = options;
+  const settings = parseSettings(options);
+  if ('problem' in settings) {
+    log.fatal(settings.problem);
+    return 1;
+  }
+  const { once, concurrency } = settings;
+
+  // Signals are caught from the start, so one that arrives during startup still stops cleanly.
+  const signal = new AbortController();
+  for (const name of ['SIGTERM', 'SIGINT'] as const) {
+    signals.once(name, () => {
+      log.info('shutting down');
+      signal.abort();
+    });
+  }
+  const whenStopped = (stop: () => Promise<unknown>) => {
+    // A second stop rejects; the first one's outcome is what counts.
+    const act = () => void stop().catch(() => undefined);
+    if (signal.signal.aborted) act();
+    else signal.signal.addEventListener('abort', act, { once: true });
+  };
+
+  // graphile-worker holds one more connection to listen, and completes jobs on another.
+  const queue = openPool(settings.queueUrl, concurrency + 2, log);
+  const app = openPool(settings.appUrl, concurrency, log);
+  try {
+    const problems = [
+      ...(await postureProblems(queue, 'worker')),
+      ...(await postureProblems(app, 'app')),
+    ];
+    if (problems.length > 0) {
+      log.fatal({ problems }, 'the database role posture check failed');
+      return 1;
+    }
+    const jobs = createJobRunner({
+      pool: app,
+      clock,
+      log,
+      taskHandlers,
+      cronHandlers,
+    });
+    const shared = {
+      ...jobs.options,
+      pgPool: queue,
+      concurrency,
+      noHandleSignals: true,
+    };
+    // graphile-worker checks the queue's schema here, and fails as tactus_worker can't migrate it.
+    if (once) {
+      // runOnce() has no stop(), so take its pool from the event.
+      const events: WorkerEvents = new EventEmitter();
+      events.on('pool:create', ({ workerPool }) => {
+        queueMicrotask(() => {
+          whenStopped(async () => workerPool.gracefulShutdown());
+        });
+      });
+      await runOnce({ ...shared, events });
+      return 0;
+    }
+    const running = await run({
+      ...shared,
+      parsedCronItems: jobs.parsedCronItems,
+    });
+    let stopped: Promise<void> | undefined;
+    whenStopped(() => (stopped = running.stop()));
+    log.info('the worker is running');
+    await running.promise;
+    await stopped;
+    if (!signal.signal.aborted) {
+      log.fatal('the worker stopped on its own');
+      return 1;
+    }
+    return 0;
+  } catch (error) {
+    log.fatal(errorFields(error), 'the worker failed');
+    return 1;
+  } finally {
+    await Promise.all([queue.end(), app.end()]);
+  }
+}

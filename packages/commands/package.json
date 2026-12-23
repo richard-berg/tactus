@@ -9,6 +9,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./jobs": {
+      "@tactus/source": "./src/jobs/runner.ts",
+      "types": "./dist/jobs/runner.d.ts",
+      "default": "./dist/jobs/runner.js"
+    },
     "./system": {
       "@tactus/source": "./src/system.ts",
       "types": "./dist/system.d.ts",
@@ -28,6 +33,7 @@
     "@tactus/domain": "workspace:*",
     "@tactus/observability": "workspace:*",
     "drizzle-orm": "^0.45.4",
+    "graphile-worker": "^0.18.0",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },

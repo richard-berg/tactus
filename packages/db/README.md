@@ -159,10 +159,13 @@ Row-level security (RLS) is the second line of defense against cross-tenant acce
 | ----------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------- | --------- |
 | `tactus_migrator` | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`       | The database (so `public`) and everything the migrations create | nothing   |
 | `tactus_app`      | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`       | nothing                                                          | nothing   |
+| `tactus_worker`   | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`       | nothing                                                          | nothing   |
+
+`tactus_worker` (#156) is graphile-worker's login in the [worker](../../apps/api/README.md#the-worker). Its privileges, from migration `0061_worker_role`, are all in `graphile_worker`: `USAGE` on the schema; `SELECT, INSERT, UPDATE, DELETE` on its tables, except that it may only read `migrations`; `USAGE, SELECT` on its sequences; `EXECUTE` on its functions; the same by default on what graphile-worker adds later; and a `tactus_worker` policy on each table graphile-worker turns row level security on for. It can't read or write a tenant row, or migrate the queue's schema. `checkRolePosture(client, 'worker')` applies the app role's rules.
 
 Roles are cluster-wide, so migrations can't create them. The order is:
 
-1. `bootstrapRoles(admin, { app, migrator })`, as an admin (a superuser locally, `cloudsqlsuperuser` on Cloud SQL). It creates each role if it's missing; otherwise it corrects whichever attributes differ and resets the password. It's idempotent. Passwords must be non-empty printable ASCII. It computes each password's SCRAM-SHA-256 verifier itself and sends only that, so the cleartext never reaches Postgres or its logs, even when a statement fails. Role DDL can't take bound parameters, so the name and verifier go through `pg`'s `escapeIdentifier` and `escapeLiteral`. Its errors never include a password. It doesn't create databases or change role memberships.
+1. `bootstrapRoles(admin, { app, migrator, worker })`, as an admin (a superuser locally, `cloudsqlsuperuser` on Cloud SQL). It creates each role if it's missing; otherwise it corrects whichever attributes differ and resets the password. It's idempotent. Passwords must be non-empty printable ASCII. It computes each password's SCRAM-SHA-256 verifier itself and sends only that, so the cleartext never reaches Postgres or its logs, even when a statement fails. Role DDL can't take bound parameters, so the name and verifier go through `pg`'s `escapeIdentifier` and `escapeLiteral`. Its errors never include a password. It doesn't create databases. It takes `tactus_worker` out of any role it was made a member of; it changes no other memberships.
 2. Create the database `OWNER tactus_migrator`.
 3. `migrate()` as the migrator. Migration `0001_rls_framework` defines `tactus_org_id()` and the default privileges, and revokes `CREATE` on `public` from `PUBLIC`. A revoke by a non-owner only warns, so the migration fails if `tactus_app` can still create in `public`. That happens in a database upgraded from before PG15, where the bootstrap superuser may still own `public`; make `pg_database_owner` or the migrator own it, then migrate again.
 
@@ -318,7 +321,7 @@ A platform command passes `orgId: null`, which sets `tactus.org_id` to `''`. `ta
 
 ### `checkCommandLayer()`
 
-It runs as either role, and the harness runs it on the migrated template alongside `checkRlsCoverage()` and `checkAuditCoverage()`. It's a list of named checks (`COMMAND_LAYER_CHECKS`), so later tasks (#156) append theirs. It reports:
+It runs as either role, and the harness runs it on the migrated template alongside `checkRlsCoverage()` and `checkAuditCoverage()`. It's a list of named checks (`COMMAND_LAYER_CHECKS`), so later tasks can append theirs. It reports:
 
 - Any privilege `tactus_app` holds on `domain_event` beyond `SELECT` and `INSERT`, including column privileges.
 - A `tactus_now()` that's missing, isn't `STABLE`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC`.
@@ -326,10 +329,11 @@ It runs as either role, and the harness runs it on the migrated template alongsi
 - Any of those three tables without its `<table>_actor_purpose_check` (#114).
 - A `tactus_enqueue_job()` that's missing, isn't `SECURITY DEFINER`, isn't owned by `tactus_migrator`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC` or any role but `tactus_app` (#114).
 - A missing `graphile_worker` schema, one not owned by `tactus_migrator`, or any privilege `tactus_app` holds in it, directly or through `PUBLIC`: `USAGE` or `CREATE` on the schema, or anything on a table, view, sequence, or function in it (#114).
+- Anything `tactus_worker` holds in `public` (a table, column, or sequence privilege, `EXECUTE` granted to it or on a `SECURITY DEFINER` function, or a grant on the schema), `CREATE` it holds on any schema, no `USAGE` on `graphile_worker`, or a `graphile_worker` table with row level security and no policy for it (#156).
 
 ## Jobs
 
-Jobs run on graphile-worker ([ADR-005](../../docs/technical-design.md#adr-005-jobs-graphile-worker-postgres-backed), #114). This package installs its schema and the one way in; [`@tactus/commands`](../commands/README.md#jobs) has `defineTask()` and `tx.enqueue()`, and #156 runs the jobs.
+Jobs run on graphile-worker ([ADR-005](../../docs/technical-design.md#adr-005-jobs-graphile-worker-postgres-backed), #114). This package installs its schema and the one way in; [`@tactus/commands`](../commands/README.md#jobs) has `defineTask()` and `tx.enqueue()`, and runs the jobs (#156).
 
 - **The schema.** `migrate()` brings `graphile_worker` (`WORKER_SCHEMA`) up to date with graphile-worker's own migrations before it applies ours, as the same login, through a single-client pool shim, so a migration can refer to it. graphile-worker runs each of its migrations in a transaction of its own, separately from ours; both are idempotent, so a second run changes nothing. `migrate()` then revokes every routine in the schema from `PUBLIC`, which Postgres grants `EXECUTE` by default. #21's default privileges cover only `public`, so `tactus_app` gets nothing in `graphile_worker`. graphile-worker is imported lazily, only when `migrate()` runs.
 - **`public.tactus_enqueue_job(task, payload, run_at, job_key, job_key_mode, queue_name, max_attempts, priority)`** (migration `0010_job_enqueue`) is the app's only door into the queue. graphile-worker's `add_job()` needs its owner's privileges, so the wrapper is `SECURITY DEFINER`, owned by `tactus_migrator`, with `search_path = ''` and every name schema-qualified. `EXECUTE` is revoked from `PUBLIC` and granted to `tactus_app` only. It:

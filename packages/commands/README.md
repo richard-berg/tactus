@@ -89,13 +89,13 @@ await runCommand(pool, { ...ctx, actor, source: 'system' }, createThing, input);
 
 - **Purposes** are dot-separated lower snake case, at most 64 characters: `seed.synthetic` (#41), `import.commit` (#51), and `job.<task name>` for jobs (#156), such as `job.audience.refresh_org`. `systemActor()` and `defineCommand()` throw a `TypeError` on anything else, and the audit trigger refuses it too.
 - **Opt in per command.** `defineCommand({ …, system: ['seed.synthetic', 'import.commit'] })`. If the actor is `system` and its purpose isn't listed, `runCommand()` throws `CommandForbidden` before connecting; a command without a list accepts no `system` actor. A listed purpose skips `authorize`: the list is the authorization.
-- **Who may build one.** Only `@tactus/commands/system` exports `systemActor()`. In `apps/api/src/`, only the worker entrypoint (`worker.ts`, #156) may import that subpath, and no file may write the literal `kind: 'system'`; a structure test there enforces both. Job handlers get their actor from #156's job context. A request can never carry a `system` actor (invariant 43).
+- **Who may build one.** Only `@tactus/commands/system` exports `systemActor()`. In `apps/api/src/`, only the worker entrypoint (`worker.ts`, #156) may import that subpath, and no file may write the literal `kind: 'system'`; a structure test there enforces both. Job handlers get their actor from the job context (`JobContext.run()`, in `@tactus/commands/jobs`, which only the worker may import). A request can never carry a `system` actor (invariant 43).
 - **A system actor needs a request ID**, like `anonymous`; `SessionContext` makes leaving it out a type error. Jobs and scripts mint one per run.
 - **Limit.** The structure test stops bugs, not a compromised app process, which could call `systemActor()` from anywhere in its own code. The audit trail still records every write's purpose.
 
 ## Jobs
 
-Commands enqueue jobs in their own transaction (ADR-005, C4), so a job exists exactly when the change that caused it commits. Running them is #156's.
+Commands enqueue jobs in their own transaction (ADR-005, C4), so a job exists exactly when the change that caused it commits. The [worker](../../apps/api/README.md#the-worker) runs them (#156).
 
 ```ts
 import { defineTask } from '@tactus/commands';
@@ -119,8 +119,32 @@ await tx.enqueue(refreshOrg, { groupId }, { jobKey: `refresh:${orgId}`, runAt: c
   | `maxAttempts` | 25                    | 1 to 32767                                                  |
   | `priority`    | 0                     | -32768 to 32767; lower runs first                           |
 
-- **The envelope.** The job's stored payload is a `JobEnvelope`: `{ orgId, actor, requestId, source, payload }`. `orgId` is the current tenant (an `org` command's org, or `forOrg()`'s inside it; `null` for a platform command outside `forOrg()`). #156 restores the command context from it, so a job runs with exactly its command's actor.
+- **The envelope.** The job's stored payload is a `JobEnvelope`: `{ orgId, actor, requestId, source, payload }`. `orgId` is the current tenant (an `org` command's org, or `forOrg()`'s inside it; `null` for a platform command outside `forOrg()`). The worker takes the job's context from it. The actor is recorded, never used for authorization.
 - **Enqueueing is a write.** An `org` command that only enqueues still has to emit an event, or set `allowNoEvent` (invariant 41).
+
+### Handlers and crons (#156)
+
+```ts
+import { defineCron, defineTaskHandler } from '@tactus/commands';
+
+export const refreshOrgHandler = defineTaskHandler(refreshOrg, async ({ groupId }, job) => {
+  await job.run(refreshGroup, { groupId }); // refreshGroup lists system: ['job.audience.refresh_org']
+});
+
+export const nightly = defineCron({
+  name: 'audience.refresh_all',
+  pattern: '0 7 * * *', // graphile-worker crontab syntax, in UTC
+  async handler({ firesAt, backfilled }, job) {
+    for (const orgId of orgIds) await job.run(refreshAll, {}, { orgId });
+  },
+});
+```
+
+- **Register them** in `taskHandlers` and `cronHandlers` ([`src/jobs/registry.ts`](src/jobs/registry.ts)). A structure test fails a task without exactly one handler, a handler for an undefined task, a cron outside the registry, names that clash, and a name too long for its `job.<name>` purpose (60 characters at most). `defineCron()` also takes `backfillPeriodMs` (default 0): how far back a restarted worker schedules missed runs.
+- **`JobContext`:** `task`, `jobId`, `attempt` (1-based), `maxAttempts`, `orgId`, `requestId`, `source` (the envelope's, or `automation`), `initiator` (the envelope's actor), `clock` (the worker's), `log` (bound to `task`, `jobId`, `requestId`), and `run()`. A cron job has no envelope: `orgId` is `null`, `requestId` is new, `source` is `system`, and `initiator` is its own system actor.
+- **`job.run(command, input, { orgId }?)`** is `runCommand()` as `systemActor('job.<task>')`, with the job's request ID and source. The command must list that purpose in `system`, or it throws `CommandForbidden`: a job never inherits the enqueuer's permissions. A job without an org names one per call; a job with one can't name another (`CommandMisuseError`, `job_org_mismatch`). A platform command runs with no org.
+- **Errors.** A handler that throws is logged once with `task`, `jobId`, `requestId`, `attempt`, `errorName`, and a command error's `code`, never the message, stack, or payload. The error is rethrown, so graphile-worker retries with its backoff up to `maxAttempts`. graphile-worker stores the message in the job's `last_error`, which only the queue's roles can read. A handler must be safe to run again.
+- **Invalid payloads.** One that fails the envelope or the task's schema is logged once at `warn` (`task`, `jobId`, `reason: 'invalid_payload'`) and completes: a retry can't fix it.
 
 ## People and orgs
 

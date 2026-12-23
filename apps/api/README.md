@@ -18,13 +18,40 @@ The app serves the full `/api/v1` path itself, so local, self-host, preview, and
 
 ## Composition root and `createApp`
 
-[`src/main.ts`](src/main.ts) is the only place that creates the real dependencies:
+[`src/main.ts`](src/main.ts) is the only place that creates the API's real dependencies (the [worker](#the-worker) has its own composition root):
 
 - It creates the `SystemClock` and the redacting logger from `@tactus/observability`.
 - It reads `PORT`, an integer from 1 to 65535 that defaults to 8080, and exits 1 with a clear message if `PORT` is invalid.
 - It serves the app with `@hono/node-server`. On `SIGTERM` or `SIGINT` it stops accepting connections, lets in-flight requests finish, and exits 0.
 
 `createApp({ clock, logger })` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock`, and call them in process with `app.request()` or `app.fetch()`, never over a socket (`tactus/no-raw-http`). `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
+
+## The worker
+
+The same image runs the job worker with a different entrypoint ([ADR-005](../../docs/technical-design.md#adr-005-jobs-graphile-worker-postgres-backed)):
+
+```sh
+node dist/worker.js          # long-running: queued jobs and cron items
+node dist/worker.js --once   # processes the due jobs, then exits
+```
+
+| Variable | |
+|---|---|
+| `DATABASE_URL_WORKER` | A `postgres://` URL logging in as `tactus_worker`, for graphile-worker |
+| `DATABASE_URL` | A `postgres://` URL logging in as `tactus_app`, for commands |
+| `TACTUS_WORKER_CONCURRENCY` | Jobs run at once, 1 to 32; default 5 |
+
+- It exits 1, with a literal message, on a bad setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
+- On `SIGTERM` or `SIGINT` it lets running jobs finish, starts no other, and exits 0.
+- `--once` is for the testbed and Cloud Run jobs. It schedules **no cron items**: graphile-worker does that only in a long-running worker. It also doesn't free a job that a killed worker left locked; a long-running worker does, after 4 hours.
+- graphile-worker's log lines reach the output with their level and scope only, never their text.
+- [`src/worker.ts`](src/worker.ts) creates the clock and logger; [`src/run-worker.ts`](src/run-worker.ts) does the rest. Only they may import `@tactus/commands/jobs`.
+
+### Clock exceptions
+
+Our code reads time only from the injected clock. These reads happen inside a library:
+
+- **graphile-worker** schedules cron items and retry backoff on its own timer, and compares a job's `run_at` with the database clock.
 
 ## `RequestContext`
 
