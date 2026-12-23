@@ -267,7 +267,16 @@ erDiagram
 - **The last admin:** revoking the last open org-wide `org_admin` is refused (`last_org_admin`); another must be in effect by the revocation instant.
 - **`max_holders`** is enforced by the commands, with the position row locked, at every instant of the new range; lowering it below the current or future holders is refused.
 - **Help position:** `org_settings.help_position_id` (§1, C7) references a position; `org_settings.update` sets it and `getOrgSettings()` returns it.
-- **Deferred:** list addresses, allowed senders, and position email aliases (Phase 1 mail, ADR-023) have no columns yet; `treasurer` waits for the ledger. The permission checker is #118, and creating or editing expression groups, the DAG check, and AudienceMember are #40.
+- **Deferred:** list addresses, allowed senders, and position email aliases (Phase 1 mail, ADR-023) have no columns yet; `treasurer` waits for the ledger. The permission checker is #118; expression groups, the DAG check, and AudienceMember are #40 (below).
+
+**Built (2026-12, #40):** expression groups and their materialized membership.
+- **AudienceMember** is `audience_member` (`group_id`, `org_person_id`; expression groups only, manual groups' members stay in `group_membership`), plus `audience_refresh`, one row per expression group: `status` (`ok` or `failed`), `error_code`, `members_as_of`, `member_count`. Both cascade with the group.
+- **Commands:** `group.create` with `kind: 'expression'`, and `group.set_expression` (`null` makes the group manual and deletes its rows). A save validates the expression (`invalid_audience`), checks the DAG (`group_cycle`), and refreshes the group in the same transaction. A group that has had members can't take an expression (`group_has_members`).
+- **The DAG check** (invariant 8) runs in `assertAcyclicGroups()` on every save of an expression, under the org's advisory lock (`tactus.audience:<org id>`), which saves and refreshes all take, so two concurrent saves can't close a cycle together.
+- **Materialized membership answers only "now".** Every other instant, including time travel, re-evaluates the expression, and so do access decisions.
+- **Refreshes:** on save; by one `audience.refresh_org` job per org, about 10 seconds after the first change that emits an event; and hourly (`audience.refresh_all`), for changes only time makes.
+- **A failed refresh keeps the last membership** and records `failed` with the error code in `audience_refresh`; the other groups still refresh.
+- **A group delete command doesn't exist yet.** It must refuse a group that an expression references, or that expression fails closed on every refresh.
 
 ### Roles and permissions (interview, 2026-11-01)
 - **Capabilities** are an area plus an access. The areas are ADR-028's: `people`, `schedule`, `attendance`, `rosters`, `auditions`, `music`, `mail`, `comms`, `production_ops`, `admin`. The accesses are `read`, `write`, and `read_sensitive`.
@@ -606,7 +615,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 5. Attendance only on events whose type tracks attendance. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
 6. A leave never overwrites a non-leave attendance mark. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts); end to end through approval and withdrawal (#117), [`packages/commands/src/leave/leave.test.ts`](../packages/commands/src/leave/leave.test.ts).
 7. Production state transitions follow the state machine.
-8. Expression groups form a directed acyclic graph.
+8. Expression groups form a directed acyclic graph. Tests: [`packages/commands/src/audience/audience.test.ts`](../packages/commands/src/audience/audience.test.ts).
 9. Audience compilation emits only parameterized SQL; fuzz tests find no injection. The first half is #38's SQL snapshots and literal-invariance tests in `packages/audience/src/compile.test.ts`, plus tenant/complement integration coverage; independent reference evaluation and fuzzing follow in #39.
 10. `sensitive` values never appear in logs, Sentry events, emails, or push payloads (enforced with a redaction test over fixtures).
     - The harness (2026-10-23, #23) is `canary()`, `expectNoCanaries()`, and `captureLogs()` from `@tactus/observability/testing`. [`packages/observability/src/invariant-10.test.ts`](../packages/observability/src/invariant-10.test.ts) plants a canary in every `sensitive` column of the synthetic fixture schema and of the production schema, logs it in every row and error shape, including real Drizzle and Postgres errors, and checks that no canary reaches the output.

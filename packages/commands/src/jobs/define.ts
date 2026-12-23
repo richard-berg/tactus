@@ -29,14 +29,15 @@ export interface JobContext {
   /** Bound to `{ task, jobId, requestId }`. */
   readonly log: Logger;
   /**
-   * `runCommand()` as `systemActor('job.' + task)`, with this job's org, request ID, and source.
+   * `runCommand()` as `systemActor('job.' + task)`, with this job's org, request ID, and source
+   * (or `options.source`).
    * The command must list that purpose in `system`. A job without an org names one per call, to fan
    * out; a job with one can't name another. A platform command runs with no org.
    */
   run<I, O>(
     command: CommandDefinition<string, I, O>,
     input: I,
-    options?: { orgId: string },
+    options?: { orgId?: string; source?: EventSource },
   ): Promise<O>;
 }
 

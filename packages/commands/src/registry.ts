@@ -2,6 +2,7 @@
 // so the invariant-16 test and the structure test see them all.
 import type { CommandDefinition } from './define.ts';
 import { attendanceCommands } from './attendance/index.ts';
+import { audienceCommands } from './audience/index.ts';
 import { auditionCommands } from './auditions/index.ts';
 import { customFieldCommands } from './custom-fields/index.ts';
 import { leaveCommands } from './leave/index.ts';
@@ -21,4 +22,5 @@ export const commands: readonly CommandDefinition[] = [
   ...(rosterCommands as readonly CommandDefinition[]),
   ...(auditionCommands as readonly CommandDefinition[]),
   ...(leaveCommands as readonly CommandDefinition[]),
+  ...(audienceCommands as readonly CommandDefinition[]),
 ];

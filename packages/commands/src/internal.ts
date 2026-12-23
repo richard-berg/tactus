@@ -20,10 +20,21 @@ export interface Extensions {
     client: ClientBase,
     ctx: HandlerContext,
   ) => Partial<CommandTx>)[];
+  /**
+   * Run after the handler, once for each org it emitted events in, with that org as the tenant and
+   * the events' types (#40).
+   */
+  readonly postHandlerHooks: ((
+    tx: CommandTx,
+    ctx: HandlerContext,
+    orgId: string,
+    types: readonly string[],
+  ) => Promise<void>)[];
 }
 
 export const extensions: Extensions = {
   preConnectChecks: [],
   authorizeOverride: null,
   txOperations: [],
+  postHandlerHooks: [],
 };

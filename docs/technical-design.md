@@ -220,6 +220,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - Better Auth's signed cookie cache for sessions.
   - Audience membership is precomputed into tables refreshed by jobs. Sends snapshot their recipients.
     - **Interview (2026-11-01):** the materialized membership answers only "now"; other instants are evaluated live. It's refreshed when a group is saved, by a debounced per-org job about 10 seconds after any other change, and hourly (domain model §5).
+    - **2026-12-23 (#40):** built for expression groups (`audience_member`). A save refreshes its group in the same transaction. Any command that emits an event enqueues `audience.refresh_org` with one job key per org and `preserve_run_at`, so a burst runs once, 10 seconds after its first change. An hourly cron enqueues the same job for every org. A refresh writes only the difference.
   - Dashboards use materialized views; a read replica handles reports when needed.
   - Live views (kiosk, roster, availability matrix) use server-sent events fanned out from Postgres LISTEN/NOTIFY, one listener per pod.
 - **SLO:** p95 < 200 ms on the RSVP, directory, and check-in paths.

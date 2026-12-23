@@ -59,7 +59,7 @@ its relative references and event visibility. At a fact, its `now` becomes
 `atFact`; explicit absolute dates survive. Relative references, `last` ranges,
 and history operands through such a group are rejected. `during` on an
 expression group is rejected; manual groups can use it. Materialized membership
-is never consulted here.
+is never consulted by evaluation.
 
 ## Adding an operand
 
@@ -109,6 +109,34 @@ requires a nonempty eligible event set. Rosters ignore event overrides; attendan
 includes leave marks; an omitted audition season searches every season. Private
 RSVP, attendance, and audition notes are never selected. The five pipeline
 presets are covered by test-only copies pending #65.
+
+## Materialized membership and the group DAG (#40)
+
+`audience_member` holds each expression group's members "now", and `audience_refresh` says how its
+last refresh went. Manual groups have no rows there.
+
+- `assertAcyclicGroups(tx, ctx, { groupId, expression })` throws `GroupCycleError` (with the
+  `cycle` of group IDs) if the change would let expression groups reach a cycle from that group.
+  Every reference counts, including inside `not` and `performed.where`; manual groups are leaves.
+- `refreshGroup(tx, ctx, groupId)` evaluates the group at `ctx.now` in a savepoint, writes only
+  the difference, and emits `audience.membership_changed` when members change. An `AudienceError`
+  keeps the current members and records `failed` with its code.
+- `refreshOrgAudiences(tx, ctx)` refreshes every expression group of the org.
+- `groupMembers(client, { orgId, groupId, now, live })` returns sorted OrgPerson IDs. `live: false`
+  reads `audience_member` (or, for a manual group, its memberships at `now`).
+
+The write functions take a command's transaction; the commands that call them, and the refresh jobs,
+are in [`@tactus/commands`](../commands/README.md#expression-groups). All of them, and a live
+`groupMembers()`, take `lockAudiences()`, the org's transaction-level advisory lock.
+
+### When to evaluate live
+
+Materialized membership lags up to about 10 seconds after a change, and up to an hour after time
+passes; a failed refresh keeps older members. That's fine for lists, reports, and counts.
+
+- **Any instant other than now** (time travel, a past or future date): pass `live: true`.
+- **Access decisions** (permission scopes, `login_access`): never read the table. Use
+  `isInExpressionGroup()` or `isAudienceMember()`, and fail closed.
 
 ## SQL security contract
 

@@ -13,7 +13,12 @@ import {
   schema,
   setSessionContext,
 } from '@tactus/db';
-import { GROUP_KINDS, ORG_ROLES, seasonRange } from '@tactus/domain';
+import {
+  AUDIENCE_REFRESH_STATUSES,
+  GROUP_KINDS,
+  ORG_ROLES,
+  seasonRange,
+} from '@tactus/domain';
 import { and, eq, type SQL } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Client } from 'pg';
@@ -299,7 +304,13 @@ describe('the taxonomy tables', () => {
       `select k.conname as name, pg_get_constraintdef(k.oid) as definition
          from pg_constraint k
          where k.contype = 'c' and k.conname = any($1::text[])`,
-      [['person_group_kind_check', 'role_assignment_role_check']],
+      [
+        [
+          'person_group_kind_check',
+          'role_assignment_role_check',
+          'audience_refresh_status_check',
+        ],
+      ],
     );
     expect(
       Object.fromEntries(
@@ -308,6 +319,7 @@ describe('the taxonomy tables', () => {
     ).toEqual({
       person_group_kind_check: [...GROUP_KINDS],
       role_assignment_role_check: [...ORG_ROLES],
+      audience_refresh_status_check: [...AUDIENCE_REFRESH_STATUSES],
     });
   });
 

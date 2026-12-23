@@ -34,10 +34,12 @@ export interface EvaluationContext {
 }
 
 export type AudienceCatalogReader = Pick<DbExecutor, 'select'>;
+/** A command's transaction, or any Drizzle executor on the tenant's connection. */
+export type AudienceExecutor = Pick<DbExecutor, 'select' | 'execute'>;
 
 // pg-proxy supports ClientBase without pretending it is a PoolClient. Only SELECT builders use it;
 // date projections are text so pg never constructs Date values before the Temporal codecs run.
-function database(client: ClientBase) {
+export function database(client: ClientBase) {
   return drizzle(async (text: string, params: unknown[]) => {
     const result = await client.query<unknown[]>({
       text,
@@ -48,7 +50,7 @@ function database(client: ClientBase) {
   });
 }
 
-async function assertTenant(
+export async function assertTenant(
   client: ClientBase | AudienceCatalogReader,
   orgId: string,
 ): Promise<void> {
@@ -324,7 +326,7 @@ export async function loadAudienceCatalog(
 }
 
 async function evaluate(
-  client: ClientBase,
+  client: ClientBase | AudienceExecutor,
   expr: AudienceExpression,
   ctx: EvaluationContext,
   orgPersonId?: string,
@@ -350,15 +352,15 @@ async function evaluate(
           },
         };
   const query = compileAudience(root, ctx);
-  const result = await client.query<{ org_person_id: string }>(
-    query.text,
-    query.params,
-  );
+  const result =
+    'select' in client
+      ? await client.execute<{ org_person_id: string }>(query.query)
+      : await client.query<{ org_person_id: string }>(query.text, query.params);
   return result.rows.map((row) => row.org_person_id);
 }
 
 export function evaluateAudience(
-  client: ClientBase,
+  client: ClientBase | AudienceExecutor,
   expr: AudienceExpression,
   ctx: EvaluationContext,
 ): Promise<string[]> {

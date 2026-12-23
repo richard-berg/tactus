@@ -370,6 +370,12 @@ describe('the product event union', () => {
         status: 'withdrawn',
         marksRemoved: 2,
       },
+      'group.expression_changed': { groupId: ID, kind: 'expression' },
+      'audience.membership_changed': {
+        groupId: ID,
+        added: [ID],
+        removed: [],
+      },
     };
     expect(types).toEqual(Object.keys(examples));
     for (const [type, payload] of Object.entries(examples)) {

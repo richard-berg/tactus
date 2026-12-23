@@ -4,9 +4,13 @@
 import { z } from 'zod';
 import { IsoInstant } from './structure.ts';
 
-/** `expression` groups are created and edited by #40; this task's commands make `manual` ones. */
+/** `manual` groups have memberships; `expression` groups have an audience expression (#40). */
 export const GROUP_KINDS = ['manual', 'expression'] as const;
 export type GroupKind = (typeof GROUP_KINDS)[number];
+
+/** `audience_refresh.status` (#40). */
+export const AUDIENCE_REFRESH_STATUSES = ['ok', 'failed'] as const;
+export type AudienceRefreshStatus = (typeof AUDIENCE_REFRESH_STATUSES)[number];
 
 /**
  * The built-in permission roles (decision 6). `treasurer` joins when the ledger ships (ADR-035).
@@ -72,8 +76,34 @@ const MaxHolders = z
 /** When the change takes effect; defaults to the command's instant. */
 const At = IsoInstant.optional();
 
-export const CreateGroupInput = z.object({ name: GroupName });
+/**
+ * An audience expression as a caller sends it: any object. The command validates it, so its issues
+ * come back as `invalid_audience` paths and codes.
+ */
+const ExpressionInput = z.record(z.string(), z.unknown(), {
+  error: 'Invalid group expression',
+});
+
+/** An `expression` group needs an expression, and a manual one (the default) takes none. */
+export const CreateGroupInput = z
+  .object({
+    name: GroupName,
+    kind: z.enum(GROUP_KINDS).optional(),
+    expression: ExpressionInput.optional(),
+  })
+  .refine(
+    (input) =>
+      (input.kind === 'expression') === (input.expression !== undefined),
+    { error: 'Invalid group expression', path: ['expression'] },
+  );
 export type CreateGroupInput = z.infer<typeof CreateGroupInput>;
+
+/** `expression: null` makes the group manual. */
+export const SetGroupExpressionInput = z.object({
+  groupId: id,
+  expression: ExpressionInput.nullable(),
+});
+export type SetGroupExpressionInput = z.infer<typeof SetGroupExpressionInput>;
 
 export const UpdateGroupInput = z.object({ groupId: id, name: GroupName });
 export type UpdateGroupInput = z.infer<typeof UpdateGroupInput>;
