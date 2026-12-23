@@ -1,0 +1,78 @@
+{
+  "errorpage.failed": {
+    "defaultMessage": "Something went wrong. Reload the page to try again.",
+    "description": "A page failed to render."
+  },
+  "home.checking": {
+    "defaultMessage": "Checking the server…",
+    "description": "Shown while asking whether the server is up."
+  },
+  "home.reachable": {
+    "defaultMessage": "The server is reachable",
+    "description": "The server answered."
+  },
+  "home.try-again": {
+    "defaultMessage": "Try again",
+    "description": "Button that asks the server again."
+  },
+  "home.unreachable": {
+    "defaultMessage": "We can’t reach the server right now.",
+    "description": "The server didn’t answer."
+  },
+  "layout.skip-to-content": {
+    "defaultMessage": "Skip to main content",
+    "description": "First link on every page, for keyboard users."
+  },
+  "notfound.home": {
+    "defaultMessage": "Go to the home page",
+    "description": "Link from the not-found page."
+  },
+  "notfound.title": {
+    "defaultMessage": "Page not found",
+    "description": "Heading for an address that matches no page."
+  },
+  "problem.command-rejected": {
+    "defaultMessage": "That change isn’t allowed right now.",
+    "description": "API problem: a rule refused the change."
+  },
+  "problem.forbidden": {
+    "defaultMessage": "You don’t have permission to do that.",
+    "description": "API problem: not allowed."
+  },
+  "problem.internal-error": {
+    "defaultMessage": "Something went wrong on our side.",
+    "description": "API problem: an unexpected server error."
+  },
+  "problem.malformed-request": {
+    "defaultMessage": "The server couldn’t read that request.",
+    "description": "API problem: the request was malformed."
+  },
+  "problem.not-found": {
+    "defaultMessage": "We couldn’t find that.",
+    "description": "API problem: the thing asked for doesn’t exist."
+  },
+  "problem.payload-too-large": {
+    "defaultMessage": "That’s too big to send.",
+    "description": "API problem: the request or file was too large."
+  },
+  "problem.request-id": {
+    "defaultMessage": "Request ID: {id}",
+    "description": "The ID people quote when reporting an error."
+  },
+  "problem.time-travel-read-only": {
+    "defaultMessage": "You can’t make changes while viewing the past. Return to today first.",
+    "description": "API problem: a write while viewing an earlier date."
+  },
+  "problem.unknown": {
+    "defaultMessage": "Something went wrong.",
+    "description": "API problem of a type this app doesn’t know."
+  },
+  "problem.unsupported-media-type": {
+    "defaultMessage": "The server can’t accept that kind of file.",
+    "description": "API problem: unsupported content type."
+  },
+  "problem.validation-failed": {
+    "defaultMessage": "Some of what you entered isn’t valid.",
+    "description": "API problem: input failed validation."
+  }
+}

@@ -1,6 +1,8 @@
 // @ts-check
 import eslint from '@eslint/js';
 import tactus from '@tactus/eslint-plugin';
+import formatjs from 'eslint-plugin-formatjs';
+import reactHooks from 'eslint-plugin-react-hooks';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
@@ -118,6 +120,54 @@ export default defineConfig(
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
+    },
+  },
+  {
+    // The web SPA. eslint-plugin-jsx-a11y is left out: it doesn't support ESLint 10 yet.
+    files: ['apps/web/**/*.{ts,tsx}'],
+    plugins: {
+      formatjs,
+      // Without `configs`, whose published type doesn't match ESLint's plugin type.
+      'react-hooks': { meta: reactHooks.meta, rules: reactHooks.rules },
+    },
+    rules: {
+      ...reactHooks.configs.flat.recommended.rules,
+      // Every message has an explicit dotted ID; the hash pattern is required but never matches them.
+      'formatjs/enforce-id': [
+        'error',
+        {
+          idInterpolationPattern: '[sha512:contenthash:base64:6]',
+          idWhitelist: ['^[a-z0-9]+(\\.[a-z0-9-]+)+$'],
+        },
+      ],
+      'formatjs/enforce-description': 'error',
+      'formatjs/enforce-placeholders': 'error',
+      'formatjs/no-literal-string-in-jsx': 'error',
+      // React escapes what it renders; these are the ways around that (ADR-021).
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "JSXAttribute[name.name='dangerouslySetInnerHTML'], Property[key.name='dangerouslySetInnerHTML']",
+          message: 'dangerouslySetInnerHTML is banned in apps/web (ADR-021).',
+        },
+      ],
+      'no-restricted-properties': [
+        'error',
+        {
+          property: 'innerHTML',
+          message: 'innerHTML is banned in apps/web (ADR-021).',
+        },
+      ],
+    },
+  },
+  {
+    // Tests render fixed sample text.
+    files: ['apps/web/**/*.test.{ts,tsx}'],
+    rules: {
+      'formatjs/enforce-description': 'off',
+      'formatjs/enforce-placeholders': 'off',
+      'formatjs/no-literal-string-in-jsx': 'off',
     },
   },
   hardRules,
