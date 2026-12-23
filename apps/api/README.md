@@ -163,8 +163,8 @@ Here `route` is the pattern, or `null`. The error's message, stack, and cause, a
 
 | Variable | |
 |---|---|
-| `SENTRY_DSN` | Sentry or any compatible endpoint, such as GlitchTip. Unset or empty: nothing starts |
-| `SENTRY_TRACES_SAMPLE_RATE` | 0 to 1; default 0. Anything else logs a fatal record and exits 1 |
+| `SENTRY_DSN` | Sentry or any compatible endpoint, such as GlitchTip. Unset or empty: nothing starts. A malformed one logs a fatal record, without the DSN, and exits 1 |
+| `SENTRY_TRACES_SAMPLE_RATE` | 0 to 1; default 0, which traces nothing, whatever a caller's headers ask. Anything else logs a fatal record and exits 1 |
 | `TACTUS_ENV` | Sentry's environment; default `local` |
 | `TACTUS_RELEASE` | Sentry's release; default `unknown` |
 | `GOOGLE_CLOUD_PROJECT` | Turns on the Cloud Logging format |

@@ -96,3 +96,43 @@ test.each(['2', '-1', 'half', ''])(
     });
   },
 );
+
+test.each([
+  ['no project ID', 'https://SECRETKEY@o0.ingest.invalid'],
+  ['no project ID after the slash', 'https://SECRETKEY@o0.ingest.invalid/'],
+  [
+    'a project ID that is not a number',
+    'https://SECRETKEY@o0.ingest.invalid/abc',
+  ],
+  ['no public key', 'https://o0.ingest.invalid/SECRETKEY'],
+  ['another protocol', 'ftp://SECRETKEY@o0.ingest.invalid/0'],
+  ['no URL at all', 'SECRETKEY'],
+])(
+  'a DSN with %s logs a fatal record without the DSN and exits 1',
+  async (_, dsn) => {
+    vi.stubEnv('SENTRY_DSN', dsn);
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('exit');
+    });
+    await expect(load()).rejects.toThrow('exit');
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(sentry.init).not.toHaveBeenCalled();
+    expect(JSON.parse(written.join(''))).toMatchObject({
+      level: 'fatal',
+      msg: 'SENTRY_DSN is not a valid DSN',
+    });
+    expect(written.join('')).not.toContain('SECRETKEY');
+  },
+);
+
+test.each([
+  ['a port and a path prefix', 'http://key@glitchtip.invalid:8000/errors/3'],
+  ['a secret key', 'https://key:secret@o0.ingest.invalid/0'],
+  ['an IPv6 host', 'http://key@[::1]:8000/1'],
+  // As a secret stored from a file often arrives.
+  ['a trailing newline', 'https://key@o0.ingest.invalid/0\n'],
+])('a DSN with %s is accepted', async (_, dsn) => {
+  vi.stubEnv('SENTRY_DSN', dsn);
+  await load();
+  expect(sentry.init.mock.calls[0]?.[0]).toMatchObject({ dsn: dsn.trim() });
+});

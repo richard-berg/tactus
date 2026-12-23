@@ -22,6 +22,9 @@ export function sentryOptions(o: {
     environment: o.environment,
     release: o.release,
     tracesSampleRate: o.tracesSampleRate,
+    // Without a sampler, a caller's `sentry-trace` header marked as sampled overrides the rate, so
+    // anyone could have requests traced at rate 0.
+    tracesSampler: () => o.tracesSampleRate,
     // Deprecated for `dataCollection` in v11; this is still v10's switch for "collect the least".
     // eslint-disable-next-line @typescript-eslint/no-deprecated
     sendDefaultPii: false,
