@@ -4,6 +4,8 @@ The Postgres harness for integration tests ([ADR-020](../../docs/technical-desig
 
 Docker must be running. Without it, setup fails with a hint; database tests never skip.
 
+For a whole org's worth of data, written through the command layer, use the synthetic org generator, [`@tactus/synthetic`](../synthetic/README.md).
+
 ## Opt in
 
 Add it as a devDependency (`"@tactus/test-db": "workspace:*"`), then give the package its own `vitest.config.ts` and drop `--config ../../vitest.config.ts` from its `test` script:

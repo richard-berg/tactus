@@ -531,7 +531,7 @@ Likely attack vectors for this project, most likely first:
   - **Maestro** (YAML flows) for mobile end-to-end tests.
   - **k6** for load tests.
 - **Issues are self-contained specs:** context links, acceptance criteria that can be tested, and the fixtures to use.
-- **Fixtures:** anonymized, Cantori-shaped data (sections, productions, RSVP histories, lists).
+- **Fixtures:** synthetic (`@tactus/synthetic`, ADR-024), Cantori-shaped data (sections, productions, RSVP histories, lists).
 - **Every UI PR includes screenshots.** The operator's taste review is the quality gate.
 - **Contracts come first:** Zod schemas and OpenAPI change before the implementations do.
 - **Project tracking (2026-10-11):**
@@ -814,6 +814,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - Native betas use a separate throwaway org seeded from an import.
 - **Fixtures:** a synthetic generator, calibrated by hand to Cantori's aggregate shape: counts, section sizes, RSVP and attendance rates, cycle structure. Nothing is derived from real data.
   - **Seeding (interview, 2026-11-01):** the generator lives in `packages/synthetic` and seeds through the command layer, as the `system` actor, so domain events are emitted. Each connector renders its own source format from a generated org, for a round-trip test.
+  - **Built (2026-12, #41):** [`@tactus/synthetic`](../packages/synthetic/README.md) plans an org's skeleton (people, structure, roles, `login_access`, and the schedule) from a seed and an aggregate shape, and seeds it in one transaction per org through the product commands' tx-level operations, as `system` with purpose `seed.synthetic`. No real data is an input: the planner reads no file, environment, network, or database, and names come from committed generic lists. Emails are under `example.test`, phones are `555-01NN`, and every `sensitive` value starts with `SYNTHETIC-SENSITIVE: `. Participation (#121), the seed CLI (#122), and calibration (#42) follow.
 - **The security controls in ADR-021** still have to be in place before the first import of real Cantori data.
 
 ## ADR-025 Time zones, recurring events, and calendar feeds (accepted 2026-10-11)
