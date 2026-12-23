@@ -147,6 +147,190 @@ const cases: [string, string, (org: SyntheticOrg, secret: string) => string][] =
         return org.handles.nextRehearsal;
       },
     ],
+    [
+      'noOverlap',
+      'rosterEntry',
+      (org) => {
+        const row = at(org.rows.rosterEntry);
+        org.rows.rosterEntry.push({ ...row, id: OTHER });
+        return OTHER;
+      },
+    ],
+    [
+      'noOverlap',
+      'groupMembership',
+      (org) => {
+        const row = at(org.rows.groupMembership);
+        org.rows.groupMembership.push({ ...row, id: OTHER });
+        return OTHER;
+      },
+    ],
+    [
+      'noOverlap',
+      'positionHolder',
+      (org) => {
+        const row = at(org.rows.positionHolder);
+        org.rows.positionHolder.push({ ...row, id: OTHER });
+        return OTHER;
+      },
+    ],
+    [
+      'oneRsvpOneMark',
+      'rsvp',
+      (org, secret) => {
+        const row = at(org.rows.rsvp);
+        org.rows.rsvp.push({ ...row, id: OTHER, note: secret });
+        return OTHER;
+      },
+    ],
+    [
+      'oneRsvpOneMark',
+      'attendance',
+      (org) => {
+        const row = at(org.rows.attendance);
+        org.rows.attendance.push({ ...row, id: OTHER });
+        return OTHER;
+      },
+    ],
+    ...(['cancelledEvent', 'nextRehearsal', 'standalone'] as const).map(
+      (
+        which,
+      ): [string, string, (org: SyntheticOrg, secret: string) => string] => [
+        'attendanceEligible',
+        'attendance',
+        (org, secret) => {
+          const row = at(org.rows.attendance);
+          row.eventId =
+            which === 'standalone'
+              ? at(org.rows.event.filter((e) => e.productionId === null)).id
+              : org.handles[which];
+          row.attendanceNote = secret;
+          return row.id;
+        },
+      ],
+    ),
+    [
+      'leaveCovered',
+      'attendance',
+      (org, secret) => {
+        const row = at(org.rows.attendance);
+        const day = byId(org.rows.event, row.eventId)
+          .startsAt.toZonedDateTimeISO(org.shape.timeZone)
+          .toPlainDate();
+        Object.assign(at(org.rows.leave), {
+          orgPersonId: row.orgPersonId,
+          status: 'approved',
+          startsOn: day,
+          endsOn: day,
+          leaveReason: secret,
+        });
+        return row.id;
+      },
+    ],
+    [
+      'sectionOverride',
+      'productionSectionOverride',
+      (org) => {
+        const row = at(org.rows.productionSectionOverride);
+        const section = byId(org.rows.section, row.sectionId);
+        org.rows.section.push({ ...section, id: OTHER, ensembleId: OTHER });
+        row.sectionId = OTHER;
+        return row.id;
+      },
+    ],
+    [
+      'rsvpBeforeStart',
+      'rsvp',
+      (org) => {
+        const row = at(org.rows.rsvp);
+        row.recordedAt = byId(org.rows.event, row.eventId).startsAt.add({
+          minutes: 1,
+        });
+        return row.id;
+      },
+    ],
+    [
+      'rsvpValueEnabled',
+      'rsvp',
+      (org, secret) => {
+        const row = at(org.rows.rsvp);
+        Object.assign(row, { value: 'virtual', note: secret });
+        return row.id;
+      },
+    ],
+    [
+      'sensitivePrefix',
+      'leave',
+      (org, secret) => {
+        const row = at(org.rows.leave);
+        row.leaveReason = secret;
+        return row.id;
+      },
+    ],
+    ...(
+      [
+        ['rsvp', 'recordedAt'],
+        ['audition', 'inquiredAt'],
+        ['leave', 'approvedAt'],
+        ['leave', 'endedAt'],
+      ] as const
+    ).map(
+      ([table, column]): [string, string, (org: SyntheticOrg) => string] => [
+        'notAfterAnchor',
+        table,
+        (org) => {
+          const row = at<{ id: string }>(org.rows[table]);
+          Object.assign(row, { [column]: AFTER });
+          return row.id;
+        },
+      ],
+    ),
+    [
+      'handles',
+      'orgPerson',
+      (org) => {
+        org.handles.sectionLeader = org.handles.applicant;
+        return org.handles.applicant;
+      },
+    ],
+    [
+      'handles',
+      'orgPerson',
+      (org) => {
+        org.handles.applicant = org.handles.member;
+        return org.handles.member;
+      },
+    ],
+    [
+      'handles',
+      'event',
+      (org) => {
+        org.rows.rsvp = org.rows.rsvp.filter(
+          (r) => r.eventId !== org.handles.nextRehearsal,
+        );
+        return org.handles.nextRehearsal;
+      },
+    ],
+    [
+      'handles',
+      'event',
+      (org) => {
+        org.rows.attendance = org.rows.attendance.filter(
+          (a) => a.eventId !== org.handles.pastRehearsal,
+        );
+        return org.handles.pastRehearsal;
+      },
+    ],
+    [
+      'handles',
+      'orgPerson',
+      (org) => {
+        org.rows.rosterEntry = org.rows.rosterEntry.filter(
+          (e) => e.orgPersonId !== org.handles.member,
+        );
+        return org.handles.member;
+      },
+    ],
   ];
 
 test.each(cases)(
@@ -160,6 +344,14 @@ test.each(cases)(
 test('a prefixed sensitive value and an empty custom object pass', () => {
   const org = generateOrg({ seed: 'broken' });
   at(org.rows.orgPerson).custom = { note: 'SYNTHETIC-SENSITIVE: ok' };
+  expect(validateSyntheticOrg(org)).toEqual([]);
+});
+
+test('a leave mark on a future event, and partial while enabled, pass', () => {
+  const org = generateOrg({ seed: 'broken' });
+  const row = at(org.rows.attendance);
+  Object.assign(row, { source: 'leave', eventId: org.handles.nextRehearsal });
+  Object.assign(at(org.rows.rsvp), { value: 'partial' });
   expect(validateSyntheticOrg(org)).toEqual([]);
 });
 

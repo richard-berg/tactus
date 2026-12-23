@@ -17,6 +17,20 @@ export const SYNTHETIC_TABLE_KEYS = [
   'event',
   'roleAssignment',
   'policyBinding',
+  'rosterStateDef',
+  'rosterEntry',
+  'rosterEventOverride',
+  'productionSectionOverride',
+  'attendanceValueDef',
+  'rsvp',
+  'attendance',
+  'leave',
+  'personGroup',
+  'groupMembership',
+  'position',
+  'positionHolder',
+  'auditionStageDef',
+  'audition',
 ] as const;
 export type SyntheticTableKey = (typeof SYNTHETIC_TABLE_KEYS)[number];
 
@@ -54,6 +68,10 @@ export interface SyntheticHandles {
   retreat: string;
   /** A past rehearsal, cancelled. */
   cancelledEvent: string;
+  /** OrgPerson: holds Section Leader now; matches `login_access`. */
+  sectionLeader: string;
+  /** OrgPerson: auditioned in the current or next season, and never active. */
+  applicant: string;
 }
 
 /** The plan: its `id`s are plan IDs, except `orgId`, which seeding keeps. */

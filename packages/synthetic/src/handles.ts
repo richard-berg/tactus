@@ -1,6 +1,7 @@
 // The `handles` validation rule: each handle's definition (README, "Handles").
 import { Temporal } from '@tactus/clock';
 import { isAfter } from './calendar.ts';
+import { rosterRules } from './rosters.ts';
 import type {
   SeededOrg,
   SyntheticHandles,
@@ -25,6 +26,8 @@ const HANDLE_TABLES: Readonly<
   nextRehearsal: 'event',
   retreat: 'event',
   cancelledEvent: 'event',
+  sectionLeader: 'orgPerson',
+  applicant: 'orgPerson',
 };
 
 /** Which handles don't meet their definitions, as `handles: <table> <id>`. */
@@ -73,6 +76,25 @@ export function checkHandles(org: SyntheticOrg | SeededOrg): string[] {
       .sort((a, b) => Temporal.Instant.compare(a, b))
       .at(-1);
 
+  const answered = (eventId: string) =>
+    rows.rsvp.some((r) => r.eventId === eventId);
+  const marked = (eventId: string) =>
+    rows.attendance.some((a) => a.eventId === eventId);
+  const categories = new Map(
+    rows.rosterStateDef.map((d) => [d.id, d.category]),
+  );
+  /** Whether an entry puts the person on the current production's roster now. */
+  const onRoster = (orgPersonId: string) =>
+    rows.rosterEntry.some(
+      (e) =>
+        e.orgPersonId === orgPersonId &&
+        e.productionId === handles.currentProduction &&
+        activeNow(e) &&
+        categories.get(e.rosterStateDefId) === 'on_roster',
+    );
+  const leader = rows.position.find((p) => p.name === 'Section Leader')?.id;
+  const { tracked: canMark } = rosterRules(rows, timeZone);
+
   const ok: Record<keyof SyntheticHandles, (id: string) => boolean> = {
     admin: (id) =>
       person(id)?.personId != null &&
@@ -88,7 +110,8 @@ export function checkHandles(org: SyntheticOrg | SeededOrg): string[] {
       person(id)?.personId != null &&
       sections(id).some(activeNow) &&
       roles(id).some(activeNow) &&
-      roles(id).every((r) => r.role === 'member'),
+      roles(id).every((r) => r.role === 'member') &&
+      onRoster(id),
     alum: (id) =>
       person(id) !== undefined &&
       sections(id).some(
@@ -141,8 +164,9 @@ export function checkHandles(org: SyntheticOrg | SeededOrg): string[] {
       return (
         e !== undefined &&
         e.productionId === handles.currentProduction &&
-        e.status !== 'cancelled' &&
-        over(e)
+        canMark(e) &&
+        over(e) &&
+        marked(id)
       );
     },
     nextRehearsal: (id) => {
@@ -150,6 +174,7 @@ export function checkHandles(org: SyntheticOrg | SeededOrg): string[] {
       return (
         e !== undefined &&
         isAfter(e.startsAt, anchor) &&
+        answered(id) &&
         !tracked.some(
           (t) => isAfter(t.startsAt, anchor) && isAfter(e.startsAt, t.startsAt),
         )
@@ -165,8 +190,30 @@ export function checkHandles(org: SyntheticOrg | SeededOrg): string[] {
     },
     cancelledEvent: (id) => {
       const e = rehearsal(id);
-      return e !== undefined && e.status === 'cancelled' && over(e);
+      return (
+        e !== undefined &&
+        e.status === 'cancelled' &&
+        over(e) &&
+        answered(id) &&
+        !marked(id)
+      );
     },
+    sectionLeader: (id) =>
+      person(id)?.personId != null &&
+      roles(id).some(activeNow) &&
+      rows.positionHolder.some(
+        (h) => h.orgPersonId === id && h.positionId === leader && activeNow(h),
+      ),
+    // With no role or section ever, they can't match `login_access`.
+    applicant: (id) =>
+      person(id) !== undefined &&
+      sections(id).length === 0 &&
+      roles(id).length === 0 &&
+      rows.audition.some(
+        (a) =>
+          a.orgPersonId === id &&
+          (a.seasonId === currentSeason?.id || a.seasonId === nextSeason?.id),
+      ),
   };
 
   return (Object.keys(ok) as (keyof SyntheticHandles)[])

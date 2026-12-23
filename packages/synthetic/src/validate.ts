@@ -7,6 +7,7 @@ import { PgTable } from 'drizzle-orm/pg-core';
 import { isAfter } from './calendar.ts';
 import { SYNTHETIC_SENSITIVE_PREFIX } from './constants.ts';
 import { checkHandles } from './handles.ts';
+import { rosterRules } from './rosters.ts';
 import type { SeededOrg, SyntheticOrg } from './types.ts';
 
 export interface ValidationRule {
@@ -40,6 +41,13 @@ const REFERENCES: Readonly<Record<string, string>> = {
   scopeGroupId: 'personGroup',
   helpPositionId: 'position',
   leaveAttendanceValueId: 'attendanceValueDef',
+  approverOrgPersonId: 'orgPerson',
+  rosterStateDefId: 'rosterStateDef',
+  attendanceValueDefId: 'attendanceValueDef',
+  leaveId: 'leave',
+  groupId: 'personGroup',
+  positionId: 'position',
+  auditionStageDefId: 'auditionStageDef',
 };
 
 /** Columns that record when something happened, so can't be after "now". */
@@ -52,13 +60,27 @@ const RECORDED = [
   'approvedAt',
   'endedAt',
   'grantedAt',
+  'inquiredAt',
 ];
 
 /** The columns that name one time-ranged fact's key. */
 const FACT_KEYS: Readonly<Record<string, readonly string[]>> = {
   sectionAssignment: ['orgPersonId', 'ensembleId'],
   roleAssignment: ['orgPersonId', 'role', 'scopeGroupId', 'productionId'],
+  rosterEntry: ['orgPersonId', 'productionId'],
+  groupMembership: ['groupId', 'orgPersonId'],
+  positionHolder: ['positionId', 'orgPersonId'],
 };
+
+/** What a plan's org has once seeded (the `settings` step); a seeded org has the row. */
+const PLANNED_SETTINGS = {
+  rsvpPartialEnabled: true,
+  rsvpVirtualEnabled: false,
+};
+
+/** The org's zone; an org with no row (which `orgId` reports) has no leaves to place. */
+const timeZoneOf = (org: SyntheticOrg | SeededOrg) =>
+  org.rows.org[0]?.timeZone ?? 'UTC';
 
 function overlapping(a: InstantRange, b: InstantRange): boolean {
   return (
@@ -80,6 +102,19 @@ function prefixed(value: unknown): boolean {
   }
   return Object.values(value).every(prefixed);
 }
+
+const sensitiveByTable = new Map<string, readonly string[] | undefined>(
+  Object.entries(schema).map(([key, table]) => [
+    key,
+    is(table, PgTable)
+      ? Object.entries(getTableColumns<PgTable>(table))
+          .filter(([, column]) => dataClassOf(column) === 'sensitive')
+          .map(([property]) => property)
+      : undefined,
+  ]),
+);
+/** The table's `sensitive` columns, or `undefined` if the schema exports no such table. */
+const sensitiveProperties = (key: string) => sensitiveByTable.get(key);
 
 export const VALIDATION_RULES: readonly ValidationRule[] = [
   {
@@ -123,9 +158,14 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
       }
       return allRows(org)
         .filter(([, row]) =>
-          Object.entries(REFERENCES).some(([column, target]) => {
+          Object.keys(row).some((column) => {
+            const target = REFERENCES[column];
             const value = row[column];
-            return typeof value === 'string' && !ids.get(target)?.has(value);
+            return (
+              target !== undefined &&
+              typeof value === 'string' &&
+              !ids.get(target)?.has(value)
+            );
           }),
         )
         .map(([table, row]) => problem('references', table, row.id));
@@ -227,15 +267,13 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
   {
     name: 'sensitivePrefix',
     check(org) {
-      const tables = new Map<string, unknown>(Object.entries(schema));
       return allRows(org)
         .filter(([key, row]) => {
-          const table = tables.get(key);
+          const properties = sensitiveProperties(key);
           // Fails closed: a table the schema doesn't export has no classes to check.
-          if (!is(table, PgTable)) return true;
-          return Object.entries(getTableColumns(table)).some(
-            ([property, column]) =>
-              dataClassOf(column) === 'sensitive' && !prefixed(row[property]),
+          return (
+            properties === undefined ||
+            properties.some((property) => !prefixed(row[property]))
           );
         })
         .map(([table, row]) => problem('sensitivePrefix', table, row.id));
@@ -247,6 +285,107 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
       return org.rows.policyBinding.some((b) => b.policy === 'login_access')
         ? []
         : [problem('loginAccess', 'policyBinding', org.orgId)];
+    },
+  },
+  {
+    // Invariant 4.
+    name: 'oneRsvpOneMark',
+    check(org) {
+      return (['rsvp', 'attendance'] as const).flatMap((table) => {
+        const seen = new Set<string>();
+        return org.rows[table]
+          .filter((row) => {
+            const key = `${row.orgPersonId} ${row.eventId}`;
+            const repeated = seen.has(key);
+            seen.add(key);
+            return repeated;
+          })
+          .map((row) => problem('oneRsvpOneMark', table, row.id));
+      });
+    },
+  },
+  {
+    // Invariants 5 and 19. A leave's marks may be for events still to come.
+    name: 'attendanceEligible',
+    check(org) {
+      const { tracked } = rosterRules(org.rows, timeZoneOf(org));
+      const events = new Map(org.rows.event.map((e) => [e.id, e]));
+      return org.rows.attendance
+        .filter((mark) => {
+          const event = events.get(mark.eventId);
+          return (
+            event !== undefined &&
+            (!tracked(event) ||
+              (mark.source !== 'leave' && isAfter(event.endsAt, org.anchor)))
+          );
+        })
+        .map((mark) => problem('attendanceEligible', 'attendance', mark.id));
+    },
+  },
+  {
+    // Invariant 6.
+    name: 'leaveCovered',
+    check(org) {
+      const { onLeave } = rosterRules(org.rows, timeZoneOf(org));
+      const events = new Map(org.rows.event.map((e) => [e.id, e]));
+      return org.rows.attendance
+        .filter((mark) => {
+          const event = events.get(mark.eventId);
+          return (
+            event !== undefined &&
+            mark.source !== 'leave' &&
+            onLeave(mark.orgPersonId, event)
+          );
+        })
+        .map((mark) => problem('leaveCovered', 'attendance', mark.id));
+    },
+  },
+  {
+    // Invariant 11.
+    name: 'sectionOverride',
+    check(org) {
+      const ensembles = new Map(
+        org.rows.production.map((p) => [p.id, p.ensembleId]),
+      );
+      const sections = new Map(
+        org.rows.section.map((s) => [s.id, s.ensembleId]),
+      );
+      return org.rows.productionSectionOverride
+        .filter((row) => {
+          const ensembleId = ensembles.get(row.productionId);
+          return (
+            row.ensembleId !== ensembleId ||
+            sections.get(row.sectionId) !== ensembleId
+          );
+        })
+        .map((row) =>
+          problem('sectionOverride', 'productionSectionOverride', row.id),
+        );
+    },
+  },
+  {
+    name: 'rsvpBeforeStart',
+    check(org) {
+      const events = new Map(org.rows.event.map((e) => [e.id, e]));
+      return org.rows.rsvp
+        .filter((row) => {
+          const event = events.get(row.eventId);
+          return event !== undefined && isAfter(row.recordedAt, event.startsAt);
+        })
+        .map((row) => problem('rsvpBeforeStart', 'rsvp', row.id));
+    },
+  },
+  {
+    name: 'rsvpValueEnabled',
+    check(org) {
+      const settings = org.rows.orgSettings[0] ?? PLANNED_SETTINGS;
+      return org.rows.rsvp
+        .filter(
+          (row) =>
+            (row.value === 'partial' && !settings.rsvpPartialEnabled) ||
+            (row.value === 'virtual' && !settings.rsvpVirtualEnabled),
+        )
+        .map((row) => problem('rsvpValueEnabled', 'rsvp', row.id));
     },
   },
   { name: 'handles', check: checkHandles },
