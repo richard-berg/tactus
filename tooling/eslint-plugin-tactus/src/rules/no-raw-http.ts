@@ -137,12 +137,12 @@ export default createRule<MessageIds, Options>({
     }
 
     function checkDynamic(node: TSESTree.Node, source: TSESTree.Node): void {
-      if (
-        source.type !== AST_NODE_TYPES.Literal ||
-        typeof source.value !== 'string'
-      )
-        return;
-      const specifier = source.value;
+      // Also resolves a template or a concatenation of constants.
+      const specifier = ASTUtils.getStringIfConstant(
+        source,
+        context.sourceCode.getScope(source),
+      );
+      if (specifier === null) return;
       const apis = checkSource(source, specifier);
       if (apis === undefined) return;
       const module = packageName(specifier);

@@ -18,7 +18,7 @@ This rule is defense in depth. It doesn't replace review.
   - `tls`: `connect`
 - Any import of `dgram`, `undici`, `axios`, `got`, `node-fetch`, `ky`, `superagent`, `needle`, `request`, or `phin`
 - Any import of a network SDK (`@aws-sdk/*`, `@google-cloud/*`, `@sentry/*`, `@opentelemetry/exporter-*`, `nodemailer`, `aws4fetch`) whose exact specifier isn't in `infrastructureModules`
-- Re-exports of any of the above, and a dynamic `import()` or `require()` of `http`, `https`, `http2`, `net`, or `tls` whose use it can't follow
+- Re-exports of any of the above, and a dynamic `import()` or `require()` of `http`, `https`, `http2`, `net`, or `tls` whose use it can't follow. The name may be a quoted string, or a template or concatenation of constants
 
 Other parts of those built-ins are fine, for example `createServer` from `node:http`. Type-only imports are fine too.
 

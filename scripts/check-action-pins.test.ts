@@ -18,6 +18,17 @@ test('exempts local actions', () => {
   expect(findUnpinned('  - uses: ./.github/actions/setup')).toEqual([]);
 });
 
+test('flags a local action outside the folders this check reads', () => {
+  const refs = [
+    './tools/setup',
+    './.github/actions/../../tools/setup',
+    './.github/actions-other/setup',
+  ];
+  expect(
+    findUnpinned(refs.map((ref) => `  - uses: ${ref}`).join('\n')),
+  ).toEqual(refs.map((ref, i) => ({ line: i + 1, ref })));
+});
+
 test('flags tags, branches, short SHAs, and missing refs with their line numbers', () => {
   const yaml = [
     'steps:',

@@ -221,6 +221,27 @@ describe('headers', () => {
     expect(server.requests).toHaveLength(2);
   });
 
+  test.each([
+    ['content-length', '999'],
+    ['transfer-encoding', 'chunked'],
+    ['connection', 'close'],
+    ['keep-alive', 'timeout=9'],
+    ['expect', '100-continue'],
+    ['upgrade', 'h2c'],
+    ['te', 'trailers'],
+    ['trailer', 'x-late'],
+  ])('a caller’s %s is dropped, and the request works', async (name, value) => {
+    const server = await startServer();
+    const response = await testClient([server.port]).fetch(server.url, {
+      method: 'POST',
+      body: 'x',
+      headers: { [name]: value },
+    });
+    expect(response.status).toBe(200);
+    expect(server.requests[0]?.headers[name]).not.toBe(value);
+    expect(server.requests[0]?.body.toString()).toBe('x');
+  });
+
   test('no cookie jar: a Set-Cookie is not sent back', async () => {
     const server = await redirecting(() => '/next');
     await testClient([server.port]).fetch(`${server.url}/go`);
