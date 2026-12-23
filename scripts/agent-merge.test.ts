@@ -155,6 +155,7 @@ test("a merge squashes, and keeps the title ending in the issue's number", () =>
     'merge',
     '460',
     '--squash',
+    '--admin',
     '--subject',
     'scale: rounding (#41)',
     '--delete-branch',

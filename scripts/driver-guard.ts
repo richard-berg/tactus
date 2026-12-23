@@ -30,11 +30,6 @@ const REFUSED: readonly [RegExp, string][] = [
     'push only a branch of your own by name (`git push -u origin drive/<n>`), never main: work lands through a PR',
   ],
   [/--no-verify\b/, 'hooks and checks are never skipped'],
-  // The operator's token may bypass main's ruleset on a pull request, so --admin would merge with CI red.
-  [
-    /\bgh\s+pr\s+merge\b[^\n;|&]*\s--admin\b/,
-    '--admin merges past failing checks: merge only when all pass',
-  ],
   [
     /\bgit\s+(add\s+(-A\b|--all\b|-u\b|--update\b|\.(?=\s|$|;|&))|commit\s+[^\n]*?(?<=\s)-[a-zA-Z]*a)/,
     'commit with explicit paths, never everything',

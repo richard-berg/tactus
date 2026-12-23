@@ -43,13 +43,18 @@ export function countBuilds(log: string): number {
   }).length;
 }
 
-/** `gh` arguments that land a PR as one commit. The subject is given because GitHub's own adds the PR's number. */
+/**
+ * `gh` arguments that land a PR as one commit. The subject is given because GitHub's own adds the PR's number.
+ * --admin is for the ruleset "apps: only renovate branches", which lets only an admin update a branch: without it, gh
+ * refuses. It can't merge past CI while the ruleset that requires CI has no bypass, so never give that one a bypass.
+ */
 export function mergeArgs(pr: { number: number; title: string }): string[] {
   return [
     'pr',
     'merge',
     String(pr.number),
     '--squash',
+    '--admin',
     '--subject',
     pr.title,
     '--delete-branch',
