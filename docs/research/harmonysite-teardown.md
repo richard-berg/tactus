@@ -2,7 +2,7 @@
 
 Source: the public demo (login `demo`/`demo`, webmaster access). We crawled ~300 pages read-only (GET only, no actions) and covered the admin dashboard, every record type's add/edit form, the reports, and member-side pages. See [competitor-landscape.md](competitor-landscape.md) for pricing and history.
 
-**Verdict:** breathtaking breadth (~45 database tables, ~150 admin links) built over 20+ years by one barbershop singer. It's sprawling and ugly: generic table-admin screens for everything, and menus that mix the public site with the members' area. **Copy the ideas, not the UX.**
+**Verdict:** breathtaking breadth (~45 database tables, ~150 admin links) built over 20+ years. The cost is sprawl: generic table-admin screens for everything, and menus that mix the public site with the members' area. **Copy the ideas, not the UX.**
 
 Scope tags: **[v1]** fits current in-scope items · **[later]** · **[bbs]** barbershop pack · **[out]** out of scope (noted for completeness) · **[new]** not yet in our requirements; decide.
 

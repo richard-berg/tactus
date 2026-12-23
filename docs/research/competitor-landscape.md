@@ -1,6 +1,6 @@
 # Competitive landscape (researched 2026-10-10)
 
-Sources: public marketing pages, help centers, WordPress REST APIs, app-store metadata, GitHub API, and a read-only crawl of the Cantori ChoirGenius instance and Monday workspace. Review-site and Reddit pages blocked the agents; the user saved some manually (see "Voice of the customer").
+Sources: public marketing pages, help centers, WordPress REST APIs, app-store metadata, GitHub API, and hands-on use of the tools our own choir runs on. Review-site and Reddit pages were saved by hand (see "Voice of the customer").
 
 ## Snapshot
 
@@ -136,7 +136,7 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
 | **Stagedoor** | The performers' entrance; implies "insiders only." | Stagedoor Rewards (London Theatre Direct ticketing); "Stage Door" by Check In Pointe (dance-recital backstage check-in); "Stage Door" by James Everington ("venue management app for theatres," io.stagedoor.app, dormant since 2022); Stage Door Arts Academy; callboard.nz's "Stage Door" feature. | Crowded in the exact domain. |
 | **Rafters** | "Sing to the rafters"; also the beams that hold the roof up, like volunteers. | No "Rafters" app (only "Rafter" roofing calculators, Rafter Home, Rafter Access storage). github.com/Rafters is a dormant account. | Clearest in the niche. Rejected by the user because it sounds like people who go rafting. |
 
-Other names ruled out earlier: Ensemble, Harmony\*, Chorus\*, Choir\*, Concierge, Prelude, RoleCall, Places, Tessitura, Ghostlight (Ghostlight Chorus), and stage-hardware words like Riser, Loft, Rostrum and Podium (Riser is a friend's now-commercial app).
+Other names ruled out earlier: Ensemble, Harmony\*, Chorus\*, Choir\*, Concierge, Prelude, RoleCall, Places, Tessitura, Ghostlight (Ghostlight Chorus), and stage-hardware words like Riser, Loft, Rostrum and Podium.
 
 ### Callboard (callboard.nz)
 This is a direct theater competitor found during naming.
@@ -175,7 +175,7 @@ Most other products had **zero** reviews on review sites, so this market is too 
   - ChoirGenius (praised for library + part-predominant tracks).
   - **HarmonySite** (≤$480/yr with all add-ons; fans call it the best value; includes website hosting; 4-month to 1-year rollouts).
   - **Planning Center** (church; praised for its playlist player with per-part tracks and **A-B section looping**).
-  - **choirhub.app** (repeatedly plugged, possibly by its own staff).
+  - **choirhub.app** (recommended repeatedly).
   - Band (found clunky), TeamApp, ChurchTools, Presli (attendance; "support not answering").
   - Several **solo hobbyist builders**: a German PWA at <€1/user/yr, plus syncope. The space attracts hobbyists; quality and longevity are the differentiators.
 - **Budgets are tiny:** a student choir had €0 software spend and could stretch to €100–150/yr "only if it significantly reduces workload". A church choir director found Excel adequate for the library.
