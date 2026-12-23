@@ -11,7 +11,7 @@ Closes #
 - [ ] Every new invariant has a test.
 - [ ] Every new dependency is justified in the PR.
 - [ ] UI PRs include screenshots.
-- [ ] The operator merged it. _(Operator only.)_
+- [ ] Its PR is merged with green CI, and a code-owned or `sensitive-data` change is in the deep-review queue.
 
 ## New dependencies and justification
 

@@ -23,10 +23,23 @@ Commands, run from the repo root:
 | `pnpm verify`       | Format, then check only what changed (add `--all` for everything) |
 | `pnpm typecheck`    | Type-check every package (Turborepo, cached)        |
 | `pnpm lint`         | ESLint with typescript-eslint `strict-type-checked` |
+| `pnpm lint:hard-rules` | The hard rules alone, ignoring disable comments (part of `pnpm lint`) |
+| `pnpm check:migrations` | Fails if a landed migration changed (part of `pnpm verify`) |
 | `pnpm test`         | Vitest in every package                             |
 | `pnpm build`        | Compile every package to `dist/`                    |
 | `pnpm format`       | Format with Prettier                                |
 | `pnpm format:check` | Check formatting without writing                    |
+
+The agent harness ([guide](.devcontainer/README.md)):
+
+| Command             | What it does                                        |
+| ------------------- | --------------------------------------------------- |
+| `pnpm drive`        | The autonomous driver, in the devcontainer          |
+| `pnpm deep-review`  | Merged changes to sensitive code that wait for a deep review |
+| `pnpm agent:merge`  | Merge Pi's green PRs that match their briefs        |
+| `pnpm pi:runs`      | Unattended Pi builds of briefed issues              |
+| `pnpm pi:usage`     | What Pi cost, per issue, model, and day             |
+| `pnpm claude:usage` | What Claude Code cost, per session                  |
 
 Turborepo sends anonymous telemetry unless you opt out: `pnpm exec turbo telemetry disable`.
 

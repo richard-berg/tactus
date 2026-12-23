@@ -20,7 +20,11 @@ test('ordinary work is allowed', () => {
   expect(bash('git mv specs/62/a.test.ts packages/domain/src/a.test.ts')).toBe(
     'allow',
   );
-  expect(bash('git push')).toBe('allow');
+  expect(bash('git push -u origin pi/58')).toBe('allow');
+  expect(bash('git push -u origin pi/58 2>&1')).toBe('allow');
+  // Text that isn't shell: an arrow function, and a commit message that names a protected path.
+  expect(bash('node -e \'const f = (x) => x; f("scripts/")\'')).toBe('allow');
+  expect(bash('git commit -m "domain: mv docs/decisions/ > x"')).toBe('allow');
   expect(bash('git restore --staged packages/db/src/x.ts')).toBe('allow');
   expect(bash('pnpm --filter @tactus/db db:generate')).toBe('allow');
 });
@@ -35,6 +39,23 @@ test('pnpm verify runs as is: no pipe, no redirect to a file', () => {
     'pnpm run verify | grep FAIL',
   ])
     expect(bash(command), command).toBe('block');
+});
+
+test('a builder pushes only its own branch, never merges, and commits by name', () => {
+  for (const command of [
+    'git push',
+    'git push origin main',
+    'git push origin pi/58 main',
+    'git push origin HEAD:main',
+    'git push -u origin pi/58 | tail -2',
+    'gh pr merge 12 --squash',
+    'git add -A',
+    'git add .',
+    'git commit -am x',
+  ])
+    expect(bash(command), command).toBe('block');
+  expect(bash('pnpm add left-pad')).toBe('ask');
+  expect(bash('pnpm install --frozen-lockfile')).toBe('allow');
 });
 
 test('landed migrations are refused; the builder’s own new ones are not', () => {

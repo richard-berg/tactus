@@ -9,7 +9,7 @@ const DIRS = [
   '.pi/prompts',
   '.agents/skills',
   '.claude/skills',
-  '.github/prompts',
+  '.claude/agents',
 ];
 
 function markdownFiles(dir: string): string[] {

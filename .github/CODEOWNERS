@@ -1,4 +1,5 @@
-# Paths that always need the operator's review (ADR-021, "Pipeline").
+# Paths whose changes always get a deep review: a strong model's, then the operator's (ADR-021, "Pipeline").
+# They merge when CI is green and are reviewed after (scripts/deep-review.ts reads this list; keep to /path and /folder/).
 # scripts/review-gates.test.ts checks this list.
 
 /.github/ @richard-berg
@@ -18,7 +19,7 @@
 /pnpm-workspace.yaml @richard-berg
 /renovate.json @richard-berg
 
-# Agent instructions and harness (.pi/extensions/guard.ts mirrors this file for direct-to-main work).
+# Agent instructions and harness (.pi/extensions/guard/rules.ts mirrors this file).
 /AGENTS.md @richard-berg
 /.agents/ @richard-berg
 /.claude/ @richard-berg

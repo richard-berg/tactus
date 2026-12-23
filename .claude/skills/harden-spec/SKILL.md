@@ -14,6 +14,32 @@ The builder will be a cheap model. Assume it:
 
 So the brief must leave **nothing to judge**. Every name, path, signature, and decision is settled, and every acceptance criterion is a test that already exists. Your job is to do all the thinking the original spec delegated: "use the real names", "if X doesn't export Y", "adapt to drift", "keep the semantics".
 
+## Pick the tier
+
+| Tier | When | What it holds |
+|---|---|---|
+| **Light** | `type:task` or `type:bug`, at most about 5 files, with none of the Full tier's triggers. The default when the driver briefs. | The goal, the files, the canonical functions to call, the signatures the tests import, and acceptance tests run once on `main`. No steps, no fix text, no reference build. |
+| **Full** (steps 1–7 below) | Anything labeled `migration`, `sensitive-data`, or `contract-change`; row-level security, permissions, or redaction; exact text for a protected path; a new control (a lint rule, a type guarantee); or the operator asks. | Everything below. |
+
+Honest-onions found that a cheap model builds well from a goal, a contract, and tests, and that writing the code into the brief only moves the work to the strong model. The Full tier stays for what's costly to get wrong here: tenancy, privacy, and schema.
+
+**Light tier, start to finish:**
+1. Do step 1 (the gate). Read the issue and the code it names. Name the canonical functions the builder must call.
+2. Settle every decision the spec leaves open.
+3. Write the acceptance tests to `specs/<n>/<name>.test.ts`, by step 5's rules, without the reference build and the red-team. Cover the issue's criteria, the tenancy case, and the case that must not change.
+4. In a scratch `git worktree`, copy each to its target and run it once on `main`: a new-behavior test must fail at its own assertion, or at a missing export that **Contracts** names. Then run typecheck and lint there: every error must come from such an export. Throw the worktree away.
+5. Write the brief: the structure in step 6, headed `## Agent brief (light)`, with only **Read**, **Files**, **Contracts** (omit it when the tests import nothing new), **Reuse**, **Acceptance tests**, **Stop and ask if**, and **Commit**, after a one-sentence **Goal**.
+6. Land it (step 7).
+
+`pnpm agent:merge` checks each PR against its brief (`scripts/review-check.ts`) and holds one that doesn't match. So put in the **Contracts** fence only lines the code will hold word for word, describe a Zod shape in prose, lead old and new text with "Replace:" and "With:", and name every file the build changes under **Files**.
+
+## Run by the driver
+When `/drive` runs this skill, nobody is there to say yes (ADR-020, "The driver"):
+- Skip every "show the operator" and "get a yes". A conflict with an ADR, or a decision that is the operator's, goes to a `needs-operator` label on the issue with your question; then brief something else.
+- Land the specs through a PR from branch `specs/<n>-<m>`, merged when CI is green, before you add the briefs to the issues.
+- `packages/audience/`, `apps/api/src/auth/`, `infra/`, and the harness are refused to an unattended Pi, whatever the brief says: don't brief those issues.
+
+# The Full tier
 Do one issue at a time. For each issue:
 
 ## 1. Gate
@@ -109,7 +135,7 @@ Also give the builder **exact SQL** for every custom migration, and **exact text
 
 ## 7. Land the brief
 - Show the operator the brief and the test list, and get a yes before writing to GitHub.
-- Commit `specs/<n>/` to `main` as "Acceptance tests for #<n> (agent brief)", with the Co-Authored-By trailer, and push.
+- Commit `specs/<n>/` as "Acceptance tests for #<n> (agent brief)", with the Co-Authored-By trailer, on branch `specs/<n>`, and merge it through a PR once CI is green.
 - Append the brief: `gh issue view <n> --json body --jq .body > /tmp/body.md`, append the brief file, then `gh issue edit <n> --body-file /tmp/body.md --add-label agent-brief`.
 - Tell the operator what you decided and which traps you think are most likely, in a few lines.
 - If you amend a brief after a builder has started on it, the builder won't re-read the issue. Give the operator the exact change as a message to paste into the builder's session.

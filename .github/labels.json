@@ -20,6 +20,11 @@
   { "name": "external", "color": "e99695", "description": "Filed by an outsider; not a spec. The operator rewrites it before it can become Ready" },
   { "name": "sensitive-data", "color": "b60205", "description": "Touches fields classed `sensitive` (ADR-017)" },
   { "name": "contract-change", "color": "0e8a16", "description": "Changes Zod schemas or the OpenAPI contract" },
-  { "name": "migration", "color": "0e8a16", "description": "Adds or changes a database migration (CODEOWNERS review)" },
-  { "name": "agent-brief", "color": "0e8a16", "description": "Hardened for a cheap model: the body ends with a verified Agent brief (.claude/skills/harden-spec)" }
+  { "name": "migration", "color": "0e8a16", "description": "Adds or changes a database migration (deep review)" },
+  { "name": "agent-brief", "color": "0e8a16", "description": "Hardened for a cheap model: the body ends with a verified Agent brief (.claude/skills/harden-spec)" },
+  { "name": "needs-operator", "color": "fbca04", "description": "The driver needs a decision: the question, options, and a recommendation are in the comments" },
+  { "name": "needs-review", "color": "d93f0b", "description": "A build failed its attempt and its retry; a strong model reviews it next" },
+  { "name": "deep-review", "color": "b60205", "description": "Merged PR that touches code-owned paths or sensitive data; waits for a strong model (scripts/deep-review.ts)" },
+  { "name": "operator-interview", "color": "fbca04", "description": "Deep review, stage 2: a strong model is done; the operator goes through it with /deep-review" },
+  { "name": "deep-reviewed", "color": "0e8a16", "description": "Deep review finished with the operator" }
 ]
