@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { audienceEvents } from './audience.ts';
 import { attendancePolicyEvents } from './attendance-policy.ts';
 import { attendanceEvents } from './attendance.ts';
 import { auditionEvents } from './auditions.ts';
@@ -18,6 +19,7 @@ import { taxonomyEvents } from './taxonomy.ts';
 
 export * from './attendance-policy.ts';
 export * from './attendance.ts';
+export * from './audience.ts';
 export * from './auditions.ts';
 export * from './custom-fields.ts';
 export * from './define.ts';
@@ -44,6 +46,7 @@ const definitions = [
   ...rosterEvents,
   ...auditionEvents,
   ...leaveEvents,
+  ...audienceEvents,
 ] as const satisfies readonly EventDefinition[];
 
 export const eventDefinitions: readonly EventDefinition[] = definitions;

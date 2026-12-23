@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+  CreateGroupInput,
   GrantRoleInput,
   isValidRoleScope,
   ORG_ROLES,
@@ -43,4 +44,16 @@ test('inputs reject an unknown role and an empty position patch, quoting nothing
   expect(
     UpdatePositionInput.safeParse({ positionId: G, maxHolders: null }).success,
   ).toBe(true);
+});
+
+test('group.create takes an expression exactly for an expression group', () => {
+  const expression = { version: 1 };
+  const valid = (input: object) =>
+    CreateGroupInput.safeParse({ name: 'Synthetic', ...input }).success;
+  expect(valid({})).toBe(true);
+  expect(valid({ kind: 'manual' })).toBe(true);
+  expect(valid({ kind: 'expression', expression })).toBe(true);
+  expect(valid({ kind: 'expression' })).toBe(false);
+  expect(valid({ expression })).toBe(false);
+  expect(valid({ kind: 'manual', expression })).toBe(false);
 });

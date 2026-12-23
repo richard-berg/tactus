@@ -1,8 +1,9 @@
 // `group.create`, `group.update`, `group.add_member`, and `group.remove_member` (#35), and the
-// operation `recordGroupMembershipHistory()`. This task's commands make manual groups only; #40 adds
-// expression groups. Memberships are time-ranged facts (#29) with the two write shapes of #31: *set*
+// operation `recordGroupMembershipHistory()`. `group.create` also makes expression groups (#40);
+// `group.set_expression` (../audience/) edits them. Memberships are time-ranged facts (#29) with the two write shapes of #31: *set*
 // (`replaceFact()` at an instant, splicing later facts, C6) and *record history* (`openFact()` with a
 // given range, for imports).
+import { lockAudiences, refreshGroup } from '@tactus/audience';
 import {
   closeFact,
   openFact,
@@ -19,6 +20,7 @@ import {
   type GroupField,
 } from '@tactus/domain';
 import { and, eq } from 'drizzle-orm';
+import { checkExpression } from '../audience/expression.ts';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { operatorOnly } from '../people/policies.ts';
@@ -34,7 +36,10 @@ import {
 
 const { groupMembership, personGroup } = schema;
 
-/** Inserts a manual group and emits `group.defined`. A taken name is `name_taken`. */
+/**
+ * Inserts a group and emits `group.defined`. A taken name is `name_taken`. An expression group's
+ * expression is checked as `group.set_expression` checks it, and its members are materialized.
+ */
 export async function createGroup(
   tx: CommandTx,
   ctx: HandlerContext,
@@ -42,21 +47,28 @@ export async function createGroup(
 ): Promise<{ groupId: string }> {
   const orgId = tenantOf(ctx);
   const groupId = uuidv7(ctx.clock);
+  const kind = input.kind ?? 'manual';
+  let expression = null;
+  if (kind === 'expression') {
+    await lockAudiences(tx, orgId);
+    expression = await checkExpression(tx, ctx, groupId, input.expression);
+  }
   await rejectTakenName('person_group_name_idx', () =>
     tx.insert(personGroup).values({
       orgId,
       id: groupId,
       name: input.name,
-      kind: 'manual',
-      expression: null,
+      kind,
+      expression,
     }),
   );
   await tx.emit({
     type: 'group.defined',
     groupId,
     name: input.name,
-    kind: 'manual',
+    kind,
   });
+  if (kind === 'expression') await refreshGroup(tx, ctx, groupId);
   return { groupId };
 }
 

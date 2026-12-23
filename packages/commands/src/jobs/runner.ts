@@ -124,7 +124,7 @@ export function createJobRunner(options: JobRunnerOptions) {
             requestId,
             actor: systemActor(`job.${task}`),
             orgId: command.scope === 'platform' ? null : target,
-            source,
+            source: runOptions?.source ?? source,
           },
           command,
           input,

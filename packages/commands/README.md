@@ -142,7 +142,7 @@ export const nightly = defineCron({
 
 - **Register them** in `taskHandlers` and `cronHandlers` ([`src/jobs/registry.ts`](src/jobs/registry.ts)). A structure test fails a task without exactly one handler, a handler for an undefined task, a cron outside the registry, names that clash, and a name too long for its `job.<name>` purpose (60 characters at most). `defineCron()` also takes `backfillPeriodMs` (default 0): how far back a restarted worker schedules missed runs.
 - **`JobContext`:** `task`, `jobId`, `attempt` (1-based), `maxAttempts`, `orgId`, `requestId`, `source` (the envelope's, or `automation`), `initiator` (the envelope's actor), `clock` (the worker's), `log` (bound to `task`, `jobId`, `requestId`), and `run()`. A cron job has no envelope: `orgId` is `null`, `requestId` is new, `source` is `system`, and `initiator` is its own system actor.
-- **`job.run(command, input, { orgId }?)`** is `runCommand()` as `systemActor('job.<task>')`, with the job's request ID and source. The command must list that purpose in `system`, or it throws `CommandForbidden`: a job never inherits the enqueuer's permissions. A job without an org names one per call; a job with one can't name another (`CommandMisuseError`, `job_org_mismatch`). A platform command runs with no org.
+- **`job.run(command, input, { orgId, source }?)`** is `runCommand()` as `systemActor('job.<task>')`, with the job's request ID and source (or `source`). The command must list that purpose in `system`, or it throws `CommandForbidden`: a job never inherits the enqueuer's permissions. A job without an org names one per call; a job with one can't name another (`CommandMisuseError`, `job_org_mismatch`). A platform command runs with no org.
 - **Errors.** A handler that throws is logged once with `task`, `jobId`, `requestId`, `attempt`, `errorName`, and a command error's `code`, never the message, stack, or payload. In its place the runner throws an error whose message is just `job failed`, with `errorName` and `code` as properties and no `cause`: graphile-worker stores the message in the job's `last_error`, which has no RLS or audit trail, and a failed query's message quotes every bound value. graphile-worker retries with its backoff up to `maxAttempts`, so a handler must be safe to run again.
 - **Invalid payloads.** One that fails the envelope or the task's schema is logged once at `warn` (`task`, `jobId`, `reason: 'invalid_payload'`) and completes: a retry can't fix it.
 
@@ -269,7 +269,7 @@ The group, position, and role commands (#35) are in [`src/taxonomy/`](src/taxono
 
 | Type                    | Operation             | Input                                                    | Rules (rejection `code`)                                                                                                                                                                                                                                                       | Emits                                                    |
 | ----------------------- | --------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| `group.create`          | `createGroup()`       | `{ name }`                                               | Manual groups only (#40 adds expression groups). `name_taken`. Returns `{ groupId }`.                                                                                                                                                                                           | `group.defined` (`name`, `kind`)                         |
+| `group.create`          | `createGroup()`       | `{ name, kind?, expression? }`                           | With `kind: 'expression'` and `expression`, makes an expression group (see [Expression groups](#expression-groups)). `name_taken`. Returns `{ groupId }`.                                                                                                                                                                                           | `group.defined` (`name`, `kind`)                         |
 | `group.update`          | `updateGroup()`       | `{ groupId, name }`                                      | `name_taken`.                                                                                                                                                                                                                                                                  | `group.changed`                                          |
 | `group.add_member`      | `addGroupMember()`    | `{ groupId, orgPersonId, at? }`                          | An expression group is `group_not_manual`. An open membership in effect by `at` is a no-op. Otherwise `replaceFact()` at `at` (later memberships are deleted, C6); `at` inside a closed past one is `fact_overlap`. Returns `{ changed, groupMembershipId }`.                     | `group.member_added` (`at`)                              |
 | `group.remove_member`   | `removeGroupMember()` | `{ groupId, orgPersonId, at? }`                          | `closeFact()` at `at`. No open membership is a no-op. Returns `{ changed }`.                                                                                                                                                                                                    | `group.member_removed` (`at`)                            |
@@ -283,6 +283,24 @@ The group, position, and role commands (#35) are in [`src/taxonomy/`](src/taxono
 - **`recordGroupMembershipHistory(tx, ctx, { groupId, orgPersonId, validDuring })`** and **`recordPositionHolderHistory(tx, ctx, { positionId, orgPersonId, validDuring })`** are operations with no command, for imported seasons (#56, #121): they insert the given range with `openFact()` (`max_holders` is checked over it), emit the start event, and the end event too if the range is closed. An overlap is `fact_overlap`. They return the new row's ID.
 - **An ID the tenant can't see** is `CommandNotFound`. `invalid_role_scope` is 422; every other rejection is 409. **No change, no write:** no-ops are found before any lock (invariant 41).
 - **Payloads** carry IDs, names as `directoryText()`, roles, field names, and instants; never a group expression.
+
+## Expression groups
+
+Expression groups (#40) are made by `group.create` and edited by `group.set_expression`, in
+[`src/audience/`](src/audience). Both are also transaction-level operations (`createGroup()`,
+`setGroupExpression()`), authorized by `operatorOnly` until #118.
+
+| Type                   | Input                                     | Rules (rejection `code`) | Emits |
+| ---------------------- | ----------------------------------------- | ------------------------ | ----- |
+| `group.set_expression` | `{ groupId, expression }` (`null`: manual) | `invalid_audience` (422; issue paths and codes), `group_cycle` (the `cycle` of group IDs), `group_has_members`. The same expression is a no-op. | `group.expression_changed` (`kind`), then `audience.membership_changed` |
+| `audience.refresh_org` | `{}` | Only the `job.audience.refresh_org` system actor. An unchanged refresh writes nothing. | `audience.membership_changed` |
+| `audience.refresh_all` | `{}` (platform) | Only the `job.audience.refresh_all` system actor. Enqueues one refresh per org. | none |
+
+**The trigger.** After any command that emitted a product event other than
+`audience.membership_changed`, `runCommand()` enqueues `audience.refresh_org` for that org in the
+same transaction ([`src/audience/hook.ts`](src/audience/hook.ts)): one job key per org,
+`preserve_run_at`, 10 seconds after the command. The `audience.refresh_all` cron runs hourly, at
+minute 7.
 
 ## Attendance
 
@@ -356,4 +374,4 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 
 ## Extension points
 
-[`src/internal.ts`](src/internal.ts) holds the pre-connect checks, the authorization override, and the `CommandTx` operations. #114 registers the `system` opt-in ([`src/system-purposes.ts`](src/system-purposes.ts)) and `enqueue()` ([`src/jobs.ts`](src/jobs.ts)) there, and `run.ts` loads both. The package root doesn't export it, and a structure test fails if anything outside `packages/commands/src/` imports it.
+[`src/internal.ts`](src/internal.ts) holds the pre-connect checks, the authorization override, the `CommandTx` operations, and the post-handler hooks (run per org that got events; #40's refresh trigger). #114 registers the `system` opt-in ([`src/system-purposes.ts`](src/system-purposes.ts)) and `enqueue()` ([`src/jobs.ts`](src/jobs.ts)) there, and `run.ts` loads both. The package root doesn't export it, and a structure test fails if anything outside `packages/commands/src/` imports it.

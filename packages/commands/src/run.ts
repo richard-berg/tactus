@@ -27,6 +27,8 @@ import { postgresError, UNIQUE_VIOLATION } from './pg-error.ts';
 // `runCommand()` applies them.
 import './jobs.ts';
 import './system-purposes.ts';
+// #40's trigger hook: a command's events enqueue its org's audience refresh.
+import './audience/hook.ts';
 
 const EXCLUSION_VIOLATION = '23P01';
 
@@ -121,6 +123,7 @@ export async function runCommand<I, O, E extends { type: string }>(
         await command.authorize(tx, handlerCtx, parsed.data);
       }
       const result = await command.handler(tx, handlerCtx, parsed.data);
+      await runPostHandlerHooks(client, command.scope, tx, handlerCtx);
 
       // 7. Invariant 41: an org command that wrote must have emitted.
       if (
@@ -151,7 +154,30 @@ export async function runCommand<I, O, E extends { type: string }>(
 
 type InternalTx<E extends { type: string }> = CommandTx<E> & {
   emitted(): number;
+  /** The types of the events emitted in each org. */
+  emittedByOrg(): ReadonlyMap<string, readonly string[]>;
 };
+
+/** A platform command's tenant is clear outside `forOrg()`, so each org is set for its hooks. */
+async function runPostHandlerHooks<E extends { type: string }>(
+  client: PoolClient,
+  scope: CommandDefinition['scope'],
+  tx: InternalTx<E>,
+  handlerCtx: HandlerContext,
+): Promise<void> {
+  for (const [orgId, types] of tx.emittedByOrg()) {
+    if (scope === 'platform') await setTenant(client, orgId);
+    for (const hook of extensions.postHandlerHooks) {
+      await hook(
+        tx as unknown as CommandTx,
+        { ...handlerCtx, orgId },
+        orgId,
+        types,
+      );
+    }
+    if (scope === 'platform') await setTenant(client, '');
+  }
+}
 
 function commandTx<E extends { type: string }>(
   client: PoolClient,
@@ -163,6 +189,7 @@ function commandTx<E extends { type: string }>(
   let seq = 0;
   let tenant = command.scope === 'org' ? handlerCtx.orgId : null;
   let inForOrg = false;
+  const emittedByOrg = new Map<string, string[]>();
 
   const emit = async (event: E): Promise<void> => {
     if (tenant === null) throw new CommandMisuseError('emit_without_tenant');
@@ -186,6 +213,7 @@ function commandTx<E extends { type: string }>(
       xactId: sql`pg_current_xact_id()::text::bigint`,
       occurredAt: handlerCtx.now,
     });
+    emittedByOrg.set(tenant, [...(emittedByOrg.get(tenant) ?? []), type]);
   };
 
   const forOrg = async <T>(
@@ -220,6 +248,7 @@ function commandTx<E extends { type: string }>(
     emit,
     forOrg,
     emitted: () => seq,
+    emittedByOrg: () => emittedByOrg,
   }) as unknown as InternalTx<E>;
   for (const operation of extensions.txOperations) {
     Object.assign(
