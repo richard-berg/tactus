@@ -97,3 +97,17 @@ test('reads git’s log, with commits that changed nothing and subjects with tab
     { sha: 'bbb', subject: 'empty', paths: [] },
   ]);
 });
+
+test('the queue’s labels exist, and every label description fits GitHub’s 100 characters', () => {
+  const labels = JSON.parse(readFileSync('.github/labels.json', 'utf8')) as {
+    name: string;
+    description: string;
+  }[];
+  // One that's too long stops scripts/sync-labels.ps1 before it creates any label.
+  expect(
+    labels.filter((l) => l.description.length > 100).map((l) => l.name),
+  ).toEqual([]);
+  expect(labels.map((l) => l.name)).toEqual(
+    expect.arrayContaining([...STAGES]),
+  );
+});
