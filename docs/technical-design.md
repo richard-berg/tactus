@@ -248,6 +248,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - Light and dark themes, following the OS setting.
   - The attendance grid is a semantic HTML table, not Glide.
   - Lists page with ID-ordered cursors (ADR-028) and sort on the client.
+- **Built (2026-11, #70):** routes are code-based (no generated route tree); FormatJS (`react-intl`); end-to-end tests run in Chromium only in Phase 0; system fonts, no web fonts; light and dark follow `prefers-color-scheme`, with no toggle yet. See [`apps/web`](../apps/web/README.md).
 
 ## ADR-011 Native: Expo (React Native)
 - Expo Router; EAS Build and Submit; `expo-notifications`, `expo-audio`, `expo-camera`.
@@ -1147,6 +1148,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
   - Each org has a locale for the text Tactus generates.
   - Each person can set a UI locale, which overrides the org's.
   - Content the org writes (templates, event titles, the handbook) stays in whatever language it was written in. There's no multi-language org content.
+- **Built (2026-11, #70):** CI proves strings go through the catalog by loading each page in a pseudo-locale (`en-XA`) and failing on unaccented text. Axe runs with the tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, and `wcag22aa`. A source scan refuses physical-direction utilities and properties. Base type is 18px.
 
 ## ADR-033 Self-serve support (accepted 2026-10-11)
 These ship before public signup opens. They address product gap 8: a solo operator can't offer hand-holding support.

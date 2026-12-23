@@ -1,0 +1,64 @@
+# @tactus/web
+
+The React SPA (ADR-010). It's served from the same host as the API, so it calls `/api/v1` on its own origin through `@tactus/api-client`.
+
+## Commands
+
+| Command (`pnpm --filter @tactus/web …`) | What it does |
+|---|---|
+| `dev` | Vite dev server. `/api` is proxied to `TACTUS_API_ORIGIN` (default `http://127.0.0.1:8080`). |
+| `build` | Typechecks, then writes `dist/`. |
+| `preview` | Serves `dist/` with the same proxy. |
+| `test` | Vitest (node environment: pure modules and server rendering). |
+| `test:e2e` | Builds, then runs Playwright. Once: `pnpm --filter @tactus/web exec playwright install --with-deps chromium`. |
+| `i18n:extract` | Regenerates `src/i18n/messages/en.json`. |
+
+Only `VITE_TACTUS_*` variables reach the bundle, and none of them may be secret.
+
+## Composition root
+
+`src/main.tsx` is the only place that creates the `SystemClock`, the `QueryClient`, the API client, and the router; `src/structure.test.ts` enforces it. Components get them from `AppProviders`: `useClock()` for the time, `useApi()` for the API.
+
+## Adding a route
+
+1. Write the page in `src/routes/`.
+2. Add a `createRoute()` for it in `src/router.tsx` and list it in `addChildren()`.
+3. Add it to `PAGES` in `e2e/pages.e2e.ts`, so it gets the axe, pseudo-locale, CSP, and reflow checks.
+
+Data comes from a `queryOptions()` helper beside `src/app/health.ts`.
+
+## Adding a message
+
+Declare it with `defineMessages()` next to its use, with a dotted lowercase `id` (`home.try-again`), a `defaultMessage`, and a `description`. Run `i18n:extract` and commit `en.json`. Never join sentences from parts; use ICU placeholders and plurals. Mark user data, org data, and the product name with `data-i18n-exempt`.
+
+API problems are localized in `src/problems.ts` from `type`, never `title` or `detail`. A new slug in `apps/api/src/problems.ts` needs a message there, or it reads as "Something went wrong."
+
+## Adding a formatter
+
+Add a pure function to `src/format/` over Temporal values or `Intl`, taking the locale (and the time zone, for instants) explicitly. Test it against literal strings. Never use `Date`.
+
+## Layout
+
+Use logical utilities (`ms-`, `pe-`, `start-`, `text-end`); a source test refuses physical ones. Colors, type, and the minimum tap target come from [`@tactus/ui-tokens`](../../packages/ui-tokens/README.md). `components.json` configures shadcn's CLI; adapt what it copies to our tokens and logical utilities.
+
+ESLint runs `react-hooks` and `formatjs` here, and bans `dangerouslySetInnerHTML` and `innerHTML`. `eslint-plugin-jsx-a11y` isn't installed: it doesn't support ESLint 10 yet. Axe in Playwright covers accessibility meanwhile.
+
+## The pseudo-locale check
+
+A build with `VITE_TACTUS_PSEUDO_LOCALE=true` also supports `en-XA`, an accented copy of English that `@formatjs/cli` generates (`pseudo-plugin.ts`), and `?locale=en-XA` selects it. `expectNoUnlocalizedText()` then fails on any visible text, `aria-label`, `title`, `alt`, or `placeholder` without an accented letter, so a string that bypasses the catalog shows up. Production builds don't include it. The Playwright setup makes this second build in `node_modules/.tactus-pseudo-dist`, so every other test runs against the bundle production gets.
+
+## Playwright
+
+`e2e/stack.ts` starts the real API (`apps/api/src/main.ts`), with its log in `test-results/api.log`, and `vite preview` in front of it. Chromium runs at 1280×800 and 390×844, each light and dark.
+
+Import `test` from `e2e/fixtures.ts`:
+
+- Every test fails on a CSP violation, console error, or uncaught exception. A test that causes one on purpose adds a pattern to `problems.expected`.
+- `expectAccessible(page, name)` runs axe (WCAG 2.0 to 2.2, A and AA) and saves `test-results/screenshots/<name>-<project>.png`.
+- `expectNoUnlocalizedText(page)` and `expectNoHorizontalScroll(page)`.
+
+CI's `e2e` job uploads `test-results/` as an artifact.
+
+## Content security policy
+
+The preview server sends the provisional strict policy in `e2e/csp.ts`, including `style-src 'self'` and enforced Trusted Types. A dependency that injects `<style>` elements or needs `eval` fails the tests. The production policy and headers are #25's, which replaces that file.

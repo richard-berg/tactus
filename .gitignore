@@ -8,3 +8,5 @@ coverage/
 .claude/worktrees/
 # pnpm puts its store here when the checkout is on another volume than the home folder (the devcontainer).
 .pnpm-store/
+# Playwright's reports, screenshots, and logs (apps/web).
+test-results/

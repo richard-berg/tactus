@@ -1,0 +1,56 @@
+@import 'tailwindcss';
+@import '@tactus/ui-tokens/tokens.css';
+
+/* Tailwind utilities (bg-bg, text-fg, …) on the tokens. */
+@theme inline {
+  --color-*: initial;
+  --color-bg: var(--tactus-color-bg);
+  --color-surface: var(--tactus-color-surface);
+  --color-fg: var(--tactus-color-text);
+  --color-muted: var(--tactus-color-text-muted);
+  --color-line: var(--tactus-color-border);
+  --color-accent: var(--tactus-color-accent);
+  --color-on-accent: var(--tactus-color-on-accent);
+  --color-danger: var(--tactus-color-danger);
+  --color-warning: var(--tactus-color-warning);
+  --color-success: var(--tactus-color-success);
+  --color-focus-ring: var(--tactus-color-focus-ring);
+  --font-sans: var(--tactus-font-family);
+  --text-sm: var(--tactus-font-size-sm);
+  --text-base: var(--tactus-font-size-base);
+  --text-lg: var(--tactus-font-size-lg);
+  --text-xl: var(--tactus-font-size-xl);
+  --text-2xl: var(--tactus-font-size-2xl);
+  --radius-sm: var(--tactus-radius-sm);
+  --radius-md: var(--tactus-radius-md);
+  --radius-lg: var(--tactus-radius-lg);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  body {
+    background-color: var(--tactus-color-bg);
+    color: var(--tactus-color-text);
+    font-family: var(--tactus-font-family);
+    font-size: var(--tactus-font-size-base);
+    line-height: 1.5;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--tactus-color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation: none !important;
+      scroll-behavior: auto !important;
+      transition: none !important;
+    }
+  }
+}
