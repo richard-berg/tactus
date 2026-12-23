@@ -1,6 +1,6 @@
 // For tests only: a provider that records instead of sending, and a decoder that shows what a
 // mailbox would, so a canary can be found through encoded words, quoted-printable, and base64.
-import { simpleParser } from 'mailparser';
+import PostalMime from 'postal-mime';
 import { createProvider } from './provider.ts';
 import type {
   MailProvider,
@@ -73,11 +73,7 @@ export async function decodeMime(raw: Uint8Array | string): Promise<{
   text: string;
   html: string | null;
 }> {
-  const parsed = await simpleParser(Buffer.from(raw), {
-    skipHtmlToText: true,
-    skipTextToHtml: true,
-    skipImageLinks: true,
-  });
+  const parsed = await PostalMime.parse(Buffer.from(raw));
   const headers: Record<string, string> = {};
   for (const { key, line } of parsed.headerLines) {
     const unfolded = line.replace(/\r?\n(?=[ \t])/g, '');
@@ -88,6 +84,6 @@ export async function decodeMime(raw: Uint8Array | string): Promise<{
   return {
     headers,
     text: parsed.text ?? '',
-    html: typeof parsed.html === 'string' ? parsed.html : null,
+    html: parsed.html ?? null,
   };
 }

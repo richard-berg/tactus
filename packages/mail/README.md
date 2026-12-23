@@ -109,7 +109,7 @@ Each send logs one record: `info` `mail sent` with `provider`, `origin`, `orgId`
 - `createRecordingMailProvider({ fail?, allowedFromDomains? })` validates and builds messages as the real providers do, and records them in `sent` (`{ mail, raw, result }`). Without `allowedFromDomains`, any `from` domain passes. With `fail`, every valid send throws it.
 - `decodeMime(raw)` returns `{ headers, text, html }` as a mailbox would show them, with header names in lowercase, so a canary is found through any transport encoding.
 
-Its decoder, `mailparser`, is a development dependency.
+Its decoder, `postal-mime`, is a development dependency.
 
 ## Operator check
 
