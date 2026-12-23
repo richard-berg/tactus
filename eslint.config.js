@@ -37,22 +37,49 @@ const TESTING_PATTERN = {
   regex: 'http-guard/(src|dist)/',
   message: TESTING_ENTRY_POINT,
 };
+// The same inside the package, where the path has no `http-guard` in it.
+const OWN_TESTING_PATTERN = {
+  regex: '^\\.{1,2}/(.*/)?testing\\.',
+  message: TESTING_ENTRY_POINT,
+};
+const OWN_TESTING_IMPORT_BAN = {
+  selector: 'ImportExpression[source.value=/^\\.{1,2}.(.*.)?testing\\./]',
+  message: TESTING_ENTRY_POINT,
+};
 // React escapes what it renders; these are the ways around that (ADR-021).
 const RAW_HTML_BAN = {
   selector: [
     "JSXAttribute[name.name='dangerouslySetInnerHTML']",
     "Property[key.name='dangerouslySetInnerHTML']",
     "Property[key.value='dangerouslySetInnerHTML']",
+    "Property > TemplateLiteral.key > TemplateElement[value.raw='dangerouslySetInnerHTML']",
   ].join(', '),
   message: 'dangerouslySetInnerHTML is banned in apps/web (ADR-021).',
 };
+// `window.document.write()`: no-restricted-properties sees only a plain `document`.
+const DOCUMENT_WRITE_BAN = {
+  selector:
+    "MemberExpression[object.property.name='document'][property.name=/^write(ln)?$/]",
+  message: 'Raw HTML is banned in apps/web (ADR-021).',
+};
+// An iframe's srcDoc runs as our origin unless it's sandboxed (#138 shows a preview in one).
+const SRCDOC_BAN = {
+  selector:
+    "JSXOpeningElement:not(:has(> JSXAttribute[name.name='sandbox'][value.value=/^(?!.*allow-(scripts|same-origin))/])) > JSXAttribute[name.name='srcDoc']",
+  message:
+    'srcDoc needs a literal sandbox attribute without allow-scripts or allow-same-origin (ADR-021).',
+};
+const RAW_HTML_BANS = [RAW_HTML_BAN, DOCUMENT_WRITE_BAN, SRCDOC_BAN];
 const RAW_HTML_PROPERTIES = [
+  { property: 'dangerouslySetInnerHTML' },
   { property: 'innerHTML' },
   { property: 'outerHTML' },
   { property: 'insertAdjacentHTML' },
   { property: 'setHTMLUnsafe' },
   { property: 'parseHTMLUnsafe' },
   { property: 'createContextualFragment' },
+  { property: 'parseFromString' },
+  { property: 'srcdoc' },
   { object: 'document', property: 'write' },
   { object: 'document', property: 'writeln' },
 ].map((sink) => ({
@@ -100,11 +127,13 @@ export const hardRules = defineConfig(
         'error',
         {
           paths: TESTING_PATHS,
-          patterns: [
-            TESTING_PATTERN,
-            { regex: '^\\.{1,2}/testing\\.', message: TESTING_ENTRY_POINT },
-          ],
+          patterns: [TESTING_PATTERN, OWN_TESTING_PATTERN],
         },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        TESTING_IMPORT_BAN,
+        OWN_TESTING_IMPORT_BAN,
       ],
     },
   },
@@ -113,16 +142,17 @@ export const hardRules = defineConfig(
     rules: { 'no-restricted-imports': 'off', 'no-restricted-syntax': 'off' },
   },
   {
-    files: ['apps/web/**/*.{ts,tsx}'],
+    // Every file ESLint reads there, .js and .mts too: Vite would bundle them.
+    files: ['apps/web/**'],
     rules: {
       'no-restricted-properties': ['error', ...RAW_HTML_PROPERTIES],
-      'no-restricted-syntax': ['error', RAW_HTML_BAN, TESTING_IMPORT_BAN],
+      'no-restricted-syntax': ['error', ...RAW_HTML_BANS, TESTING_IMPORT_BAN],
     },
   },
   {
     // As above, tests and fixtures may import the testing entry point. None may inject raw HTML.
     files: ['apps/web/**/*.test.ts', 'apps/web/**/src/fixtures/**'],
-    rules: { 'no-restricted-syntax': ['error', RAW_HTML_BAN] },
+    rules: { 'no-restricted-syntax': ['error', ...RAW_HTML_BANS] },
   },
   {
     files: ['packages/clock/**'],

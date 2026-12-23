@@ -116,7 +116,19 @@ test.each([
     'packages/http-guard/src/index.ts',
     ['no-restricted-imports'],
   ],
+  [
+    "export * from '../src/testing.ts';",
+    'packages/http-guard/src/index.ts',
+    ['no-restricted-imports'],
+  ],
+  [
+    "await import('./testing.ts');",
+    'packages/http-guard/src/index.ts',
+    ['no-restricted-syntax'],
+  ],
+  ["await import('./client.ts');", 'packages/http-guard/src/index.ts', []],
   ["export * from './testing.ts';", 'packages/http-guard/src/x.test.ts', []],
+  ["await import('./testing.ts');", 'packages/http-guard/src/x.test.ts', []],
   [
     "import { createGuardedClient } from '@tactus/http-guard';",
     'apps/api/src/x.ts',
@@ -134,6 +146,15 @@ test.each([
 test.each([
   ['<div dangerouslySetInnerHTML={x} />;', 'no-restricted-syntax'],
   ["const a = { 'dangerouslySetInnerHTML': x };", 'no-restricted-syntax'],
+  ['const a = { [`dangerouslySetInnerHTML`]: x };', 'no-restricted-syntax'],
+  ['props.dangerouslySetInnerHTML = x;', 'no-restricted-properties'],
+  ['window.document.write(x);', 'no-restricted-syntax'],
+  ['window.document.writeln(x);', 'no-restricted-syntax'],
+  ['frame.srcdoc = x;', 'no-restricted-properties'],
+  ["parser.parseFromString(x, 'text/html');", 'no-restricted-properties'],
+  ['<iframe srcDoc={x} />;', 'no-restricted-syntax'],
+  ['<iframe sandbox={y} srcDoc={x} />;', 'no-restricted-syntax'],
+  ['<iframe sandbox="allow-scripts" srcDoc={x} />;', 'no-restricted-syntax'],
   ['el.innerHTML = x;', 'no-restricted-properties'],
   ['el.outerHTML = x;', 'no-restricted-properties'],
   ["el.insertAdjacentHTML('beforeend', x);", 'no-restricted-properties'],
@@ -143,6 +164,22 @@ test.each([
   async (code, rule) => {
     const disabled = `// eslint-disable-next-line ${rule} -- because\n${code}`;
     expect(await ruleIds(disabled, 'apps/web/src/x.tsx')).toEqual([rule]);
+  },
+);
+
+test('a sandboxed srcDoc without scripts is allowed', async () => {
+  for (const sandbox of ['', 'allow-popups']) {
+    const code = `<iframe sandbox="${sandbox}" srcDoc={x} />;`;
+    expect(await ruleIds(code, 'apps/web/src/x.tsx')).toEqual([]);
+  }
+});
+
+test.each(['x.js', 'x.mts', 'x.test.ts', 'x.test.tsx'])(
+  'the raw HTML ban covers apps/web/src/%s',
+  async (file) => {
+    expect(await ruleIds('el.innerHTML = x;', `apps/web/src/${file}`)).toEqual([
+      'no-restricted-properties',
+    ]);
   },
 );
 

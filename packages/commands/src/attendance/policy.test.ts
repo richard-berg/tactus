@@ -377,6 +377,28 @@ describe('parity with cantori-attendance', () => {
     },
   );
 
+  dbTest(
+    'a no recorded exactly at the start is prior; a microsecond later is not',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const start = SYNTHETIC_POLICY_EVENTS.find(
+        (e) => e.id === E.marked.r1,
+      )?.startsAt;
+      if (!start) throw new Error('no event');
+      await addRsvp(migrator, H.soprano2, E.marked.r1, 'no', start);
+      const kind = async () =>
+        absences(await evaluate(pool, E.marked.r2), H.soprano2)[0]?.[1];
+      expect(await kind()).toBe('marked');
+      await query(
+        migrator,
+        `update rsvp set recorded_at = recorded_at + interval '1 microsecond'
+         where org_person_id = $1 and event_id = $2`,
+        [H.soprano2, E.marked.r1],
+      );
+      expect(await kind()).toBe('awol');
+    },
+  );
+
   dbTest('a mark at an in-progress event scores', async ({ freshDb }) => {
     const { migrator, pool } = await seeded(freshDb);
     await addMark(migrator, H.soprano2, E.marked.now, V.absent);
@@ -721,6 +743,29 @@ describe('attendance_policy.configure', () => {
       expect(deleted.map((r) => r.name)).toEqual(
         CANTORI.steps.map((s) => s.name),
       );
+    },
+  );
+
+  dbTest(
+    'concurrent first configures run one after the other',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const step = { name: 'Synthetic', guidance: '' };
+      const inputs = ['1', '2', '3', '4'].map((threshold) => ({
+        name: `Synthetic ${threshold}`,
+        steps: [{ ...step, threshold }],
+      }));
+      const results = await Promise.all(
+        inputs.map((patch) => configure(pool, patch)),
+      );
+      expect(new Set(results.map((r) => r.ladderId)).size).toBe(1);
+      expect(await events(migrator)).toHaveLength(4);
+      const stored = await withReadTransaction(pool, inOrg(), (db) =>
+        getAttendancePolicy(db, POLICY_ENSEMBLE),
+      );
+      expect(
+        inputs.map((i) => ({ name: i.name, steps: i.steps })),
+      ).toContainEqual({ name: stored?.name, steps: stored?.steps });
     },
   );
 
