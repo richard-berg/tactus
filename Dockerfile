@@ -90,8 +90,9 @@ LABEL org.opencontainers.image.source="https://github.com/richard-berg/tactus" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.title="app" \
       org.opencontainers.image.revision="$REVISION"
-WORKDIR /app
+# COPY comes first, so root creates /app. A WORKDIR that created it would give it to the process's user.
 COPY --from=prod /out /app
+WORKDIR /app
 ENV NODE_ENV=production
 USER 65532:65532
 EXPOSE 8080

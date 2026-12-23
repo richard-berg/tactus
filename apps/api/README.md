@@ -231,7 +231,7 @@ The `image` job in [`ci.yml`](../../.github/workflows/ci.yml) proves each proper
 | Runs locked down | The API serves `/api/v1/health` with a read-only filesystem and no tmpfs, no capabilities, and no new privileges |
 | Graceful stop | `docker stop` ends with exit code 0 |
 | Non-root by default | The image's user, and the process's UID, are 65532 |
-| Can't modify itself on a writable filesystem | The code is root-owned, so writing it fails with `EACCES` even without `--read-only` |
+| Can't modify itself on a writable filesystem | The code is root-owned, so writing it, or creating a file in `/app`, fails with `EACCES` even without `--read-only` |
 | Read-only means read-only | With `--read-only`, writing fails with `EROFS` |
 | No shell | Neither `/bin/sh` nor `/busybox/sh` exists |
 | Bad config fails fast | `PORT=0` exits 1 |

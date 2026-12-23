@@ -22,9 +22,6 @@ export const HARNESS_PATHS = [
   'tooling/eslint-plugin-tactus/',
   'pnpm-workspace.yaml',
   'renovate.json',
-  'Dockerfile',
-  '.dockerignore',
-  '.grype.yaml',
   'AGENTS.md',
   '.pi/',
   '.agents/',
@@ -44,6 +41,10 @@ export const SENSITIVE_PATHS = [
 export const OPERATOR_PATHS = [
   ...HARNESS_PATHS,
   ...SENSITIVE_PATHS,
+  // The container image and its vulnerability exceptions: not harness, since issues add to the image.
+  'Dockerfile',
+  '.dockerignore',
+  '.grype.yaml',
   // Settled decisions.
   'docs/technical-design.md',
   'docs/product-requirements.md',

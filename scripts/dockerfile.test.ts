@@ -101,6 +101,12 @@ test('the runtime stage is non-root, runs the API, and adds only root-owned file
   expect(only(final, 'COPY')).toEqual(['--from=prod /out /app']);
 });
 
+// A WORKDIR that creates the folder gives it to the base image's user (65532), who could then replace its files.
+test('the runtime stage copies /app before WORKDIR, so root owns the folder', () => {
+  const names = final.map((i) => i.name);
+  expect(names.indexOf('COPY')).toBeLessThan(names.indexOf('WORKDIR'));
+});
+
 test('no ADD from a URL, and no build argument or variable that could hold a secret', () => {
   for (const args of only(all, 'ADD')) expect(args).not.toMatch(/:\/\/|git@/);
   for (const { name, args } of all) {

@@ -165,6 +165,10 @@ jobs:
           if docker run --rm tactus-app:ci -e "require('node:fs').appendFileSync('/app/apps/api/dist/main.js', '//')" 2> stderr.txt; then exit 1; fi
           cat stderr.txt
           grep -q EACCES stderr.txt
+          # Nor add, rename, or replace a file: /app itself is root's.
+          if docker run --rm tactus-app:ci -e "require('node:fs').writeFileSync('/app/new-file', 'x')" 2> stderr.txt; then exit 1; fi
+          cat stderr.txt
+          grep -q EACCES stderr.txt
       - name: Read-only means read-only
         run: |
           if docker run --rm --read-only tactus-app:ci -e "require('node:fs').writeFileSync('/tmp/x', 'x')" 2> stderr.txt; then exit 1; fi
