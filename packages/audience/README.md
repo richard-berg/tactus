@@ -97,8 +97,28 @@ caches or materialized membership reads are used.
 
 The compiler supports people, sections, manual/expression groups, positions,
 roles, custom fields, rosters, RSVP/non-response event and production targets,
-attendance, and audition stages (#120). History operands and `atFact` (#119)
-still throw `operandNotSupported`.
+attendance, and audition stages (#120), and `attendanceScore`, `performed`, and
+`atFact` (#119). An `atFact` time outside `performed.where` can only come from a
+hand-built resolved tree, and throws `invalidTree`.
+
+## History operands (#119)
+
+Domain model section 5 defines both. Neither restates a rule:
+
+- `attendanceScore` sums `@tactus/db`'s `policyScores()` over
+  `attendanceScoreEvents()`. `policyScores()` is built on #62's `policyFacts()`,
+  so it agrees with the attendance policy. The catalog carries the org's
+  `absenceRounding`, bound as a value.
+- `performed` counts productions joined to `productionAnchors()`, checks
+  `effectiveRosterCategory()` at the anchor, and compiles `where` in a scope
+  whose `fact` holds correlated columns: `anchor`, `anchorEventId`,
+  `productionId`, and `ensembleId`.
+
+An operand supports `atFact` by using `scope.fact`, never a bound value:
+`timePredicate(column, time, path, scope.fact)` for time-ranged facts,
+`evaluationTime(node.evalAt, path, scope)` for visibility, or a builder that
+takes the production (as `inSection` does with `effectiveSection()`). Reading
+`scope.fact` when there is none must throw `invalidTree`.
 
 The catalog loads every production's season, span, and anchor through the shared
 database builders, referenced event IDs, and roster/attendance definitions.

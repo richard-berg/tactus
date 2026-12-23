@@ -46,8 +46,10 @@ export function weightedCreditSql(
 export function countedAttendance(
   opts: {
     eventId?: string;
-    orgPersonId?: string;
+    orgPersonId?: string | SQL;
     rounding?: AbsenceRounding | SQLWrapper;
+    /** Filters every table by tenant explicitly, on top of RLS. */
+    orgId?: SQL;
   } = {},
 ): SQL {
   const weight = sql`coalesce(e.weight_override, t.default_weight)`;
@@ -55,6 +57,11 @@ export function countedAttendance(
     opts.rounding ??
     sql`(select s.absence_rounding from ${orgSettings} s where s.org_id = a.org_id)`;
   const credit = sql`d.credit`;
+  const tenant =
+    opts.orgId === undefined
+      ? sql``
+      : sql`and a.org_id = ${opts.orgId} and e.org_id = ${opts.orgId}
+        and t.org_id = ${opts.orgId} and d.org_id = ${opts.orgId}`;
   return sql`(select a.org_person_id, a.event_id, a.attendance_value_def_id, d.category, d.credit,
       ${weight} as weight,
       ${absencePointsSql(credit, weight, rounding)} as absence_points,
@@ -65,6 +72,7 @@ export function countedAttendance(
     join ${eventType} t on t.org_id = e.org_id and t.id = e.event_type_id
     join ${attendanceValueDef} d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
     where e.status <> 'cancelled' and t.tracks_attendance
+      ${tenant}
       ${opts.eventId === undefined ? sql`` : sql`and a.event_id = ${opts.eventId}`}
       ${opts.orgPersonId === undefined ? sql`` : sql`and a.org_person_id = ${opts.orgPersonId}`})`;
 }

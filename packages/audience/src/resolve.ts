@@ -198,6 +198,7 @@ export function resolveAudience(
           ...(node.measure === 'absencePoints'
             ? {}
             : { weighted: node.weighted ?? true }),
+          rounding: context.catalog.absenceRounding,
           evalAt,
         };
       case 'performed': {

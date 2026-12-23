@@ -1,9 +1,14 @@
 import type { Temporal } from '@tactus/clock';
 import {
   activeAt,
+  attendanceScoreEvents,
   auditionStages,
   effectiveInvitationMode,
+  effectiveRosterCategory,
+  effectiveSection,
   encodeInstant,
+  policyScores,
+  productionAnchors,
   recordedAsOf,
   rosterEntriesAt,
   rosterEntriesDuring,
@@ -27,10 +32,15 @@ export interface CompiledAudience {
   params: unknown[];
 }
 
-/** History operands can later supply a correlated fact without changing the compiler's universe. */
+/** Inside `performed.where`, `fact` is the production being counted, as correlated columns. */
 export interface OperandScope {
   person: SQL;
-  fact?: { anchor: SQL; productionId: SQL; ensembleId: SQL };
+  fact?: {
+    anchor: SQL;
+    anchorEventId: SQL;
+    productionId: SQL;
+    ensembleId: SQL;
+  };
 }
 
 const operators: Record<(typeof COMPARISON_OPS)[number], SQL> = {
@@ -45,13 +55,23 @@ function compare(left: SQL, op: keyof typeof operators, right: SQL): SQL {
   return sql`${left} ${operators[op]} ${right}`;
 }
 
+/** The fact an `atFact` time refers to; there is none outside `performed.where`. */
+function factOf(
+  fact: OperandScope['fact'],
+  path: (string | number)[],
+): NonNullable<OperandScope['fact']> {
+  if (!fact) throw new AudienceError('invalidTree', path);
+  return fact;
+}
+
 export function timePredicate(
   column: SQL,
   time: ResolvedTime,
   path: (string | number)[],
+  fact?: OperandScope['fact'],
 ): SQL {
   if (time.kind === 'atFact')
-    throw new AudienceError('operandNotSupported', path);
+    return activeAt(column, factOf(fact, path).anchor);
   if (time.kind === 'instant') return activeAt(column, time.at);
   const from = time.range ? encodeInstant(time.range.from) : null;
   const to = time.range?.to ? encodeInstant(time.range.to) : null;
@@ -128,9 +148,9 @@ export function compileAudience(
   function evaluationTime(
     time: EvaluationTime,
     path: (string | number)[],
+    scope: OperandScope,
   ): SQL {
-    if (time.kind === 'atFact')
-      throw new AudienceError('operandNotSupported', path);
+    if (time.kind === 'atFact') return factOf(scope.fact, path).anchor;
     return sql`${encodeInstant(time.at)}::timestamptz`;
   }
   function response(
@@ -164,11 +184,21 @@ export function compileAudience(
       case 'people':
         return sql`coalesce(${scope.person} = any(${sql.param(node.ids)}::uuid[]), false)`;
       case 'inSection': {
+        // At a fact, the section is the production's effective one (#33, X5).
+        if (node.at.kind === 'atFact') {
+          const fact = factOf(scope.fact, [...path, 'at']);
+          const section = effectiveSection(
+            scope.person,
+            fact.productionId,
+            org,
+          );
+          return sql`coalesce(${section} in ${sectionSubtree(sql`${node.section}::uuid`, org)}, false)`;
+        }
         const t = alias(schema.sectionAssignment, nextAlias());
         return sql`exists (select 1 from ${schema.sectionAssignment} ${t}
           where ${t.orgId} = ${org} and ${t.orgId} = ${op.orgId} and ${t.orgPersonId} = ${scope.person}
           and ${t.sectionId} in ${sectionSubtree(sql`${node.section}::uuid`, org)}
-          and ${timePredicate(sql`${t.validDuring}`, node.at, [...path, 'at'])})`;
+          and ${timePredicate(sql`${t.validDuring}`, node.at, [...path, 'at'], scope.fact)})`;
       }
       case 'inGroup': {
         if ('expanded' in node)
@@ -177,21 +207,21 @@ export function compileAudience(
         return sql`exists (select 1 from ${schema.groupMembership} ${t}
           where ${t.orgId} = ${org} and ${t.orgId} = ${op.orgId} and ${t.orgPersonId} = ${scope.person}
           and ${t.groupId} = ${node.group}::uuid
-          and ${timePredicate(sql`${t.validDuring}`, node.at, [...path, 'at'])})`;
+          and ${timePredicate(sql`${t.validDuring}`, node.at, [...path, 'at'], scope.fact)})`;
       }
       case 'holdsPosition': {
         const t = alias(schema.positionHolder, nextAlias());
         return sql`exists (select 1 from ${schema.positionHolder} ${t}
           where ${t.orgId} = ${org} and ${t.orgId} = ${op.orgId} and ${t.orgPersonId} = ${scope.person}
           and ${t.positionId} = ${node.position}::uuid
-          and ${timePredicate(sql`${t.validDuring}`, node.at, [...path, 'at'])})`;
+          and ${timePredicate(sql`${t.validDuring}`, node.at, [...path, 'at'], scope.fact)})`;
       }
       case 'hasRole': {
         const t = alias(schema.roleAssignment, nextAlias());
         return sql`exists (select 1 from ${schema.roleAssignment} ${t}
           where ${t.orgId} = ${org} and ${t.orgId} = ${op.orgId} and ${t.orgPersonId} = ${scope.person}
           and ${t.role}::text = ${node.role}::text
-          and ${timePredicate(sql`${t.validDuring}`, node.at, [...path, 'at'])})`;
+          and ${timePredicate(sql`${t.validDuring}`, node.at, [...path, 'at'], scope.fact)})`;
       }
       case 'customField':
         return sql`coalesce(${customPredicate(node, sql`${op.custom}`)}, false)`;
@@ -199,8 +229,11 @@ export function compileAudience(
         let entries: SQL;
         let nonempty = sql`true`;
         if (node.at.kind === 'atFact')
-          throw new AudienceError('operandNotSupported', [...path, 'at']);
-        if (node.at.kind === 'instant')
+          entries = rosterEntriesAt(
+            factOf(scope.fact, [...path, 'at']).anchor,
+            org,
+          );
+        else if (node.at.kind === 'instant')
           entries = rosterEntriesAt(node.at.at, org);
         else {
           const from = node.at.range ? encodeInstant(node.at.range.from) : null;
@@ -218,7 +251,7 @@ export function compileAudience(
       }
       case 'rsvp':
       case 'notResponded': {
-        const evalAt = evaluationTime(node.evalAt, [...path, 'evalAt']);
+        const evalAt = evaluationTime(node.evalAt, [...path, 'evalAt'], scope);
         if ('event' in node.target) {
           const yes = response(
             sql`${node.target.event}::uuid`,
@@ -270,12 +303,72 @@ export function compileAudience(
           join ${schema.attendanceValueDef} ${d} on ${d.orgId} = ${a.orgId} and ${d.id} = ${a.attendanceValueDefId} and ${d.orgId} = ${org}
           where ${a.orgId} = ${org} and ${a.orgId} = ${op.orgId}
             and ${a.orgPersonId} = ${scope.person} and ${a.eventId} = ${node.event}::uuid
-            and ${recordedAsOf(a, evaluationTime(node.evalAt, [...path, 'evalAt']))}
+            and ${recordedAsOf(a, evaluationTime(node.evalAt, [...path, 'evalAt'], scope))}
             and ${'categories' in node.values ? sql`${d.category} = any(${sql.param(node.values.categories)}::text[])` : sql`${a.attendanceValueDefId} = any(${sql.param(node.values.valueDefs)}::uuid[])`})`;
       }
       case 'auditionStage':
         return sql`exists (select 1 from ${auditionStages({ orgId: org, ...(node.season === undefined ? {} : { seasonId: sql`${node.season}::uuid` }) })} aud_stage
           where aud_stage.org_person_id = ${scope.person} and aud_stage.category = ${node.category}::text)`;
+      case 'attendanceScore': {
+        const at = evaluationTime(node.evalAt, [...path, 'evalAt'], scope);
+        const scores = policyScores({
+          scopeEvents: attendanceScoreEvents({
+            scope:
+              node.scope && 'kind' in node.scope
+                ? { production: node.scope.production }
+                : { range: node.scope },
+            at,
+            orgId: org,
+          }),
+          at,
+          rounding: node.rounding,
+          orgPersonId: scope.person,
+          orgId: org,
+        });
+        let score: SQL;
+        if (node.measure === 'absencePoints')
+          score = sql`coalesce(sum(aud_score.points), 0)`;
+        else {
+          const weight = sql`(case when ${node.weighted ?? true}::boolean then aud_score.weight else 1 end)`;
+          const total = sql`sum(aud_score.credit * ${weight})`;
+          // A rate with nothing to divide by is NULL, so it matches no comparison.
+          score =
+            node.measure === 'credit'
+              ? sql`coalesce(${total}, 0)`
+              : sql`${total} / nullif(sum(${weight}) filter (where aud_score.credit is not null), 0)`;
+        }
+        const value = sql`(select ${score} from ${scores} aud_score)`;
+        return sql`coalesce(${compare(value, node.op, sql`${node.n}::numeric`)}, false)`;
+      }
+      case 'performed': {
+        const p = alias(schema.production, nextAlias());
+        const evalAt = evaluationTime(node.evalAt, [...path, 'evalAt'], scope);
+        const from = node.within ? encodeInstant(node.within.from) : null;
+        const to = node.within?.to ? encodeInstant(node.within.to) : null;
+        const fact = {
+          anchor: sql`aud_anchor.starts_at`,
+          anchorEventId: sql`aud_anchor.event_id`,
+          productionId: sql`${p.id}`,
+          ensembleId: sql`${p.ensembleId}`,
+        };
+        const where = node.where
+          ? sql`and ${predicate(node.where, { person: scope.person, fact }, [...path, 'where'])}`
+          : sql``;
+        const category = effectiveRosterCategory(
+          scope.person,
+          fact.anchorEventId,
+          undefined,
+          org,
+        );
+        const count = sql`(select count(*) from ${schema.production} ${p}
+          join ${productionAnchors(org)} aud_anchor on aud_anchor.production_id = ${p.id}
+          where ${p.orgId} = ${org} and ${p.orgId} = ${op.orgId} and ${p.state} <> 'cancelled'
+          and ${from}::timestamptz is not null and ${fact.anchor} >= ${from}::timestamptz
+          and (${to}::timestamptz is null or ${fact.anchor} < ${to}::timestamptz)
+          and ${fact.anchor} <= ${evalAt}
+          and ${category} = 'on_roster' ${where})`;
+        return compare(count, node.op, sql`${node.n}::numeric`);
+      }
       default:
         throw new AudienceError('operandNotSupported', path);
     }

@@ -565,7 +565,7 @@ The escalation ladder ([domain model §9](../../docs/domain-model.md#escalation)
 
 `0062_attendance_policy` is generated; `0063` and `0064` are the `<table>_rls_audit` recipes.
 
-[`src/queries/attendance-policy.ts`](src/queries/attendance-policy.ts) has `policyScopeEvents()` (the counted events of a scope), `policyFacts()` (one row per person and event where they're expected or marked, with the mark and RSVP visible at an instant; #119 composes it), `policyPhaseSql()`, and `getAttendancePolicy(db, ensembleId)`. The builders use the current tenant, and never select a note.
+[`src/queries/attendance-policy.ts`](src/queries/attendance-policy.ts) has `policyScopeEvents()` (the counted events of a scope), `policyFacts()` (one row per person and event where they're expected or marked, with the mark and RSVP visible at an instant; #119 composes it), `policyPhaseSql()`, and `getAttendancePolicy(db, ensembleId)`. The builders use the current tenant, and never select a note. For #119, `attendanceScoreEvents({ scope, at, orgId })` is the counted events of an `AttendanceScore` scope that have started, and `policyScores()` takes `policyFacts()`'s options and returns what scores so far per person and event (`credit`, `points`, `weight`): visible marks, and unmarked absences at past events. `policyFacts()`, `countedAttendance()`, `effectiveRosterStatuses()` / `effectiveRosterCategory()`, and `effectiveSections()` / `effectiveSection()` take an optional `orgId` that filters every table explicitly, on top of RLS.
 
 ## Leave
 

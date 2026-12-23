@@ -8,7 +8,7 @@ import {
   changeLiterals,
   compilerContext,
 } from './fixtures/compiler.ts';
-import { id, instant } from './fixtures/catalog.ts';
+import { id } from './fixtures/catalog.ts';
 
 describe('compiler SQL security contract', () => {
   test.each(compilerCases)(
@@ -25,7 +25,9 @@ describe('compiler SQL security contract', () => {
       expect(second.text).toBe(first.text);
       expect(second.params).not.toEqual(first.params);
       for (const value of first.params) {
-        if (typeof value === 'string') expect(first.text).not.toContain(value);
+        // `floor` is also the SQL function and the literal in #34's `absencePointsSql()`.
+        if (typeof value === 'string' && value !== 'floor')
+          expect(first.text).not.toContain(value);
       }
       const numbers = [...first.text.matchAll(/\$(\d+)/g)].map((match) =>
         Number(match[1]),
@@ -49,6 +51,15 @@ describe('compiler SQL security contract', () => {
         expect(first.text).toMatch(/s\.org_id = \$\d+::uuid/);
         expect(first.text).toMatch(/c\.org_id = \$\d+::uuid/);
         expect(first.text).toContain('c.org_id = p.org_id');
+      }
+      // Shared builders' aliases are unquoted: every table they read is filtered too.
+      for (const [, table, alias] of first.text.matchAll(
+        /(?:from|join) "([a-z_]+)" ([a-z_]+)\b/g,
+      )) {
+        if (table === undefined || alias === undefined) continue;
+        expect(first.text, `${table} ${alias}`).toMatch(
+          new RegExp(`\\b${alias}"?\\.org_id = \\$\\d+::uuid`),
+        );
       }
       if (name.startsWith('roster-')) {
         expect(first.text).toMatch(/rea_entry\.org_id = \$\d+::uuid/);
@@ -164,42 +175,54 @@ describe('compiler SQL security contract', () => {
       }),
     ).not.toBe(original);
   });
-  const evalAt = {
-    kind: 'instant',
-    at: instant('2026-11-01T00:00:00Z'),
-  } as const;
+  const atFact = { kind: 'atFact' } as const;
   test.each([
-    {
-      kind: 'attendanceScore',
-      scope: null,
-      measure: 'credit',
-      op: 'gte',
-      n: 1,
-      evalAt,
-    },
-    { kind: 'performed', within: null, op: 'gte', n: 1, evalAt },
-    { kind: 'inSection', section: id(10), at: { kind: 'atFact' } },
-  ] satisfies ResolvedExpr[])(
-    'unsupported $kind throws with its path',
-    (root) => {
+    ['inSection', { kind: 'inSection', section: id(10), at: atFact }, 'at'],
+    [
+      'inGroup',
+      { kind: 'inGroup', group: id(20), manual: true, at: atFact },
+      'at',
+    ],
+    [
+      'holdsPosition',
+      { kind: 'holdsPosition', position: id(30), at: atFact },
+      'at',
+    ],
+    ['hasRole', { kind: 'hasRole', role: 'member', at: atFact }, 'at'],
+    [
+      'roster',
+      {
+        kind: 'roster',
+        production: id(201),
+        state: { category: 'on_roster' },
+        at: atFact,
+      },
+      'at',
+    ],
+    [
+      'rsvp',
+      {
+        kind: 'rsvp',
+        target: { event: id(1200) },
+        values: ['yes'],
+        evalAt: atFact,
+      },
+      'evalAt',
+    ],
+  ] satisfies [string, ResolvedExpr, string][])(
+    'atFact outside performed.where is an invalid tree: %s',
+    (_kind, root, slot) => {
       expect(() =>
         compileAudience(
           { version: 1, root: { kind: 'not', of: root } },
           compilerContext,
         ),
-      ).toThrow(AudienceError);
-      try {
-        compileAudience(
-          { version: 1, root: { kind: 'not', of: root } },
-          compilerContext,
-        );
-      } catch (error) {
-        expect(error).toMatchObject({
-          code: 'operandNotSupported',
-          path:
-            root.kind === 'inSection' ? ['root', 'of', 'at'] : ['root', 'of'],
-        });
-      }
+      ).toThrow(
+        expect.objectContaining({
+          code: 'invalidTree',
+          path: ['root', 'of', slot],
+        }) as AudienceError,
+      );
     },
   );
 });
