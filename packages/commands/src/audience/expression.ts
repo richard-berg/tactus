@@ -83,9 +83,10 @@ export async function setGroupExpression(
   input: SetGroupExpressionInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
-  const { groupId } = input;
   await lockAudiences(tx, orgId);
-  const group = await findGroup(tx, orgId, groupId);
+  const group = await findGroup(tx, orgId, input.groupId);
+  // The stored ID: the input's may be upper case, which Postgres matches and strings don't.
+  const groupId = group.id;
   const unchanged =
     input.expression === null
       ? group.kind === 'manual'

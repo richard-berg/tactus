@@ -62,7 +62,7 @@ export async function lockAudiences(
   orgId: string,
 ): Promise<void> {
   await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${`tactus.audience:${orgId}`}::text, 0))`,
+    sql`select pg_advisory_xact_lock(hashtextextended(${`tactus.audience:${orgId.toLowerCase()}`}::text, 0))`,
   );
 }
 
@@ -89,6 +89,8 @@ export async function assertAcyclicGroups(
 ): Promise<void> {
   const orgId = orgOf(ctx);
   await lockAudiences(tx, orgId);
+  // References and stored IDs are lower case; a caller's ID needn't be.
+  const groupId = change.groupId.toLowerCase();
   const rows = await tx
     .select({ id: personGroup.id, expression: personGroup.expression })
     .from(personGroup)
@@ -98,8 +100,8 @@ export async function assertAcyclicGroups(
   const graph = new Map(
     rows.map((row) => [row.id, references(row.expression)]),
   );
-  if (change.expression === null) graph.delete(change.groupId);
-  else graph.set(change.groupId, references(change.expression));
+  if (change.expression === null) graph.delete(groupId);
+  else graph.set(groupId, references(change.expression));
 
   const path: string[] = [];
   const done = new Set<string>();
@@ -113,7 +115,7 @@ export async function assertAcyclicGroups(
     path.pop();
     done.add(id);
   };
-  visit(change.groupId);
+  visit(groupId);
 }
 
 export interface GroupRefresh {
@@ -130,17 +132,22 @@ export interface GroupRefresh {
 export async function refreshGroup(
   tx: AudienceTx,
   ctx: AudienceWriteContext,
-  groupId: string,
+  id: string,
 ): Promise<GroupRefresh> {
   const orgId = orgOf(ctx);
   await lockAudiences(tx, orgId);
   const [group] = await tx
-    .select({ kind: personGroup.kind, expression: personGroup.expression })
+    .select({
+      id: personGroup.id,
+      kind: personGroup.kind,
+      expression: personGroup.expression,
+    })
     .from(personGroup)
-    .where(and(eq(personGroup.orgId, orgId), eq(personGroup.id, groupId)));
+    .where(and(eq(personGroup.orgId, orgId), eq(personGroup.id, id)));
   if (group?.kind !== 'expression') {
     throw new AudienceError('unknownReference');
   }
+  const groupId = group.id;
   const ofGroup = and(
     eq(audienceMember.orgId, orgId),
     eq(audienceMember.groupId, groupId),
@@ -286,7 +293,9 @@ export async function groupMembers(
     live: boolean;
   },
 ): Promise<string[]> {
-  const { orgId, groupId, now } = args;
+  const { orgId, now } = args;
+  // An expression's references must be lower case.
+  const groupId = args.groupId.toLowerCase();
   await assertTenant(client, orgId);
   const db = 'select' in client ? client : database(client);
   if (args.live) {

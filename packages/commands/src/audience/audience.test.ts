@@ -261,6 +261,45 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
   );
 
   dbTest(
+    "invariant 8: an upper-case groupId can't slip a cycle past the check",
+    async ({ freshDb }) => {
+      const t = await seeded(freshDb);
+      const a = await t.group(section(S.soprano));
+      const b = await t.group(section(S.alto));
+      // Upper case only differs from the stored ID if it has a letter.
+      expect([a, b].map((g) => g.toUpperCase())).not.toEqual([a, b]);
+      await t.set(a, inGroup(b));
+
+      for (const [groupId, root, cycle] of [
+        [a.toUpperCase(), inGroup(a), [a]],
+        [b.toUpperCase(), inGroup(a), [b, a]],
+      ] as const) {
+        const before = await writes(t.migrator);
+        const error = await rejection(t.set(groupId, root));
+        expect(error.code).toBe('group_cycle');
+        expect(error.status).toBe(409);
+        expect(error.details).toEqual({ cycle });
+        expect(await writes(t.migrator)).toEqual(before);
+      }
+
+      // Events and live reads use the stored ID too.
+      await t.set(b.toUpperCase(), section(S.tenor));
+      expect((await eventsOf(t.migrator)).at(-1)?.payload['groupId']).toBe(b);
+      const client = await freshDb.app();
+      await asTenant(client, ORG_A, async () => {
+        expect(
+          await groupMembers(client, {
+            orgId: ORG_A,
+            groupId: b.toUpperCase(),
+            now: NOW,
+            live: true,
+          }),
+        ).toEqual([A_TENOR]);
+      });
+    },
+  );
+
+  dbTest(
     'invariant 8: accepts a chain of five, a diamond, references to manual groups, and removing an edge',
     async ({ freshDb }) => {
       const t = await seeded(freshDb);
