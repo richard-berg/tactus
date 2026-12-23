@@ -18,6 +18,19 @@ const INFRASTRUCTURE_MODULES = /** @type {string[]} */ ([]);
 const TESTING_ENTRY_POINT =
   'Only tests may import @tactus/http-guard/testing: it lets requests reach loopback addresses. See packages/http-guard/README.md.';
 
+// Flat config replaces a rule's options instead of merging them: a block that sets
+// `no-restricted-syntax` for some files must list every ban that applies to them.
+const TESTING_IMPORT_BAN = {
+  selector: 'ImportExpression[source.value="@tactus/http-guard/testing"]',
+  message: TESTING_ENTRY_POINT,
+};
+// React escapes what it renders; this is a way around that (ADR-021).
+const RAW_HTML_BAN = {
+  selector:
+    "JSXAttribute[name.name='dangerouslySetInnerHTML'], Property[key.name='dangerouslySetInnerHTML']",
+  message: 'dangerouslySetInnerHTML is banned in apps/web (ADR-021).',
+};
+
 export const ignores = [
   '**/dist/',
   '**/coverage/',
@@ -58,14 +71,7 @@ export const hardRules = defineConfig(
           ],
         },
       ],
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            'ImportExpression[source.value="@tactus/http-guard/testing"]',
-          message: TESTING_ENTRY_POINT,
-        },
-      ],
+      'no-restricted-syntax': ['error', TESTING_IMPORT_BAN],
     },
   },
   {
@@ -143,15 +149,7 @@ export default defineConfig(
       'formatjs/enforce-description': 'error',
       'formatjs/enforce-placeholders': 'error',
       'formatjs/no-literal-string-in-jsx': 'error',
-      // React escapes what it renders; these are the ways around that (ADR-021).
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            "JSXAttribute[name.name='dangerouslySetInnerHTML'], Property[key.name='dangerouslySetInnerHTML']",
-          message: 'dangerouslySetInnerHTML is banned in apps/web (ADR-021).',
-        },
-      ],
+      // The dangerouslySetInnerHTML half of this ban is after hardRules, below.
       'no-restricted-properties': [
         'error',
         {
@@ -171,4 +169,16 @@ export default defineConfig(
     },
   },
   hardRules,
+  // After hardRules, so these options are the ones that count in apps/web.
+  {
+    files: ['apps/web/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': ['error', RAW_HTML_BAN, TESTING_IMPORT_BAN],
+    },
+  },
+  {
+    // As in hardRules, tests and fixtures may import the testing entry point.
+    files: ['apps/web/**/*.test.ts', 'apps/web/**/src/fixtures/**'],
+    rules: { 'no-restricted-syntax': ['error', RAW_HTML_BAN] },
+  },
 );

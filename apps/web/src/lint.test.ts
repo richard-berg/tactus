@@ -34,3 +34,33 @@ test('the web lint block bans Date, the system clock, console, raw HTML, and lit
   expect(at(9)).toContain('formatjs/no-literal-string-in-jsx');
   expect(at(11)).toContain('no-restricted-syntax');
 }, 60_000);
+
+// Flat config replaces a rule's options instead of merging them, so one `no-restricted-syntax` ban
+// can silently switch off another (#20's and the web block's).
+test.each([
+  ['./main.tsx', ['raw-html', 'testing-import']],
+  ['./problems.test.tsx', ['raw-html', 'testing-import']],
+  // Tests may import the guarded client's test entry point, and still may not inject raw HTML.
+  ['./app/health.test.ts', ['raw-html']],
+])(
+  'every no-restricted-syntax ban that applies to %s holds',
+  async (path, expected) => {
+    const eslint = new ESLint({ cwd: ROOT });
+    const code = `
+      export const a = { dangerouslySetInnerHTML: { __html: '' } };
+      export const b = () => import('@tactus/http-guard/testing');
+    `;
+    const [result] = await eslint.lintText(code, {
+      filePath: fileURLToPath(new URL(path, import.meta.url)),
+    });
+    const found = (result?.messages ?? [])
+      .filter((m) => m.ruleId === 'no-restricted-syntax')
+      .map((m) =>
+        m.message.includes('dangerouslySetInnerHTML')
+          ? 'raw-html'
+          : 'testing-import',
+      );
+    expect(found.sort()).toEqual(expected);
+  },
+  60_000,
+);
