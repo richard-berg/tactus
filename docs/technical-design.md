@@ -74,6 +74,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `packages/test-db`: the Postgres test harness (ADR-020). Packages use it only as a devDependency.
   - `packages/audience`: the audience-expression engine.
   - `packages/synthetic`: the synthetic data generator (ADR-024) (interview, 2026-11-01).
+  - `packages/http-guard`: the guarded outbound HTTP client (ADR-021), server-only.
   - `packages/api-client`: generated from OpenAPI.
   - `packages/ui-tokens`: shared design tokens.
   - `infra/`: OpenTofu.
@@ -454,6 +455,11 @@ Likely attack vectors for this project, most likely first:
   - Outbound HTTP to any URL that comes from a tenant, a third party, or an import (webhooks, embeds, importers) goes through **one guarded client that blocks private, link-local, and metadata-server addresses**.
     - **Interview (2026-11-01):** this narrows the earlier "all outbound HTTP". Endpoints the operator configures for infrastructure (SES, S3/R2, SMTP, the Secret Manager SDK) are exempt. The guard (`packages/http-guard`) is built on `undici`.
     - **Lint side:** `tactus/no-raw-http` gets an allowlist of the operator-configured infrastructure SDK modules. #20 makes that change to `eslint.config.js` and the rule doc, for the operator's review (CODEOWNERS).
+    - **Built (2026-11, #20):** see [`packages/http-guard/README.md`](../packages/http-guard/README.md).
+      - On every hop: `https:` only, no userinfo, no local or single-label host names, and every resolved address public. IPv4 has a blocklist; IPv6 allows only global unicast minus special ranges, and blocks every form that embeds an IPv4 address.
+      - `undici`, with the socket's DNS lookup pinned to the vetted addresses, so DNS rebinding fails. Environment proxies are ignored. Total time, connect time, decoded response size, and redirects are bounded, and errors carry only the origin.
+      - Loopback access for tests is in a separate entry point, `@tactus/http-guard/testing`, which lint bans outside tests.
+      - The `no-raw-http` override narrows from the whole package to `packages/http-guard/src/transport.ts`, and the rule now also reports network SDKs not listed in `infrastructureModules`.
   - **Lint enforces the hard rules (2026-10-11, #13):** `tactus/no-system-clock`, `no-date`, `no-raw-http`, and `no-raw-sql`. Since 2026-10-31 (#23), core `no-console` is also a hard rule, so runtime output goes through the redacting logger (ADR-017). It's off only for `scripts/` and `tooling/`. Path exceptions live only in the root `eslint.config.js`. A second lint pass runs with `--no-inline-config`, so no comment can turn these rules off, and `tactus/no-disable` reports every comment that tries.
     - **Interview (2026-11-01):** the `packages/audience` exemption from `no-raw-sql` is removed (#38), since the compiler builds bound Drizzle `SQL` and never needs `sql.raw()`.
     - **Built (2026-11, #163):** `tactus/no-dynamic-error-message` is a hard rule too, in both passes: error messages must be literals, and values go in properties where redaction sees them (ADR-018). It's off only for `scripts/`, `tooling/`, `packages/test-db`, tests, fixtures, and `src/testing.ts` entry points.

@@ -63,12 +63,61 @@ test('path exceptions still apply', async () => {
   expect(
     await ruleIds('Temporal.Now.instant();', 'packages/clock/src/x.ts'),
   ).toEqual([]);
-  expect(await ruleIds('fetch(u);', 'packages/http-guard/src/x.ts')).toEqual(
-    [],
-  );
+  expect(
+    await ruleIds('fetch(u);', 'packages/http-guard/src/transport.ts'),
+  ).toEqual([]);
+  expect(await ruleIds('fetch(u);', 'packages/http-guard/src/x.ts')).toEqual([
+    'tactus/no-raw-http',
+  ]);
   expect(await ruleIds('sql.raw(s);', 'packages/audience/src/x.ts')).toEqual([
     'tactus/no-raw-sql',
   ]);
   expect(await ruleIds('console.log(x);', 'scripts/x.ts')).toEqual([]);
   expect(await ruleIds('console.log(x);', 'tooling/x/src/x.ts')).toEqual([]);
+});
+
+const TESTING =
+  "import { createTestGuardedClient } from '@tactus/http-guard/testing';";
+
+test.each([
+  [TESTING, 'apps/api/src/x.ts', ['no-restricted-imports']],
+  [TESTING, 'apps/api/src/testing.ts', ['no-restricted-imports']],
+  [TESTING, 'packages/http-guard/src/index.ts', ['no-restricted-imports']],
+  [TESTING, 'apps/api/src/x.test.ts', []],
+  [TESTING, 'apps/api/src/fixtures/app.ts', []],
+  [
+    "export * from '@tactus/http-guard/testing';",
+    'apps/api/src/x.ts',
+    ['no-restricted-imports'],
+  ],
+  [
+    "await import('@tactus/http-guard/testing');",
+    'apps/api/src/x.ts',
+    ['no-restricted-syntax'],
+  ],
+  [
+    "import x from '../../../packages/http-guard/src/testing.ts';",
+    'apps/api/src/x.ts',
+    ['no-restricted-imports'],
+  ],
+  [
+    "import { createGuardedClient } from '@tactus/http-guard';",
+    'apps/api/src/x.ts',
+    [],
+  ],
+  [
+    `// eslint-disable-next-line no-restricted-imports\n${TESTING}`,
+    'apps/api/src/x.ts',
+    ['no-restricted-imports'],
+  ],
+])('the testing entry point: %j in %s', async (code, filePath, expected) => {
+  expect(await ruleIds(code, filePath)).toEqual(expected);
+});
+
+test('no inline comment lets an unlisted infrastructure SDK through', async () => {
+  expect(
+    await ruleIds(
+      "// eslint-disable-next-line tactus/no-raw-http\nimport * as Sentry from '@sentry/node';",
+    ),
+  ).toEqual(['tactus/no-disable', 'tactus/no-raw-http']);
 });

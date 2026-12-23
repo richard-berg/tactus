@@ -16,6 +16,13 @@ const BANNED_MODULES = [
   'phin',
   'dgram',
 ];
+/**
+ * Vendor SDKs that open their own sockets, past the guard. Only the modules an operator-configured
+ * infrastructure endpoint needs may be imported, and `infrastructureModules` lists them (ADR-021).
+ */
+const NETWORK_SDK =
+  /^(@aws-sdk\/|@google-cloud\/|@sentry\/|@opentelemetry\/exporter-|(nodemailer|aws4fetch)(\/|$))/;
+
 /** Node built-ins that are fine to import, except for these client APIs. */
 const CLIENT_APIS: Partial<Record<string, readonly string[]>> = {
   http: ['request', 'get'],
@@ -38,7 +45,10 @@ function nameOf(node: TSESTree.Identifier | TSESTree.StringLiteral): string {
   return node.type === AST_NODE_TYPES.Identifier ? node.name : node.value;
 }
 
-export default createRule({
+type Options = [{ infrastructureModules?: string[] }?];
+type MessageIds = 'rawHttp' | 'untracked' | 'infrastructureSdk';
+
+export default createRule<MessageIds, Options>({
   name: 'no-raw-http',
   meta: {
     type: 'problem',
@@ -46,8 +56,24 @@ export default createRule({
       description:
         'Disallow outbound network APIs other than the guarded HTTP client (packages/http-guard).',
     },
-    schema: [],
+    schema: [
+      {
+        type: 'object',
+        properties: {
+          infrastructureModules: {
+            type: 'array',
+            // Exact module specifiers: no globs.
+            items: { type: 'string', pattern: '^[^*?!{}\\[\\]()|]+$' },
+            uniqueItems: true,
+          },
+        },
+        additionalProperties: false,
+      },
+    ],
+    defaultOptions: [{ infrastructureModules: [] }],
     messages: {
+      infrastructureSdk:
+        "'{{module}}' opens its own connections, past the guarded HTTP client. It's allowed only for an operator-configured infrastructure endpoint, by adding it to infrastructureModules in eslint.config.js, where the operator reviews it (ADR-021).",
       rawHttp:
         '{{api}} makes network requests directly. Use the guarded HTTP client (packages/http-guard), which blocks private, link-local, and metadata-server addresses (ADR-021).',
       untracked:
@@ -55,6 +81,8 @@ export default createRule({
     },
   },
   create(context) {
+    const infrastructure = context.options[0]?.infrastructureModules ?? [];
+
     const report = (node: TSESTree.Node, api: string): void => {
       context.report({ node, messageId: 'rawHttp', data: { api } });
     };
@@ -93,6 +121,14 @@ export default createRule({
       specifier: string,
     ): readonly string[] | undefined {
       const module = packageName(specifier);
+      if (NETWORK_SDK.test(specifier) && !infrastructure.includes(specifier)) {
+        context.report({
+          node: source,
+          messageId: 'infrastructureSdk',
+          data: { module: specifier },
+        });
+        return undefined;
+      }
       if (BANNED_MODULES.includes(module)) {
         report(source, `'${specifier}'`);
         return undefined;
