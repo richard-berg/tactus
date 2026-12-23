@@ -64,6 +64,8 @@ A fifth scenario, `worker` (#156), runs a real graphile-worker with a canary in 
 
 A fourth test file, [`src/invariant-10-app-error.test.ts`](src/invariant-10-app-error.test.ts), covers `AppError` (#104). For every `sensitive` column it puts a canary in `details`, under the column's property name and under its SQL name, in nested `details` (an object inside an array), and in a `cause`. It also logs an `AppError` whose `cause` is a real Drizzle or pg error that echoes a canary.
 
+The mail transports' scenario (#66) is [`packages/mail/src/invariant-10.test.ts`](../mail/src/invariant-10.test.ts). It lives there because `@tactus/mail` depends on this package, so a test here would make a workspace cycle. It puts canaries in every part of a message, has the server echo them back in each failure, and decodes the MIME for its positive control.
+
 To add a sink:
 
 1. Capture what the sink emits: a Sentry transport, a mail outbox, a push payload.

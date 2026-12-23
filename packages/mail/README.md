@@ -1,0 +1,122 @@
+# @tactus/mail
+
+The one interface for sending email, with SES and SMTP transports and a recording double ([ADR-012](../../docs/technical-design.md#adr-012-email-amazon-ses-with-per-tenant-isolation-from-day-1)). Server-only. Callers never touch a vendor SDK.
+
+It only transports. The evaluation allowlist and captured mail are #60's, a gate in front of these providers. Templates are #67's, and jobs and retries #68's.
+
+## Usage
+
+The composition root reads the configuration once and builds the provider:
+
+```ts
+import { createMailProvider, parseMailConfig } from '@tactus/mail';
+
+const mail = createMailProvider(parseMailConfig(process.env), {
+  clock, // the composition root's, never a request's time-travel clock
+  logger,
+  fetch: (request) => guardedClient.fetch(request), // @tactus/http-guard
+});
+
+const { providerMessageId, messageId } = await mail.send({
+  origin: { kind: 'org', orgId },
+  stream: 'transactional',
+  from: { address: 'notify@choir.jointactus.com', name: 'Choir via Tactus' },
+  to: [{ address: 'member@example.test' }],
+  subject: 'Rehearsal moved',
+  text: 'The rehearsal is at seven.',
+});
+mail.close?.(); // SMTP holds pooled connections
+```
+
+The guarded client needs a timeout, which is the only one SES sends have.
+
+## Messages
+
+`MailProvider.send(mail: OutboundMail): Promise<SendResult>`. `origin` is `{ kind: 'org', orgId }` or `{ kind: 'platform', purpose: 'auth' }`. `OutboundMailSchema` checks every message before any I/O; a failure is `invalid_message`:
+
+- Each address is an email address of at most 254 characters.
+- `to` has at least one address, `to`, `cc`, and `bcc` together at most 50, and `replyTo` at most 5.
+- No CR, LF, or NUL in a name, the subject, a header value, or a tag.
+- `from` is in an allowed domain or a subdomain of one, ignoring case.
+- `subject` is at most 998 characters. `text` is required and not empty. `text` and `html` together are at most 1 MiB of UTF-8.
+- `headers` holds only `List-Unsubscribe`, `List-Unsubscribe-Post`, `Auto-Submitted`, `In-Reply-To`, and `References`.
+- At most 10 `tags`, keys and values matching `/^[A-Za-z0-9_-]{1,64}$/`.
+- `orgId` is a UUID. Unknown properties, such as attachments, are refused.
+
+`buildMime(mail, { messageIdDomain })` builds the one RFC 5322 message both transports send, with a `Message-ID` of `<uuid@from-domain>` and no Bcc header. It can't read a file or fetch a URL.
+
+Providers don't retry. Retry when `error.retryable`. A retried send can deliver twice, if the server took the message and the reply was lost.
+
+## SES
+
+SES v2 `SendEmail` with the raw message, signed with SigV4 and sent through `deps.fetch`. The key is static and limited to `ses:SendEmail`. Bcc goes in `Destination`, and `tags` go as `EmailTags` with `origin` and `stream`, which a caller's tags can't replace. SMTP has nowhere to put `tags`, so it drops them.
+
+`sesNames(namePrefix, origin)` names the tenant and configuration set. OpenTofu creates them (#155):
+
+| Origin | `TenantName` | `ConfigurationSetName` |
+| --- | --- | --- |
+| `org` | `<prefix>-org-<orgId>` | `<prefix>-org-<orgId>-tx` |
+| `platform` | none | `<prefix>-platform-tx` |
+
+Errors come from the status and `x-amzn-ErrorType` only, never the body:
+
+| SES response | `code` | `retryable` |
+| --- | --- | --- |
+| `SendingPausedException`, `AccountSuspendedException` | `unavailable` | yes |
+| 429, `TooManyRequestsException`, `LimitExceededException` | `throttled` | yes |
+| 403 | `auth_failed` | no |
+| 404 (unknown tenant or configuration set) | `config` | no |
+| 5xx, a network error, a timeout, a blocked address, or a 2xx without a `MessageId` | `unavailable` | yes |
+| Anything else, such as 400 `MessageRejected` | `rejected` | no |
+
+## SMTP
+
+The self-host default. `security` is `tls`, `starttls` (which requires STARTTLS), or `none` (plaintext, even if the server offers STARTTLS; needs `allowInsecure`, for Mailpit or a local relay). TLS is 1.2 or later with a verified certificate; add a private CA with Node's `NODE_EXTRA_CA_CERTS`. Connection, greeting, and socket timeouts are 10 seconds. `providerMessageId` is our `Message-ID`.
+
+| Failure | `code` | `retryable` |
+| --- | --- | --- |
+| 421, 450, 451, 452 | `throttled` | yes |
+| Other 4xx | `unavailable` | yes |
+| 535 | `auth_failed` | no |
+| Other 5xx, or a message nodemailer refuses to send | `rejected` | no |
+| Connection error, TLS failure, timeout, or a closed provider | `unavailable` | yes |
+
+If the server refuses some recipients and accepts others, the send **succeeds**: it was delivered to the accepted ones, and retrying would send them a second copy. Send one recipient per message when each outcome matters.
+
+## Errors and logs
+
+`MailSendError` (an `AppError`) holds `code`, `retryable`, and `status` (the HTTP status or SMTP reply code, if any), with a fixed message. It has **no `cause`**, because the underlying error can quote the message. `MailConfigError` says `invalid mail configuration` and names the variable in `details.variable`, never its value.
+
+Each send logs one record: `info` `mail sent` with `provider`, `origin`, `orgId`, `stream`, `recipients` (a count), and `providerMessageId`; or `warn` `mail send failed` with `provider`, `origin`, `orgId`, `code`, `retryable`, and `status`. Never an address, name, subject, body, header, tag, or remote text ([invariant 10](../../docs/domain-model.md#invariants-each-one-gets-a-test)).
+
+## Environment variables
+
+| Variable | Notes |
+| --- | --- |
+| `TACTUS_MAIL_PROVIDER` | `ses` or `smtp`; required |
+| `TACTUS_MAIL_FROM_DOMAINS` | Comma-separated domains; required |
+| `TACTUS_SES_REGION` | Such as `us-east-1`; required for `ses` |
+| `TACTUS_SES_ACCESS_KEY_ID`, `TACTUS_SES_SECRET_ACCESS_KEY` | Required for `ses` |
+| `TACTUS_SES_NAME_PREFIX` | Such as `tactus-production`, `/^[a-z0-9-]{1,20}$/`; required for `ses` |
+| `TACTUS_SMTP_HOST`, `TACTUS_SMTP_PORT`, `TACTUS_SMTP_SECURITY` | Required for `smtp` |
+| `TACTUS_SMTP_USER`, `TACTUS_SMTP_PASSWORD` | Both or neither |
+| `TACTUS_SMTP_ALLOW_INSECURE` | `true` or `false`; `true` is required for `none` |
+
+## Testing
+
+`@tactus/mail/testing` is for tests only:
+
+- `createRecordingMailProvider({ fail?, allowedFromDomains? })` validates and builds messages as the real providers do, and records them in `sent` (`{ mail, raw, result }`). Without `allowedFromDomains`, any `from` domain passes. With `fail`, every valid send throws it.
+- `decodeMime(raw)` returns `{ headers, text, html }` as a mailbox would show them, with header names in lowercase, so a canary is found through any transport encoding.
+
+Its decoder, `mailparser`, is a development dependency.
+
+## Operator check
+
+Once the SES identities and key exist (#77, #155), send one real message and read its headers in the mailbox:
+
+```sh
+pnpm --filter @tactus/mail send-test --to you@example.com --from notify@mail.your-domain.example
+```
+
+It reads the variables above, sends a plain-text `platform` message, and logs `providerMessageId` and `messageId`. `--from` defaults to `notify@` the first allowed domain.

@@ -75,6 +75,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `packages/audience`: the audience-expression engine.
   - `packages/synthetic`: the synthetic data generator (ADR-024) (interview, 2026-11-01).
   - `packages/http-guard`: the guarded outbound HTTP client (ADR-021), server-only.
+  - `packages/mail`: the `MailProvider` transports, SES and SMTP (ADR-012), server-only.
   - `packages/api-client`: generated from OpenAPI.
   - `packages/ui-tokens`: shared design tokens.
   - `infra/`: OpenTofu.
@@ -277,6 +278,12 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Adapter:** `MailProvider`, implemented by SES and by SMTP (the self-host default).
   - **SES adapter (interview, 2026-11-01, #66):** it signs requests with `aws4fetch` and builds raw MIME itself. It authenticates with a static IAM key limited to `ses:SendEmail`, read from Secret Manager. SES tenants and configuration sets are named by convention and created by OpenTofu (ADR-019). Revisit both before self-serve signup.
   - **SES infrastructure (interview, 2026-11-01):** OpenTofu manages the domain identity, DKIM, SPF, and DMARC on the mail subdomain, the per-org tenants and configuration sets, and the event destinations. Real sending in staging and production depends on it; the adapter's code doesn't.
+  - **Mail package (2026-11, #66):** see [`packages/mail/README.md`](../packages/mail/README.md).
+    - `@tactus/mail` holds the interface and both transports, and only transports: the evaluation allowlist and captured mail are #60's. Every message says whether it's sent for an org or for the platform.
+    - One raw MIME builder (nodemailer's `MailComposer`) serves both transports.
+    - Tenants and configuration sets are named `<prefix>-org-<orgId>` and `<prefix>-org-<orgId>-tx`, and `<prefix>-platform-tx` for platform mail, and OpenTofu creates them (ADR-019). `sesNames()` is the one definition.
+    - SES requests are signed with `aws4fetch` and sent through the guarded HTTP client (ADR-021), though an operator-configured endpoint doesn't require it.
+    - **Credentials:** a static IAM key limited to `ses:SendEmail`, from Secret Manager; an SMTP password comes from configuration the same way. Neither is ever logged or put in an error.
 - **Domains:**
   - **Platform domain:** `jointactus.com`, registered at Cloudflare Registrar on 2026-10-11 (its zone is on Cloudflare, per ADR-013). It serves both the app and all mail. Org list addresses use per-org subdomains: `<list>@<org>.lists.jointactus.com`.
     - **Locked down now (interview, 2026-11-01):** until it sends mail, it publishes a null MX, SPF `-all`, and DMARC `p=reject`.
