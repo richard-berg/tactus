@@ -290,6 +290,11 @@ describe('the product event union', () => {
         source: 'leave',
         recordedAt: '2026-10-29T12:00:00Z',
       },
+      'attendance_policy.configured': {
+        ladderId: ID,
+        ensembleId: ID,
+        stepCount: 4,
+      },
       'roster_state_def.defined': {
         rosterStateDefId: ID,
         name: 'Partial',

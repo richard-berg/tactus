@@ -215,6 +215,7 @@ erDiagram
 - **Unmarked (interview, 2026-11-01):** a person expected at a past event (effectively on its roster, §3) with no mark counts as absent, flagged `unmarked`. `AttendanceScore` (§5) and the reports use the same rule.
 - **Marked vs. AWOL (interview, 2026-11-01):** an absence counts as marked if the person's RSVP was `no` and was recorded before the event started; an imported RSVP always counts.
 - **Projected absences (interview, 2026-11-01):** a `partial` RSVP projects a credit of 0.5.
+- **How these are computed (2026-12, #62):** what's AWOL, unmarked, and projected, and every total, is defined once, by the attendance policy evaluator; see the "Built (2026-12, #62)" note under [Escalation](#escalation).
 - **`recorded_at`** is when the RSVP or mark was recorded. It defaults to now; imports set a best guess (ADR-024). Time travel hides rows recorded after the pretend instant.
   - **Imported RSVPs (interview, 2026-11-01)** have `source = import` and are exempt from that hiding, so they show at every instant. They keep a real `recorded_at`, so last-writer-wins still applies (§13).
 - **When a leave is approved:**
@@ -468,6 +469,19 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - **EscalationLadder / EscalationCase:** org-defined steps, visibility audience, notification templates, retention. Case notes are `sensitive`.
   - **The ladder ships in Phase 0, as guidance only.** Each step has an absence-point threshold, a name, and guidance text. The ladder also sets its counting scope: per production, per season, or a rolling window. Cases come later.
   - **Interview (2026-11-01):** the ladder also holds the at-risk threshold and whether projected absences count. A report schedule may override both.
+
+**Built (2026-12, #62):** the tables are `escalation_ladder` (`ensemble_id`, `name`, `scope`, `window_days`, `at_risk_threshold` (NULL means no at-risk list), `at_risk_counts_projected`) and `escalation_step` (`ladder_id`, `position`, `threshold`, `name`, `guidance`), all `directory`. There is **one ladder per ensemble**. `attendance_policy.configure` creates or replaces it, and `evaluateAttendancePolicy()` in `@tactus/commands` is the one definition of every number, as of the clock's instant:
+1. A person is **expected** at an event if their effective roster category at its start is `on_roster`. Candidates never are.
+2. **Counted events** are non-cancelled events of productions in the ladder's ensemble whose type tracks attendance. Standalone events aren't counted until invitations exist.
+3. An event is **past** once it has ended, **in progress** from its start to its end, and otherwise **future**.
+4. **Points so far** come from past and in-progress events. A visible mark scores its own points, expected or not. An expected person with no visible mark at a past event scores as credit 0, flagged `unmarked`. An in-progress event without a mark scores nothing yet.
+5. **Projected points** come from future events. A visible mark (such as a leave mark) wins. Otherwise a visible RSVP `no` projects credit 0, `partial` projects 0.5, and anything else nothing.
+6. An absence (a mark in the `absent` category, or an unmarked one) is **marked** if the person has a visible RSVP `no` recorded by the event's start, or imported; otherwise **AWOL**.
+7. Each absence carries the **running total** of points through its event, in `(starts_at, id)` order.
+8. The **step reached** is the highest whose threshold is at most the points (exact decimals).
+9. **At risk:** the ladder (or the caller's override) has a threshold, the person is expected at an event in scope, and their points so far, plus projected ones if it says so, reach it.
+10. **Scopes**, around an anchor event: `production` (its production's counted events), `season` (those of every production in the same ensemble and season), and `rolling_window` (the ensemble's counted events starting in `[at − window_days days, at]`, a day being 24 hours; nothing is projected).
+11. With **no ladder**, the scope is the production, with no steps and no at-risk threshold.
 
 ## 10. Import, evaluation, and reports (ADR-024)
 

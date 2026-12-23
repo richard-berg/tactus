@@ -1,16 +1,19 @@
 // RSVP and attendance commands (#34), run through runCommand() as tactus_app after seedAttendance().
 import { Temporal } from '@tactus/clock';
 import { countedAttendance, type Actor } from '@tactus/db';
+import { ATTENDANCE_POLICY_PRESETS } from '@tactus/domain';
 import { canary } from '@tactus/observability/testing';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
   ORG_A,
   ORG_A_ATTENDANCE_VALUES,
+  ORG_A_ENSEMBLES,
   ORG_A_EVENTS,
   ORG_A_PEOPLE,
   ORG_B,
   ORG_B_ATTENDANCE_VALUES,
+  ORG_B_ENSEMBLES,
   ORG_B_EVENTS,
   ORG_B_PEOPLE,
   PERSON_LINKED,
@@ -39,6 +42,7 @@ import { systemActor } from '../system.ts';
 import { context } from '../testing/fixtures.ts';
 import {
   attendanceCommands,
+  configureAttendancePolicyCommand,
   createAttendanceValueDefCommand,
   importAttendance,
   importRsvp,
@@ -282,6 +286,22 @@ const CASES: Case[] = [
       attendanceValueDefId: V.present,
       source: 'admin',
     },
+  },
+  {
+    command: configureAttendancePolicyCommand,
+    event: 'attendance_policy.configured',
+    table: 'escalation_ladder',
+    seeds: false,
+    input: (n) => ({
+      ...ATTENDANCE_POLICY_PRESETS.cantori,
+      name: `Synthetic ladder ${String(n)}`,
+      ensembleId: ORG_A_ENSEMBLES.chorus,
+    }),
+    orgB: {
+      ...ATTENDANCE_POLICY_PRESETS.cantori,
+      ensembleId: ORG_B_ENSEMBLES.chorus,
+    },
+    created: 'ladderId',
   },
 ];
 

@@ -299,6 +299,16 @@ The RSVP and attendance commands (#34) are in [`src/attendance/`](src/attendance
 - **Operations with no command:** `importRsvp(tx, ctx, { orgPersonId, eventId, value, note? })` writes `source = 'import'` at the command's instant, skips the cancelled-event and org-setting checks, and never replaces a non-import RSVP (that write is superseded). `importAttendance(tx, ctx, { orgPersonId, eventId, attendanceValueDefId, attendanceNote? })` writes `source = 'import'` at the event's end (ADR-024). `writeLeaveMark(tx, ctx, { orgPersonId, eventId, attendanceValueDefId, leaveId })` writes `source = 'leave'` with `leave_id = leaveId` (#117), and is a no-op over a real mark; another leave's mark becomes this leave's. Every other write sets `leave_id` to NULL, so a real mark replacing a leave mark clears it.
 - **Payloads** never carry `note` or `attendance_note`.
 
+### Attendance policy (#62)
+
+| Type | Operation | Input | Rules (rejection `code`) | Emits |
+| --- | --- | --- | --- | --- |
+| `attendance_policy.configure` | `configureAttendancePolicy()` | `{ ensembleId, name, scope, windowDays, atRiskThreshold, atRiskCountsProjected, steps }` | Creates the ensemble's ladder, or replaces it and all its steps. `window_days_required`, `window_days_not_allowed`, `too_many_steps` (over 10), and `thresholds_not_increasing` (`details.stepIndex`), all 422. Another org's ensemble is not found. An identical policy does nothing. Returns `{ ladderId, changed }`. | `attendance_policy.configured` (`ladderId`, `ensembleId`, `stepCount`) |
+
+It's authorized by `operatorOnly` until #118, and lists no `system` purpose: #132 calls the operation inside the import commit.
+
+`evaluateAttendancePolicy(tx, { clock, orgId }, { anchorEventId, override? })` is read-only: run it inside `withReadTransaction()`. It returns a `PolicyEvaluation` (`@tactus/domain`) for the anchor event's scope, as of `ctx.clock.now()`: each person's points so far, projected points, absences (AWOL or marked, with running totals), step reached, and at-risk status. The rules are in [domain model §9](../../docs/domain-model.md#escalation). A cancelled, standalone, or non-tracking anchor is `event_not_counted`. It never reads a note or a leave reason.
+
 ## Leave
 
 The leave commands (#117) are in [`src/leave/`](src/leave), each also exported as a transaction-level operation (`requestLeave()`, `approveLeave()`, `denyLeave()`, `withdrawLeave()`), for #121 and #41. Inputs are `RequestLeaveInput` and `LeaveIdInput` from `@tactus/domain`. Every one is `scope: 'org'` and authorized by `operatorOnly` until #118 (a person may request and withdraw their own; approving and denying need `attendance:write`); `leave.request` and `leave.approve` also list `seed.synthetic` (C5). The transition commands lock the leave row first.

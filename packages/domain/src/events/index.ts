@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { attendancePolicyEvents } from './attendance-policy.ts';
 import { attendanceEvents } from './attendance.ts';
 import { auditionEvents } from './auditions.ts';
 import { customFieldEvents } from './custom-fields.ts';
@@ -15,6 +16,7 @@ import { scheduleEvents } from './schedule.ts';
 import { structureEvents } from './structure.ts';
 import { taxonomyEvents } from './taxonomy.ts';
 
+export * from './attendance-policy.ts';
 export * from './attendance.ts';
 export * from './auditions.ts';
 export * from './custom-fields.ts';
@@ -38,6 +40,7 @@ const definitions = [
   ...scheduleEvents,
   ...taxonomyEvents,
   ...attendanceEvents,
+  ...attendancePolicyEvents,
   ...rosterEvents,
   ...auditionEvents,
   ...leaveEvents,

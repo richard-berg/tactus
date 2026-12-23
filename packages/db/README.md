@@ -552,6 +552,19 @@ In [`src/queries/attendance.ts`](src/queries/attendance.ts), built with the `sql
 - `countedAttendance({ eventId?, orgPersonId?, rounding? })` is a parenthesized subquery of the counted marks: `org_person_id`, `event_id`, `attendance_value_def_id`, `category`, `credit`, `weight` (the effective weight), `absence_points`, `weighted_credit`, `flag_in_debrief`, `source`, and `recorded_at`. Only marks on non-cancelled events whose type tracks attendance count. `rounding` defaults to the tenant's `org_settings.absence_rounding`. Unmarked absences aren't here (#62).
 - `recordedAsOf(table, at)` is `recorded_at <= at` for `rsvp` or `attendance`, plus every `import` RSVP: the one definition (K6), which #59's `timeTravelFilter()` wraps. Tables and Drizzle aliases both work (#120); RSVP detection uses its `value` column, not object identity, and the source predicate uses the caller's alias.
 
+## Attendance policy
+
+The escalation ladder ([domain model §9](../../docs/domain-model.md#escalation), #62) is declared in [`src/schema/attendance-policy.ts`](src/schema/attendance-policy.ts).
+
+| Table | What it holds |
+| --- | --- |
+| `escalation_ladder` | `ensemble_id` (one ladder per ensemble, `escalation_ladder_ensemble_uq`), `name`, `scope` (`production`, `season`, `rolling_window`), `window_days` (1–366, set exactly for `rolling_window`), `at_risk_threshold` (`numeric(6,2)`, positive or NULL), and `at_risk_counts_projected`. |
+| `escalation_step` | `ladder_id`, `position` (1-based, unique per ladder), `threshold` (`numeric(6,2)`, positive; the command keeps them increasing), `name`, and `guidance`. |
+
+`0062_attendance_policy` is generated; `0063` and `0064` are the `<table>_rls_audit` recipes.
+
+[`src/queries/attendance-policy.ts`](src/queries/attendance-policy.ts) has `policyScopeEvents()` (the counted events of a scope), `policyFacts()` (one row per person and event where they're expected or marked, with the mark and RSVP visible at an instant; #119 composes it), `policyPhaseSql()`, and `getAttendancePolicy(db, ensembleId)`. The builders use the current tenant, and never select a note.
+
 ## Leave
 
 Leave of absence ([domain model §4](../../docs/domain-model.md#4-intent-attendance-leave), #117) is declared in [`src/schema/attendance.ts`](src/schema/attendance.ts). `LEAVE_STATUSES`, `leaveTransition()`, and the input contracts are in `@tactus/domain`; the commands are in [`@tactus/commands`](../commands/README.md#leave).
