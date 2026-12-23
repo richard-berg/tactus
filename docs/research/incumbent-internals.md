@@ -2,7 +2,7 @@
 
 Method:
 - **ChoirGenius:** read-only use of our own choir's account.
-- **Chorus Connection:** read-only use of the operator's own memberships, including an old trial org.
+- **Chorus Connection:** read-only use of the operator's own memberships in four orgs, plus admin of one org (lapsed; now limited to the free trial).
 - No member data is recorded here, only structure and UX observations.
 
 ---

@@ -136,7 +136,7 @@ Sources: public marketing pages, help centers, WordPress REST APIs, app-store me
 | **Stagedoor** | The performers' entrance; implies "insiders only." | Stagedoor Rewards (London Theatre Direct ticketing); "Stage Door" by Check In Pointe (dance-recital backstage check-in); "Stage Door" by James Everington ("venue management app for theatres," io.stagedoor.app, dormant since 2022); Stage Door Arts Academy; callboard.nz's "Stage Door" feature. | Crowded in the exact domain. |
 | **Rafters** | "Sing to the rafters"; also the beams that hold the roof up, like volunteers. | No "Rafters" app (only "Rafter" roofing calculators, Rafter Home, Rafter Access storage). github.com/Rafters is a dormant account. | Clearest in the niche. Rejected by the user because it sounds like people who go rafting. |
 
-Other names ruled out earlier: Ensemble, Harmony\*, Chorus\*, Choir\*, Concierge, Prelude, RoleCall, Places, Tessitura, Ghostlight (Ghostlight Chorus), and stage-hardware words like Riser, Loft, Rostrum and Podium.
+Other names ruled out earlier: Ensemble, Harmony\*, Chorus\*, Choir\*, Concierge, Prelude, RoleCall, Places, Tessitura, Ghostlight (Ghostlight Chorus), and stage-hardware words like Riser, Loft, Rostrum and Podium (Riser is the name of a friend's early-stage app).
 
 ### Callboard (callboard.nz)
 This is a direct theater competitor found during naming.
