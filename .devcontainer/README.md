@@ -138,3 +138,9 @@ Pi talks to OpenRouter. Pin dated or versioned IDs; the `~…-latest` aliases ca
 ## Usage
 
 `pnpm pi:usage` reports cost, tokens, and cache-hit rate per issue, model, and day, from Pi's session logs (`--since YYYY-MM-DD`, `--all` for every project). Container sessions live on the `tactus-pi-home` volume, so run it inside the container. If the cache-hit rate drops sharply, something changed the prompt prefix (for example, an edit to `AGENTS.md`), or OpenRouter is routing away from DeepSeek.
+
+## Antigravity CLI (`agy`)
+
+`agy` is installed into `~/.gemini/bin` on the persisted `tactus-gemini-home` volume (separate from `agy`'s own `~/.gemini/antigravity-cli/bin`), and `~/.gemini/bin` is on `PATH` in `remoteEnv` so it works in every shell after a rebuild.
+- On container rebuild, `postCreateCommand` runs `agy update` if the binary already exists (warning without failing the rebuild if the updater can't be reached), or runs the official installer otherwise. `agy` also self-updates in the background during regular runs, and upgrades persist on the volume.
+- Sign in inside the container with `agy login --no-browser`. Settings (`~/.gemini/antigravity-cli/settings.json`), MCP config, and conversations persist on `tactus-gemini-home`.
