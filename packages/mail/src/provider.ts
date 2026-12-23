@@ -16,13 +16,20 @@ export interface Built {
   messageId: string;
 }
 
+export interface Delivered {
+  /** The provider's ID for the message. */
+  id: string;
+  /** How many recipients the server refused, when it accepted others. */
+  refused?: number;
+}
+
 export interface Transport<K extends MailProvider['kind']> {
   kind: K;
   /** Any `from` domain when omitted. */
   allowedFromDomains?: readonly string[] | undefined;
   logger?: Logger;
-  /** Returns the provider's ID for the message. It doesn't retry. */
-  deliver(mail: OutboundMail, built: Built): Promise<string>;
+  /** It doesn't retry. */
+  deliver(mail: OutboundMail, built: Built): Promise<Delivered>;
 }
 
 const domainOf = (address: string) =>
@@ -74,7 +81,10 @@ export function createProvider<K extends MailProvider['kind']>(
         input,
         transport.allowedFromDomains,
       );
-      const providerMessageId = await transport.deliver(mail, built);
+      const { id: providerMessageId, refused = 0 } = await transport.deliver(
+        mail,
+        built,
+      );
       logger?.info(
         {
           provider: kind,
@@ -82,6 +92,7 @@ export function createProvider<K extends MailProvider['kind']>(
           stream: mail.stream,
           recipients:
             mail.to.length + (mail.cc?.length ?? 0) + (mail.bcc?.length ?? 0),
+          ...(refused > 0 ? { refused } : {}),
           providerMessageId,
         },
         'mail sent',

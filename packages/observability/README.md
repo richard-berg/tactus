@@ -63,7 +63,7 @@ The hooks are the only path to Sentry:
 | Stack frames | `vars` deleted. With an error to compare with, only frames from the stack's own frame lines are kept: Sentry's parser reads `at …` anywhere in a message as a frame |
 | `message`, `extra`, `contexts`, `tags`, `user` | `redact()`. Any object with a `query` string loses its `params`, and the context `extraErrorDataIntegration` builds is rebuilt from the redacted error |
 | `breadcrumbs` | `console` ones dropped; `message` and `data` redacted |
-| `request` | `headers` redacted; `data`, `cookies`, and `query_string` deleted |
+| `request` | `headers` redacted, by key and by names that suggest a credential (`x-api-key`, `x-csrf-token`); `data`, `cookies`, and `query_string` deleted |
 | URLs: `request.url`, `Referer`, `Location`, `transaction` (also in the envelope header), span descriptions, and `url`, `http.url`, `url.full`, `http.target` in data | Query, fragment, and userinfo removed |
 | Data keys for queries, fragments, bodies, and cookies | Deleted |
 

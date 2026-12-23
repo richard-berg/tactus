@@ -63,10 +63,10 @@ Errors come from the status and `x-amzn-ErrorType` only, never the body:
 | SES response | `code` | `retryable` |
 | --- | --- | --- |
 | `SendingPausedException`, `AccountSuspendedException` | `unavailable` | yes |
-| 429, `TooManyRequestsException`, `LimitExceededException` | `throttled` | yes |
-| 403 | `auth_failed` | no |
+| 429, `TooManyRequestsException`, `ThrottlingException` (a 400), `LimitExceededException` | `throttled` | yes |
+| 401, 403 | `auth_failed` | no |
 | 404 (unknown tenant or configuration set) | `config` | no |
-| 5xx, a network error, a timeout, a blocked address, or a 2xx without a `MessageId` | `unavailable` | yes |
+| 408, 5xx, a network error, a timeout, a blocked address, or a 2xx without a `MessageId` | `unavailable` | yes |
 | Anything else, such as 400 `MessageRejected` | `rejected` | no |
 
 ## SMTP
@@ -81,13 +81,13 @@ The self-host default. `security` is `tls`, `starttls` (which requires STARTTLS)
 | Other 5xx, or a message nodemailer refuses to send | `rejected` | no |
 | Connection error, TLS failure, timeout, or a closed provider | `unavailable` | yes |
 
-If the server refuses some recipients and accepts others, the send **succeeds**: it was delivered to the accepted ones, and retrying would send them a second copy. Send one recipient per message when each outcome matters.
+If the server refuses some recipients and accepts others, the send **succeeds**: it was delivered to the accepted ones, and retrying would send them a second copy. The log record then has `refused`, their count. Send one recipient per message when each outcome matters.
 
 ## Errors and logs
 
 `MailSendError` (an `AppError`) holds `code`, `retryable`, and `status` (the HTTP status or SMTP reply code, if any), with a fixed message. It has **no `cause`**, because the underlying error can quote the message. `MailConfigError` says `invalid mail configuration` and names the variable in `details.variable`, never its value.
 
-Each send logs one record: `info` `mail sent` with `provider`, `origin`, `orgId`, `stream`, `recipients` (a count), and `providerMessageId`; or `warn` `mail send failed` with `provider`, `origin`, `orgId`, `code`, `retryable`, and `status`. Never an address, name, subject, body, header, tag, or remote text ([invariant 10](../../docs/domain-model.md#invariants-each-one-gets-a-test)).
+Each send logs one record: `info` `mail sent` with `provider`, `origin`, `orgId`, `stream`, `recipients` (a count), `refused` (a count, only if some were), and `providerMessageId`; or `warn` `mail send failed` with `provider`, `origin`, `orgId`, `code`, `retryable`, and `status`. Never an address, name, subject, body, header, tag, or remote text ([invariant 10](../../docs/domain-model.md#invariants-each-one-gets-a-test)).
 
 ## Environment variables
 

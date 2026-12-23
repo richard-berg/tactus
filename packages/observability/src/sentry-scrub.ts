@@ -27,7 +27,11 @@ const DROPPED_KEYS =
 /** Headers the SDK records as span attributes, one key each. */
 const HEADER_ATTRIBUTE = /^http\.(?:request|response)\.header\.(.+)$/;
 /** Headers whose value is a URL. */
-const URL_HEADERS = /^(referer|location)$/i;
+const URL_HEADERS =
+  /^(referer|location|x-original-ur[il]|x-forwarded-uri|x-rewrite-url)$/i;
+/** Header names that say they hold a credential: `redact()` knows only the exact ones. */
+const CREDENTIAL_HEADERS =
+  /auth(?!ority)|token|secret|session|passw|key|jwt|assertion|cookie|signature|credential|[cx]srf/i;
 const MAX_ERRORS = 100;
 
 /** Drops a URL's query, fragment, and userinfo. */
@@ -89,9 +93,11 @@ function scrubHeaders(headers: unknown, policy: RedactionPolicy): Bag {
   return Object.fromEntries(
     Object.entries(redacted).map(([key, value]) => [
       key,
-      URL_HEADERS.test(key) && typeof value === 'string'
-        ? stripUrl(value)
-        : value,
+      CREDENTIAL_HEADERS.test(key)
+        ? REDACTED
+        : URL_HEADERS.test(key) && typeof value === 'string'
+          ? stripUrl(value)
+          : value,
     ]),
   );
 }
@@ -145,18 +151,48 @@ function isError(value: unknown): value is Error {
   }
 }
 
-/** `error` and every error reachable from it through `cause` and `AggregateError.errors`. */
+/**
+ * `error` and every error reachable from it the ways Sentry finds them: through `cause`, an `errors`
+ * array on any error, and the properties of a thrown object that isn't an error.
+ */
 function errorsFrom(...roots: unknown[]): Error[] {
   const found = new Set<Error>();
   const queue = [...roots];
   while (queue.length > 0 && found.size < MAX_ERRORS) {
     const next = queue.shift();
-    if (!isError(next) || found.has(next)) continue;
+    if (!isError(next)) {
+      if (roots.includes(next) && isBag(next)) {
+        queue.push(...Object.values(next).filter(isError));
+      }
+      continue;
+    }
+    if (found.has(next)) continue;
     found.add(next);
     queue.push(next.cause);
-    if (next instanceof AggregateError) queue.push(...(next.errors as []));
+    if ('errors' in next && Array.isArray(next.errors)) {
+      queue.push(...(next.errors as unknown[]));
+    }
   }
   return [...found];
+}
+
+/**
+ * For a thrown object that isn't an error, Sentry's value is its `message`, or a sentence that holds
+ * it. Such an object can be a database error's copy, so its message is redacted as that error's is.
+ */
+function withoutMessageOf(
+  value: string,
+  thrown: unknown,
+  policy: RedactionPolicy,
+): string {
+  if (isError(thrown) || !isBag(thrown)) return value;
+  const { message } = thrown;
+  if (typeof message !== 'string' || message === '') return value;
+  const redacted = redact(thrown, policy);
+  const safeMessage = isBag(redacted) ? redacted['message'] : undefined;
+  return value.replaceAll(message, () =>
+    typeof safeMessage === 'string' ? safeMessage : REDACTED,
+  );
 }
 
 /** An exception's `value` is an error's message, possibly cut short with `...`. */
@@ -172,6 +208,7 @@ function isMessageOf(value: string, message: string): boolean {
 function exceptionValue(
   value: string,
   errors: Error[],
+  thrown: unknown,
   policy: RedactionPolicy,
 ): string {
   for (const error of errors) {
@@ -182,7 +219,7 @@ function exceptionValue(
     }
     return REDACTED;
   }
-  return safe(value, policy);
+  return safe(withoutMessageOf(value, thrown, policy), policy);
 }
 
 /**
@@ -216,6 +253,7 @@ function isRealFrame(frame: Frame, lines: string[]): boolean {
 function scrubException(
   exception: Exception,
   errors: Error[],
+  thrown: unknown,
   lines: string[] | undefined,
   policy: RedactionPolicy,
 ): Exception {
@@ -231,7 +269,7 @@ function scrubException(
     ...exception,
     ...(value === undefined
       ? {}
-      : { value: exceptionValue(value, errors, policy) }),
+      : { value: exceptionValue(value, errors, thrown, policy) }),
     ...(frames === undefined ? {} : { stacktrace: { ...stacktrace, frames } }),
     ...(mechanism === undefined ? {} : { mechanism: safe(mechanism, policy) }),
   };
@@ -325,7 +363,9 @@ function scrub<E extends Event>(
   const stacks = errorsFrom(hint?.originalException, hint?.syntheticException);
   const lines = stacks.length === 0 ? undefined : frameLines(stacks);
   const exceptions = (values: Exception[]) =>
-    values.map((value) => scrubException(value, errors, lines, policy));
+    values.map((value) =>
+      scrubException(value, errors, hint?.originalException, lines, policy),
+    );
 
   if (out.exception?.values !== undefined) {
     out.exception = { values: exceptions(out.exception.values) };

@@ -36,7 +36,7 @@ export function createRecordingMailProvider(
       if (options.fail) return Promise.reject(options.fail);
       const result = { providerMessageId: messageId, messageId };
       sent.push({ mail, raw, result });
-      return Promise.resolve(messageId);
+      return Promise.resolve({ id: messageId });
     },
   });
   return { ...provider, sent };

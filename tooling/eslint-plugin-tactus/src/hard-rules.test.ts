@@ -155,6 +155,11 @@ test.each([
   ['<iframe srcDoc={x} />;', 'no-restricted-syntax'],
   ['<iframe sandbox={y} srcDoc={x} />;', 'no-restricted-syntax'],
   ['<iframe sandbox="allow-scripts" srcDoc={x} />;', 'no-restricted-syntax'],
+  ['<iframe sandbox="Allow-Scripts" srcDoc={x} />;', 'no-restricted-syntax'],
+  ['<iframe sandbox="\nallow-scripts" srcDoc={x} />;', 'no-restricted-syntax'],
+  ['<iframe sandbox="" srcDoc={x} {...p} />;', 'no-restricted-syntax'],
+  ["createElement('iframe', { srcDoc: x });", 'no-restricted-syntax'],
+  ["window.document['write'](x);", 'no-restricted-syntax'],
   ['el.innerHTML = x;', 'no-restricted-properties'],
   ['el.outerHTML = x;', 'no-restricted-properties'],
   ["el.insertAdjacentHTML('beforeend', x);", 'no-restricted-properties'],
@@ -182,6 +187,21 @@ test.each(['x.js', 'x.mts', 'x.test.ts', 'x.test.tsx'])(
     ]);
   },
 );
+
+test.each([
+  ['nodemailer', 'packages/mail/src/x.ts', []],
+  ['nodemailer/lib/smtp-connection', 'packages/mail/src/x.ts', true],
+  ['nodemailer', 'apps/api/src/x.ts', true],
+  ['aws4fetch', 'packages/commands/src/x.ts', true],
+  ['@sentry/node', 'packages/observability/src/x.ts', []],
+  ['@sentry/node', 'apps/api/src/instrument.ts', []],
+  ['@sentry/node', 'packages/mail/src/x.ts', true],
+  ['@sentry/node', 'apps/api/src/x.ts', true],
+])('only its own files may import %s: %s', async (sdk, file, banned) => {
+  expect(await ruleIds(`import * as sdk from '${sdk}';`, file)).toEqual(
+    banned === true ? ['tactus/no-raw-http'] : [],
+  );
+});
 
 test('no inline comment lets an unlisted infrastructure SDK through', async () => {
   expect(

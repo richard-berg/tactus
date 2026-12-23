@@ -149,6 +149,21 @@ describe('invariant 10: mail', () => {
     }
   });
 
+  test('SMTP: some recipients refused logs only their count', async () => {
+    const { logs, provider, close } = await smtp({
+      refuse: (address) => (address.startsWith(c.cc) ? 550 : undefined),
+    });
+    try {
+      await provider.send(message);
+      expect(logs.records()).toMatchObject([
+        { msg: 'mail sent', recipients: 3, refused: 1 },
+      ]);
+      expectNoCanaries([logs.text(), logs.records()], canaries);
+    } finally {
+      await close();
+    }
+  });
+
   const quoting: TestServerOptions = {
     reply: { code: 550, text: () => `rejected ${echo}` },
   };
