@@ -1,5 +1,10 @@
 import { spawn } from 'node:child_process';
-import { gzipSync, brotliCompressSync, deflateSync } from 'node:zlib';
+import {
+  brotliCompressSync,
+  constants,
+  deflateSync,
+  gzipSync,
+} from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { createGuardedClient } from './index.ts';
@@ -11,6 +16,12 @@ import {
 } from './fixtures/server.ts';
 
 const CAP = 64 * 1024;
+
+// Brotli's default quality takes seconds on a CI runner to build a 10 MiB bomb; a low one is as much a bomb.
+const fastBrotliCompressSync = (input: Buffer) =>
+  brotliCompressSync(input, {
+    params: { [constants.BROTLI_PARAM_QUALITY]: 4 },
+  });
 
 /** Reads until the end or an error, counting what the caller got. */
 async function drain(
@@ -71,7 +82,7 @@ describe('size', () => {
   test.each([
     ['gzip', gzipSync],
     ['deflate', deflateSync],
-    ['br', brotliCompressSync],
+    ['br', fastBrotliCompressSync],
   ])(
     'a %s bomb that decodes to 10 MiB is response_too_large',
     async (encoding, compress) => {
