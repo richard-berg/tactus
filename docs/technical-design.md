@@ -442,7 +442,11 @@ Likely attack vectors for this project, most likely first:
   - Agent environments hold no staging or production secrets.
   - Production deploys go through a GitHub Environment that requires approval.
   - Workload Identity Federation is scoped to `main` plus that environment.
-  - Secret scanning with push protection; CodeQL and Semgrep are required checks.
+  - Secret scanning with push protection; CodeQL and dependency review are required checks, and Semgrep is advisory.
+    - **Built (2026-12-23, #19):** `.github/workflows/code-scanning.yml`. The checks to require (#74) are `codeql (javascript-typescript)`, `codeql (actions)`, and `dependency-review`.
+    - **CodeQL** runs the `security-extended` suite on PRs, pushes to `main`, and weekly, over everything but tests and dot-directories (its extractor skips those, so `.pi/` and `.claude/` aren't scanned). `scripts/check-sarif.ts` fails on any error or warning, and on a report that doesn't prove a scan ran. Only an entry in `.github/code-scanning-exceptions.json` accepts findings: `ruleId`, exact `path`, `count`, and `reason`. Inline suppressions and dismissed alerts don't count. A stale entry fails `main` and the weekly run, not PRs.
+    - **Dependency review** fails a PR at `high` severity in any scope, or on a license outside the AGPL-3.0-compatible list in `.github/dependency-review-config.yml`.
+    - **Semgrep is advisory (changed 2026-12-23; it was to be required).** It runs weekly (`p/typescript`, `p/security-audit`, `p/github-actions`) and reports to the code-scanning page. Its registry rules aren't versioned, so as a required check an upstream change could block every PR, and ESLint already bans raw HTML in `apps/web`.
 - **Least privilege at runtime:**
   - Separate service accounts for the API, worker, migrator, and media processor.
   - Database roles:

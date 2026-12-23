@@ -1,0 +1,30 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": { "name": "CodeQL", "rules": [] },
+        "extensions": [
+          {
+            "name": "codeql/actions-queries",
+            "rules": [
+              {
+                "id": "actions/code-injection/critical",
+                "defaultConfiguration": { "enabled": true, "level": "error" }
+              },
+              {
+                "id": "actions/unpinned-tag",
+                "defaultConfiguration": { "enabled": true, "level": "warning" }
+              }
+            ]
+          },
+          { "name": "codeql/actions-all" },
+          { "name": "codeql/javascript-all" },
+          { "name": "codeql/threat-models" }
+        ]
+      },
+      "invocations": [{ "executionSuccessful": true }],
+      "results": []
+    }
+  ]
+}

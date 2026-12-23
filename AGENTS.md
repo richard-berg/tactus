@@ -46,7 +46,7 @@ Run `pnpm verify` as is: don't pipe it into `tail`, `head`, or `grep`, or redire
 
 ## Hard rules
 
-Lint enforces the starred rules, and no comment can disable them. If code truly needs an exception, stop and ask; never edit the ESLint config.
+Lint enforces the starred rules, and no comment can disable them. If code truly needs an exception, stop and ask; never edit the ESLint config. CodeQL findings can't be suppressed inline either; if one is a false positive, flag it for the operator rather than editing `.github/code-scanning-exceptions.json` yourself.
 
 1. **Time\*:** read "now" only from the injected clock: `ctx.clock.now()` (a `Temporal.Instant`). Import `Temporal` from `@tactus/clock`. Never `Date`, `Date.now()`, or the global `Temporal`.
 2. **Tenancy:** every org-scoped table is `tenantTable()`, so `org_id` leads every key. References between tenant tables use `tenantForeignKey()`. Every query also filters by `orgId`. Another org's resource is a 404.

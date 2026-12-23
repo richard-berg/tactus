@@ -78,3 +78,35 @@ test('CI installs from the frozen lockfile', () => {
   const setup = readFileSync('.github/actions/setup/action.yml', 'utf8');
   expect(setup).toMatch(/^\s*- run: pnpm install --frozen-lockfile\s*$/m);
 });
+
+interface CustomManager {
+  managerFilePatterns: string[];
+  matchStrings: string[];
+  datasourceTemplate: string;
+}
+
+test('Renovate updates workflow *_IMAGE digests and nothing exempts them from the release-age delay', () => {
+  const managers = renovate['customManagers'] as CustomManager[];
+  const manager = managers.find((entry) =>
+    entry.matchStrings.some((pattern) => pattern.includes('_IMAGE')),
+  );
+  expect(manager?.datasourceTemplate).toBe('docker');
+  expect(manager?.managerFilePatterns).toEqual([
+    '/^\\.github/workflows/[^/]+\\.ya?ml$/',
+  ]);
+  const text = readFileSync('.github/workflows/code-scanning.yml', 'utf8');
+  const matched = (manager?.matchStrings ?? []).flatMap((source) => [
+    ...text.matchAll(new RegExp(source, 'g')),
+  ]);
+  expect(matched.map((match) => match.groups?.['envName'])).toEqual([
+    'SEMGREP_IMAGE',
+  ]);
+  expect(matched[0]?.groups?.['depName']).toBe('semgrep/semgrep');
+  expect(matched[0]?.groups?.['currentDigest']).toMatch(
+    /^sha256:[0-9a-f]{64}$/,
+  );
+  const rules = renovate['packageRules'] as Record<string, unknown>[];
+  for (const rule of rules) {
+    expect(rule).not.toHaveProperty('minimumReleaseAge');
+  }
+});

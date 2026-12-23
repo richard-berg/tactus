@@ -37,3 +37,71 @@ test('flags tags, branches, short SHAs, and missing refs with their line numbers
     { line: 7, ref: 'docker://alpine:3' },
   ]);
 });
+
+test('accepts a digest-pinned docker:// image and flags one without a full digest', () => {
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const yaml = [
+    `  - uses: docker://semgrep/semgrep:1@${digest}`,
+    '  - uses: docker://alpine:3',
+    `  - uses: docker://semgrep/semgrep:1@${digest.slice(0, 20)}`,
+  ].join('\n');
+  expect(findUnpinned(yaml)).toEqual([
+    { line: 2, ref: 'docker://alpine:3' },
+    { line: 3, ref: `docker://semgrep/semgrep:1@${digest.slice(0, 20)}` },
+  ]);
+});
+
+test('flags container, image, and *_IMAGE values without a full digest', () => {
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const yaml = [
+    'jobs:',
+    '  short:',
+    '    container: node:26',
+    '  flow:',
+    '    container: { image: node:26 }',
+    '  long:',
+    '    container:',
+    '      image: node:26',
+    '    services: { pg: { image: postgres:17 } }',
+    '    env: { FOO_IMAGE: x/y:1 }',
+    '  pinned:',
+    `    container: node:26@${digest}`,
+    `    container: { image: node:26@${digest} }`,
+    `    services: { pg: { image: postgres:17@${digest} } }`,
+    `    env: { FOO_IMAGE: x/y:1@${digest} }`,
+    '# container: commented:out',
+    '# env: { OLD_IMAGE: x/y:1 }',
+  ].join('\n');
+  expect(findUnpinned(yaml)).toEqual([
+    { line: 3, ref: 'node:26' },
+    { line: 5, ref: 'node:26' },
+    { line: 8, ref: 'node:26' },
+    { line: 9, ref: 'postgres:17' },
+    { line: 10, ref: 'x/y:1' },
+  ]);
+});
+
+test.each([
+  ['a flow-style step', '- { uses: some/action@main }', 'some/action@main'],
+  ['a quoted uses key', '- "uses": some/action@main', 'some/action@main'],
+  ['a quoted container key', '"container": node:26', 'node:26'],
+  ['a space before the colon', 'image : node:26', 'node:26'],
+  ['a value on the next line', 'image:\n  node:26', 'node:26'],
+  ['a container on the next line', 'container:\n  node:26', 'node:26'],
+  ['a block scalar', 'image: >-\n  node:26', '>-'],
+])('flags an unpinned ref in %s', (_name, yaml, ref) => {
+  expect(findUnpinned(yaml)).toEqual([{ line: 1, ref }]);
+});
+
+test('accepts pinned refs in the same forms', () => {
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const yaml = [
+    `- { uses: some/action@${'b'.repeat(40)} }`,
+    `"container": node:26@${digest}`,
+    'image:',
+    `  'node:26@${digest}'`,
+    'container: {',
+    `  image: node:26@${digest} }`,
+  ].join('\n');
+  expect(findUnpinned(yaml)).toEqual([]);
+});

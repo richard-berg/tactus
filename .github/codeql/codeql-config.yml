@@ -1,0 +1,12 @@
+queries:
+  - uses: security-extended
+
+# Tests and specs never ship, and their findings were all noise about fixture regexes (#19).
+paths-ignore:
+  - packages/api-client/src/generated
+  - '**/dist'
+  - '**/coverage'
+  - '**/*.test.ts'
+  - '**/*.test.tsx'
+  - '**/*.e2e.ts'
+  - specs
