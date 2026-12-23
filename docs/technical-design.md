@@ -481,6 +481,7 @@ Likely attack vectors for this project, most likely first:
       - On every hop: `https:` only, no userinfo, no local or single-label host names, and every resolved address public. IPv4 has a blocklist; IPv6 allows only global unicast minus special ranges, and blocks every form that embeds an IPv4 address.
       - `undici`, with the socket's DNS lookup pinned to the vetted addresses, so DNS rebinding fails. Environment proxies are ignored. Total time, connect time, decoded response size, and redirects are bounded, and errors carry only the origin.
       - Loopback access for tests is in a separate entry point, `@tactus/http-guard/testing`, which lint bans outside tests.
+      - **2026-11, #50:** `@sentry/node` is in `infrastructureModules`. Its transport to the operator's DSN is an infrastructure endpoint (S4), so it doesn't go through the guard.
       - The `no-raw-http` override narrows from the whole package to `packages/http-guard/src/transport.ts`, and the rule now also reports network SDKs not listed in `infrastructureModules`.
   - **Lint enforces the hard rules (2026-10-11, #13):** `tactus/no-system-clock`, `no-date`, `no-raw-http`, and `no-raw-sql`. Since 2026-10-31 (#23), core `no-console` is also a hard rule, so runtime output goes through the redacting logger (ADR-017). It's off only for `scripts/` and `tooling/`. Path exceptions live only in the root `eslint.config.js`. A second lint pass runs with `--no-inline-config`, so no comment can turn these rules off, and `tactus/no-disable` reports every comment that tries.
     - **Interview (2026-11-01):** the `packages/audience` exemption from `no-raw-sql` is removed (#38), since the compiler builds bound Drizzle `SQL` and never needs `sql.raw()`.
@@ -516,6 +517,12 @@ Likely attack vectors for this project, most likely first:
   - **In the API (2026-10, #16):** `createApp()` takes the logger, and each request's context carries `ctx.log`, a child bound to `requestId`. Unhandled errors log fixed fields only (ADR-003).
 - Error tracking with Sentry (apply to its open-source sponsorship program). Self-hosters can use GlitchTip.
   - **Interview (2026-11-01):** traces use Sentry's built-in OpenTelemetry support, with a sample rate of 0 by default. Browser error tracking follows once the web app exists (#70).
+  - **Built (2026-11, #50):**
+    - **Scrub rules:** every event, transaction, breadcrumb, and span passes through `@tactus/observability/sentry-scrub`, which redacts by key, removes bodies, cookies, and query strings, and never drops an event (see [the package README](../packages/observability/README.md#sentry)).
+    - **Traces:** Sentry's OpenTelemetry setup, at sample rate 0 by default (I6). The API sends no trace headers on outgoing requests.
+    - **Cloud Logging:** with `GOOGLE_CLOUD_PROJECT` set, records add `severity`, `message`, and the `logging.googleapis.com` trace fields.
+    - **Access log:** one value-free `request` record for each request, except a successful health check.
+    - The SDK is `@sentry/node` 10: 11 depends on a package under the FSL, which ADR-021's license list doesn't allow.
 
 ## ADR-019 Infrastructure as code and CI/CD
 - **OpenTofu** manages GCP, Cloudflare (zone, R2, tunnels), and AWS SES (tenants and the DNS records they need).

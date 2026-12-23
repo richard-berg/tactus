@@ -1,5 +1,6 @@
 import type { Clock } from '@tactus/clock';
 import type { Logger } from '@tactus/observability';
+import type { ErrorReporter } from '@tactus/observability/sentry';
 
 /** Who is making the request. #71 adds signed-in people and credentials. */
 export type Actor = { readonly kind: 'anonymous' };
@@ -22,6 +23,8 @@ export interface RequestContext {
 export interface AppDeps {
   clock: Clock;
   logger: Logger;
+  /** Where unhandled errors go. Defaults to nowhere. */
+  errorReporter?: ErrorReporter;
 }
 
 /** The Hono environment: handlers read the context as `c.var.ctx`. */

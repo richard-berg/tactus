@@ -56,7 +56,8 @@ describe('module-level state', () => {
     const found = (await sources())
       .filter(({ text }) => /new\s+SystemClock\b/.test(text))
       .map(({ file }) => file);
-    expect(found.sort()).toEqual(['main.ts', 'worker.ts']);
+    // instrument.ts runs before main.ts, and logs its own fatal record (#50).
+    expect(found.sort()).toEqual(['instrument.ts', 'main.ts', 'worker.ts']);
   });
 
   test('the check sees a module-level app', () => {

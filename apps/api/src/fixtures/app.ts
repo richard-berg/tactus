@@ -30,7 +30,13 @@ export function setup() {
   const logger = createLogger({
     clock,
     policy: redactionPolicy([]),
-    destination: logs.destination,
+    // Leaves out the access log's `request` records (#50), so tests can assert on the others.
+    // observability.test.ts covers them.
+    destination: {
+      write(line) {
+        if (!line.includes('"msg":"request"')) logs.destination.write(line);
+      },
+    },
   });
   const app = createApp({ clock, logger });
   return { app, clock, logs };
