@@ -710,7 +710,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - **Identity matching:** by normalized email first, then by normalized name. The preview lists proposed matches, conflicts, and unmatched people for the admin to confirm.
     - **Interview (2026-11-01):** email matches are accepted automatically, but shown and reversible. Name-only matches need the admin. When both sources have a person, CG wins for names and profile fields, and the emails are combined, Monday's latest first.
 - **Connectors** run in the worker, written in TypeScript. All their HTTP goes through the guarded client (ADR-021).
-  - **ChoirGenius:** a product feature for any CG customer. It scrapes using the org's stored admin credentials.
+  - **ChoirGenius:** a product feature for any CG customer. It imports the org's own data by signing in with the admin credentials the org provides.
     - **Interview (2026-11-01):** the site URL must be `https://<site>.choirgenius.com`. It fetches every account the admin can see.
   - **Monday:** Cantori-only and disposable, since no other org will migrate from Monday. It uses a personal API token and is deleted after cutover.
     - **Interview (2026-11-01):** the per-org flag is the deployment setting `TACTUS_MONDAY_IMPORT_ORGS`. Boards are found by name pattern, then reviewed in the wizard.
@@ -1161,7 +1161,7 @@ These ship before public signup opens. They address product gap 8: a solo operat
 
 ## ADR-034 Legal entity, GDPR roles, and analytics (accepted 2026-10-11)
 - **Legal party:**
-  - **Until cutover, Cantori is the only tenant.** Cantori is the controller of its data. The operator processes that data as a Cantori volunteer, under a short internal data-handling agreement with Cantori's board.
+  - **Until cutover, Cantori is the only tenant.** Cantori is the controller of its data. The operator will process that data as a Cantori volunteer, under a short data-handling agreement with Cantori's board that must be signed before the first real import (#78).
   - **Before public signup opens,** Tactus gets a legal home that can sign DPAs: a fiscal sponsor (such as an Open Collective host), an LLC, or a nonprofit. **Signup stays closed until it exists** (ADR-029).
 - **Controller and processor split:**
 
@@ -1223,7 +1223,7 @@ Accounts, grants, and vendor applications are tracked as `type:operator` issues 
 
 **Funding notes:**
 - Google for Nonprofits gives Workspace only. On GCP it's just the standard free tier.
-- Cantori's nonprofit credits are clean for the testbed and Cantori's own tenant. Using them to host other orgs is a gray area, so the future Tactus entity (ADR-034) or its fiscal sponsor should apply separately (e.g., NLnet for open-source grants).
+- Cantori's nonprofit credits are used only for the testbed and Cantori's own tenant, never to host other orgs. The future Tactus entity (ADR-034) or its fiscal sponsor applies for its own (e.g., NLnet for open-source grants).
 
 ## Open questions
 New questions are filed as issues in the Tactus project.

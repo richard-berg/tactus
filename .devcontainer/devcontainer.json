@@ -46,7 +46,7 @@
   "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi; npm install -g pnpm@12; [ -x ~/.pi/agent/bin/pi ] || { curl -fsSL https://pi.dev/install.sh -o /tmp/pi-install.sh && sh /tmp/pi-install.sh </dev/null; }; printf \"%s\\n\" \"#!/bin/sh\" \"# tactus-gh-token: asks the git helper VS Code forwards for a token on every call (.devcontainer/README.md).\" \"[ -n \\\"\\$GH_TOKEN\\\" ] || GH_TOKEN=\\$(printf \\\"protocol=https\\nhost=github.com\\n\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\" \"export GH_TOKEN\" \"exec /usr/bin/gh \\\"\\$@\\\"\" | sudo tee /usr/local/bin/gh >/dev/null; sudo chmod 755 /usr/local/bin/gh'",
   // Clone once, with VS Code attached (its credential forwarding is only certain then). Skipped when
   // the clone already exists, so later attaches are instant; run `pnpm install` yourself after a pull.
-  "postAttachCommand": "bash -c '[ -d .git ] && exit 0; set -e; git clone https://github.com/richard-berg/tactus.git .; git config user.name \"Tactus agent (Pi)\"; git config user.email agent@users.noreply.github.com; pnpm install --frozen-lockfile'",
+  "postAttachCommand": "bash -c '[ -d .git ] && exit 0; set -e; git clone https://github.com/richard-berg/tactus.git .; git config user.name \"Tactus agent (Pi)\"; git config user.email agent@jointactus.com; pnpm install --frozen-lockfile'",
   // Pi keeps sessions and settings under ~/.pi; a named volume keeps them across rebuilds.
   "mounts": ["source=tactus-pi-home,target=/home/vscode/.pi,type=volume"],
   "remoteUser": "vscode"

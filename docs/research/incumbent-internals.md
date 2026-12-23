@@ -1,8 +1,8 @@
 # Incumbent internals: ChoirGenius & Chorus Connection (hands-on, 2026-10-10)
 
 Method:
-- **ChoirGenius:** read-only GETs as Cantori's admin (live, paying tenant).
-- **Chorus Connection:** read-only browsing in four orgs the user belongs to: Cantori (admin; a dormant ~2018–22 trial), plus member access to Choral Chameleon, Young New Yorkers' Chorus, and NY Choral Consortium.
+- **ChoirGenius:** read-only use of our own choir's account.
+- **Chorus Connection:** read-only use of the operator's own memberships in four orgs, plus admin of one org (lapsed; now limited to the free trial).
 - No member data is recorded here, only structure and UX observations.
 
 ---
@@ -71,7 +71,7 @@ Method:
 - **Riser chart editor (best-in-class):**
   - Staggered rows, section color legend, member **heights** shown, conductor marker, add/remove row, rotate, **picture mode**, export/print.
   - A completeness check: "All singers on the concert roster have been placed".
-- **Gaps seen in a live org (Choral Chameleon):**
+- **Gaps seen in an established org:**
   - Events have **no RSVP**; the home page tells members to report absences through an external "Rehearsal Call" form.
   - The org's own handbook, calendar and "one sheet" are external links.
   - → Even paying customers bolt on Google Forms/Sheets for attendance intent. That validates our RSVP and leave-request UX as a differentiator.
