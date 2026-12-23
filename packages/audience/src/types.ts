@@ -1,5 +1,6 @@
 import type { Temporal } from '@tactus/clock';
 import type {
+  AbsenceRounding,
   AttendanceCategory,
   AudienceExpression,
   AudienceIssue,
@@ -18,6 +19,8 @@ export interface InstantRange {
 export interface AudienceCatalog {
   orgId: string;
   timeZone: string;
+  /** `org_settings.absence_rounding`, for `attendanceScore`. */
+  absenceRounding: AbsenceRounding;
   defaultEnsembleId: string | null;
   ensembles: readonly { id: string }[];
   sections: readonly {
@@ -73,7 +76,9 @@ export type AudienceErrorCode =
   | 'groupCycle'
   | 'invalidTimeZone'
   | 'tenantMismatch'
-  | 'operandNotSupported';
+  | 'operandNotSupported'
+  /** A hand-built resolved tree that `resolveAudience()` can't produce. */
+  | 'invalidTree';
 
 export class AudienceError extends Error {
   readonly code: AudienceErrorCode;
@@ -124,6 +129,7 @@ type ResolvedNode =
   | (Omit<Leaf<'attendanceScore'>, 'scope'> & {
       scope:
         InstantRange | null | { kind: 'production'; production: string | null };
+      rounding: AbsenceRounding;
       evalAt: EvaluationTime;
     })
   | (Omit<Leaf<'auditionStage'>, 'season'> & { season?: string | null })

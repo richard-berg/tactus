@@ -47,6 +47,7 @@ const production = (
 export const catalog: AudienceCatalog = {
   orgId: id(0),
   timeZone: 'America/New_York',
+  absenceRounding: 'floor',
   defaultEnsembleId: id(1),
   ensembles: [{ id: id(1) }, { id: id(2) }],
   sections: [

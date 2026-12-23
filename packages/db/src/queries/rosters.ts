@@ -76,6 +76,7 @@ export function rosterEntriesDuring(
  *   status reflects entries whose ranges start before it, even ones recorded after the pretend instant.
  *
  * Filters may be bound IDs or column expressions; with an outer column, join it `LATERAL`.
+ * `orgId` filters every table by tenant explicitly, on top of RLS (#119, as `sectionSubtree()` does).
  */
 export function effectiveRosterStatuses(
   opts: {
@@ -83,13 +84,16 @@ export function effectiveRosterStatuses(
     eventId?: Ref;
     productionId?: Ref;
     orgPersonId?: Ref;
+    orgId?: SQL;
   } = {},
 ): SQL {
   const at = opts.at ?? sql`ers_event.starts_at`;
+  const tenant = (column: SQL) => filter(column, opts.orgId);
   const entryAt = (alias: string) =>
     sql`${sql.identifier(alias)}.org_id = ers_event.org_id
       and ${sql.identifier(alias)}.production_id = ers_event.production_id
-      and ${activeAt(sql`${sql.identifier(alias)}.valid_during`, at)}`;
+      and ${activeAt(sql`${sql.identifier(alias)}.valid_during`, at)}
+      ${tenant(sql`${sql.identifier(alias)}.org_id`)}`;
   return sql`(select ers_person.org_person_id, ers_event.id as event_id, ers_event.production_id,
       coalesce(ers_override.category, ers_state.category) as category,
       ers_entry.roster_state_def_id,
@@ -98,17 +102,21 @@ export function effectiveRosterStatuses(
     join lateral (
       select ers_o.org_person_id from ${rosterEventOverride} ers_o
         where ers_o.org_id = ers_event.org_id and ers_o.event_id = ers_event.id
+          ${tenant(sql`ers_o.org_id`)}
       union
       select ers_e.org_person_id from ${rosterEntry} ers_e where ${entryAt('ers_e')}
     ) ers_person on true
     left join ${rosterEventOverride} ers_override
       on ers_override.org_id = ers_event.org_id and ers_override.event_id = ers_event.id
       and ers_override.org_person_id = ers_person.org_person_id
+      ${tenant(sql`ers_override.org_id`)}
     left join ${rosterEntry} ers_entry
       on ers_entry.org_person_id = ers_person.org_person_id and ${entryAt('ers_entry')}
     left join ${rosterStateDef} ers_state
       on ers_state.org_id = ers_entry.org_id and ers_state.id = ers_entry.roster_state_def_id
+      ${tenant(sql`ers_state.org_id`)}
     where ers_event.production_id is not null
+      ${tenant(sql`ers_event.org_id`)}
       ${filter(sql`ers_event.id`, opts.eventId)}
       ${filter(sql`ers_event.production_id`, opts.productionId)}
       ${filter(sql`ers_person.org_person_id`, opts.orgPersonId)})`;
@@ -122,11 +130,13 @@ export function effectiveRosterCategory(
   orgPersonId: Ref,
   eventId: Ref,
   at?: At,
+  orgId?: SQL,
 ): SQL<RosterCategory | null> {
   const statuses = effectiveRosterStatuses({
     eventId,
     orgPersonId,
     ...(at === undefined ? {} : { at }),
+    ...(orgId === undefined ? {} : { orgId }),
   });
   return sql<RosterCategory | null>`(select ers_status.category from ${statuses} ers_status)`;
 }
@@ -143,21 +153,24 @@ export function effectiveRosterCategory(
  * A production with no events has no span or anchor, so nobody has a row in it, overrides included.
  */
 export function effectiveSections(
-  opts: { productionId?: Ref; orgPersonId?: Ref } = {},
+  opts: { productionId?: Ref; orgPersonId?: Ref; orgId?: SQL } = {},
 ): SQL {
+  const tenant = (column: SQL) => filter(column, opts.orgId);
   const assignment = (alias: string) =>
     sql`${sql.identifier(alias)}.org_id = es_prod.org_id
-      and ${sql.identifier(alias)}.ensemble_id = es_prod.ensemble_id`;
+      and ${sql.identifier(alias)}.ensemble_id = es_prod.ensemble_id
+      ${tenant(sql`${sql.identifier(alias)}.org_id`)}`;
   return sql`(select es_person.org_person_id, es_prod.id as production_id,
       coalesce(es_override.section_id, es_anchor.section_id, es_span.section_id) as section_id,
       case when es_override.section_id is not null then 'override'
         when es_anchor.section_id is not null then 'anchor' else 'span' end as source
     from ${production} es_prod
-    join ${productionSpans()} es_dates on es_dates.production_id = es_prod.id
-    left join ${productionAnchors()} es_anchor_event on es_anchor_event.production_id = es_prod.id
+    join ${productionSpans(opts.orgId)} es_dates on es_dates.production_id = es_prod.id
+    left join ${productionAnchors(opts.orgId)} es_anchor_event on es_anchor_event.production_id = es_prod.id
     join lateral (
       select es_o.org_person_id from ${productionSectionOverride} es_o
         where es_o.org_id = es_prod.org_id and es_o.production_id = es_prod.id
+          ${tenant(sql`es_o.org_id`)}
       union
       select es_a.org_person_id from ${sectionAssignment} es_a
         where ${assignment('es_a')}
@@ -166,6 +179,7 @@ export function effectiveSections(
     left join ${productionSectionOverride} es_override
       on es_override.org_id = es_prod.org_id and es_override.production_id = es_prod.id
       and es_override.org_person_id = es_person.org_person_id
+      ${tenant(sql`es_override.org_id`)}
     left join lateral (
       select es_a.section_id from ${sectionAssignment} es_a
         where ${assignment('es_a')} and es_a.org_person_id = es_person.org_person_id
@@ -178,6 +192,7 @@ export function effectiveSections(
         order by lower(es_a.valid_during) desc limit 1
     ) es_span on true
     where true
+      ${tenant(sql`es_prod.org_id`)}
       ${filter(sql`es_prod.id`, opts.productionId)}
       ${filter(sql`es_person.org_person_id`, opts.orgPersonId)})`;
 }
@@ -186,10 +201,14 @@ export function effectiveSections(
 export function effectiveSection(
   orgPersonId: Ref,
   productionId: Ref,
+  orgId?: SQL,
 ): SQL<string | null> {
-  return sql<
-    string | null
-  >`(select es_row.section_id from ${effectiveSections({ productionId, orgPersonId })} es_row)`;
+  const sections = effectiveSections({
+    productionId,
+    orgPersonId,
+    ...(orgId === undefined ? {} : { orgId }),
+  });
+  return sql<string | null>`(select es_row.section_id from ${sections} es_row)`;
 }
 
 /**

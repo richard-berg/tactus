@@ -612,18 +612,15 @@ describe('materialization', () => {
     'records a failure, keeps the members, and refreshes the other groups',
     async ({ freshDb }) => {
       const t = await seeded(freshDb);
-      const [dangling, first, second, unbuilt, good] = [3, 4, 5, 6, 7].map(
-        id,
-      ) as [string, string, string, string, string];
+      const [dangling, first, second, good] = [3, 4, 5, 7].map(id) as [
+        string,
+        string,
+        string,
+        string,
+      ];
       await insertGroup(t.migrator, dangling, 'Dangling', section(id(1)));
       await insertGroup(t.migrator, first, 'Cycle 1', inGroup(second));
       await insertGroup(t.migrator, second, 'Cycle 2', inGroup(first));
-      await insertGroup(t.migrator, unbuilt, 'Unbuilt', {
-        kind: 'performed',
-        within: { kind: 'dates', from: '2026-01-01', through: null },
-        op: 'gte',
-        n: 1,
-      });
       await insertGroup(t.migrator, good, 'Good', section(S.tenor));
       await rowsOf(
         t.migrator,
@@ -636,7 +633,6 @@ describe('materialization', () => {
         [dangling, 'unknownReference'],
         [first, 'groupCycle'],
         [second, 'groupCycle'],
-        [unbuilt, 'operandNotSupported'],
         // The fixture's placeholder expression.
         [ORG_A_GROUPS.expression, 'invalidShape'],
       ] as const) {
@@ -937,6 +933,52 @@ describe('refresh triggers and jobs', () => {
         asJob(ORG_A, Temporal.Instant.from('2026-12-06T00:00:00Z')),
       );
       expect(await peopleOf(t.migrator, onRoster)).toEqual([A_LIN]);
+    },
+  );
+
+  dbTest(
+    'materializes performed, with where evaluated at each performance',
+    async ({ freshDb }) => {
+      const t = await seeded(freshDb);
+      await seedRosters(t.migrator);
+      const performed = (where?: Expr): Expr => ({
+        kind: 'performed',
+        within: { kind: 'dates', from: '2025-09-01', through: null },
+        ...(where ? { where } : {}),
+        op: 'gte',
+        n: 1,
+      });
+      const anyone = await t.group(performed());
+      // Lin sang S1 in the spring production and is in S2 now.
+      const asFirst = await t.group(performed(section(S.s1)));
+      const nowFirst = await t.group({
+        kind: 'and',
+        of: [section(S.s1), performed()],
+      });
+      // Only the spring production has been performed: its roster was Lin, the tenor, and the bass.
+      expect(await peopleOf(t.migrator, anyone)).toEqual([
+        A_LIN,
+        A_TENOR,
+        A_BASS,
+      ]);
+      expect(await peopleOf(t.migrator, asFirst)).toEqual([A_LIN]);
+      expect(await peopleOf(t.migrator, nowFirst)).toEqual([]);
+      expect(await refreshOf(t.migrator, asFirst)).toMatchObject({
+        status: 'ok',
+        error_code: null,
+        member_count: 1,
+      });
+      // After the winter concert, the alto (Partial) has performed too.
+      await t.refresh(
+        asJob(ORG_A, Temporal.Instant.from('2026-12-06T00:00:00Z')),
+      );
+      expect(await peopleOf(t.migrator, anyone)).toEqual([
+        A_LIN,
+        A_ALTO,
+        A_TENOR,
+        A_BASS,
+      ]);
+      expect(await peopleOf(t.migrator, asFirst)).toEqual([A_LIN]);
     },
   );
 

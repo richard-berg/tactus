@@ -2,17 +2,24 @@
 // the value list, `policyScopeEvents()`, `policyFacts()`, and `getAttendancePolicy()`.
 import { Temporal } from '@tactus/clock';
 import {
+  attendanceScoreEvents,
   checkAuditCoverage,
   checkRlsCoverage,
   checkSchema,
+  countedAttendance,
+  effectiveRosterCategory,
+  effectiveRosterStatuses,
+  effectiveSection,
+  effectiveSections,
   encodeInstant,
   getAttendancePolicy,
   policyFacts,
   policyScopeEvents,
+  policyScores,
   schema,
 } from '@tactus/db';
 import { ESCALATION_SCOPES } from '@tactus/domain';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client } from 'pg';
 import { describe, expect } from 'vitest';
@@ -24,6 +31,7 @@ import {
   POLICY_ENSEMBLE,
   POLICY_EVENTS,
   POLICY_PEOPLE,
+  POLICY_PRODUCTIONS,
   seedPolicyScenarios,
   SYNTHETIC_NOW,
 } from './fixtures/index.ts';
@@ -253,4 +261,149 @@ describe('policy SQL builders', () => {
       expect(rows).toEqual([]);
     });
   });
+});
+
+/** Rows of a builder, in the current tenant. */
+const rowsFrom = async (app: Client, from: SQL) =>
+  (await drizzle({ client: app }).execute(sql`select * from ${from} r`)).rows;
+
+/** Rows in a stable order, for comparing two queries. */
+const sorted = (rows: Record<string, unknown>[]) =>
+  rows.map((row) => JSON.stringify(row)).toSorted();
+
+describe('the builders #119 composes', () => {
+  const orgA = sql`${ORG_A}::uuid`;
+  const orgB = sql`${ORG_B}::uuid`;
+  const marked = POLICY_EVENTS.marked;
+
+  dbTest(
+    'attendanceScoreEvents() takes a production’s or a range’s counted events that have started',
+    async ({ freshDb }) => {
+      const { app } = await seeded(freshDb);
+      await asTenant(app, ORG_A, async () => {
+        const events = async (
+          scope: Parameters<typeof attendanceScoreEvents>[0]['scope'],
+          orgId = orgA,
+        ) =>
+          (
+            await rowsFrom(
+              app,
+              attendanceScoreEvents({ scope, at: SYNTHETIC_NOW, orgId }),
+            )
+          )
+            .map((row) => row['event_id'])
+            .toSorted();
+        const production = { production: POLICY_PRODUCTIONS.marked };
+        // Not the future one; the one in progress has started.
+        expect(await events(production)).toEqual(
+          [marked.r1, marked.r2, marked.now].toSorted(),
+        );
+        const from = Temporal.Instant.from('2026-10-08T23:00:00Z');
+        const to = Temporal.Instant.from('2026-10-10T14:00:00Z');
+        // `from` is included and `to` isn't.
+        expect(await events({ range: { from, to } })).toContain(marked.r1);
+        expect(await events({ range: { from, to } })).not.toContain(
+          POLICY_EVENTS.retreat.retreat,
+        );
+        expect(await events({ range: null })).toEqual([]);
+        expect(await events({ production: null })).toEqual([]);
+        expect(await events(production, orgB)).toEqual([]);
+      });
+    },
+  );
+
+  dbTest(
+    'policyScores() scores marks and unmarked past absences',
+    async ({ freshDb }) => {
+      const { app } = await seeded(freshDb);
+      await asTenant(app, ORG_A, async () => {
+        const scopeEvents = attendanceScoreEvents({
+          scope: { production: POLICY_PRODUCTIONS.marked },
+          at: SYNTHETIC_NOW,
+          orgId: orgA,
+        });
+        const scores = (orgPersonId: string, orgId = orgA) =>
+          rowsFrom(
+            app,
+            policyScores({
+              scopeEvents,
+              at: SYNTHETIC_NOW,
+              rounding: 'none',
+              orgPersonId,
+              orgId,
+            }),
+          );
+        // No marks: absent at both past rehearsals, nothing for the one in progress.
+        const unmarked = await scores(POLICY_PEOPLE.soprano5);
+        expect(unmarked.map((row) => row['event_id']).toSorted()).toEqual(
+          [marked.r1, marked.r2].toSorted(),
+        );
+        for (const row of unmarked) {
+          expect(Number(row['credit'])).toBe(0);
+          expect(Number(row['points'])).toBe(1);
+        }
+        const present = await scores(POLICY_PEOPLE.partial1);
+        expect(present).toHaveLength(1);
+        expect(Number(present[0]?.['credit'])).toBe(1);
+        expect(await scores(POLICY_PEOPLE.soprano5, orgB)).toEqual([]);
+      });
+    },
+  );
+
+  dbTest(
+    'an orgId filter changes no rows in the tenant and finds none of another’s',
+    async ({ freshDb }) => {
+      const { app } = await seeded(freshDb);
+      await asTenant(app, ORG_A, async () => {
+        const scopeEvents = attendanceScoreEvents({
+          scope: { production: POLICY_PRODUCTIONS.marked },
+          at: SYNTHETIC_NOW,
+          orgId: orgA,
+        });
+        const facts = { scopeEvents, at: SYNTHETIC_NOW };
+        for (const build of [
+          (orgId?: SQL) =>
+            effectiveRosterStatuses(orgId === undefined ? {} : { orgId }),
+          (orgId?: SQL) =>
+            effectiveSections(orgId === undefined ? {} : { orgId }),
+          (orgId?: SQL) =>
+            countedAttendance(orgId === undefined ? {} : { orgId }),
+          (orgId?: SQL) =>
+            policyFacts({
+              ...facts,
+              rounding: 'floor',
+              ...(orgId === undefined ? {} : { orgId }),
+            }),
+        ]) {
+          const all = await rowsFrom(app, build());
+          expect(all.length).toBeGreaterThan(0);
+          expect(sorted(await rowsFrom(app, build(orgA)))).toEqual(sorted(all));
+          expect(await rowsFrom(app, build(orgB))).toEqual([]);
+        }
+        // `orgPersonId` keeps exactly that person's rows.
+        const own = (
+          await rowsFrom(app, policyFacts({ ...facts, rounding: 'floor' }))
+        ).filter((row) => row['org_person_id'] === POLICY_PEOPLE.soprano1);
+        const filtered = await rowsFrom(
+          app,
+          policyFacts({
+            ...facts,
+            rounding: 'floor',
+            orgPersonId: POLICY_PEOPLE.soprano1,
+          }),
+        );
+        expect(own.length).toBeGreaterThan(0);
+        expect(sorted(filtered)).toEqual(sorted(own));
+        const category = async (orgId: SQL) =>
+          (
+            await drizzle({ client: app }).execute(
+              sql`select ${effectiveRosterCategory(POLICY_PEOPLE.soprano1, marked.r1, undefined, orgId)} as category,
+                ${effectiveSection(POLICY_PEOPLE.soprano1, POLICY_PRODUCTIONS.marked, orgId)} as section`,
+            )
+          ).rows[0];
+        expect(await category(orgA)).toMatchObject({ category: 'on_roster' });
+        expect(await category(orgB)).toEqual({ category: null, section: null });
+      });
+    },
+  );
 });
