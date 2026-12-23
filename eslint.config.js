@@ -13,7 +13,13 @@ const DATE_ADAPTERS = /** @type {string[]} */ ([]);
  * Network SDKs for operator-configured infrastructure endpoints, which don't need the guarded HTTP
  * client (ADR-021, S4). Exact module specifiers; a task that adds such an SDK appends it here.
  */
-const INFRASTRUCTURE_MODULES = /** @type {string[]} */ ([]);
+const INFRASTRUCTURE_MODULES = /** @type {string[]} */ ([
+  // @tactus/mail (#66): SES request signing, and SMTP and MIME. SES itself is called through the
+  // guarded client.
+  'aws4fetch',
+  'nodemailer',
+  'nodemailer/lib/mail-composer',
+]);
 
 const TESTING_ENTRY_POINT =
   'Only tests may import @tactus/http-guard/testing: it lets requests reach loopback addresses. See packages/http-guard/README.md.';
