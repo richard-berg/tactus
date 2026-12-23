@@ -24,6 +24,7 @@ COPY packages/clock/package.json packages/clock/
 COPY packages/commands/package.json packages/commands/
 COPY packages/db/package.json packages/db/
 COPY packages/domain/package.json packages/domain/
+COPY packages/http-guard/package.json packages/http-guard/
 COPY packages/observability/package.json packages/observability/
 COPY packages/test-db/package.json packages/test-db/
 COPY packages/ui-tokens/package.json packages/ui-tokens/
@@ -50,6 +51,7 @@ COPY packages/clock/package.json packages/clock/
 COPY packages/commands/package.json packages/commands/
 COPY packages/db/package.json packages/db/
 COPY packages/domain/package.json packages/domain/
+COPY packages/http-guard/package.json packages/http-guard/
 COPY packages/observability/package.json packages/observability/
 COPY packages/test-db/package.json packages/test-db/
 COPY packages/ui-tokens/package.json packages/ui-tokens/
