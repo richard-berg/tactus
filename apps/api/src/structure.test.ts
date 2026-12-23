@@ -121,6 +121,27 @@ describe('the system actor (#114)', () => {
   });
 });
 
+/** `@tactus/synthetic` seeds as a system actor and goes live with no gates (#41), so nothing here may. */
+const importsSynthetic = (text: string) =>
+  /['"`]@tactus\/synthetic['"`/]|packages\/synthetic\//.test(text);
+
+describe('the synthetic org generator (#41)', () => {
+  test('no source file imports it, the worker included', async () => {
+    const found = (await sources())
+      .filter(({ text }) => importsSynthetic(text))
+      .map(({ file }) => file);
+    expect(found).toEqual([]);
+  });
+
+  test.each([
+    "import { seedSyntheticOrgs } from '@tactus/synthetic';",
+    "const m = await import('@tactus/synthetic');",
+    "import { x } from '../../../packages/synthetic/src/index.ts';",
+  ])('the check sees %s', (text) => {
+    expect(importsSynthetic(text)).toBe(true);
+  });
+});
+
 /** What `@tactus/commands/jobs` runs, it runs as a system actor, so only the worker may (#156). */
 function jobRunnerViolations(files: { file: string; text: string }[]) {
   return files
