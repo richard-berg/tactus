@@ -41,7 +41,7 @@ Add a pure function to `src/format/` over Temporal values or `Intl`, taking the 
 
 Use logical utilities (`ms-`, `pe-`, `start-`, `text-end`); a source test refuses physical ones. Colors, type, and the minimum tap target come from [`@tactus/ui-tokens`](../../packages/ui-tokens/README.md). `components.json` configures shadcn's CLI; adapt what it copies to our tokens and logical utilities.
 
-ESLint runs `react-hooks` and `formatjs` here, and bans `dangerouslySetInnerHTML` and `innerHTML`. `eslint-plugin-jsx-a11y` isn't installed: it doesn't support ESLint 10 yet. Axe in Playwright covers accessibility meanwhile.
+ESLint runs `react-hooks` and `formatjs` here, and bans `dangerouslySetInnerHTML`, `innerHTML`, and the other raw-HTML sinks. That ban is a hard rule: no comment can turn it off. `eslint-plugin-jsx-a11y` isn't installed: it doesn't support ESLint 10 yet. Axe in Playwright covers accessibility meanwhile.
 
 ## The pseudo-locale check
 

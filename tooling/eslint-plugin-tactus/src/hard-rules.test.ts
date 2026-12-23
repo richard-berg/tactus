@@ -96,10 +96,27 @@ test.each([
     ['no-restricted-syntax'],
   ],
   [
+    'await import(`@tactus/http-guard/testing`);',
+    'apps/api/src/x.ts',
+    ['no-restricted-syntax'],
+  ],
+  [
+    "await import('../../../packages/http-guard/src/testing.ts');",
+    'apps/api/src/x.ts',
+    ['no-restricted-syntax'],
+  ],
+  ["await import('@tactus/http-guard');", 'apps/api/src/x.ts', []],
+  [
     "import x from '../../../packages/http-guard/src/testing.ts';",
     'apps/api/src/x.ts',
     ['no-restricted-imports'],
   ],
+  [
+    "export * from './testing.ts';",
+    'packages/http-guard/src/index.ts',
+    ['no-restricted-imports'],
+  ],
+  ["export * from './testing.ts';", 'packages/http-guard/src/x.test.ts', []],
   [
     "import { createGuardedClient } from '@tactus/http-guard';",
     'apps/api/src/x.ts',
@@ -113,6 +130,21 @@ test.each([
 ])('the testing entry point: %j in %s', async (code, filePath, expected) => {
   expect(await ruleIds(code, filePath)).toEqual(expected);
 });
+
+test.each([
+  ['<div dangerouslySetInnerHTML={x} />;', 'no-restricted-syntax'],
+  ["const a = { 'dangerouslySetInnerHTML': x };", 'no-restricted-syntax'],
+  ['el.innerHTML = x;', 'no-restricted-properties'],
+  ['el.outerHTML = x;', 'no-restricted-properties'],
+  ["el.insertAdjacentHTML('beforeend', x);", 'no-restricted-properties'],
+  ['document.write(x);', 'no-restricted-properties'],
+])(
+  'no inline comment lets raw HTML into the web app: %s',
+  async (code, rule) => {
+    const disabled = `// eslint-disable-next-line ${rule} -- because\n${code}`;
+    expect(await ruleIds(disabled, 'apps/web/src/x.tsx')).toEqual([rule]);
+  },
+);
 
 test('no inline comment lets an unlisted infrastructure SDK through', async () => {
   expect(

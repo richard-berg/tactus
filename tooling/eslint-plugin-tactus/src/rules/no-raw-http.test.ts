@@ -33,6 +33,8 @@ runRule('no-raw-http', rule, {
     "export { createServer } from 'node:http';",
     "import { readFile } from 'node:fs';",
     "import x from 'requestly';",
+    'await import(`node:fs`);',
+    'await import(path);',
   ],
   invalid: [
     { code: 'fetch(url);', errors: [error('fetch')] },
@@ -116,6 +118,9 @@ runRule('no-raw-http', rule, {
       errors: [error('http.request')],
     },
     { code: "await import('undici');", errors: [error("'undici'")] },
+    { code: 'await import(`undici`);', errors: [error("'undici'")] },
+    { code: 'require(`undici`);', errors: [error("'undici'")] },
+    { code: "await import('und' + 'ici');", errors: [error("'undici'")] },
     { code: "await import('node:http');", errors: [untracked('node:http')] },
     { code: "const axios = require('axios');", errors: [error("'axios'")] },
     {

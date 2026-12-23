@@ -72,8 +72,12 @@ function hiddenDefinitions(source: string): string[] {
     problems.push(`${name}() must be the value of an exported const`);
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const name = node.expression.text;
+    if (ts.isCallExpression(node)) {
+      // `defineTask()`, or `jobs.defineTask()` on a namespace import.
+      const callee = ts.isPropertyAccessExpression(node.expression)
+        ? node.expression.name
+        : node.expression;
+      const name = ts.isIdentifier(callee) ? callee.text : '';
       if (DEFINERS.includes(name) && !isExportedConst(node)) report(name);
     }
     // Under another name, its calls would go unseen.
@@ -222,6 +226,11 @@ describe('task and cron definitions', () => {
       'a call in a function',
       'export function f() { const c = defineCron({}); return c; }',
       'defineCron',
+    ],
+    [
+      'a namespace call',
+      "const a = jobs.defineTask('synthetic.a', {});",
+      'defineTask',
     ],
     [
       'a renamed import',

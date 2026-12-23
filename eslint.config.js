@@ -21,15 +21,44 @@ const TESTING_ENTRY_POINT =
 // Flat config replaces a rule's options instead of merging them: a block that sets
 // `no-restricted-syntax` for some files must list every ban that applies to them.
 const TESTING_IMPORT_BAN = {
-  selector: 'ImportExpression[source.value="@tactus/http-guard/testing"]',
+  // The import() forms, by name or by path, quoted or as a template. (`.` is a slash: esquery's
+  // regexes can't hold one.)
+  selector: [
+    'ImportExpression[source.value=/http-guard.(testing$|src.|dist.)/]',
+    'ImportExpression > TemplateLiteral > TemplateElement[value.raw=/http-guard.(testing$|src.|dist.)/]',
+  ].join(', '),
   message: TESTING_ENTRY_POINT,
 };
-// React escapes what it renders; this is a way around that (ADR-021).
+const TESTING_PATHS = [
+  { name: '@tactus/http-guard/testing', message: TESTING_ENTRY_POINT },
+];
+// A relative path into the package would get around the line above.
+const TESTING_PATTERN = {
+  regex: 'http-guard/(src|dist)/',
+  message: TESTING_ENTRY_POINT,
+};
+// React escapes what it renders; these are the ways around that (ADR-021).
 const RAW_HTML_BAN = {
-  selector:
-    "JSXAttribute[name.name='dangerouslySetInnerHTML'], Property[key.name='dangerouslySetInnerHTML']",
+  selector: [
+    "JSXAttribute[name.name='dangerouslySetInnerHTML']",
+    "Property[key.name='dangerouslySetInnerHTML']",
+    "Property[key.value='dangerouslySetInnerHTML']",
+  ].join(', '),
   message: 'dangerouslySetInnerHTML is banned in apps/web (ADR-021).',
 };
+const RAW_HTML_PROPERTIES = [
+  { property: 'innerHTML' },
+  { property: 'outerHTML' },
+  { property: 'insertAdjacentHTML' },
+  { property: 'setHTMLUnsafe' },
+  { property: 'parseHTMLUnsafe' },
+  { property: 'createContextualFragment' },
+  { object: 'document', property: 'write' },
+  { object: 'document', property: 'writeln' },
+].map((sink) => ({
+  ...sink,
+  message: 'Raw HTML is banned in apps/web (ADR-021).',
+}));
 
 export const ignores = [
   '**/dist/',
@@ -58,25 +87,42 @@ export const hardRules = defineConfig(
       // The guarded client's test switches must not reach runtime code (ADR-021).
       'no-restricted-imports': [
         'error',
-        {
-          paths: [
-            {
-              name: '@tactus/http-guard/testing',
-              message: TESTING_ENTRY_POINT,
-            },
-          ],
-          patterns: [
-            // A relative path into the package would get around the line above.
-            { regex: 'http-guard/(src|dist)/', message: TESTING_ENTRY_POINT },
-          ],
-        },
+        { paths: TESTING_PATHS, patterns: [TESTING_PATTERN] },
       ],
       'no-restricted-syntax': ['error', TESTING_IMPORT_BAN],
     },
   },
   {
+    // Inside the package, the production modules can't use or re-export the switches either.
+    files: ['packages/http-guard/src/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: TESTING_PATHS,
+          patterns: [
+            TESTING_PATTERN,
+            { regex: '^\\.{1,2}/testing\\.', message: TESTING_ENTRY_POINT },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['**/*.test.ts', '**/src/fixtures/**'],
     rules: { 'no-restricted-imports': 'off', 'no-restricted-syntax': 'off' },
+  },
+  {
+    files: ['apps/web/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-properties': ['error', ...RAW_HTML_PROPERTIES],
+      'no-restricted-syntax': ['error', RAW_HTML_BAN, TESTING_IMPORT_BAN],
+    },
+  },
+  {
+    // As above, tests and fixtures may import the testing entry point. None may inject raw HTML.
+    files: ['apps/web/**/*.test.ts', 'apps/web/**/src/fixtures/**'],
+    rules: { 'no-restricted-syntax': ['error', RAW_HTML_BAN] },
   },
   {
     files: ['packages/clock/**'],
@@ -149,14 +195,6 @@ export default defineConfig(
       'formatjs/enforce-description': 'error',
       'formatjs/enforce-placeholders': 'error',
       'formatjs/no-literal-string-in-jsx': 'error',
-      // The dangerouslySetInnerHTML half of this ban is after hardRules, below.
-      'no-restricted-properties': [
-        'error',
-        {
-          property: 'innerHTML',
-          message: 'innerHTML is banned in apps/web (ADR-021).',
-        },
-      ],
     },
   },
   {
@@ -168,17 +206,6 @@ export default defineConfig(
       'formatjs/no-literal-string-in-jsx': 'off',
     },
   },
+  // Last, so nothing above can loosen one.
   hardRules,
-  // After hardRules, so these options are the ones that count in apps/web.
-  {
-    files: ['apps/web/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-syntax': ['error', RAW_HTML_BAN, TESTING_IMPORT_BAN],
-    },
-  },
-  {
-    // As in hardRules, tests and fixtures may import the testing entry point.
-    files: ['apps/web/**/*.test.ts', 'apps/web/**/src/fixtures/**'],
-    rules: { 'no-restricted-syntax': ['error', RAW_HTML_BAN] },
-  },
 );

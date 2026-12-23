@@ -1,5 +1,5 @@
-// Fails if a workflow or local action uses an action not pinned to a full commit SHA, or names a
-// container image without a sha256 digest (ADR-021).
+// Fails if a workflow or local action uses an action not pinned to a full commit SHA, or a local one
+// outside .github/actions, or names a container image without a sha256 digest (ADR-021).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -36,7 +36,13 @@ function stripComment(line: string): string {
 
 function isPinned(key: string, ref: string): boolean {
   if (key !== 'uses') return DIGEST.test(ref);
-  if (ref.startsWith('./')) return true;
+  // A local action is read by this check only if it's in one of DIRS.
+  if (ref.startsWith('./')) {
+    return (
+      DIRS.some((dir) => ref.startsWith(`./${dir}/`)) &&
+      !ref.split('/').includes('..')
+    );
+  }
   return (ref.startsWith('docker://') ? DIGEST : PINNED).test(ref);
 }
 
