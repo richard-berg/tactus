@@ -250,7 +250,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - Login codes are sent inline, in the request. The response-timing difference between known and unknown addresses is an accepted Phase 0 gap (ADR-029).
   - HumanCheck (ADR-028) on login waits for Phase 1.
   - **Org access needs the `login_access` PolicyBinding from Phase 0 on**, evaluated live for the one person through the audience compiler (domain model §1).
-  - Whether Better Auth's own writes are exempt from the command layer is still open (see "Open questions").
+- **Operator decision (2026-12-24, #71 W4, OQ-71-7).** Option A limits the command exception to Better Auth's own writes to `auth_session` and `auth_verification` and its updates to `person.email_verified`. [ADR-022](#adr-022-time-axis-and-change-history-accepted-2026-10-10) defines the required audit scope.
 
 ## ADR-010 Web: React + Vite SPA
 - TanStack Router and TanStack Query; Tailwind + shadcn/ui.
@@ -667,7 +667,7 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
         - **Built (2026-11, #114):** a `system` actor has a named purpose, no ID, and a required request ID. It's for imports, seeding, and jobs, and it's accepted only by commands that list its purpose (invariant NEW-28-system-jobs-1). Migration `system_actor` replaces `tactus_audit()` with the same function plus a `system` branch: it raises `P0001` if a `system` actor has an actor ID, no request ID, or a missing or malformed purpose, and if any other kind (or no actor) has a purpose set. `audit_log`, `global_audit_log`, and `domain_event` gain `actor_purpose` (`directory`), with a check that it's set exactly when the actor kind is `system`.
     - **Append-only, twice over:** the app has only `SELECT` on `audit_log` and nothing on `global_audit_log`; the migrator has revoked its own `UPDATE`, `DELETE`, and `TRUNCATE`; and `audit_immutable` triggers raise even if those are granted back. `checkAuditCoverage()` reports a table missing the triggers, a missing guard, a widened privilege, or a weakened `tactus_audit()`, and it runs in CI.
     - **Limit:** like RLS, this catches buggy code, not a compromised app process, which could set a false actor or time. The trail is complete and append-only, not authenticated.
-- **Domain event log.** All writes go through a command layer (`@tactus/commands`) that does three things in the same transaction:
+- **Domain event log.** Except for the Better Auth writes listed below, all writes go through a command layer (`@tactus/commands`) that does three things in the same transaction:
   1. Updates the state tables.
   2. Appends a typed domain event, e.g. `roster_entry.state_changed { person, production, from, to, source: rsvp | form | admin | automation | self | import | system }`.
   3. Writes the audit row, via trigger.
@@ -686,6 +686,15 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
     - **Every org command that writes emits** (invariant 41), unless it sets `allowNoEvent` for derived or bookkeeping writes.
     - **Platform commands** (scope `platform`) run with no tenant, write global rows, and use `tx.forOrg(orgId, fn)` to write and emit in one org at a time, all in one transaction.
     - The `source` and `actor_kind` check constraints are in a migration rather than the Drizzle schema, because Drizzle Kit can't inline values from a list into a CHECK. `checkCommandLayer()` reports drift from `EVENT_SOURCES` and `ACTOR_KINDS`.
+- **Better Auth writes (#71 W4, OQ-71-7).** The operator chose **Option A** on 2026-12-24. The exception covers only Better Auth's own writes to `auth_session` and `auth_verification` and its updates to `person.email_verified`. These writes, including session refresh during lookup, must use `withAuthScope()`. They skip `runCommand()` and its `authorize` step and emit no domain event. The usual triggers record each change in `global_audit_log`.
+  - **Write limits.** The adapter must reject unmapped models, person creation or deletion, and any update that touches another `person` column, including email or name changes. All other domain writes still require commands. The bootstrap worker runs `person.create` as the `system` actor with purpose `job.auth.bootstrap_people`.
+  - **Transaction.** `withAuthScope()` checks out one pool client, begins a transaction and calls `setSessionContext()` on that client before any adapter access. It sets `orgId: null`, the request actor, `requestId: ctx.requestId` and `now: wallClock.now()` from the injected wall clock. Code requests, code verification and session lookup (including refresh) use `anonymous`. Sign-out uses the signed-in person.
+  - **Lifetime.** Every adapter call must use the transaction client bound to the active request by `AsyncLocalStorage`. Calls outside that scope or after it ends must throw, with no fallback to the pool. Commit on success. On failure, roll back both the data and the audit rows and rethrow. In `finally`, invalidate the scope and release the client on both paths.
+  - **Tests required for #71** (with `freshDb` and a `FixedClock`)
+    - Cover all three tables with `checkAuditCoverage()`. For sign-in, refresh and sign-out, check the audit actor, person ID when signed in, `request_id` against `X-Request-Id` and `recorded_at` against the injected clock. Assert a null org, no `runCommand()` call and no `domain_event` row.
+    - Test adapter calls outside the scope and each forbidden write directly, including an update mixing `email_verified` with another field. Check that an unmapped model also throws.
+    - Force a failure after a write. Verify that the error propagates and neither the change nor its audit row survives. After both commit and rollback, check client release, rejection of calls using the expired scope and isolation between requests.
+    - Verify that bootstrap uses `person.create` and records `job.auth.bootstrap_people` as the audit purpose.
 - **Rejected: full event sourcing** (state rebuilt from an event stream):
   - Every event type becomes a permanent schema contract that must be upgraded forever.
   - Rebuilding state from events needs tooling. It's either eventually consistent, which means read-your-writes bugs, or synchronous, which is just this design.
@@ -1276,4 +1285,4 @@ Accounts, grants, and vendor applications are tracked as `type:operator` issues 
 ## Open questions
 New questions are filed as issues in the Tactus project.
 
-- **OQ-71-7, pending (interview, 2026-11-01):** are Better Auth's own writes (users, sessions, verification codes) exempt from the command layer (ADR-022), or wrapped in it? The operator will decide before #71 is built, and #71 stays out of Ready until then.
+- **OQ-71-7 (#71 W4) resolved 2026-12-24.** The operator chose Option A for the question raised in the 2026-11-01 interview. See [ADR-022](#adr-022-time-axis-and-change-history-accepted-2026-10-10) for the exact writes allowed in `withAuthScope()`.
