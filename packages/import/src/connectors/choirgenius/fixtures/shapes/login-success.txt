@@ -1,0 +1,6 @@
+HTTP/1.1 302 Found
+Location: https://example.test/
+Set-Cookie: SSESS00000000000000000000000000000000=synthetic; Path=/; Secure; HttpOnly
+Content-Type: text/html; charset=UTF-8
+
+
