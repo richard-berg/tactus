@@ -76,6 +76,11 @@ export function createRng(seed: string): Rng {
  * with its random bits from `rng`. For plan IDs, which only link rows within a plan.
  */
 export function seededUuidv7(rng: Rng, ms: number): string {
+  if (!Number.isInteger(ms) || ms < 0 || ms >= 2 ** 48) {
+    throw new RangeError(
+      'seededUuidv7(): milliseconds must be an unsigned 48-bit integer',
+    );
+  }
   const word = () => rng.next().toString(16).padStart(8, '0');
   const time = ms.toString(16).padStart(12, '0');
   const random = `${word()}${word()}${word()}`;
