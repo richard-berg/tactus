@@ -35,7 +35,7 @@ Then STOP and wait for my OK.
 6. Also STOP before you change a file that isn't in the brief's **Files** list (docs lines that AGENTS.md lets you fix are the exception). If a provided test fails and the fix would be in shared code the brief doesn't name, such as `runCommand`, error mapping, or a test harness, the test may be wrong. Show me the failing assertion and the code it depends on, and let me decide.
 
 ## 5. Self-review, then STOP
-Run `pnpm verify` (it formats what you changed), then `pnpm verify --all`, `git diff origin/main --stat`, and `git diff origin/main`, and check every item:
+Run all pre-push suites in the Linux devcontainer (see AGENTS.md for the Windows spike exception). Run `pnpm verify` (it formats what you changed), then `pnpm verify --all`, `git diff origin/main --stat`, and `git diff origin/main`, and check every item:
 - Every acceptance criterion has a test, and `pnpm verify --all` passes.
 - No rule is re-derived inline where `tactus-domain` lists a canonical function.
 - No `Date`, `console`, `any`, non-null `!`, `as` casts to silence errors, `TODO`, or commented-out code.

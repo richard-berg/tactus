@@ -30,6 +30,8 @@ export async function startPostgres(
   start: () => Promise<StartedPostgreSqlContainer> = () =>
     new PostgreSqlContainer(POSTGRES_IMAGE)
       .withPassword(randomSecret())
+      // The cluster lives only as long as the test run, so keep it in memory.
+      .withTmpFs({ '/var/lib/postgresql/data': 'rw' })
       .withCommand([
         'postgres',
         ...['fsync', 'synchronous_commit', 'full_page_writes'].flatMap(

@@ -25,6 +25,8 @@ These instructions are the same for every session. Follow them exactly. When som
 
 ## Commands (run from the repo root)
 
+**All sessions, including those started on Windows:** Run pre-push test suites in a [Linux devcontainer](.devcontainer/README.md), including `pnpm verify`, `pnpm verify --all`, and any applicable package, scale, or end-to-end tests. Test the exact changes you intend to push. Never fall back to Windows if the container is unavailable. The only exception is a Windows development spike with a specific reason to test on Windows. State that reason before running the Windows tests.
+
 | Command | Use |
 |---|---|
 | `pnpm verify` | **The** check. It formats changed files, then typechecks, lints, and tests the changed packages and their dependents, printing only failures. Run it after every step. |
