@@ -16,7 +16,7 @@ import {
 
 // The supported floor (ADR-004), so PG18-only features fail here. Renovate bumps the digest only.
 export const POSTGRES_IMAGE =
-  'postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24';
+  'postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73';
 
 export const DOCKER_REQUIRED =
   'Database tests need Docker (Testcontainers). Start Docker Desktop, or set DOCKER_HOST to a running Docker or Podman engine, then rerun.';
