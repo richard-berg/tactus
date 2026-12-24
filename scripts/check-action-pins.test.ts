@@ -116,3 +116,14 @@ test('accepts pinned refs in the same forms', () => {
   ].join('\n');
   expect(findUnpinned(yaml)).toEqual([]);
 });
+
+test('does not mistake a job named image for an unpinned container image', () => {
+  const yaml = [
+    'jobs:',
+    '  image:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    `      - uses: actions/checkout@${SHA}`,
+  ].join('\n');
+  expect(findUnpinned(yaml)).toEqual([]);
+});

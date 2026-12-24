@@ -1,6 +1,7 @@
 // Pins the Pi guard's decisions (.pi/extensions/guard/rules.ts, ADR-020 "Cheap-model builders").
 import { expect, test } from 'vitest';
 import { decide } from '../.pi/extensions/guard/rules.ts';
+import { lockedForPi } from './driver-guard.ts';
 
 const LANDED = 'packages/db/migrations/0056_policy_binding.sql';
 const isLanded = (path: string) =>
@@ -142,3 +143,12 @@ test('force-push, skipped hooks, and snapshot reads are refused', () => {
     decide({ toolName: 'read', path: 'pnpm-lock.yaml' }, isLanded).action,
   ).toBe('block');
 });
+
+// Issues add programs and packages to the image (#122), so a driver may change these as an issue needs.
+test.each(['Dockerfile', '.dockerignore', '.grype.yaml'])(
+  '%s needs the operator’s yes, but isn’t part of the harness',
+  (path) => {
+    expect(decide({ toolName: 'edit', path }, () => false).action).toBe('ask');
+    expect(lockedForPi(path, {})).toBeUndefined();
+  },
+);

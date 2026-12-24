@@ -48,6 +48,13 @@
       "matchDepNames": ["postgres"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "The image's Node major moves with .nvmrc, as a decision (ADR-002)",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["node"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ]
 }

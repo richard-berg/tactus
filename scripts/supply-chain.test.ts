@@ -79,34 +79,56 @@ test('CI installs from the frozen lockfile', () => {
   expect(setup).toMatch(/^\s*- run: pnpm install --frozen-lockfile\s*$/m);
 });
 
+test('Renovate never proposes a new Node major for the image: it moves with .nvmrc', () => {
+  expect(renovate['packageRules']).toContainEqual(
+    expect.objectContaining({
+      matchDatasources: ['docker'],
+      matchDepNames: ['node'],
+      matchUpdateTypes: ['major'],
+      enabled: false,
+    }),
+  );
+});
+
 interface CustomManager {
   managerFilePatterns: string[];
   matchStrings: string[];
   datasourceTemplate: string;
 }
 
-test('Renovate updates workflow *_IMAGE digests and nothing exempts them from the release-age delay', () => {
-  const managers = renovate['customManagers'] as CustomManager[];
-  const manager = managers.find((entry) =>
-    entry.matchStrings.some((pattern) => pattern.includes('_IMAGE')),
-  );
-  expect(manager?.datasourceTemplate).toBe('docker');
-  expect(manager?.managerFilePatterns).toEqual([
-    '/^\\.github/workflows/[^/]+\\.ya?ml$/',
-  ]);
-  const text = readFileSync('.github/workflows/code-scanning.yml', 'utf8');
-  const matched = (manager?.matchStrings ?? []).flatMap((source) => [
-    ...text.matchAll(new RegExp(source, 'g')),
-  ]);
-  expect(matched.map((match) => match.groups?.['envName'])).toEqual([
-    'SEMGREP_IMAGE',
-  ]);
-  expect(matched[0]?.groups?.['depName']).toBe('semgrep/semgrep');
-  expect(matched[0]?.groups?.['currentDigest']).toMatch(
-    /^sha256:[0-9a-f]{64}$/,
-  );
-  const rules = renovate['packageRules'] as Record<string, unknown>[];
-  for (const rule of rules) {
-    expect(rule).not.toHaveProperty('minimumReleaseAge');
-  }
-});
+test.each([
+  ['.github/workflows/ci.yml', ['BUILDKIT_IMAGE', 'SYFT_IMAGE', 'GRYPE_IMAGE']],
+  [
+    '.github/workflows/image-rescan.yml',
+    ['BUILDKIT_IMAGE', 'SYFT_IMAGE', 'GRYPE_IMAGE'],
+  ],
+  ['.github/workflows/code-scanning.yml', ['SEMGREP_IMAGE']],
+])(
+  'Renovate updates every *_IMAGE digest in %s and nothing exempts them from the release-age delay',
+  (file, names) => {
+    const managers = renovate['customManagers'] as CustomManager[];
+    const manager = managers.find((entry) =>
+      entry.matchStrings.some((pattern) => pattern.includes('_IMAGE')),
+    );
+    expect(manager?.datasourceTemplate).toBe('docker');
+    expect(manager?.managerFilePatterns).toEqual([
+      '/^\\.github/workflows/[^/]+\\.ya?ml$/',
+    ]);
+    const text = readFileSync(file, 'utf8');
+    const matched = (manager?.matchStrings ?? []).flatMap((source) => [
+      ...text.matchAll(new RegExp(source, 'g')),
+    ]);
+    expect(matched.map((match) => match.groups?.['envName'])).toEqual(names);
+    for (const match of matched) {
+      expect(match.groups?.['depName']).toMatch(
+        /^(moby\/buildkit|anchore\/(syft|grype)|semgrep\/semgrep)$/,
+      );
+      expect(match.groups?.['currentValue']).toMatch(/^v?\d+\.\d+\.\d+$/);
+      expect(match.groups?.['currentDigest']).toMatch(/^sha256:[0-9a-f]{64}$/);
+    }
+    const rules = renovate['packageRules'] as Record<string, unknown>[];
+    for (const rule of rules) {
+      expect(rule).not.toHaveProperty('minimumReleaseAge');
+    }
+  },
+);

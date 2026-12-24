@@ -55,8 +55,10 @@ export function findUnpinned(yaml: string): Unpinned[] {
       let ref = match[4] ?? '';
       if (ref === '') {
         const next = lines.slice(i + 1).find((l) => l.trim() !== '') ?? '';
-        // A job's long-form container: its image key is checked on its own line.
-        if (key === 'container' && ANY_KEY.test(next)) return [];
+        // A job's long-form container, or a job named `image:` (its mapping keys are checked on their own lines).
+        if ((key === 'container' || key === 'image') && ANY_KEY.test(next)) {
+          return [];
+        }
         ref = next.trim().replace(/^(['"])(.*)\1$/, '$2');
       }
       if (key === 'container' && ref.startsWith('{')) return [];

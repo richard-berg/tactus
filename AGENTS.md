@@ -105,6 +105,7 @@ Change these only with the operator's explicit yes. Pi's guard asks the operator
 - `.github/`, `scripts/`, `.pi/`, `.agents/`, `.claude/`, `.devcontainer/`, `AGENTS.md`
 - `eslint.config.js`, `eslint.hard-rules.config.js`, `tooling/eslint-plugin-tactus/`, `pnpm-workspace.yaml`, `renovate.json`
 - `infra/`, `packages/audience/`, `apps/api/src/auth/`, `packages/commands/src/people/go-live-gates.ts`
+- `Dockerfile`, `.dockerignore`, `.grype.yaml`
 - `docs/technical-design.md`, `docs/product-requirements.md`, `docs/decisions/`
 - Landed files in `packages/db/migrations/`, for everyone; new ones are fine.
 
