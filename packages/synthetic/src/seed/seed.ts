@@ -67,6 +67,62 @@ async function readRows(
     .select()
     .from(schema.policyBinding)
     .where(eq(schema.policyBinding.orgId, orgId));
+  const rosterStateDef = await db
+    .select()
+    .from(schema.rosterStateDef)
+    .where(eq(schema.rosterStateDef.orgId, orgId));
+  const rosterEntry = await db
+    .select()
+    .from(schema.rosterEntry)
+    .where(eq(schema.rosterEntry.orgId, orgId));
+  const rosterEventOverride = await db
+    .select()
+    .from(schema.rosterEventOverride)
+    .where(eq(schema.rosterEventOverride.orgId, orgId));
+  const productionSectionOverride = await db
+    .select()
+    .from(schema.productionSectionOverride)
+    .where(eq(schema.productionSectionOverride.orgId, orgId));
+  const attendanceValueDef = await db
+    .select()
+    .from(schema.attendanceValueDef)
+    .where(eq(schema.attendanceValueDef.orgId, orgId));
+  const rsvp = await db
+    .select()
+    .from(schema.rsvp)
+    .where(eq(schema.rsvp.orgId, orgId));
+  const attendance = await db
+    .select()
+    .from(schema.attendance)
+    .where(eq(schema.attendance.orgId, orgId));
+  const leave = await db
+    .select()
+    .from(schema.leave)
+    .where(eq(schema.leave.orgId, orgId));
+  const personGroup = await db
+    .select()
+    .from(schema.personGroup)
+    .where(eq(schema.personGroup.orgId, orgId));
+  const groupMembership = await db
+    .select()
+    .from(schema.groupMembership)
+    .where(eq(schema.groupMembership.orgId, orgId));
+  const position = await db
+    .select()
+    .from(schema.position)
+    .where(eq(schema.position.orgId, orgId));
+  const positionHolder = await db
+    .select()
+    .from(schema.positionHolder)
+    .where(eq(schema.positionHolder.orgId, orgId));
+  const auditionStageDef = await db
+    .select()
+    .from(schema.auditionStageDef)
+    .where(eq(schema.auditionStageDef.orgId, orgId));
+  const audition = await db
+    .select()
+    .from(schema.audition)
+    .where(eq(schema.audition.orgId, orgId));
   const personIds = orgPerson.flatMap((p) => p.personId ?? []);
   return {
     person: await db
@@ -85,6 +141,20 @@ async function readRows(
     event,
     roleAssignment,
     policyBinding,
+    rosterStateDef,
+    rosterEntry,
+    rosterEventOverride,
+    productionSectionOverride,
+    attendanceValueDef,
+    rsvp,
+    attendance,
+    leave,
+    personGroup,
+    groupMembership,
+    position,
+    positionHolder,
+    auditionStageDef,
+    audition,
   };
 }
 
@@ -92,8 +162,22 @@ async function readRows(
 function inPlanOrder(rows: SyntheticRows, order: readonly string[]) {
   const position = new Map(order.map((id, i) => [id, i]));
   const at = (id: string) => position.get(id) ?? order.length;
+  // Leave marks have no plan row: order them by their leave and event.
+  const derived = (row: object) =>
+    'leaveId' in row && typeof row.leaveId === 'string' && 'eventId' in row
+      ? [at(row.leaveId), at(String(row.eventId))]
+      : [0, 0];
   for (const list of Object.values(rows)) {
-    list.sort((a, b) => at(a.id) - at(b.id) || (a.id < b.id ? -1 : 1));
+    list.sort((a, b) => {
+      const [leaveA = 0, eventA = 0] = derived(a);
+      const [leaveB = 0, eventB = 0] = derived(b);
+      return (
+        at(a.id) - at(b.id) ||
+        leaveA - leaveB ||
+        eventA - eventB ||
+        (a.id < b.id ? -1 : 1)
+      );
+    });
   }
 }
 

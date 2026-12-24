@@ -54,5 +54,19 @@ export function required<T>(value: T | undefined): T {
   return value;
 }
 
+/** One of `choices` (`[value, share]` pairs whose shares sum to 1). */
+export function pickShare<T>(
+  rng: Rng,
+  choices: readonly (readonly [T, number])[],
+): T {
+  let left = rng.next() / 0x1_0000_0000;
+  for (const [value, share] of choices) {
+    left -= share;
+    if (left < 0) return value;
+  }
+  // Shares may sum to a little under 1.
+  return required(choices.findLast(([, share]) => share > 0))[0];
+}
+
 export const localToday = (ctx: GenerationContext): Temporal.PlainDate =>
   ctx.anchor.toZonedDateTimeISO(ctx.shape.timeZone).toPlainDate();

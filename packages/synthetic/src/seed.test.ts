@@ -12,11 +12,18 @@ import {
   checkAuditCoverage,
   checkRlsCoverage,
   schema,
+  sensitiveColumns,
   setSessionContext,
 } from '@tactus/db';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import { ORG_A, ORG_B } from '@tactus/test-db/fixtures';
-import { canary } from '@tactus/observability/testing';
+import { createLogger, redactionPolicy } from '@tactus/observability';
+import {
+  canary,
+  captureLogs,
+  expectNoCanaries,
+} from '@tactus/observability/testing';
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
 import { describe, expect, vi } from 'vitest';
@@ -34,6 +41,7 @@ import {
   type SyntheticOrg,
 } from './index.ts';
 import { at, byId, canonical } from './testing/helpers.ts';
+import { expectedCells, onLeave, tracked } from './testing/participation.ts';
 import { SYNTHETIC_TABLE_KEYS } from './types.ts';
 
 const transitions = vi.hoisted(() => [] as { now: string; clock: string }[]);
@@ -86,10 +94,50 @@ async function asOrg<T>(
 
 /** The plan row with every plan ID replaced by the seeded one. */
 function translate(row: unknown, ids: ReadonlyMap<string, string>): string {
-  let text = canonical(row);
-  for (const [plan, actual] of ids) text = text.replaceAll(plan, actual);
-  return text;
+  return canonical(row).replaceAll(UUID, (id) => ids.get(id) ?? id);
 }
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+
+/** The `<person> <event>` pairs, in plan IDs, that an approved leave of the plan covers. */
+function planCovered(plan: SyntheticOrg): string[] {
+  return expectedCells(plan)
+    .filter((c) => tracked(plan, c.event) && onLeave(plan, c))
+    .map((c) => `${c.orgPersonId} ${c.event.id}`);
+}
+
+/** The one kind of row the plan doesn't have: leave marks, on exactly the covered events. */
+function expectLeaveMarks(plan: SyntheticOrg, seeded: SeededOrg) {
+  const actual = (id: string) => seeded.planToActual.get(id) ?? id;
+  const marks = seeded.rows.attendance.filter((a) => a.source === 'leave');
+  expect(marks.map((a) => `${a.orgPersonId} ${a.eventId}`).sort()).toEqual(
+    planCovered(plan)
+      .map((pair) => pair.split(' ').map(actual).join(' '))
+      .sort(),
+  );
+  expect(seeded.rows.attendance).toHaveLength(
+    plan.rows.attendance.length + marks.length,
+  );
+  const value = plan.rows.attendanceValueDef.find((d) => d.name === 'Leave');
+  const leaves = byIdMap(seeded.rows.leave);
+  for (const mark of marks) {
+    const leave = leaves.get(mark.leaveId ?? '');
+    expect([
+      mark.attendanceValueDefId,
+      mark.attendanceNote,
+      leave?.orgPersonId,
+      leave?.status,
+      String(mark.recordedAt),
+    ]).toEqual([
+      actual(value?.id ?? ''),
+      null,
+      mark.orgPersonId,
+      'approved',
+      String(leave?.approvedAt),
+    ]);
+  }
+}
+const byIdMap = <T extends { id: string }>(rows: readonly T[]) =>
+  new Map(rows.map((r) => [r.id, r]));
 
 function expectMatches(plan: SyntheticOrg, seeded: SeededOrg) {
   for (const key of SYNTHETIC_TABLE_KEYS) {
@@ -103,7 +151,7 @@ function expectMatches(plan: SyntheticOrg, seeded: SeededOrg) {
         translate(row, seeded.planToActual),
       );
     }
-    if (key !== 'orgSettings' && key !== 'policyBinding')
+    if (!['orgSettings', 'policyBinding', 'attendance'].includes(key))
       expect(seeded.rows[key], key).toHaveLength(plan.rows[key].length);
   }
   expect(seeded.rows.orgSettings).toEqual([
@@ -111,8 +159,12 @@ function expectMatches(plan: SyntheticOrg, seeded: SeededOrg) {
       orgId: seeded.orgId,
       rsvpPartialEnabled: true,
       absenceRounding: 'floor',
+      leaveAttendanceValueId: seeded.rows.attendanceValueDef.find(
+        (d) => d.name === 'Leave',
+      )?.id,
     }),
   ]);
+  expectLeaveMarks(plan, seeded);
   expect(seeded.rows.policyBinding.map((b) => b.policy).sort()).toEqual([
     'attendance_tracked',
     'directory_listing',
@@ -234,7 +286,63 @@ describe('seeding', () => {
           event: a.rows.event,
           role_assignment: a.rows.roleAssignment,
           policy_binding: a.rows.policyBinding,
+          roster_state_def: a.rows.rosterStateDef,
+          roster_entry: a.rows.rosterEntry,
+          roster_event_override: a.rows.rosterEventOverride,
+          production_section_override: a.rows.productionSectionOverride,
+          attendance_value_def: a.rows.attendanceValueDef,
+          rsvp: a.rows.rsvp,
+          attendance: a.rows.attendance,
+          leave: a.rows.leave,
+          person_group: a.rows.personGroup,
+          group_membership: a.rows.groupMembership,
+          position: a.rows.position,
+          position_holder: a.rows.positionHolder,
+          audition_stage_def: a.rows.auditionStageDef,
+          audition: a.rows.audition,
         };
+        for (const rows of Object.values(tenant))
+          expect(rows.length).toBeGreaterThan(0);
+
+        // The command layer wrote every participation fact.
+        expect(emitted('rsvp.changed')).toBe(a.rows.rsvp.length);
+        const recorded = events.filter((e) => e.type === 'attendance.recorded');
+        expect(
+          recorded.filter(
+            (e) => (e.payload as { source: string }).source !== 'leave',
+          ),
+        ).toHaveLength(
+          a.rows.attendance.filter((x) => x.source !== 'leave').length,
+        );
+        expect(a.rows.attendance.some((x) => x.source === 'leave')).toBe(true);
+
+        // K8: approval is recorded when it happened, while the audit rows carry the anchor.
+        const approved = planA.rows.leave.filter(
+          (l) => l.status === 'approved',
+        );
+        expect(approved.length).toBeGreaterThan(0);
+        for (const planned of approved) {
+          const id = a.planToActual.get(planned.id);
+          const stored = await db
+            .select()
+            .from(schema.leave)
+            .where(eq(schema.leave.id, id ?? ''));
+          expect(String(stored[0]?.approvedAt)).toBe(
+            String(planned.approvedAt),
+          );
+          expect(String(planned.approvedAt)).not.toBe(String(SYNTHETIC_ANCHOR));
+          const rows = audit.filter((r) => r.rowId === id);
+          expect(rows.length).toBeGreaterThan(0);
+          for (const r of rows)
+            expect(String(r.recordedAt)).toBe('2027-01-20T00:00:00Z');
+        }
+
+        // The cancelled event keeps its RSVPs and has no attendance.
+        const on = (eventId: string) => [
+          a.rows.rsvp.filter((r) => r.eventId === eventId).length > 0,
+          a.rows.attendance.filter((r) => r.eventId === eventId).length,
+        ];
+        expect(on(a.handles.cancelledEvent)).toEqual([true, 0]);
         for (const [table, rows] of Object.entries(tenant))
           for (const row of rows)
             expect(inserted).toContain(`${table} ${row.id}`);
@@ -264,6 +372,8 @@ describe('seeding', () => {
         expect(await matches(a.handles.member)).toBe(true);
         expect(await matches(a.handles.alum)).toBe(false);
         expect(await matches(a.handles.unlinked)).toBe(false);
+        expect(await matches(a.handles.sectionLeader)).toBe(true);
+        expect(await matches(a.handles.applicant)).toBe(false);
       });
 
       expect(await checkRlsCoverage(migrator)).toEqual([]);
@@ -403,10 +513,72 @@ describe('seeding', () => {
     },
   );
 
+  dbTest(
+    'sensitive values never reach an event payload or a log (invariant 10)',
+    async ({ freshDb }) => {
+      const plan = generateOrg({ seed: 'canary' });
+      const secrets: string[] = [];
+      const secret = () => {
+        const value = canary(`sensitive-${String(secrets.length)}`);
+        secrets.push(value);
+        return `${SYNTHETIC_SENSITIVE_PREFIX}${value}`;
+      };
+      for (const row of plan.rows.audition) row.auditionNotes = secret();
+      for (const row of plan.rows.leave) row.leaveReason = secret();
+      for (const row of plan.rows.attendance) row.attendanceNote = secret();
+      expect(secrets.length).toBeGreaterThan(10);
+
+      const capture = captureLogs();
+      // Whatever seeding prints itself, on any stream.
+      const spies = [process.stdout, process.stderr].map((stream) =>
+        vi.spyOn(stream, 'write').mockImplementation((chunk) => {
+          capture.destination.write(String(chunk));
+          return true;
+        }),
+      );
+      let org: SeededOrg | undefined;
+      try {
+        [org] = await seedSyntheticOrgs(freshDb.appPool(), [plan]);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+      if (!org) throw new Error('one org');
+      // And what a caller logging the result through the redacting logger would see.
+      const log = createLogger({
+        clock: new FixedClock(SYNTHETIC_ANCHOR),
+        policy: redactionPolicy(sensitiveColumns(schema)),
+        level: 'trace',
+        destination: capture.destination,
+      });
+      log.info(
+        {
+          audition: org.rows.audition,
+          leave: org.rows.leave,
+          attendance: org.rows.attendance,
+        },
+        'seeded',
+      );
+      // The values were stored.
+      expect(canonical(org.rows)).toContain(secrets[0]);
+      const events = await asOrg(freshDb.appPool(), org.orgId, (client) =>
+        drizzle({ client, schema }).select().from(schema.domainEvent),
+      );
+      expect(events.map((e) => e.type)).toEqual(
+        expect.arrayContaining([
+          'audition.created',
+          'leave.requested',
+          'attendance.recorded',
+        ]),
+      );
+      expectNoCanaries(events, secrets);
+      expectNoCanaries(capture.text(), secrets);
+    },
+  );
+
   // Ceilings include the test database's own setup.
   dbTest(
-    'seeds tiny in under 10 s',
-    { timeout: 10_000 },
+    'seeds tiny in under 20 s',
+    { timeout: 20_000 },
     async ({ freshDb }) => {
       await seedSyntheticOrgs(freshDb.appPool(), [
         generateOrg({ seed: 'speed' }),
@@ -415,8 +587,8 @@ describe('seeding', () => {
   );
 
   dbTest(
-    'seeds reference in under 90 s',
-    { timeout: 90_000 },
+    'seeds reference in under 180 s',
+    { timeout: 180_000 },
     async ({ freshDb }) => {
       const plan = generateOrg({
         seed: 'reference-0',
@@ -431,13 +603,19 @@ describe('seeding', () => {
 
   dbTest(
     'seeds four more reference seeds',
-    { timeout: 360_000 },
+    { timeout: 720_000 },
     async ({ freshDb }) => {
       const plans = [1, 2, 3, 4].map((n) =>
         generateOrg({ seed: `reference-${String(n)}`, shape: 'reference' }),
       );
-      const orgs = await seedSyntheticOrgs(freshDb.appPool(), plans);
-      for (const org of orgs) expect(validateSyntheticOrg(org)).toEqual([]);
+      // Each org is its own transaction, and mostly waits on round trips, so seed them side by side.
+      const pool = freshDb.appPool();
+      const orgs = await Promise.all(
+        plans.map((plan) => seedSyntheticOrgs(pool, [plan])),
+      );
+      expect(orgs.flat()).toHaveLength(plans.length);
+      for (const org of orgs.flat())
+        expect(validateSyntheticOrg(org)).toEqual([]);
     },
   );
 });

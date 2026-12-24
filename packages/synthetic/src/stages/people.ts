@@ -1,7 +1,12 @@
 import { Temporal } from '@tactus/clock';
 import type { SharedProfileField } from '@tactus/domain';
 import { FAMILY_NAMES, GIVEN_NAMES } from '../names.ts';
-import { required, type GenerationStage } from './context.ts';
+import type { Rng } from '../random.ts';
+import {
+  required,
+  type GenerationStage,
+  type StageContext,
+} from './context.ts';
 
 /** What a linked synthetic person shares with the org. */
 const SHARED: SharedProfileField[] = ['name', 'email', 'phone', 'birthday'];
@@ -19,6 +24,56 @@ function apportion(total: number, shares: readonly number[]): number[] {
 }
 
 /**
+ * Adds an OrgPerson with a synthetic profile drawn from `profiles`, and its Person if `linked`.
+ * `number` keeps the org's email addresses apart.
+ */
+export function addPerson(
+  ctx: StageContext,
+  profiles: Rng,
+  input: { id: string; number: number; linked: boolean; slug: string },
+): void {
+  const { id, number, linked, slug } = input;
+  const givenName = profiles.pick(GIVEN_NAMES);
+  const familyName = profiles.pick(FAMILY_NAMES);
+  const profile = {
+    givenName,
+    familyName,
+    preferredName: null,
+    pronouns: null,
+    bio: null,
+    email:
+      `${givenName}.${familyName}.${String(number)}@${slug}.example.test`.toLowerCase(),
+    phone: `555-01${String(profiles.int(0, 99)).padStart(2, '0')}`,
+    address: null,
+    birthday: Temporal.PlainDate.from({
+      year: profiles.int(1950, 2005),
+      month: profiles.int(1, 12),
+      day: profiles.int(1, 28),
+    }),
+  };
+  let personId: string | null = null;
+  if (linked) {
+    personId = ctx.newId();
+    ctx.rows.person.push({
+      id: personId,
+      ...profile,
+      timeZone: null,
+      locale: null,
+      hideDeclinedEvents: false,
+    });
+  }
+  ctx.rows.orgPerson.push({
+    orgId: ctx.orgId,
+    id,
+    personId,
+    ...profile,
+    sharedFields: linked ? [...SHARED] : [],
+    overriddenFields: [],
+    custom: {},
+  });
+}
+
+/**
  * Who exists, who sings when and in which section, and who has an account. Each season after the
  * first keeps `returnRate` of the previous one's singers, but always loses at least one, so there's
  * an alum.
@@ -27,7 +82,7 @@ export const peopleStage: GenerationStage = {
   name: 'people',
   after: ['structure'],
   generate(ctx) {
-    const { shape, rows, rng, orgId, handles } = ctx;
+    const { shape, rows, rng, handles } = ctx;
     const slug = required(rows.org[0]).slug;
     const moves = rng.fork('sections');
     const returns = rng.fork('returns');
@@ -113,44 +168,7 @@ export const peopleStage: GenerationStage = {
       const linked =
         id !== handles.unlinked &&
         (drawn || admins.has(id) || id === handles.member);
-      const givenName = profiles.pick(GIVEN_NAMES);
-      const familyName = profiles.pick(FAMILY_NAMES);
-      const profile = {
-        givenName,
-        familyName,
-        preferredName: null,
-        pronouns: null,
-        bio: null,
-        email:
-          `${givenName}.${familyName}.${String(index + 1)}@${slug}.example.test`.toLowerCase(),
-        phone: `555-01${String(profiles.int(0, 99)).padStart(2, '0')}`,
-        address: null,
-        birthday: Temporal.PlainDate.from({
-          year: profiles.int(1950, 2005),
-          month: profiles.int(1, 12),
-          day: profiles.int(1, 28),
-        }),
-      };
-      let personId: string | null = null;
-      if (linked) {
-        personId = ctx.newId();
-        rows.person.push({
-          id: personId,
-          ...profile,
-          timeZone: null,
-          locale: null,
-          hideDeclinedEvents: false,
-        });
-      }
-      rows.orgPerson.push({
-        orgId,
-        id,
-        personId,
-        ...profile,
-        sharedFields: linked ? [...SHARED] : [],
-        overriddenFields: [],
-        custom: {},
-      });
+      addPerson(ctx, profiles, { id, number: index + 1, linked, slug });
     });
   },
 };
