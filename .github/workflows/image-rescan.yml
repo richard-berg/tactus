@@ -1,10 +1,9 @@
 name: Image rescan
 
-# Scans the image nightly, on published releases, and on demand, so a vulnerability published after a
-# merge still surfaces (ADR-021). Code Scanning receives the full unfiltered report (no ignore rules or
-# --ignore-states), including Debian wont-fix findings. The gated scan uses .grype.yaml so npm and
-# other non-ignored High-or-above findings still fail, and releases attach an OpenVEX document for the
-# ignored deb wont-fix findings.
+# Scans the image nightly and on demand, and scans a release's image when it's published, so a
+# vulnerability published after a merge still surfaces (ADR-021). Code scanning gets the full report, with
+# no ignore rules. Then the same gate as CI's runs, and a release gets an OpenVEX document that lists the
+# findings the deb rule ignored.
 on:
   schedule:
     - cron: '0 11 * * *'
@@ -51,14 +50,15 @@ jobs:
         with:
           sarif_file: out/grype.sarif
           category: image-rescan
-      - name: Fail on non-ignored High-or-above findings
-        run: docker run --rm -v "$PWD:/w:ro" "$GRYPE_IMAGE" sbom:/w/sbom.spdx.json --config /w/.grype.yaml -o table
+      - name: Gate on the vulnerability policy
+        uses: ./.github/actions/gate-image
 
   release-image:
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
+      actions: read # download the image CI built
       contents: write # attach the OpenVEX document to the release
       security-events: write
     defaults:
@@ -68,10 +68,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: image
-        uses: ./.github/actions/build-image
-        with:
-          revision: ${{ github.sha }}
+      # The archive CI built and scanned for this commit, not a rebuild: a rebuild's digest can differ.
+      - name: Download the released commit's image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then echo "No green CI run on main for $GITHUB_SHA."; exit 1; fi
+          gh run download "$run" --name app-image
+          digest=$(tar -xOf app.oci.tar index.json | jq -er '.manifests[0].digest')
+          test "$(cat digest.txt)" = "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Scan the SBOM without ignore rules
         run: |
           mkdir -p out
@@ -86,13 +94,8 @@ jobs:
         with:
           sarif_file: out/grype.sarif
           category: image-rescan
-      - name: Gate on .grype.yaml and record ignored matches
-        id: gate
-        run: docker run --rm -v "$PWD:/w:ro" -v "$PWD/out:/out" "$GRYPE_IMAGE" sbom:/w/sbom.spdx.json --config /w/.grype.yaml -o json=/out/grype-gated.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ !cancelled() }}
-        with:
-          node-version-file: .nvmrc
+      - name: Gate on the vulnerability policy
+        uses: ./.github/actions/gate-image
       - name: Generate the OpenVEX document
         if: ${{ !cancelled() }}
         env:
@@ -100,8 +103,8 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          [ -s out/grype-gated.json ] || exit 0
-          node scripts/grype-vex.ts --scan out/grype-gated.json --out out/openvex.json --product "https://github.com/$REPOSITORY/releases/tag/$TAG" --digest "$DIGEST"
+          [ -s scan/grype.json ] || exit 0
+          node scripts/grype-vex.ts --scan scan/grype.json --out out/openvex.json --product "https://github.com/$REPOSITORY/releases/tag/$TAG" --digest "$DIGEST"
       - name: Attach the OpenVEX document to the release
         if: ${{ !cancelled() }}
         env:

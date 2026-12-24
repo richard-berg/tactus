@@ -88,11 +88,9 @@ test('converts ignored deb wont-fix matches into sorted OpenVEX statements', () 
             subcomponents: [{ '@id': 'pkg:deb/debian/libc6@2.41-12' }],
           },
         ],
-        status: 'affected',
-        action_statement:
-          "No fix is available: Debian marks this package's vulnerability as wont-fix.",
+        status: 'under_investigation',
         status_notes:
-          '.grype.yaml ignores wont-fix findings for deb packages only; npm findings still fail the gate.',
+          'Debian had published no fix for this release when the image was scanned. Exploitability in this image has not been assessed.',
       },
       {
         vulnerability: { name: 'CVE-2026-0002' },
@@ -106,11 +104,9 @@ test('converts ignored deb wont-fix matches into sorted OpenVEX statements', () 
             ],
           },
         ],
-        status: 'affected',
-        action_statement:
-          "No fix is available: Debian marks this package's vulnerability as wont-fix.",
+        status: 'under_investigation',
         status_notes:
-          '.grype.yaml ignores wont-fix findings for deb packages only; npm findings still fail the gate.',
+          'Debian had published no fix for this release when the image was scanned. Exploitability in this image has not been assessed.',
       },
     ],
   });

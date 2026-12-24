@@ -1,14 +1,17 @@
 # Vulnerability gate for the container image (ADR-021, apps/api/README.md "Container image").
-# Every High or Critical finding fails, fixable or not. Debian's base-image packages that Debian marks
-# `wont-fix` are ignored for `deb` packages only; npm and other package types still fail.
+# Every High or Critical finding fails, fixable or not, with one standing exception: `deb` findings below
+# Critical that Grype calls `wont-fix`. npm and other package types still fail.
+# scripts/grype-policy.ts enforces what this file can't: the Critical limit (Grype silently drops a
+# `severity` key in an ignore rule) and each exception's review-by date.
 # Other exceptions are `ignore` entries for one vulnerability and one package, with the three comment
 # lines; the operator approves each one.
 # Grype reads package.name as a regular expression: escape `.` and `+` (libstdc\+\+6).
 fail-on-severity: high
 only-fixed: false
 ignore:
-  # Debian won't fix these base-image packages, so no fixed version can ship in the image.
+  # `wont-fix` is Grype's name for Debian's `no-dsa`, `postponed` and `ignored`: no fix in this release yet,
+  # but one may come. When it does, the finding becomes `fixed` and fails the gate again.
   - fix-state: wont-fix
     package:
       type: deb
-    reason: "Debian marks the base-image package won't-fix"
+    reason: 'Debian has published no fix for this release yet'

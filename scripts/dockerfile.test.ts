@@ -234,10 +234,9 @@ test('Grype fails on every High-or-above finding, fixable or not', () => {
 });
 
 test('Grype ignores wont-fix findings for deb packages only, never npm', () => {
-  expect(ignoreConfig(grype)).toEqual({
-    policy: [{ fixState: 'wont-fix', type: 'deb' }],
-    exceptions: [],
-  });
+  expect(ignoreConfig(grype).policy).toEqual([
+    { fixState: 'wont-fix', type: 'deb' },
+  ]);
 });
 
 test('every Grype exception names one vulnerability and one package, with its three comment lines', () => {

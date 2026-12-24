@@ -15,8 +15,7 @@ interface Product extends Component {
 interface Statement {
   vulnerability: { name: string };
   products: Product[];
-  status: 'affected';
-  action_statement: string;
+  status: 'under_investigation';
   status_notes: string;
 }
 
@@ -37,26 +36,29 @@ export interface VexOptions {
   digest: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function records(value: unknown): Record<string, unknown>[] {
+export function records(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
-function field(value: unknown, key: string): unknown {
+export function field(value: unknown, key: string): unknown {
   return isRecord(value) ? value[key] : undefined;
 }
 
-/** Whether Grype ignored this match under the deb-only wont-fix policy in .grype.yaml. */
-function ignoredAsDebWontFix(match: Record<string, unknown>): boolean {
-  if (field(field(match, 'artifact'), 'type') !== 'deb') return false;
-  return records(match['appliedIgnoreRules']).some(
-    (rule) =>
-      rule['fix-state'] === 'wont-fix' &&
-      field(rule['package'], 'type') === 'deb',
+/** Whether an applied ignore rule is .grype.yaml's one policy rule: `wont-fix` findings in deb packages. */
+export function isDebWontFixRule(rule: Record<string, unknown>): boolean {
+  return (
+    rule['fix-state'] === 'wont-fix' && field(rule['package'], 'type') === 'deb'
   );
+}
+
+/** Whether Grype ignored this match under that rule. */
+export function ignoredAsDebWontFix(match: Record<string, unknown>): boolean {
+  if (field(field(match, 'artifact'), 'type') !== 'deb') return false;
+  return records(match['appliedIgnoreRules']).some(isDebWontFixRule);
 }
 
 /** Converts a Grype JSON report into an OpenVEX document for the release. */
@@ -103,11 +105,10 @@ export function openvexFromGrype(
             .map((id) => ({ '@id': id })),
         },
       ],
-      status: 'affected',
-      action_statement:
-        "No fix is available: Debian marks this package's vulnerability as wont-fix.",
+      // Nobody has assessed these one by one, so claim neither `affected` nor `not_affected`.
+      status: 'under_investigation',
       status_notes:
-        '.grype.yaml ignores wont-fix findings for deb packages only; npm findings still fail the gate.',
+        'Debian had published no fix for this release when the image was scanned. Exploitability in this image has not been assessed.',
     }));
 
   return {
@@ -121,7 +122,7 @@ export function openvexFromGrype(
   };
 }
 
-function option(args: string[], name: string): string {
+export function option(args: string[], name: string): string {
   const index = args.indexOf(name);
   const value = index < 0 ? undefined : args[index + 1];
   if (value === undefined || value.startsWith('--'))

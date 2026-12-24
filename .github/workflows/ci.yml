@@ -185,8 +185,10 @@ jobs:
       - name: Bad config fails fast
         run: |
           code=0
-          timeout 30 docker run --rm -e PORT=0 tactus-app:ci || code=$?
+          timeout 30 docker run --rm -e PORT=0 tactus-app:ci > output.txt 2>&1 || code=$?
+          cat output.txt
           test "$code" = 1
+          grep -q PORT output.txt
       - name: Other programs run by path
         run: |
           if docker run --rm tactus-app:ci packages/db/dist/bin/migrate.js 2> stderr.txt; then exit 1; fi
@@ -221,18 +223,18 @@ jobs:
             exit 1
           fi
 
-      # The gate (S7): Grype exits non-zero on any High-or-above finding that .grype.yaml doesn't except.
-      - name: Scan the SBOM
-        run: docker run --rm -v "$PWD:/w:ro" "$GRYPE_IMAGE" sbom:/w/sbom.spdx.json --config /w/.grype.yaml -o sarif > grype.sarif
+      # The gate (S7): fails on any High-or-above finding that the vulnerability policy doesn't allow.
+      - name: Gate on the vulnerability policy
+        uses: ./.github/actions/gate-image
       - name: Show the findings
         if: always()
         run: |
-          [ -s grype.sarif ] || exit 0
-          jq -r '.runs[].results | "\(length) findings", (.[] | "\(.ruleId): \(.message.text)")' grype.sarif
+          [ -s scan/grype.sarif ] || exit 0
+          jq -r '.runs[].results | "\(length) findings", (.[] | "\(.ruleId): \(.message.text)")' scan/grype.sarif
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always()
         with:
-          sarif_file: grype.sarif
+          sarif_file: scan/grype.sarif
           category: image
       # #45 promotes this archive by digest, and #46 deploys previews from it.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,0 +1,21 @@
+name: Gate image
+description: >-
+  Scan sbom.spdx.json with Grype and fail on any finding the vulnerability policy doesn't allow
+  (apps/api/README.md, "Vulnerability policy"). Writes scan/grype.sarif and scan/grype.json. The calling
+  job sets the digest-pinned GRYPE_IMAGE.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: .nvmrc
+    - name: Scan the SBOM
+      shell: bash
+      run: |
+        mkdir -p scan
+        docker run --rm -v "$PWD:/w:ro" -v "$PWD/scan:/out" "$GRYPE_IMAGE" sbom:/w/sbom.spdx.json --config /w/.grype.yaml -o sarif=/out/grype.sarif -o json=/out/grype.json
+    - name: No Critical is ignored by the deb rule, and no exception has expired
+      if: always()
+      shell: bash
+      run: node scripts/grype-policy.ts --scan scan/grype.json --config .grype.yaml --today "$(date -u +%F)"

@@ -234,7 +234,7 @@ The `image` job in [`ci.yml`](../../.github/workflows/ci.yml) proves each proper
 | Can't modify itself on a writable filesystem | The code is root-owned, so writing it, or creating a file in `/app`, fails with `EACCES` even without `--read-only` |
 | Read-only means read-only | With `--read-only`, writing fails with `EROFS` |
 | No shell | Neither `/bin/sh` nor `/busybox/sh` exists |
-| Bad config fails fast | `PORT=0` exits 1 |
+| Bad config fails fast | `PORT=0` exits 1 and names `PORT` |
 | Other programs run by path | The migrator runs, and every migration ships next to `dist/` |
 | Node version | The runtime's major is `.nvmrc`'s |
 | Contents, and the SBOM | No tests, sources, `.env` files, or development packages ship |
@@ -253,9 +253,9 @@ A run that passes the gate uploads all three files as the artifact `app-image`, 
 
 ### Vulnerability policy
 
-Grype scans the SBOM and fails on **every** High or Critical finding, whether or not a fix exists. By operator decision (2026-12-23, #24), [`.grype.yaml`](../../.grype.yaml) ignores `wont-fix` findings for `deb` packages only; `npm` and other package types still fail. PR findings appear under code scanning, category `image`.
+Grype scans the SBOM and fails on **every** High or Critical finding, whether or not a fix exists. By operator decision (2026-12-24, #24), there's one standing exception: `deb` findings below Critical that Grype calls `wont-fix`. That's Grype's name for Debian's `no-dsa`, `postponed` and `ignored`, so it means there's no fix in this Debian release yet, not that there never will be. Once there is one, the finding fails the gate again. A Critical, and any `npm` or other package type, still fails. The gate is the composite action [`gate-image`](../../.github/actions/gate-image/action.yml): Grype with [`.grype.yaml`](../../.grype.yaml), then [`scripts/grype-policy.ts`](../../scripts/grype-policy.ts) for the Critical limit and the exceptions' dates. PR findings appear under code scanning, category `image`.
 
-[`image-rescan.yml`](../../.github/workflows/image-rescan.yml) runs nightly and on published releases without ignore rules or `--ignore-states`, uploading the full SARIF report (including Debian `wont-fix` findings) under code scanning category `image-rescan`. It then runs the `.grype.yaml` gate so non-ignored High-or-above findings still fail, and published releases attach an OpenVEX document (`openvex.json`) built by [`scripts/grype-vex.ts`](../../scripts/grype-vex.ts) listing the ignored `deb` `wont-fix` findings.
+[`image-rescan.yml`](../../.github/workflows/image-rescan.yml) runs nightly on `main` and when a release is published. It uploads a full report, with no ignore rules, under code scanning category `image-rescan`, then runs the same gate. A release scans the `app-image` archive that CI built on `main` for that commit, so publish within the 30 days it's kept. The release gets an OpenVEX document (`openvex.json`, from [`scripts/grype-vex.ts`](../../scripts/grype-vex.ts)) that lists the ignored `deb` findings as `under_investigation`, because nobody has assessed them one by one.
 
 Fix a finding by updating the dependency or the base image's digest. If neither can fix it, propose an entry under `ignore` in [`.grype.yaml`](../../.grype.yaml) in a PR, for the operator to approve. Each entry is exactly this shape, for one vulnerability and one package:
 
@@ -270,4 +270,4 @@ ignore:
       type: deb
 ```
 
-Grype reads `name` as a regular expression that must match the whole name, so escape `.` and `+`. Unescaped, `libstdc++6` matches nothing.
+Grype reads `name` as a regular expression that must match the whole name, so escape `.` and `+`. Unescaped, `libstdc++6` matches nothing. The gate fails from the day after `review-by`, until the entry is renewed or removed. An entry like this can also cover a Critical.
