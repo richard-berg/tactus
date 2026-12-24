@@ -39,6 +39,23 @@ All returned complete collections in this sample. No finite maximum was advertis
 
 For missing contact fields read `GET /user/{uid}` as HTML without opening Edit. Match the trimmed `.field-label` within each `.field`, including the colon, then iterate `.field-items .field-item`. For **Contact:** select phone entries by `.fa-phone-square`, including nested emphasis. Separate the trailing subtype. Prefer the table's primary email to obfuscated HTML. Skip social links. For **Address:** use `.adr` with `.street-address`, `.locality`, `.region`, `.postal-code` and `.country-name`. **Birthday:** may have only a month and day. Omit an incomplete `PlainDateString` and report the limitation. Never invent a year. No need for an account CSV for these observed fields. Never collect medical or emergency fields.
 
+### Bulk account export (#53, #87)
+
+The authenticated `/tools/imex` menu linked to `/imex/export/G4AccountImex` for account export. Its other links for accounts, events, memberships and music opened upload forms. No event export link appeared here. Keep using the event listing and grids for #130.
+
+The account export page uses the same DataTables router as the directory. POST with `class=AccountExportTable` and the same explicit Any search and paging parameters above. In this check, pages of 100 and the All response returned the same unique `uid` set as `AccountAccessTable`. Use the JSON rows directly. The displayed column list omits the join key.
+
+**Phase 0 boundary.** Keep the narrower route above for #53. The bulk response also carries medical, insurance, emergency contact and private note fields, including keys outside the displayed columns. No field projection was verified. Hiding columns in the browser cannot establish that the server omitted them. Never log or persist whole responses. Revisit bulk retrieval for #87 under the sensitive-data controls.
+
+| Export field | Handling for the final import |
+| --- | --- |
+| `uid`, names, status, roles, subgroups, labels and voice part | Matched the directory by ID in this check. Validate duplicate and missing IDs independently on each read. |
+| `primary_email`, `personal_mail`, `work_mail`, `other_mail` | Primary email differed for some IDs. The export had address-shaped strings where the directory returned strings without an at sign. This does not verify deliverability. Keep source provenance and flag conflicts. The three category fields are arrays of strings. |
+| `mobile_phone`, `home_phone`, `work_phone` | Arrays of strings. Preserve multiple entries and allow empty lists. |
+| `street`, `additional`, `city`, `province`, `postal_code`, `country` | Nullable strings. Allow empty components. |
+| `birthday` | Null or `MM-DD-YYYY` in this sample. The profile may show only month and day. Verify year semantics before treating an exported year as a known birth year. |
+| Relationship and custom fields | Empty placeholders can occur inside arrays. Populated family links were not verified. Treat custom fields as tenant-specific and exclude them by default. |
+
 ## Vocabulary discovery (#129, 2026-12-24)
 
 Catalogs are independent of assignments. Include unused labels, subgroups and voice parts with zero counts. Use the account's numeric role values and labels for roles observed in use. No independent role ID catalog was visible. The report form also supplies role selection keys, which are distinct from numeric IDs.
