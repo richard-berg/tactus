@@ -48,7 +48,7 @@
   // the ~/.pi volume, installed only if the volume has none, so `pi update` persists across rebuilds.
   // agy (Antigravity CLI) lives on the ~/.gemini volume (~/.gemini/bin, separate from its own
   // ~/.gemini/antigravity-cli/bin) and runs `agy update` on rebuild when already installed.
-  "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi /home/vscode/.claude /home/vscode/.gemini /home/vscode/.tactus; npm install -g pnpm@12 @anthropic-ai/claude-code; [ -x ~/.pi/agent/bin/pi ] || { curl -fsSL https://pi.dev/install.sh -o /tmp/pi-install.sh && sh /tmp/pi-install.sh </dev/null; }; if [ -x ~/.gemini/bin/agy ]; then ~/.gemini/bin/agy update </dev/null || echo \"Warning: agy update failed; keeping existing binary.\" >&2; else curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh && bash /tmp/agy-install.sh --dir /home/vscode/.gemini/bin </dev/null && rm -f /tmp/agy-install.sh; fi; printf \"%s\\n\" \"#!/bin/sh\" \"# tactus-gh-token: asks the git helper VS Code forwards for a token on every call (.devcontainer/README.md).\" \"[ -n \\\"\\$GH_TOKEN\\\" ] || GH_TOKEN=\\$(printf \\\"protocol=https\\nhost=github.com\\n\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\" \"export GH_TOKEN\" \"exec /usr/bin/gh \\\"\\$@\\\"\" | sudo tee /usr/local/bin/gh >/dev/null; sudo chmod 755 /usr/local/bin/gh'",
+  "postCreateCommand": "bash -c 'set -e; sudo chown vscode:vscode /workspaces/tactus /home/vscode/.pi /home/vscode/.claude /home/vscode/.codex /home/vscode/.gemini /home/vscode/.tactus; npm install -g pnpm@12 @anthropic-ai/claude-code @openai/codex@latest; codex --version; [ -x ~/.pi/agent/bin/pi ] || { curl -fsSL https://pi.dev/install.sh -o /tmp/pi-install.sh && sh /tmp/pi-install.sh </dev/null; }; if [ -x ~/.gemini/bin/agy ]; then ~/.gemini/bin/agy update </dev/null || echo \"Warning: agy update failed; keeping existing binary.\" >&2; else curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh && bash /tmp/agy-install.sh --dir /home/vscode/.gemini/bin </dev/null && rm -f /tmp/agy-install.sh; fi; printf \"%s\\n\" \"#!/bin/sh\" \"# tactus-gh-token: asks the git helper VS Code forwards for a token on every call (.devcontainer/README.md).\" \"[ -n \\\"\\$GH_TOKEN\\\" ] || GH_TOKEN=\\$(printf \\\"protocol=https\\nhost=github.com\\n\\n\\\" | git credential fill 2>/dev/null | sed -n s/^password=//p)\" \"export GH_TOKEN\" \"exec /usr/bin/gh \\\"\\$@\\\"\" | sudo tee /usr/local/bin/gh >/dev/null; sudo chmod 755 /usr/local/bin/gh'",
   // Every attach: drop the github.com credential sections VS Code copies in from the host's .gitconfig (`gh auth
   // setup-git` points them at gh.exe). They reset git's helper list, so every pull and push tried gh.exe and printed
   // two "not found" lines into every agent's output before falling back to VS Code's helper, which stays.
@@ -59,6 +59,7 @@
   "mounts": [
     "source=tactus-pi-home,target=/home/vscode/.pi,type=volume",
     "source=tactus-claude-home,target=/home/vscode/.claude,type=volume",
+    "source=tactus-codex-home,target=/home/vscode/.codex,type=volume",
     // agy binary (~/.gemini/bin), settings, MCP config, and sessions.
     "source=tactus-gemini-home,target=/home/vscode/.gemini,type=volume",
     // The driver's logs, STOP file, and review queue (scripts/drive.sh).
