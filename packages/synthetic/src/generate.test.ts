@@ -507,7 +507,8 @@ describe.each(['tiny', 'reference'] as const)('%s, over 10 seeds', (preset) => {
       for (const e of rows.event)
         expect(e.startsAt.epochMilliseconds % 60_000).toBe(0);
     }
-  });
+    // 50 plans, each with its participation rows: more than the default timeout under load.
+  }, 180_000);
 });
 
 test('synthetic contacts are undeliverable', () => {

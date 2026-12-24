@@ -608,8 +608,14 @@ describe('seeding', () => {
       const plans = [1, 2, 3, 4].map((n) =>
         generateOrg({ seed: `reference-${String(n)}`, shape: 'reference' }),
       );
-      const orgs = await seedSyntheticOrgs(freshDb.appPool(), plans);
-      for (const org of orgs) expect(validateSyntheticOrg(org)).toEqual([]);
+      // Each org is its own transaction, and mostly waits on round trips, so seed them side by side.
+      const pool = freshDb.appPool();
+      const orgs = await Promise.all(
+        plans.map((plan) => seedSyntheticOrgs(pool, [plan])),
+      );
+      expect(orgs.flat()).toHaveLength(plans.length);
+      for (const org of orgs.flat())
+        expect(validateSyntheticOrg(org)).toEqual([]);
     },
   );
 });
