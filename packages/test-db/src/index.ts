@@ -97,8 +97,10 @@ export const dbTest = test
         await admin.end();
       }
     });
+    // Copying the template's files is over twice as fast as the default `wal_log` when many tests
+    // clone at once.
     await admin.query(
-      `create database ${escapeIdentifier(name)} template ${escapeIdentifier(TEMPLATE_DATABASE)} owner ${escapeIdentifier(ROLES.migrator)}`,
+      `create database ${escapeIdentifier(name)} template ${escapeIdentifier(TEMPLATE_DATABASE)} owner ${escapeIdentifier(ROLES.migrator)} strategy file_copy`,
     );
     const poolOf = (role: 'app' | 'worker', max: number) => {
       const pool = new Pool({

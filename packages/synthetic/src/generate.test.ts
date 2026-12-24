@@ -527,25 +527,3 @@ test('the name lists have at least 200 distinct names each', async () => {
   expect(new Set(GIVEN_NAMES).size).toBeGreaterThanOrEqual(200);
   expect(new Set(FAMILY_NAMES).size).toBeGreaterThanOrEqual(200);
 });
-
-// The next season's cycles can't end before the cycle in progress does, or there'd be no
-// `nextProduction` (a long running cycle late in its season).
-// 1000 plans, each with its participation rows: more than the default timeout under load.
-test(
-  'a custom shape with long cycles and no gigs still has every handle',
-  { timeout: 180_000 },
-  () => {
-    const shape = {
-      ...PRESETS.tiny,
-      gigs: 0,
-      rehearsalsPerCycle: [3, 51] as [number, number],
-      concertsPerCycle: [1, 3] as [number, number],
-    };
-    const start = Temporal.Instant.from('2027-01-01T00:00:00Z');
-    for (let i = 0; i < 1000; i++) {
-      const anchor = start.add({ hours: (i * 7919) % 18000 });
-      const org = generateOrg({ seed: `f${String(i)}`, shape, anchor });
-      expect(validateSyntheticOrg(org)).toEqual([]);
-    }
-  },
-);

@@ -37,15 +37,48 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm lint
 
-  test:
+  # The tests, split across runners. A new package lands in `rest`. The reference-size seeding tests
+  # are in scale.yml instead.
+  test-shard:
+    name: test-shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: synthetic
+            filters: --filter=@tactus/synthetic
+          - shard: db
+            filters: --filter=@tactus/test-db
+          - shard: commands
+            filters: --filter=@tactus/commands --filter=@tactus/audience
+          - shard: rest
+            filters: >-
+              --filter=!@tactus/synthetic --filter=!@tactus/test-db
+              --filter=!@tactus/commands --filter=!@tactus/audience
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm test
+      - run: pnpm exec turbo run test $FILTERS
+        env:
+          FILTERS: ${{ matrix.filters }}
+      - if: matrix.shard == 'rest'
+        run: pnpm exec vitest run --dir scripts
+
+  # The required check: it passes only if every shard did. It must run even when one failed, since
+  # GitHub counts a skipped required check as passed.
+  test:
+    needs: test-shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.test-shard.result }}
 
   format:
     runs-on: ubuntu-latest

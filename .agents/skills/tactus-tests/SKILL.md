@@ -33,4 +33,6 @@ Reference: `packages/test-db/README.md`. Canonical example: `packages/commands/s
 
 ## Running
 
+Run pre-push suites in a Linux devcontainer. Windows is only for a development spike that specifically requires Windows (AGENTS.md, "Commands").
+
 - `pnpm verify` runs everything affected. For a faster loop on one package: `pnpm --filter @tactus/<pkg> test -- <file-or-name-filter>`.

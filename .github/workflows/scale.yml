@@ -1,0 +1,27 @@
+name: Scale tests
+
+# The tests too slow for every PR: seeding reference-size synthetic orgs through the command layer
+# (packages/synthetic/README.md, "Scale tests"). They run nightly and on demand.
+# Future release and deployment workflows (#45) must call this workflow and require it to pass.
+on:
+  schedule:
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm --fail-if-no-match --filter @tactus/synthetic test:scale

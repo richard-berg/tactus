@@ -10,6 +10,8 @@ Phase 0 (evaluation) is being built, due 2027-03-31. Planning is complete: [prod
 
 ## Development
 
+Run all pre-push test suites in a [Linux devcontainer](.devcontainer/README.md), including `pnpm verify --all`. Use Windows only for a development spike that specifically requires Windows. The worker shutdown tests depend on Linux signal handling.
+
 Prerequisites:
 
 - Node 26 (see [.nvmrc](.nvmrc)). With fnm or nvm: `fnm use` / `nvm use`.
