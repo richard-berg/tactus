@@ -12,28 +12,29 @@ RUN npm install --global --ignore-scripts pnpm@12.15.0 \
     && ln -sf "$(npm root --global)/pnpm/node_modules/@pnpm/exe.linux-$(node -p process.arch)/pnpm" /usr/local/bin/pnpm
 ARG IMAGE_ROOTS
 ENV TURBO_TELEMETRY_DISABLED=1 pnpm_config_store_dir=/pnpm/store pnpm_config_cache_dir=/pnpm/cache
-WORKDIR /repo
+# WORKDIR depends on SOURCE_DATE_EPOCH, which changes each commit. Use absolute COPY destinations
+# and cd in both install stages so the dependency layers can be shared across commits.
 # Manifests first, so the install layer is reused until a dependency changes. Every workspace package needs a
 # line here and in `prod` (scripts/dockerfile.test.ts checks).
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/api/package.json apps/api/
-COPY apps/web/package.json apps/web/
-COPY packages/api-client/package.json packages/api-client/
-COPY packages/audience/package.json packages/audience/
-COPY packages/clock/package.json packages/clock/
-COPY packages/commands/package.json packages/commands/
-COPY packages/db/package.json packages/db/
-COPY packages/domain/package.json packages/domain/
-COPY packages/http-guard/package.json packages/http-guard/
-COPY packages/mail/package.json packages/mail/
-COPY packages/observability/package.json packages/observability/
-COPY packages/synthetic/package.json packages/synthetic/
-COPY packages/test-db/package.json packages/test-db/
-COPY packages/ui-tokens/package.json packages/ui-tokens/
-COPY tooling/eslint-plugin-tactus/package.json tooling/eslint-plugin-tactus/
-RUN pnpm install --frozen-lockfile
-COPY . .
-RUN set -eu; \
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml /repo/
+COPY apps/api/package.json /repo/apps/api/
+COPY apps/web/package.json /repo/apps/web/
+COPY packages/api-client/package.json /repo/packages/api-client/
+COPY packages/audience/package.json /repo/packages/audience/
+COPY packages/clock/package.json /repo/packages/clock/
+COPY packages/commands/package.json /repo/packages/commands/
+COPY packages/db/package.json /repo/packages/db/
+COPY packages/domain/package.json /repo/packages/domain/
+COPY packages/http-guard/package.json /repo/packages/http-guard/
+COPY packages/mail/package.json /repo/packages/mail/
+COPY packages/observability/package.json /repo/packages/observability/
+COPY packages/synthetic/package.json /repo/packages/synthetic/
+COPY packages/test-db/package.json /repo/packages/test-db/
+COPY packages/ui-tokens/package.json /repo/packages/ui-tokens/
+COPY tooling/eslint-plugin-tactus/package.json /repo/tooling/eslint-plugin-tactus/
+RUN cd /repo && pnpm install --frozen-lockfile
+COPY . /repo/
+RUN set -eu; cd /repo; \
     for root in $IMAGE_ROOTS; do set -- "$@" "--filter=$root..."; done; \
     pnpm turbo run build "$@"
 
@@ -43,35 +44,34 @@ RUN npm install --global --ignore-scripts pnpm@12.15.0 \
     && ln -sf "$(npm root --global)/pnpm/node_modules/@pnpm/exe.linux-$(node -p process.arch)/pnpm" /usr/local/bin/pnpm
 ARG IMAGE_ROOTS
 ENV pnpm_config_store_dir=/pnpm/store pnpm_config_cache_dir=/pnpm/cache
-WORKDIR /repo
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/api/package.json apps/api/
-COPY apps/web/package.json apps/web/
-COPY packages/api-client/package.json packages/api-client/
-COPY packages/audience/package.json packages/audience/
-COPY packages/clock/package.json packages/clock/
-COPY packages/commands/package.json packages/commands/
-COPY packages/db/package.json packages/db/
-COPY packages/domain/package.json packages/domain/
-COPY packages/http-guard/package.json packages/http-guard/
-COPY packages/mail/package.json packages/mail/
-COPY packages/observability/package.json packages/observability/
-COPY packages/synthetic/package.json packages/synthetic/
-COPY packages/test-db/package.json packages/test-db/
-COPY packages/ui-tokens/package.json packages/ui-tokens/
-COPY tooling/eslint-plugin-tactus/package.json tooling/eslint-plugin-tactus/
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml /repo/
+COPY apps/api/package.json /repo/apps/api/
+COPY apps/web/package.json /repo/apps/web/
+COPY packages/api-client/package.json /repo/packages/api-client/
+COPY packages/audience/package.json /repo/packages/audience/
+COPY packages/clock/package.json /repo/packages/clock/
+COPY packages/commands/package.json /repo/packages/commands/
+COPY packages/db/package.json /repo/packages/db/
+COPY packages/domain/package.json /repo/packages/domain/
+COPY packages/http-guard/package.json /repo/packages/http-guard/
+COPY packages/mail/package.json /repo/packages/mail/
+COPY packages/observability/package.json /repo/packages/observability/
+COPY packages/synthetic/package.json /repo/packages/synthetic/
+COPY packages/test-db/package.json /repo/packages/test-db/
+COPY packages/ui-tokens/package.json /repo/packages/ui-tokens/
+COPY tooling/eslint-plugin-tactus/package.json /repo/tooling/eslint-plugin-tactus/
 # Offline, from the store and registry metadata the build stage fetched (pnpm re-checks the lockfile against
 # the 7-day release age). --filter-prod follows only runtime workspace dependencies. The bind mount is writable
 # because pnpm updates the store's index; the writes are discarded.
 RUN --mount=type=bind,from=build,source=/pnpm,target=/pnpm,rw \
-    set -eu; \
+    set -eu; cd /repo; \
     for root in $IMAGE_ROOTS; do set -- "$@" "--filter-prod=$root..."; done; \
     pnpm install --prod --frozen-lockfile --offline "$@"
 # Copy the root manifests, then each selected package's manifest, node_modules, build output, and (for
 # @tactus/db) migrations. Sources and tests that third-party packages publish are dropped: Node runs their
 # built files. Hoisted links to workspace packages that don't ship are dropped too.
 RUN --mount=type=bind,from=build,source=/repo,target=/built \
-    set -eu; \
+    set -eu; cd /repo; \
     for root in $IMAGE_ROOTS; do set -- "$@" "--filter-prod=$root..."; done; \
     mkdir /out; \
     cp -a package.json pnpm-workspace.yaml pnpm-lock.yaml node_modules /out/; \
