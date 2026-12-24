@@ -772,7 +772,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   | Monday Section Leader / Section Coordinator flags | Positions, ranged per season |
   | Monday Chorus Emails / Social Emails flags | Groups, ranged per season. List addresses come in Phase 1. |
   | CG roles | Dropped |
-  | CG forecast grid 1 / 0.5 / 0 / blank | Rsvp yes / partial / no / none |
+  | CG forecast grid 1 / 0.5 / 0 / v / blank | Will / Might / Won't / Virtual / no response recorded. Map to yes / maybe / no / virtual / none. Preserve invitation, leave and application codes separately for review ([#129](research/choirgenius-endpoints.md#grid-exports)). |
   | CG attendance grid 1 / 0.5 / 0 / blank | Attendance values, mapped per event. For Cantori, 0.5 means **Late** at a normal rehearsal and **Partial** at a retreat. |
   | Event title containing "retreat" (a Cantori preset) | Per-event weight 2. The event type stays Rehearsal. |
   | Monday Auditions board | Auditions; the result column maps to audition stages |

@@ -4,3 +4,5 @@ pnpm-lock.yaml
 .github/
 # Drizzle Kit output.
 packages/db/migrations/
+# Preserve the connector's synthetic HTTP response formatting.
+packages/import/src/connectors/choirgenius/fixtures/shapes/

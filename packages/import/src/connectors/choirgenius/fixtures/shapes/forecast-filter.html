@@ -1,0 +1,18 @@
+<form action="/report/attendance_grid_forecast_report" method="post" id="g4event-attendance-grid-forecast-report-filter" accept-charset="UTF-8">
+  <select name="sets[]" multiple>
+    <option value="g4account::public::public">All accounts (6)</option>
+    <option value="g4account::role::example_member">Role: Example Member (5)</option>
+    <option value="g4account::subgroup::example_group">Subgroup: Example Group (1)</option>
+    <option value="g4account::label::example_tag">Label: Example Tag (1)</option>
+    <option value="g4cg_account::voice_part::example_high">Voice part: Example High (1)</option>
+  </select>
+  <select name="event_type[]" multiple><option value="950001">Example Activity</option></select>
+  <input type="text" name="range_start[date]" value="05-04-2031">
+  <input type="text" name="range_end[date]" value="05-07-2031">
+  <input type="checkbox" name="show_all_events" value="1">
+  <input type="submit" name="filter" value="Filter">
+  <input type="submit" name="export" value="Export">
+  <input type="hidden" name="form_build_id" value="example-forecast-build">
+  <input type="hidden" name="form_token" value="example-forecast-token">
+  <input type="hidden" name="form_id" value="g4event_attendance_grid_forecast_report_filter">
+</form>
