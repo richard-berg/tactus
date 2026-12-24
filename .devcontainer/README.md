@@ -2,6 +2,12 @@
 
 Pi runs with no permission prompts, so cheap-model sessions run in this container. The container works in **its own clone** of the repo, on a Docker volume (`tactus-agent-workspace`), never in your host checkout. So Pi can't touch `C:\Code\tactus`, your other files, or your cached credentials, and the Windows and Linux `node_modules` never collide. Work reaches the host through git: a branch and a PR from the container, then a pull on the host once it's merged. The container has its own Docker engine for Testcontainers, and `.pi/extensions/guard/` adds path and git guards on top.
 
+## Pre-push tests
+
+Run all pre-push suites inside a Linux devcontainer, even when you edit on Windows. The worker shutdown tests exercise SIGTERM, which behaves differently on Windows. Only run tests on Windows for a development spike that specifically needs Windows.
+
+The container has its own clone. If you edited on the host, bring the changes into a separate checkout in the container and check that the Git tree matches what you intend to push. Run `pnpm install --frozen-lockfile`, then `pnpm verify --all` and any applicable extra suites such as `pnpm --filter @tactus/synthetic test:scale` there. If the container is unavailable, restore it before testing.
+
 ## One-time setup (host)
 
 1. Install Docker Desktop and VS Code's Dev Containers extension.
