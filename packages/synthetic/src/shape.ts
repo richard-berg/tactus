@@ -9,9 +9,25 @@ const range = (min: number, max: number) =>
   z
     .tuple([count(min, max), count(min, max)])
     .refine(([from, to]) => from <= to, { error: 'min is above max' });
-/** Aggregate shares, which must sum to 1. */
-const sumsToOne = (shares: readonly number[]) =>
-  Math.abs(shares.reduce((sum, share) => sum + share, 0) - 1) <= 0.001;
+/** Aggregate shares must sum to 1 within an inclusive tolerance of 0.001. */
+const sumsToOne = (shares: readonly number[]) => {
+  // Sum the shortest decimal forms as integers so splitting a share cannot
+  // round a boundary total out of range. Start in thousandths and scale up as needed.
+  let places = 3;
+  let total = 0n;
+  for (const share of shares) {
+    const [coefficient = '', exponent = '0'] = String(share).split('e');
+    const [whole = '', fraction = ''] = coefficient.split('.');
+    const sharePlaces = fraction.length - Number(exponent);
+    if (sharePlaces > places) {
+      total *= 10n ** BigInt(sharePlaces - places);
+      places = sharePlaces;
+    }
+    total += BigInt(whole + fraction) * 10n ** BigInt(places - sharePlaces);
+  }
+  const thousandth = 10n ** BigInt(places - 3);
+  return total >= 999n * thousandth && total <= 1001n * thousandth;
+};
 const mix = <K extends string>(shares: Record<K, typeof rate>) =>
   z.strictObject(shares).refine((m) => sumsToOne(Object.values(m)), {
     error: 'the shares of a mix must sum to 1',
@@ -101,12 +117,7 @@ export const orgShapeSchema = z
     }),
   })
   .refine(
-    (s) =>
-      Math.abs(
-        s.sections
-          .flatMap((p) => p.sections)
-          .reduce((sum, l) => sum + l.share, 0) - 1,
-      ) <= 0.001,
+    (s) => sumsToOne(s.sections.flatMap((p) => p.sections.map((l) => l.share))),
     { error: 'section shares must sum to 1' },
   )
   .refine(
