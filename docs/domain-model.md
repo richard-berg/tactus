@@ -24,11 +24,14 @@ This is the spec agents build the schema from. Decisions come from "Domain model
   - Every column is wrapped in `dataClass()`.
   - A schema test (`checkSchema()`) rejects any exported table that breaks the conventions. See [`packages/db/README.md`](../packages/db/README.md).
 - **Row-level security (2026-10, #21):** every tenant table has the `tenant_isolation` policy (`org_id = tactus_org_id()`, the transaction's `tactus.org_id`), attached by `tenantTable()`, and `FORCE ROW LEVEL SECURITY` from a custom migration (since #27, the same one that adds its audit triggers). It binds every role, including the migrator that owns the tables. With no tenant set, reads return nothing and writes fail. Global tables have no RLS. `checkRlsCoverage()` fails CI for a tenant table that's missing any of this. See ["Row-level security"](../packages/db/README.md#row-level-security).
-- **Commands:** all writes go through the command layer (`@tactus/commands`). In one transaction it writes the state change, the domain event, and (via trigger) the audit row. See [`packages/commands/README.md`](../packages/commands/README.md) (2026-11, #28).
+- **Commands:** all writes except the Better Auth writes listed below go through the command layer (`@tactus/commands`). In one transaction it writes the state change, the domain event, and (via trigger) the audit row. See [`packages/commands/README.md`](../packages/commands/README.md) (2026-11, #28).
   - **Interview (2026-11-01):**
-    - Imports, seeding, and jobs use it too, as the `system` actor (§13). There's no direct-write exception. Whether Better Auth's own writes are exempt is still open (technical-design, "Open questions").
+    - Imports, seeding, and jobs use it too, as the `system` actor (§13). These operations have no direct-write exception.
     - Domain event names are dotted lower case (`roster_entry.state_changed`). An event's `source` is `rsvp`, `form`, `admin`, `automation`, `self`, `import`, or `system` (ADR-022).
     - Event and job payloads hold only IDs, enums, instants, and `directory` fields, checked when the event or job is defined.
+  - **Better Auth exception (2026-12-24, #71 W4, OQ-71-7, Option A).** Only Better Auth's own writes to `auth_session` and `auth_verification` and its updates to `person.email_verified` bypass `runCommand()`. These writes must use `withAuthScope()` and emit no domain event. The triggers still write to `global_audit_log` in the same transaction (invariants 39 and 40).
+    - `setSessionContext()` sets `orgId: null`, the request actor, request ID and injected wall-clock instant on the transaction client. The adapter must reject calls without an active scope. See [ADR-022](technical-design.md#adr-022-time-axis-and-change-history-accepted-2026-10-10) for actor selection, cleanup and required tests.
+    - The adapter must reject person creation, deletion and changes to any other field, including email and name. The bootstrap worker still runs `person.create` as a `system` actor (§13). Every other domain write still requires a command.
 - **Configurable vocabularies:** wherever an org defines its own vocabulary that the system needs to understand, each org-defined value maps to a **fixed system category**. Workflows key off the category, never the org's label.
 
 ## Map
