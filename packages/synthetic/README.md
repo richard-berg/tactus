@@ -154,3 +154,7 @@ The plan is a pure function of the options. Randomness comes from the package's 
 **Two golden hashes** pin `generateOrg({ seed: 'golden' })`: one in `src/generate.test.ts` over the skeleton's rows (without the applicants), and one in `src/participation.test.ts` over the whole plan. If a change is meant to alter the rows, replace the hash with the one the failing test reports, and give the reason in the PR.
 
 **Sensitive values:** every `sensitive` value a stage generates starts with `SYNTHETIC_SENSITIVE_PREFIX`. Contacts are undeliverable: emails under `example.test`, phones `555-01NN`.
+
+## Scale tests
+
+Seeding a `reference` org takes over a minute, so the tests that do it are named `*.scale.test.ts`, and `test` leaves them out. `pnpm --filter @tactus/synthetic test:scale` runs them. Run it after changing seeding or a command that seeding calls. CI runs them nightly, and they gate releases: a release or deploy workflow calls [scale.yml](../../.github/workflows/scale.yml) and waits for it.
