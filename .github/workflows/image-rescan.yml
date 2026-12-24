@@ -76,9 +76,12 @@ jobs:
         run: |
           run=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
           if [ -z "$run" ]; then echo "No green CI run on main for $GITHUB_SHA."; exit 1; fi
-          gh run download "$run" --name app-image
-          digest=$(tar -xOf app.oci.tar index.json | jq -er '.manifests[0].digest')
-          test "$(cat digest.txt)" = "$digest"
+          # Unpacked outside the workspace, so it can't replace the scripts and actions this job runs.
+          gh run download "$run" --name app-image --dir "$RUNNER_TEMP/app-image"
+          digest=$(tar -C "$RUNNER_TEMP/app-image" -xOf "$RUNNER_TEMP/app-image/app.oci.tar" index.json | jq -er '.manifests[0].digest')
+          test "$(cat "$RUNNER_TEMP/app-image/digest.txt")" = "$digest"
+          # The scans need only the SBOM.
+          cp "$RUNNER_TEMP/app-image/sbom.spdx.json" .
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Scan the SBOM without ignore rules
         run: |
