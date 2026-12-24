@@ -8,7 +8,6 @@ import {
 import { getTableName, is } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { PgTable } from 'drizzle-orm/pg-core';
-import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
 import {
   escapeIdentifier,
   type Client,
@@ -116,6 +115,9 @@ export async function createTables(
   migrator: ClientBase,
   schema: Record<string, unknown>,
 ): Promise<void> {
+  // Imported here: drizzle-kit takes most of a second to load, and most test files never need it.
+  const { generateDrizzleJson, generateMigration } =
+    await import('drizzle-kit/api');
   const statements = await generateMigration(
     generateDrizzleJson({}),
     generateDrizzleJson(schema),
