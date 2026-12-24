@@ -157,4 +157,4 @@ The plan is a pure function of the options. Randomness comes from the package's 
 
 ## Scale tests
 
-Seeding a `reference` org takes over a minute, so the tests that do it are named `*.scale.test.ts`, and `test` leaves them out. `pnpm --filter @tactus/synthetic test:scale` runs them. Run it after changing seeding or a command that seeding calls. CI runs them nightly, and they gate releases: a release or deploy workflow calls [scale.yml](../../.github/workflows/scale.yml) and waits for it.
+Seeding a `reference` org takes over a minute, so the tests that do it are named `*.scale.test.ts`, and `test` leaves them out. `pnpm --filter @tactus/synthetic test:scale` runs them. Run it after changing seeding or a command that seeding calls. CI runs them nightly. When [#45](https://github.com/richard-berg/tactus/issues/45) adds a release or deployment workflow, it must call [scale.yml](../../.github/workflows/scale.yml) and wait for the tests to pass.
