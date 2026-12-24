@@ -19,7 +19,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 | 011 | Native: Expo |
 | 012 | Email: SES with per-tenant isolation; platform domain `jointactus.com` |
 | 013 | Cloudflare: R2, CDN, DNS; account and token scoping |
-| 014 | Hosting: GCP Cloud Run + Cloud SQL |
+| 014 | Hosting: Cloud Run + Neon Postgres |
 | 015 | Environments |
 | 016 | Self-host artifact |
 | 017 | Data classes and GDPR baseline |
@@ -108,7 +108,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 
 ## ADR-004 Database: Postgres 17+, shared-schema multi-tenancy
 - **ORM:** Drizzle, plus raw SQL for the audience-expression compiler.
-- **Driver (2026-10-12, #15):** `pg` (node-postgres). graphile-worker uses it, and so do the Cloud SQL connector and Neon.
+- **Driver (2026-10-12, #15):** `pg` (node-postgres). graphile-worker uses it, and so do Neon and our local Postgres setup.
 - **Tenancy:** every tenant table has an `org_id` column.
   - **Row-level security** is a second line of defense behind app-level checks.
   - The tenant and actor are set with `SET LOCAL` inside each transaction. That still works through a pooler in transaction mode.
@@ -217,7 +217,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - Media goes directly to and from R2 via presigned URLs and never passes through the API.
   - ICS feeds use per-user tokenized URLs with ETag/Cache-Control and are cached at the edge.
   - Public widgets are cached at the edge.
-  - PgBouncer, or Cloud SQL's managed pooler, in transaction mode.
+  - Use transaction pooling only for compatible queries. Keep direct connections for migrations, bootstrap and session-based listeners.
   - Better Auth's signed cookie cache for sessions.
   - Audience membership is precomputed into tables refreshed by jobs. Sends snapshot their recipients.
     - **Interview (2026-11-01):** the materialized membership answers only "now"; other instants are evaluated live. It's refreshed when a group is saved, by a debounced per-org job about 10 seconds after any other change, and hourly (domain model §5).
@@ -232,7 +232,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 | Concern | Now | Later |
 |---|---|---|
 | Write scaling (one primary) | We need about 100× less than one large primary can handle | Partition by `org_id`, then shard by tenant with **Citus**; `person` becomes a reference table |
-| Single point of failure | Single instance for Phase 0; **Cloud SQL HA (synchronous standby) at cutover** | Cross-region replica for disaster recovery |
+| Single point of failure | Verify Neon failover and recovery against the cutover requirements before going live (#92) | Revisit the plan or provider if availability targets exceed its capabilities |
 | Major upgrades | Minutes of downtime in a maintenance window | Blue/green via logical replication |
 | Heavy tenants | Separate API and worker pools; statement timeouts; per-tenant quotas | Read replica for reports and exports |
 | Blast radius of migrations | Expand/contract migrations; rehearse on a prod-size synthetic snapshot in CI | Per-tenant feature flags |
@@ -336,28 +336,24 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **At handover** to the Tactus legal entity (ADR-034), either the personal domains move out of the account or `jointactus.com` moves to the entity's account.
 - **Self-host / local dev:** Garage or SeaweedFS. (MinIO's free edition has been scaled back; verify before using it.)
 
-## ADR-014 Hosting: GCP Cloud Run + Cloud SQL
-- **Production:**
-  - The API runs as a Cloud Run service with one instance always warm.
-  - The worker runs in a Cloud Run worker pool.
-  - Cloud SQL Postgres, with HA turned on at cutover.
-  - **Interview (2026-11-01):** the region is `us-east1`, and Cloud SQL's logging is hardened (#44).
+<a id="adr-014-hosting-gcp-cloud-run--cloud-sql"></a>
+
+## ADR-014 Hosting: Cloud Run + Neon Postgres
+- **Operator decision (2026-12-24, #123).** Neon Postgres 17 is the default for every hosted environment, including production. Reconsider the plan or provider if measured capacity, availability, recovery, privacy or cost requirements exceed what Neon offers. There is no scheduled migration at cutover.
+  - Start locally with Compose. When a shared database is needed, provision Neon Free near Cloud Run (`us-east1`), using a dedicated project per environment. Keep previews separate (#152).
+  - Deploy the API on Cloud Run. Start with zero minimum instances and a worker pool scaled to zero. Before relying on background jobs, arrange worker capacity and verify retry and scheduling behavior. A stopped worker cannot process jobs.
+  - Verify TLS and isolate role credentials in Secret Manager. Use direct connections for bootstrap and migrations. Test autosuspend with the actual worker, listeners and health checks.
+  - Before importing real data, demonstrate the controls in ADR-021, including recovery and audit coverage. If the free plan falls short, present the gap and cost to the operator before upgrading.
 - **Why Cloud Run:** an HTTPS service is **one resource** with built-in TLS, autoscaling, revisions, and traffic splitting. It scales to zero, and it uses the open Knative service API.
   - The ECS Fargate equivalent needs a cluster, task definition, service, load balancer + listener + target group, certificate, security groups, a VPC with subnets, and either a NAT gateway or public IPv4 addresses. That's more infrastructure code for agents to get wrong.
 - **Cloud Run caveats:**
-  - Cold starts: keep one instance warm in production.
+  - Measure cold starts before paying for a warm instance.
   - CPU is throttled between requests, so the worker belongs in a worker pool.
   - Server-sent event connections count as long-running requests.
-- **Monthly cost:**
-
-  | | Testbed | Staging (from ~spring 2027) | Cantori production |
-  |---|---|---|---|
-  | GCP (Cloud Run + Cloud SQL) | **≈ $0** (Cloud Run free tier + Neon free + Cloudflare free + SES pennies) | ~$10 (Cloud SQL shared-core) | ~$50 |
-  | AWS (Fargate + RDS) | | | ~$70 |
-
-  Cloud SQL has no free tier. The $300 / 90-day new-account credit applies.
+- **Development budget (#76).** Keep staging and production together within $10/month before promotional credits. Include storage, backups, image retention, network transfer and any paid database features. Estimate costs before enabling each environment. Get operator approval for paid upgrades, always-on capacity or an increase to the target.
+  - The combined GCP budget sends alerts. The $3 staging and $7 production caps apply only to Cloud Run. Track other services and Neon separately. Assume no welcome credit.
 - **Alternatives considered:**
-  - **AWS:** the close runner-up. Cantori's $1k/yr nonprofit credit roughly offsets AWS's ~$600/yr higher cost, but Cloud Run's much smaller footprint is worth more at 5 hr/week.
+  - **AWS:** Fargate with RDS adds operational work. Re-evaluate total cost, including any confirmed nonprofit credits, if the current design no longer meets requirements.
   - **Others:** Azure (Blob has no S3 API), DigitalOcean, Fly.io, Render, Hetzner.
 - **Rejected for v1: Kubernetes.** It adds significant complexity, and it can't host the whole product anyway (outbound mail, push, and iOS builds stay external). Reopen only if multi-pod operations demand it.
 - **Lock-in check:**
@@ -370,8 +366,8 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 |---|---|---|---|
 | **Local** | Operator's homelab: a Proxmox VM running the Docker Compose file of ADR-016 (API, worker, web, Postgres, Garage, **Mailpit** to capture mail). Cloudflare Tunnel provides remote access. | Synthetic | Fast loop for the core app (not the whole product), self-host validation, k6 load tests |
 | **PR preview** | A separate Cloud Run service per PR in the staging project + a Neon branch per PR | Synthetic, Cantori-shaped | Agent PR review and screenshots |
-| **Staging** | Cloud Run + Cloud SQL | Synthetic plus a rehearsal of the anonymized import | Matches production; migration rehearsal |
-| **Production** | Cloud Run + Cloud SQL (HA at cutover) | Real | Cantori's `evaluation` org (Phase 0), then all tenants |
+| **Staging** | Cloud Run + isolated Neon Postgres | Synthetic only | Matches production; migration rehearsal |
+| **Production** | Cloud Run + dedicated Neon Postgres | Synthetic until #83, then real | Cantori's `evaluation` org (Phase 0), then all tenants |
 
 - **Real member data only ever lives in the cloud environments.** It never goes to the homelab, previews, or agent environments.
 - Agents (e.g., the Copilot coding agent) build and test in their own environments, using Testcontainers. They don't need homelab access.
@@ -389,7 +385,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 ## ADR-017 Data classification and GDPR baseline (revised 2026-10-10)
 - **Principle:** do what GDPR requires and no more privacy engineering than that. Put the security effort into **preventing compromise of the app server** (ADR-021). A compromised app server exposes everything, field-level crypto or not.
 - **No application-level field encryption.**
-  - Rely on the default encryption at rest (Cloud SQL, backups, R2) plus TLS.
+  - Rely on the default encryption at rest (Neon, backups, R2) plus TLS.
   - GDPR Art. 32 is risk-based: it lists encryption as an *example* measure, not a mandate.
   - Field-level encryption would also break queries, audience expressions, and RLS predicates.
   - So there's no KMS, no per-org data keys, and no logging of individual decrypts. The change audit trail (product decision 8) stays.
@@ -471,7 +467,7 @@ Likely attack vectors for this project, most likely first:
     - The `migrator` role is used only by the deploy job.
     - **Interview (2026-11-01):** the worker gets its own database role, `tactus_worker` (ADR-005). Only the migrator writes `platform_operator` (domain model §1), and only the migrator can delete `audit_log` rows, for the wipe of an evaluation org (ADR-022).
     - **Defined (2026-10, #21):** see [`packages/db/README.md`](../packages/db/README.md#row-level-security) and ADR-004.
-      - **Roles:** `bootstrapRoles()` creates `tactus_app`, `tactus_migrator`, and (2026-11, #156) `tactus_worker`, or corrects them, as `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`, members of nothing. It sends only a SCRAM-SHA-256 verifier it computes itself, never the cleartext password, so passwords can't reach the server's statement or error logs. Role DDL can't take bound parameters, so it escapes the name and verifier with `pg`'s helpers. On Cloud SQL it runs over SQL, not through the Admin API or `google_sql_user`, which would make the roles members of `cloudsqlsuperuser` (#44).
+      - **Roles:** `bootstrapRoles()` creates `tactus_app`, `tactus_migrator`, and (2026-11, #156) `tactus_worker`, or corrects them, as `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`, members of nothing. It sends only a SCRAM-SHA-256 verifier it computes itself, never the cleartext password, so passwords can't reach the server's statement or error logs. Role DDL can't take bound parameters, so it escapes the name and verifier with `pg`'s helpers. On Neon, bootstrap over SQL and verify the resulting role memberships and privileges before migration.
       - **Strict FORCE:** every tenant table forces RLS, so the policy also binds the migrator and its `SECURITY DEFINER` functions; the migrator gets no permissive policy. Backfills set the tenant per org. A migration that truly needs every org may turn FORCE off and back on within itself.
         - **2026-11, #27:** that includes the audit trigger, which is a `SECURITY DEFINER` function owned by the migrator, writing to the forced `audit_log`. So a cross-org backfill turns FORCE off and back on for `audit_log` as well as its source table; otherwise its first audit row for another org fails with `42501`. `checkRlsCoverage()` reports either table left unforced.
       - **Fail closed:** with no tenant set, reads return no rows and writes fail with `42501`.
@@ -503,13 +499,14 @@ Likely attack vectors for this project, most likely first:
   - Every "view as" / impersonation session is audited.
 - **Isolate parsers of untrusted files:** transcoding, PDF processing, and attachment handling run as a separate job. It has its own service account, R2 access limited to specific paths, and **no database credentials**.
 - **Operator access:**
-  - Hardware security keys for MFA on Google, GitHub, AWS, and Cloudflare.
-  - No standing access to the production database. Break-glass access goes through Cloud SQL IAM auth and is recorded in Cloud Audit Logs.
+  - For MFA on Google, GitHub, AWS, and Cloudflare, use a platform passkey or a hardware security key. Prefer passkeys over push notifications and authenticator codes.
+  - No standing human access to the production database. Record approval, identity, time and revocation for temporary emergency access. Test that the operator receives an alert (#125).
 - **Detection and recovery:**
   - Alerts on IAM changes and unusual database access.
   - Sentry for errors.
   - Point-in-time recovery, plus nightly backups that the app's service accounts can't delete.
-    - **Interview (2026-11-01):** backups are Cloud SQL managed exports, provided the restore drill's row counts confirm them; per-org dumps are the fallback. They go to a bucket in the same project with a 35-day retention lock, matching ADR-017's backup window. This replaces "logical dumps to a separate project or bucket".
+    - **Recovery (#48, 2026-12-24).** Use logical Postgres dumps to a separate bucket in the same environment with a 35-day retention lock. Prove completeness under forced row-level security with per-tenant counts. Drill both dump restoration and point-in-time recovery before real imports. Verify seven days of point-in-time recovery and daily recovery points for seven days in staging and fourteen in production. Check plan support explicitly.
+    - **Detection (#125).** Verify database login, failed authentication, privileged change and emergency access alerts using provider evidence. Secret reads alone cannot establish who connected. Keep credentials, statements and row values out of logs.
   - The breach runbook from ADR-017.
 - **Timing:** supply-chain, pipeline, least-privilege, and cross-tenant-test controls must be in place **before Phase 0 imports real Cantori data**.
 
