@@ -120,6 +120,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Populate a fresh database on this runner while BuildKit works. Grype still checks for
+      # updates and validates the database when it scans the SBOM.
+      - name: Start Grype database update
+        run: docker run -d --name grype-update -v "$RUNNER_TEMP/grype-db:/db" -e GRYPE_DB_CACHE_DIR=/db "$GRYPE_IMAGE" db update
       - id: image
         uses: ./.github/actions/build-image
         with:
@@ -222,6 +226,12 @@ jobs:
             echo 'These development packages must not be in the image.'
             exit 1
           fi
+
+      - name: Wait for the Grype database
+        run: |
+          status=$(docker wait grype-update)
+          docker logs grype-update
+          test "$status" = 0
 
       # The gate (S7): fails on any High-or-above finding that the vulnerability policy doesn't allow.
       - name: Gate on the vulnerability policy

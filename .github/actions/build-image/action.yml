@@ -44,7 +44,8 @@ runs:
           type=oci,dest=app.oci.tar
           type=docker,name=tactus-app:ci
         cache-from: type=gha
-        cache-to: type=gha,mode=max
+        # PR caches are private to their merge ref. Read main's layers and let main refresh them.
+        cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
     - id: archive
       shell: bash
       run: |

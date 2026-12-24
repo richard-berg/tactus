@@ -14,7 +14,7 @@ runs:
       shell: bash
       run: |
         mkdir -p scan
-        docker run --rm -v "$PWD:/w:ro" -v "$PWD/scan:/out" "$GRYPE_IMAGE" sbom:/w/sbom.spdx.json --config /w/.grype.yaml -o sarif=/out/grype.sarif -o json=/out/grype.json
+        docker run --rm -v "$RUNNER_TEMP/grype-db:/db" -e GRYPE_DB_CACHE_DIR=/db -v "$PWD:/w:ro" -v "$PWD/scan:/out" "$GRYPE_IMAGE" sbom:/w/sbom.spdx.json --config /w/.grype.yaml -o sarif=/out/grype.sarif -o json=/out/grype.json
     - name: No Critical is ignored by the deb rule, and no exception has expired
       if: always()
       shell: bash
