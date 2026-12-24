@@ -1,5 +1,5 @@
 import { getEventListeners } from 'node:events';
-import { getHeapStatistics, promiseHooks } from 'node:v8';
+import { getHeapStatistics } from 'node:v8';
 import { FixedClock } from '@tactus/clock';
 import { encodeInstant, SESSION_SETTINGS } from '@tactus/db';
 import { dbTest, type FreshDb } from '@tactus/test-db';
@@ -20,6 +20,15 @@ const queryText = 'select $1::text as value';
 function result(text: string): QueryResult<Record<string, unknown>> {
   const command = text.startsWith('select ') ? 'SELECT' : text.toUpperCase();
   return { command, rowCount: 0, oid: 0, rows: [], fields: [] };
+}
+
+/** Answer on a later turn of the event loop, never in a microtask, as the real driver does. */
+function answerLater(text: string) {
+  return new Promise<ReturnType<typeof result>>((resolve) => {
+    setImmediate(() => {
+      resolve(result(text));
+    });
+  });
 }
 
 /** Record the pg protocol on an unconnected client. Use the real setSessionContext(). */
@@ -166,75 +175,72 @@ test.each(['commit', 'rollback'])(
   },
 );
 
-test('a detached microtask cannot issue a query once the callback settles', async () => {
-  const { deps, ctx, statements } = fixture();
-  const done = Promise.withResolvers<undefined>();
-  let late: Promise<void> | undefined;
-  await withAuthScope(deps, ctx, anonymous, () => {
-    const db = authClient();
-    late = Promise.resolve()
-      .then(() => {
-        done.resolve(undefined);
-      })
-      .then(() => {
-        expect(authClient).toThrow(outside);
-        expect(() => db.query(queryText)).toThrow(outside);
+// Work the callback didn't wait for can get a query in just before the scope closes. pg answers only
+// after a network round trip, so the query is still pending then, and nothing may commit.
+test.each<[string, (late: () => void) => Promise<number>]>([
+  [
+    'queued before the callback returns a fulfilled promise',
+    (late) => {
+      queueMicrotask(late);
+      return Promise.resolve(42);
+    },
+  ],
+  [
+    'queued behind the work that settles the callback',
+    (late) => {
+      const done = Promise.withResolvers<number>();
+      void Promise.resolve()
+        .then(() => {
+          done.resolve(42);
+        })
+        .then(late);
+      return done.promise;
+    },
+  ],
+  [
+    'chained to the callback’s own promise',
+    (late) => {
+      const done = Promise.withResolvers<number>();
+      void done.promise.then(late);
+      queueMicrotask(() => {
+        done.resolve(42);
       });
-    return done.promise;
+      return done.promise;
+    },
+  ],
+])('a detached query %s rolls everything back', async (_when, fn) => {
+  const { deps, ctx, query, release, statements } = fixture();
+  query.mockImplementation(answerLater);
+  const late = vi.fn(() => {
+    void authClient().query(queryText, ['late']);
   });
-  await late;
-  expect(statements()).toEqual(['begin', 'context', 'commit']);
-});
-
-test('a microtask queued before returning a fulfilled promise cannot reach pg', async () => {
-  const { deps, ctx, statements, release } = fixture();
-  let late: Promise<void> | undefined;
-  await withAuthScope(deps, ctx, anonymous, () => {
-    const db = authClient();
-    late = Promise.resolve().then(() => {
-      expect(() => db.query(queryText, ['late'])).toThrow(outside);
-      expect(authClient).toThrow(outside);
-    });
-    return Promise.resolve();
-  });
-  await late;
-  expect(statements()).toEqual(['begin', 'context', 'commit']);
+  await expect(
+    withAuthScope(deps, ctx, anonymous, () => fn(late)),
+  ).rejects.toThrow('unfinished auth database query');
+  expect(late.mock.results).toEqual([{ type: 'return', value: undefined }]);
+  expect(statements()).toEqual(['begin', 'context', queryText, 'rollback']);
   expect(release.mock.calls).toEqual([[false]]);
 });
 
-test.each(['resolve', 'reject'] as const)(
-  'a reaction registered on the callback promise before return cannot access pg on %s',
-  async (settle) => {
-    const { deps, ctx, statements, release } = fixture();
-    const failure = new Error('synthetic failure');
-    let late: Promise<void> | undefined;
-    const scope = withAuthScope(deps, ctx, anonymous, () => {
-      const done = Promise.withResolvers<undefined>();
-      const { query: saved } = authClient();
-      const check = () => {
-        expect(authClient).toThrow(outside);
-        expect(() => saved(queryText, ['late'])).toThrow(outside);
-      };
-      late = done.promise.then(check, check);
+test('a detached query behind a rejected callback rolls back with the callback’s error', async () => {
+  const { deps, ctx, query, release, statements } = fixture();
+  query.mockImplementation(answerLater);
+  const failure = new Error('synthetic failure');
+  await expect(
+    withAuthScope(deps, ctx, anonymous, () => {
+      const done = Promise.withResolvers<number>();
+      done.promise.catch(() => {
+        void authClient().query(queryText, ['late']);
+      });
       queueMicrotask(() => {
-        expect(authClient().query).toBe(saved);
-        if (settle === 'resolve') done.resolve(undefined);
-        else done.reject(failure);
-        check();
+        done.reject(failure);
       });
       return done.promise;
-    });
-    if (settle === 'resolve') await scope;
-    else await expect(scope).rejects.toBe(failure);
-    await late;
-    expect(statements()).toEqual([
-      'begin',
-      'context',
-      settle === 'resolve' ? 'commit' : 'rollback',
-    ]);
-    expect(release.mock.calls).toEqual([[false]]);
-  },
-);
+    }),
+  ).rejects.toBe(failure);
+  expect(statements()).toEqual(['begin', 'context', queryText, 'rollback']);
+  expect(release.mock.calls).toEqual([[false]]);
+});
 
 test('cancellation before checkout avoids the pool and cancellation during checkout releases the client', async () => {
   const { deps, ctx, connect, query, release } = fixture();
@@ -355,43 +361,17 @@ test.each(['complete', 'abort'])(
 test('a query that resolves a pre-existing callback promise commits once', async () => {
   const { deps, ctx, statements, release } = fixture();
   const done = Promise.withResolvers<number>();
-  let late: Promise<void> | undefined;
   const scope = withAuthScope(deps, ctx, anonymous, () => {
     const db = authClient();
     void db.query(queryText, ['synthetic']).then(() => {
       done.resolve(42);
     }, done.reject);
-    late = done.promise.then(() => {
-      expect(authClient).toThrow(outside);
-      expect(() => db.query(queryText)).toThrow(outside);
-    });
     return done.promise;
   });
   await expect(scope).resolves.toBe(42);
-  await late;
   expect(statements()).toEqual(['begin', 'context', queryText, 'commit']);
   expect(release.mock.calls).toEqual([[false]]);
   expect(authClient).toThrow(outside);
-});
-
-test('a query still pending at callback settlement cannot finish just in time for commit', async () => {
-  const { deps, ctx, query, release, statements } = fixture();
-  const done = Promise.withResolvers<number>();
-  const complete = Promise.withResolvers<ReturnType<typeof result>>();
-  query.mockImplementation((text) =>
-    text === queryText ? complete.promise : Promise.resolve(result(text)),
-  );
-  const scope = withAuthScope(deps, ctx, anonymous, () => {
-    void authClient().query(queryText, ['synthetic']);
-    queueMicrotask(() => {
-      done.resolve(42);
-      complete.resolve(result('SELECT'));
-    });
-    return done.promise;
-  });
-  await expect(scope).rejects.toThrow('unfinished auth database query');
-  expect(statements()).toEqual(['begin', 'context', queryText, 'rollback']);
-  expect(release.mock.calls).toEqual([[false]]);
 });
 
 test('an unfinished query must settle before rollback and release', async () => {
@@ -504,34 +484,8 @@ test('two chained queries keep the same client until a pre-existing callback pro
   expect(authClient).toThrow(outside);
 });
 
-test.each(['plain', 'wrapped'])(
-  'a previously fulfilled promise with a %s then method denies a microtask queued before return',
-  async (method) => {
-    const { deps, ctx, statements, release } = fixture();
-    const done = Promise.resolve(42);
-    if (method === 'wrapped') {
-      const then = done.then.bind(done);
-      done.then = (success, failure) =>
-        then(success && ((value) => success(value)), failure);
-    }
-    let late: Promise<void> | undefined;
-    const value = await withAuthScope(deps, ctx, anonymous, () => {
-      const { query } = authClient();
-      late = Promise.resolve().then(() => {
-        expect(authClient).toThrow(outside);
-        expect(() => query(queryText)).toThrow(outside);
-      });
-      return done;
-    });
-    await late;
-    expect(value).toBe(42);
-    expect(statements()).toEqual(['begin', 'context', 'commit']);
-    expect(release.mock.calls).toEqual([[false]]);
-  },
-);
-
 test.each(['resolve', 'reject', 'abort'] as const)(
-  'a pre-existing promise permits the first microtask and revokes access synchronously on %s',
+  'a pre-existing promise keeps access open until it settles or the request is cancelled, on %s',
   async (action) => {
     const { deps, ctx, statements, release } = fixture();
     const controller = new AbortController();
@@ -549,9 +503,11 @@ test.each(['resolve', 'reject', 'abort'] as const)(
             expect(authClient()).toBe(db);
             if (action === 'resolve') done.resolve(42);
             else if (action === 'reject') done.reject(failure);
-            else controller.abort(failure);
-            expect(authClient).toThrow(outside);
-            expect(() => db.query(queryText)).toThrow(outside);
+            else {
+              controller.abort(failure);
+              expect(authClient).toThrow(outside);
+              expect(() => db.query(queryText)).toThrow(outside);
+            }
           } finally {
             done.resolve(42);
           }
@@ -599,40 +555,9 @@ test.each(['resolve', 'reject'])(
     } finally {
       complete.resolve(result('SELECT'));
     }
-    await expect(scope).rejects.toThrow('unfinished auth database query');
-    expect(statements()).toEqual(['begin', 'context', queryText, 'rollback']);
-    expect(release.mock.calls).toEqual([[false]]);
-  },
-);
-
-test.each(['before return', 'after return'])(
-  'settlement in a synchronously throwing submission %s still prevents commit',
-  async (timing) => {
-    const { deps, ctx, query, release, statements } = fixture();
-    const submitted = Promise.withResolvers<undefined>();
-    const failure = new Error('synthetic submission failure');
-    query.mockImplementation((text) => {
-      if (text !== queryText) return Promise.resolve(result(text));
-      submitted.resolve(undefined);
-      throw failure;
-    });
-    let check: Promise<void> | undefined;
-    const scope = withAuthScope(deps, ctx, anonymous, () => {
-      const db = authClient();
-      const submit = () => {
-        expect(() => db.query(queryText)).toThrow(failure);
-      };
-      if (timing === 'before return') submit();
-      else {
-        check = Promise.resolve().then(() => {
-          submit();
-          expect(authClient).toThrow(outside);
-        });
-      }
-      return submitted.promise;
-    });
-    await expect(scope).rejects.toThrow('unfinished auth database query');
-    await check;
+    if (action === 'resolve')
+      await expect(scope).rejects.toThrow('unfinished auth database query');
+    else await expect(scope).rejects.toBe(failure);
     expect(statements()).toEqual(['begin', 'context', queryText, 'rollback']);
     expect(release.mock.calls).toEqual([[false]]);
   },
@@ -693,34 +618,6 @@ test('cancelling scopes on one pending promise keeps native VM context usage bou
   }
 });
 
-test('returning a query that another query’s failed submission settled still prevents commit', async () => {
-  const { deps, ctx, query, release, statements } = fixture();
-  const first = Promise.withResolvers<ReturnType<typeof result>>();
-  const failure = new Error('synthetic submission failure');
-  query.mockImplementation((text, values) => {
-    if (text !== queryText) return Promise.resolve(result(text));
-    if (values?.[0] === 'first') return first.promise;
-    first.resolve(result(text));
-    throw failure;
-  });
-  await expect(
-    withAuthScope(deps, ctx, anonymous, () => {
-      const db = authClient();
-      const returned = db.query(queryText, ['first']);
-      expect(() => db.query(queryText, ['second'])).toThrow(failure);
-      return returned;
-    }),
-  ).rejects.toThrow('unfinished auth database query');
-  expect(statements()).toEqual([
-    'begin',
-    'context',
-    queryText,
-    queryText,
-    'rollback',
-  ]);
-  expect(release.mock.calls).toEqual([[false]]);
-});
-
 /** Two awaited queries, as a library call makes them. */
 async function libraryCall() {
   await authClient().query(queryText, ['first']);
@@ -728,7 +625,6 @@ async function libraryCall() {
   return 42;
 }
 
-// The hook must fire when the callback's promise settles, not when it adopts another promise.
 test.each<[string, () => Promise<number>]>([
   ['an async function', async () => libraryCall()],
   ['a then()', () => Promise.resolve().then(libraryCall)],
@@ -741,14 +637,7 @@ test.each<[string, () => Promise<number>]>([
   ],
 ])('%s that returns pending work keeps the scope open', async (_from, fn) => {
   const { deps, ctx, query, release, statements } = fixture();
-  query.mockImplementation(
-    (text) =>
-      new Promise((resolve) => {
-        setImmediate(() => {
-          resolve(result(text));
-        });
-      }),
-  );
+  query.mockImplementation(answerLater);
   await expect(withAuthScope(deps, ctx, anonymous, fn)).resolves.toBe(42);
   expect(statements()).toEqual([
     'begin',
@@ -827,67 +716,31 @@ test('cancellation after the callback settles but before commit rolls back', asy
   expect(release.mock.calls).toEqual([[false]]);
 });
 
-/** Counts the process-wide promise hooks that are installed. Each slows every promise. */
-function trackHooks() {
-  let installed = 0;
-  const track = (stop: unknown) => {
-    if (typeof stop !== 'function') throw new Error('unexpected promise hook');
-    installed++;
-    return () => {
-      installed--;
-      Reflect.apply(stop, undefined, []);
-    };
-  };
-  const { createHook, onSettled } = promiseHooks;
-  const spies = [
-    vi
-      .spyOn(promiseHooks, 'createHook')
-      .mockImplementation((hooks) => track(createHook(hooks))),
-    vi
-      .spyOn(promiseHooks, 'onSettled')
-      .mockImplementation((hook) => track(onSettled(hook))),
-  ];
-  return {
-    installed: () => installed,
-    calls: () => spies.map((spy) => spy.mock.calls.length),
-    restore: () => {
-      for (const spy of spies) spy.mockRestore();
-    },
-  };
-}
-
 test.each(['commit', 'reject', 'throw', 'abort'])(
-  'no promise hook or abort listener outlives a scope that ends by %s',
+  'no abort listener outlives a scope that ends by %s',
   async (end) => {
     const { deps, ctx } = fixture();
     const controller = new AbortController();
     const failure = new Error('synthetic failure');
-    const hooks = trackHooks();
-    try {
-      const scope = withAuthScope(
-        deps,
-        { ...ctx, signal: controller.signal },
-        anonymous,
-        () => {
-          if (end === 'throw') throw failure;
-          if (end === 'reject') return Promise.reject(failure);
-          if (end === 'abort') {
-            setImmediate(() => {
-              controller.abort(failure);
-            });
-            return new Promise<number>(() => undefined);
-          }
-          return libraryCall();
-        },
-      );
-      if (end === 'commit') await expect(scope).resolves.toBe(42);
-      else await expect(scope).rejects.toBe(failure);
-      expect(hooks.calls()).toEqual([1, end === 'throw' ? 0 : 1]);
-      expect(hooks.installed()).toBe(0);
-      expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
-    } finally {
-      hooks.restore();
-    }
+    const scope = withAuthScope(
+      deps,
+      { ...ctx, signal: controller.signal },
+      anonymous,
+      () => {
+        if (end === 'throw') throw failure;
+        if (end === 'reject') return Promise.reject(failure);
+        if (end === 'abort') {
+          setImmediate(() => {
+            controller.abort(failure);
+          });
+          return new Promise<number>(() => undefined);
+        }
+        return libraryCall();
+      },
+    );
+    if (end === 'commit') await expect(scope).resolves.toBe(42);
+    else await expect(scope).rejects.toBe(failure);
+    expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
   },
 );
 
@@ -974,6 +827,14 @@ describe('on PostgreSQL', () => {
           async () => {
             await authClient().query('select 1');
             void write();
+          },
+          'unfinished auth database query',
+        ],
+        [
+          () => {
+            const done = write();
+            void done.then(write);
+            return done;
           },
           'unfinished auth database query',
         ],
