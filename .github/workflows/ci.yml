@@ -40,6 +40,7 @@ jobs:
   # The tests, split across runners. A new package lands in `rest`. The reference-size seeding tests
   # are in scale.yml instead.
   test-shard:
+    name: test-shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
