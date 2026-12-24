@@ -19,8 +19,12 @@ import {
   escalationStep,
 } from '../schema/attendance-policy.ts';
 import { event, eventType, production } from '../schema/schedule.ts';
-import { encodeInstant } from '../temporal.ts';
-import { countedAttendance, recordedAsOf } from './attendance.ts';
+import { encodeInstant, type InstantRange } from '../temporal.ts';
+import {
+  absencePointsSql,
+  countedAttendance,
+  recordedAsOf,
+} from './attendance.ts';
 import { effectiveRosterStatuses, type At, type Ref } from './rosters.ts';
 import { effectiveWeight } from './schedule.ts';
 
@@ -34,6 +38,50 @@ export function policyPhaseSql(startsAt: SQL, endsAt: SQL, at: At): SQL {
   const instant = instantOf(at);
   return sql`(case when ${endsAt} <= ${instant} then 'past'
     when ${startsAt} <= ${instant} then 'in_progress' else 'future' end)`;
+}
+
+/** Decision 2: a production's event counts unless cancelled, or its type doesn't track attendance. */
+const countedEvent = (status: SQL, tracksAttendance: SQL): SQL =>
+  sql`${status} <> 'cancelled' and ${tracksAttendance}`;
+
+/**
+ * A parenthesized subquery of `(event_id, production_id, starts_at, ends_at, weight)`: the counted
+ * events of an `AttendanceScore` scope (#119) that have started by `at`, as `policyFacts()`'s
+ * `scopeEvents`. Counted as `policyScopeEvents()` counts them (decision 2), so never standalone ones.
+ * `production` takes that production's events; `range` takes those of every production that start in
+ * `[from, to)`. A null production or range has none. `orgId` filters every table by tenant.
+ */
+export function attendanceScoreEvents(opts: {
+  scope: { production: string | null } | { range: InstantRange | null };
+  at: At;
+  orgId: SQL;
+}): SQL {
+  const bound = (at: InstantRange['to']) =>
+    sql`${at ? encodeInstant(at) : null}::timestamptz`;
+  let within: SQL;
+  if ('production' in opts.scope) {
+    within = sql`ps_event.production_id = ${opts.scope.production}::uuid`;
+  } else {
+    const from = bound(opts.scope.range?.from ?? null);
+    const to = bound(opts.scope.range?.to ?? null);
+    within = sql`${from} is not null and ps_event.starts_at >= ${from}
+      and (${to} is null or ps_event.starts_at < ${to})`;
+  }
+  const weight = effectiveWeight(
+    { weightOverride: sql`ps_event.weight_override` },
+    { defaultWeight: sql`ps_type.default_weight` },
+  );
+  return sql`(select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
+      ps_event.ends_at, ${weight} as weight
+    from ${event} ps_event
+    join ${production} ps_production
+      on ps_production.org_id = ps_event.org_id and ps_production.id = ps_event.production_id
+    join ${eventType} ps_type
+      on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
+    where ps_event.org_id = ${opts.orgId} and ps_production.org_id = ${opts.orgId}
+      and ps_type.org_id = ${opts.orgId}
+      and ${countedEvent(sql`ps_event.status`, sql`ps_type.tracks_attendance`)}
+      and ps_event.starts_at <= ${instantOf(opts.at)} and ${within})`;
 }
 
 /**
@@ -81,7 +129,7 @@ export function policyScopeEvents(opts: {
     join ${eventType} ps_type
       on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
     where ps_anchor.org_id = public.tactus_org_id() and ps_anchor.id = ${anchor}
-      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance and ${within})`;
+      and ${countedEvent(sql`ps_event.status`, sql`ps_type.tracks_attendance`)} and ${within})`;
 }
 
 /**
@@ -94,16 +142,26 @@ export function policyScopeEvents(opts: {
  *
  * Marks and RSVPs are visible by `recordedAsOf()` at `at`, so imported RSVPs always are. `rsvp_prior`
  * (decision 6) is true for a visible `no` that was recorded by the event's start, or imported.
- * `at` may be a column expression (join this `LATERAL` then).
+ * `at` may be a column expression (join this `LATERAL` then). `orgPersonId` keeps one person's rows,
+ * and `orgId` filters every table by tenant explicitly.
  */
 export function policyFacts(opts: {
   scopeEvents: SQL;
   at: At;
   rounding: AbsenceRounding | SQL;
+  orgPersonId?: string | SQL;
+  orgId?: SQL;
 }): SQL {
-  const marks = countedAttendance({ rounding: opts.rounding });
+  const filters = {
+    ...(opts.orgPersonId === undefined
+      ? {}
+      : { orgPersonId: opts.orgPersonId }),
+    ...(opts.orgId === undefined ? {} : { orgId: opts.orgId }),
+  };
+  const marks = countedAttendance({ rounding: opts.rounding, ...filters });
   const statuses = effectiveRosterStatuses({
     eventId: sql`pf_event.event_id`,
+    ...filters,
   });
   const markAsOf = recordedAsOf(
     {
@@ -144,8 +202,31 @@ export function policyFacts(opts: {
         on pf_mark.org_person_id = pf_expected.org_person_id
     ) pf_row on true
     left join ${rsvp} pf_rsvp
-      on pf_rsvp.org_id = public.tactus_org_id() and pf_rsvp.event_id = pf_event.event_id
+      on pf_rsvp.org_id = ${opts.orgId ?? sql`public.tactus_org_id()`} and pf_rsvp.event_id = pf_event.event_id
       and pf_rsvp.org_person_id = pf_row.org_person_id and ${rsvpAsOf})`;
+}
+
+/**
+ * A parenthesized subquery of `(org_person_id, event_id, weight, credit, points)`: the `policyFacts()`
+ * rows that score so far (decision 4). A visible mark scores its own credit (NULL: not counted) and
+ * points; an expected person with no mark at a past event has an unmarked absence, credit 0. An
+ * in-progress or future event without a mark scores nothing. `scopeEvents` must hold no future event
+ * for this to be "so far": a mark on one would score.
+ */
+export function policyScores(opts: Parameters<typeof policyFacts>[0]): SQL {
+  const unmarked = absencePointsSql(
+    sql`0::numeric`,
+    sql`pf_fact.weight`,
+    opts.rounding,
+  );
+  return sql`(select pf_fact.org_person_id, pf_fact.event_id, pf_fact.weight,
+      case when pf_fact.mark_value_def_id is null then 0::numeric
+        else pf_fact.mark_credit end as credit,
+      case when pf_fact.mark_value_def_id is null then ${unmarked}
+        else pf_fact.mark_points end as points
+    from ${policyFacts(opts)} pf_fact
+    where pf_fact.mark_value_def_id is not null
+      or (pf_fact.expected and pf_fact.phase = 'past'))`;
 }
 
 /** `'3.00'` as `'3'`, so a stored threshold reads back as it was written. */

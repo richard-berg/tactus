@@ -4,6 +4,7 @@ import {
   type DbExecutor,
   decodeInstant,
   decodePlainDate,
+  getOrgSettings,
   productionAnchors,
   productionSpans,
   schema,
@@ -99,6 +100,7 @@ export async function loadAudienceCatalog(
     .from(schema.org)
     .where(eq(schema.org.id, args.orgId));
   if (!org) throw new AudienceError('unknownReference');
+  const { absenceRounding } = await getOrgSettings(db);
   const ensembles = await db
     .select({ id: schema.ensemble.id, isDefault: schema.ensemble.isDefault })
     .from(schema.ensemble)
@@ -306,6 +308,7 @@ export async function loadAudienceCatalog(
   return {
     orgId: args.orgId,
     timeZone: org.timeZone,
+    absenceRounding,
     defaultEnsembleId:
       ensembles.find((ensemble) => ensemble.isDefault)?.id ?? null,
     ensembles,

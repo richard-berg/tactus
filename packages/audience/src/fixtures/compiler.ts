@@ -5,7 +5,7 @@ import {
   type CustomFieldType,
   type Expr,
 } from '@tactus/domain';
-import type { ResolvedExpr, ResolvedTime } from '../types.ts';
+import type { EvaluationTime, ResolvedExpr, ResolvedTime } from '../types.ts';
 import { catalog, expression, id, instant, section } from './catalog.ts';
 import { resolveAudience } from '../resolve.ts';
 
@@ -138,7 +138,87 @@ const eventCases: [string, ResolvedExpr][] = [
     { kind: 'auditionStage', category: 'accepted', season: id(101) },
   ],
 ];
+const atFact = { kind: 'atFact' } as const;
+const scoreCases = (['absencePoints', 'credit', 'rate'] as const).flatMap(
+  (measure) =>
+    (['range', 'production'] as const).map((scope): [string, ResolvedExpr] => [
+      `attendanceScore-${measure}-${scope}`,
+      {
+        kind: 'attendanceScore',
+        scope:
+          scope === 'range'
+            ? { from: now.subtract({ hours: 24 }), to: now }
+            : { kind: 'production', production: id(201) },
+        measure,
+        ...(measure === 'absencePoints' ? {} : { weighted: true }),
+        rounding: 'floor',
+        op: 'gte',
+        n: 0.5,
+        evalAt,
+      },
+    ]),
+);
+/** Every operand that takes `at` or `evalAt`, at the fact, and one explicit `now`. */
+const atFactWhere: ResolvedExpr = {
+  kind: 'and',
+  of: [
+    { kind: 'inSection', section: id(10), at: atFact },
+    { kind: 'inGroup', group: id(20), manual: true, at: atFact },
+    { kind: 'holdsPosition', position: id(30), at: atFact },
+    { kind: 'hasRole', role: 'section_leader', at: atFact },
+    {
+      kind: 'roster',
+      production: id(201),
+      // Not `on_roster`, which `performed`'s own template names.
+      state: { category: 'candidate' },
+      at: atFact,
+    },
+    {
+      kind: 'inGroup',
+      group: id(21),
+      at: atFact,
+      expanded: {
+        kind: 'or',
+        of: [
+          {
+            kind: 'rsvp',
+            target: { event: id(1200) },
+            values: ['yes'],
+            evalAt: atFact,
+          },
+          {
+            kind: 'notResponded',
+            target: { production: id(201), match: 'any', upcoming: true },
+            evalAt: atFact,
+          },
+          {
+            kind: 'attended',
+            event: id(1200),
+            values: { categories: ['present'] },
+            evalAt: atFact,
+          },
+        ],
+      },
+    },
+    { kind: 'inSection', section: id(10), at: evalAt },
+  ],
+};
+const performedCases = [undefined, atFactWhere].map(
+  (where): [string, ResolvedExpr] => [
+    where ? 'performed-where' : 'performed',
+    {
+      kind: 'performed',
+      within: { from: now.subtract({ hours: 24 }), to: now },
+      ...(where ? { where } : {}),
+      op: 'gte',
+      n: 2,
+      evalAt,
+    },
+  ],
+);
 export const compilerCases: [string, ResolvedExpr][] = [
+  ...scoreCases,
+  ...performedCases,
   ['people', resolve({ kind: 'people', ids: [id(500)] })],
   ['section-instant', resolve(section)],
   [
@@ -180,6 +260,11 @@ export function changeTime(time: ResolvedTime): ResolvedTime {
   return time.kind === 'range'
     ? { kind: 'range', range: null }
     : { kind: 'instant', at: time.at.add({ hours: 2 }) };
+}
+function changeEvalAt(time: EvaluationTime): EvaluationTime {
+  return time.kind === 'atFact'
+    ? time
+    : { kind: 'instant', at: time.at.add({ hours: 1 }) };
 }
 function changedTest(
   test: CustomFieldTest,
@@ -244,7 +329,12 @@ export function changeLiterals(node: ResolvedExpr): ResolvedExpr {
         at: changeTime(node.at),
         state:
           'category' in node.state
-            ? { category: 'candidate' }
+            ? {
+                category:
+                  node.state.category === 'candidate'
+                    ? 'off_roster'
+                    : 'candidate',
+              }
             : { stateDef: id(41) },
       };
     case 'rsvp':
@@ -255,7 +345,7 @@ export function changeLiterals(node: ResolvedExpr): ResolvedExpr {
             ? { event: id(1201) }
             : { ...node.target, production: null },
         values: ['no', 'maybe'],
-        evalAt: { kind: 'instant', at: now.add({ hours: 1 }) },
+        evalAt: changeEvalAt(node.evalAt),
       };
     case 'notResponded':
       return {
@@ -264,7 +354,7 @@ export function changeLiterals(node: ResolvedExpr): ResolvedExpr {
           'event' in node.target
             ? { event: id(1201) }
             : { ...node.target, production: null },
-        evalAt: { kind: 'instant', at: now.add({ hours: 1 }) },
+        evalAt: changeEvalAt(node.evalAt),
       };
     case 'attended':
       return {
@@ -274,7 +364,27 @@ export function changeLiterals(node: ResolvedExpr): ResolvedExpr {
           'categories' in node.values
             ? { categories: ['absent', 'partial'] }
             : { valueDefs: [id(51), id(52)] },
-        evalAt: { kind: 'instant', at: now.add({ hours: 1 }) },
+        evalAt: changeEvalAt(node.evalAt),
+      };
+    case 'attendanceScore':
+      return {
+        ...node,
+        scope:
+          node.scope && 'kind' in node.scope
+            ? { ...node.scope, production: null }
+            : null,
+        ...(node.weighted === undefined ? {} : { weighted: !node.weighted }),
+        rounding: node.rounding === 'floor' ? 'none' : 'floor',
+        n: node.n + 0.25,
+        evalAt: changeEvalAt(node.evalAt),
+      };
+    case 'performed':
+      return {
+        ...node,
+        within: null,
+        ...(node.where ? { where: changeLiterals(node.where) } : {}),
+        n: node.n + 1,
+        evalAt: changeEvalAt(node.evalAt),
       };
     case 'auditionStage':
       return {

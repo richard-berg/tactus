@@ -104,7 +104,9 @@ export async function getOrgLifecycle(
 }
 
 /** The current tenant's settings. Throws `NoCurrentOrgError` if no tenant is set or it has no settings row. */
-export async function getOrgSettings(db: DbExecutor): Promise<OrgSettings> {
+export async function getOrgSettings(
+  db: Pick<DbExecutor, 'select'>,
+): Promise<OrgSettings> {
   const [row] = await db
     .select({
       rsvpPartialEnabled: orgSettings.rsvpPartialEnabled,

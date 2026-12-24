@@ -1,5 +1,584 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`compiler SQL security contract > attendanceScore-absencePoints-production: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-absencePoints-production 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (coalesce((select coalesce(sum(aud_score.points), 0) from (select pf_fact.org_person_id, pf_fact.event_id, pf_fact.weight,
+      case when pf_fact.mark_value_def_id is null then 0::numeric
+        else pf_fact.mark_credit end as credit,
+      case when pf_fact.mark_value_def_id is null then (case when 0::numeric is null then 0::numeric
+    when $2::text = 'floor' then floor((1 - 0::numeric) * pf_fact.weight)
+    else (1 - 0::numeric) * pf_fact.weight end)
+        else pf_fact.mark_points end as points
+    from (select pf_row.org_person_id, pf_event.event_id, pf_row.expected,
+      (case when pf_event.ends_at <= $3::timestamptz then 'past'
+    when pf_event.starts_at <= $4::timestamptz then 'in_progress' else 'future' end) as phase,
+      pf_event.weight, pf_row.mark_value_def_id, pf_row.mark_category, pf_row.mark_credit,
+      pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
+      pf_rsvp.value as rsvp_value,
+      coalesce(pf_rsvp.value = 'no'
+        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        as rsvp_prior,
+      pf_rsvp.source as rsvp_source
+    from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
+      ps_event.ends_at, coalesce(ps_event.weight_override, ps_type.default_weight) as weight
+    from "event" ps_event
+    join "production" ps_production
+      on ps_production.org_id = ps_event.org_id and ps_production.id = ps_event.production_id
+    join "event_type" ps_type
+      on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
+    where ps_event.org_id = $5::uuid and ps_production.org_id = $6::uuid
+      and ps_type.org_id = $7::uuid
+      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and ps_event.starts_at <= $8::timestamptz and ps_event.production_id = $9::uuid) pf_event
+    join lateral (
+      select coalesce(pf_expected.org_person_id, pf_mark.org_person_id) as org_person_id,
+        pf_expected.org_person_id is not null as expected,
+        pf_mark.attendance_value_def_id as mark_value_def_id,
+        pf_mark.category as mark_category, pf_mark.credit as mark_credit,
+        pf_mark.flag_in_debrief as mark_flag_in_debrief, pf_mark.source as mark_source,
+        pf_mark.absence_points as mark_points
+      from (select pf_status.org_person_id from (select ers_person.org_person_id, ers_event.id as event_id, ers_event.production_id,
+      coalesce(ers_override.category, ers_state.category) as category,
+      ers_entry.roster_state_def_id,
+      case when ers_override.id is not null then 'override' else 'entry' end as source
+    from "event" ers_event
+    join lateral (
+      select ers_o.org_person_id from "roster_event_override" ers_o
+        where ers_o.org_id = ers_event.org_id and ers_o.event_id = ers_event.id
+          and ers_o.org_id = $10::uuid
+      union
+      select ers_e.org_person_id from "roster_entry" ers_e where "ers_e".org_id = ers_event.org_id
+      and "ers_e".production_id = ers_event.production_id
+      and "ers_e".valid_during @> ers_event.starts_at
+      and "ers_e".org_id = $11::uuid
+    ) ers_person on true
+    left join "roster_event_override" ers_override
+      on ers_override.org_id = ers_event.org_id and ers_override.event_id = ers_event.id
+      and ers_override.org_person_id = ers_person.org_person_id
+      and ers_override.org_id = $12::uuid
+    left join "roster_entry" ers_entry
+      on ers_entry.org_person_id = ers_person.org_person_id and "ers_entry".org_id = ers_event.org_id
+      and "ers_entry".production_id = ers_event.production_id
+      and "ers_entry".valid_during @> ers_event.starts_at
+      and "ers_entry".org_id = $13::uuid
+    left join "roster_state_def" ers_state
+      on ers_state.org_id = ers_entry.org_id and ers_state.id = ers_entry.roster_state_def_id
+      and ers_state.org_id = $14::uuid
+    where ers_event.production_id is not null
+      and ers_event.org_id = $15::uuid
+      and ers_event.id = pf_event.event_id
+      
+      and ers_person.org_person_id = "op"."id") pf_status
+          where pf_status.category = 'on_roster') pf_expected
+      full join (select pf_counted.* from (select a.org_person_id, a.event_id, a.attendance_value_def_id, d.category, d.credit,
+      coalesce(e.weight_override, t.default_weight) as weight,
+      (case when d.credit is null then 0::numeric
+    when $16::text = 'floor' then floor((1 - d.credit) * coalesce(e.weight_override, t.default_weight))
+    else (1 - d.credit) * coalesce(e.weight_override, t.default_weight) end) as absence_points,
+      (d.credit * coalesce(e.weight_override, t.default_weight)) as weighted_credit,
+      d.flag_in_debrief, a.source, a.recorded_at
+    from "attendance" a
+    join "event" e on e.org_id = a.org_id and e.id = a.event_id
+    join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
+    join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
+    where e.status <> 'cancelled' and t.tracks_attendance
+      and a.org_id = $17::uuid and e.org_id = $18::uuid
+        and t.org_id = $19::uuid and d.org_id = $20::uuid
+      
+      and a.org_person_id = "op"."id") pf_counted
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $21::timestamptz)) pf_mark
+        on pf_mark.org_person_id = pf_expected.org_person_id
+    ) pf_row on true
+    left join "rsvp" pf_rsvp
+      on pf_rsvp.org_id = $22::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $23::timestamptz or pf_rsvp.source = 'import')) pf_fact
+    where pf_fact.mark_value_def_id is not null
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $24::numeric, false)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > attendanceScore-absencePoints-range: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-absencePoints-range 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (coalesce((select coalesce(sum(aud_score.points), 0) from (select pf_fact.org_person_id, pf_fact.event_id, pf_fact.weight,
+      case when pf_fact.mark_value_def_id is null then 0::numeric
+        else pf_fact.mark_credit end as credit,
+      case when pf_fact.mark_value_def_id is null then (case when 0::numeric is null then 0::numeric
+    when $2::text = 'floor' then floor((1 - 0::numeric) * pf_fact.weight)
+    else (1 - 0::numeric) * pf_fact.weight end)
+        else pf_fact.mark_points end as points
+    from (select pf_row.org_person_id, pf_event.event_id, pf_row.expected,
+      (case when pf_event.ends_at <= $3::timestamptz then 'past'
+    when pf_event.starts_at <= $4::timestamptz then 'in_progress' else 'future' end) as phase,
+      pf_event.weight, pf_row.mark_value_def_id, pf_row.mark_category, pf_row.mark_credit,
+      pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
+      pf_rsvp.value as rsvp_value,
+      coalesce(pf_rsvp.value = 'no'
+        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        as rsvp_prior,
+      pf_rsvp.source as rsvp_source
+    from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
+      ps_event.ends_at, coalesce(ps_event.weight_override, ps_type.default_weight) as weight
+    from "event" ps_event
+    join "production" ps_production
+      on ps_production.org_id = ps_event.org_id and ps_production.id = ps_event.production_id
+    join "event_type" ps_type
+      on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
+    where ps_event.org_id = $5::uuid and ps_production.org_id = $6::uuid
+      and ps_type.org_id = $7::uuid
+      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and ps_event.starts_at <= $8::timestamptz and $9::timestamptz is not null and ps_event.starts_at >= $10::timestamptz
+      and ($11::timestamptz is null or ps_event.starts_at < $12::timestamptz)) pf_event
+    join lateral (
+      select coalesce(pf_expected.org_person_id, pf_mark.org_person_id) as org_person_id,
+        pf_expected.org_person_id is not null as expected,
+        pf_mark.attendance_value_def_id as mark_value_def_id,
+        pf_mark.category as mark_category, pf_mark.credit as mark_credit,
+        pf_mark.flag_in_debrief as mark_flag_in_debrief, pf_mark.source as mark_source,
+        pf_mark.absence_points as mark_points
+      from (select pf_status.org_person_id from (select ers_person.org_person_id, ers_event.id as event_id, ers_event.production_id,
+      coalesce(ers_override.category, ers_state.category) as category,
+      ers_entry.roster_state_def_id,
+      case when ers_override.id is not null then 'override' else 'entry' end as source
+    from "event" ers_event
+    join lateral (
+      select ers_o.org_person_id from "roster_event_override" ers_o
+        where ers_o.org_id = ers_event.org_id and ers_o.event_id = ers_event.id
+          and ers_o.org_id = $13::uuid
+      union
+      select ers_e.org_person_id from "roster_entry" ers_e where "ers_e".org_id = ers_event.org_id
+      and "ers_e".production_id = ers_event.production_id
+      and "ers_e".valid_during @> ers_event.starts_at
+      and "ers_e".org_id = $14::uuid
+    ) ers_person on true
+    left join "roster_event_override" ers_override
+      on ers_override.org_id = ers_event.org_id and ers_override.event_id = ers_event.id
+      and ers_override.org_person_id = ers_person.org_person_id
+      and ers_override.org_id = $15::uuid
+    left join "roster_entry" ers_entry
+      on ers_entry.org_person_id = ers_person.org_person_id and "ers_entry".org_id = ers_event.org_id
+      and "ers_entry".production_id = ers_event.production_id
+      and "ers_entry".valid_during @> ers_event.starts_at
+      and "ers_entry".org_id = $16::uuid
+    left join "roster_state_def" ers_state
+      on ers_state.org_id = ers_entry.org_id and ers_state.id = ers_entry.roster_state_def_id
+      and ers_state.org_id = $17::uuid
+    where ers_event.production_id is not null
+      and ers_event.org_id = $18::uuid
+      and ers_event.id = pf_event.event_id
+      
+      and ers_person.org_person_id = "op"."id") pf_status
+          where pf_status.category = 'on_roster') pf_expected
+      full join (select pf_counted.* from (select a.org_person_id, a.event_id, a.attendance_value_def_id, d.category, d.credit,
+      coalesce(e.weight_override, t.default_weight) as weight,
+      (case when d.credit is null then 0::numeric
+    when $19::text = 'floor' then floor((1 - d.credit) * coalesce(e.weight_override, t.default_weight))
+    else (1 - d.credit) * coalesce(e.weight_override, t.default_weight) end) as absence_points,
+      (d.credit * coalesce(e.weight_override, t.default_weight)) as weighted_credit,
+      d.flag_in_debrief, a.source, a.recorded_at
+    from "attendance" a
+    join "event" e on e.org_id = a.org_id and e.id = a.event_id
+    join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
+    join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
+    where e.status <> 'cancelled' and t.tracks_attendance
+      and a.org_id = $20::uuid and e.org_id = $21::uuid
+        and t.org_id = $22::uuid and d.org_id = $23::uuid
+      
+      and a.org_person_id = "op"."id") pf_counted
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $24::timestamptz)) pf_mark
+        on pf_mark.org_person_id = pf_expected.org_person_id
+    ) pf_row on true
+    left join "rsvp" pf_rsvp
+      on pf_rsvp.org_id = $25::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $26::timestamptz or pf_rsvp.source = 'import')) pf_fact
+    where pf_fact.mark_value_def_id is not null
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $27::numeric, false)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > attendanceScore-credit-production: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-credit-production 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (coalesce((select coalesce(sum(aud_score.credit * (case when $2::boolean then aud_score.weight else 1 end)), 0) from (select pf_fact.org_person_id, pf_fact.event_id, pf_fact.weight,
+      case when pf_fact.mark_value_def_id is null then 0::numeric
+        else pf_fact.mark_credit end as credit,
+      case when pf_fact.mark_value_def_id is null then (case when 0::numeric is null then 0::numeric
+    when $3::text = 'floor' then floor((1 - 0::numeric) * pf_fact.weight)
+    else (1 - 0::numeric) * pf_fact.weight end)
+        else pf_fact.mark_points end as points
+    from (select pf_row.org_person_id, pf_event.event_id, pf_row.expected,
+      (case when pf_event.ends_at <= $4::timestamptz then 'past'
+    when pf_event.starts_at <= $5::timestamptz then 'in_progress' else 'future' end) as phase,
+      pf_event.weight, pf_row.mark_value_def_id, pf_row.mark_category, pf_row.mark_credit,
+      pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
+      pf_rsvp.value as rsvp_value,
+      coalesce(pf_rsvp.value = 'no'
+        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        as rsvp_prior,
+      pf_rsvp.source as rsvp_source
+    from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
+      ps_event.ends_at, coalesce(ps_event.weight_override, ps_type.default_weight) as weight
+    from "event" ps_event
+    join "production" ps_production
+      on ps_production.org_id = ps_event.org_id and ps_production.id = ps_event.production_id
+    join "event_type" ps_type
+      on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
+    where ps_event.org_id = $6::uuid and ps_production.org_id = $7::uuid
+      and ps_type.org_id = $8::uuid
+      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and ps_event.starts_at <= $9::timestamptz and ps_event.production_id = $10::uuid) pf_event
+    join lateral (
+      select coalesce(pf_expected.org_person_id, pf_mark.org_person_id) as org_person_id,
+        pf_expected.org_person_id is not null as expected,
+        pf_mark.attendance_value_def_id as mark_value_def_id,
+        pf_mark.category as mark_category, pf_mark.credit as mark_credit,
+        pf_mark.flag_in_debrief as mark_flag_in_debrief, pf_mark.source as mark_source,
+        pf_mark.absence_points as mark_points
+      from (select pf_status.org_person_id from (select ers_person.org_person_id, ers_event.id as event_id, ers_event.production_id,
+      coalesce(ers_override.category, ers_state.category) as category,
+      ers_entry.roster_state_def_id,
+      case when ers_override.id is not null then 'override' else 'entry' end as source
+    from "event" ers_event
+    join lateral (
+      select ers_o.org_person_id from "roster_event_override" ers_o
+        where ers_o.org_id = ers_event.org_id and ers_o.event_id = ers_event.id
+          and ers_o.org_id = $11::uuid
+      union
+      select ers_e.org_person_id from "roster_entry" ers_e where "ers_e".org_id = ers_event.org_id
+      and "ers_e".production_id = ers_event.production_id
+      and "ers_e".valid_during @> ers_event.starts_at
+      and "ers_e".org_id = $12::uuid
+    ) ers_person on true
+    left join "roster_event_override" ers_override
+      on ers_override.org_id = ers_event.org_id and ers_override.event_id = ers_event.id
+      and ers_override.org_person_id = ers_person.org_person_id
+      and ers_override.org_id = $13::uuid
+    left join "roster_entry" ers_entry
+      on ers_entry.org_person_id = ers_person.org_person_id and "ers_entry".org_id = ers_event.org_id
+      and "ers_entry".production_id = ers_event.production_id
+      and "ers_entry".valid_during @> ers_event.starts_at
+      and "ers_entry".org_id = $14::uuid
+    left join "roster_state_def" ers_state
+      on ers_state.org_id = ers_entry.org_id and ers_state.id = ers_entry.roster_state_def_id
+      and ers_state.org_id = $15::uuid
+    where ers_event.production_id is not null
+      and ers_event.org_id = $16::uuid
+      and ers_event.id = pf_event.event_id
+      
+      and ers_person.org_person_id = "op"."id") pf_status
+          where pf_status.category = 'on_roster') pf_expected
+      full join (select pf_counted.* from (select a.org_person_id, a.event_id, a.attendance_value_def_id, d.category, d.credit,
+      coalesce(e.weight_override, t.default_weight) as weight,
+      (case when d.credit is null then 0::numeric
+    when $17::text = 'floor' then floor((1 - d.credit) * coalesce(e.weight_override, t.default_weight))
+    else (1 - d.credit) * coalesce(e.weight_override, t.default_weight) end) as absence_points,
+      (d.credit * coalesce(e.weight_override, t.default_weight)) as weighted_credit,
+      d.flag_in_debrief, a.source, a.recorded_at
+    from "attendance" a
+    join "event" e on e.org_id = a.org_id and e.id = a.event_id
+    join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
+    join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
+    where e.status <> 'cancelled' and t.tracks_attendance
+      and a.org_id = $18::uuid and e.org_id = $19::uuid
+        and t.org_id = $20::uuid and d.org_id = $21::uuid
+      
+      and a.org_person_id = "op"."id") pf_counted
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $22::timestamptz)) pf_mark
+        on pf_mark.org_person_id = pf_expected.org_person_id
+    ) pf_row on true
+    left join "rsvp" pf_rsvp
+      on pf_rsvp.org_id = $23::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $24::timestamptz or pf_rsvp.source = 'import')) pf_fact
+    where pf_fact.mark_value_def_id is not null
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $25::numeric, false)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > attendanceScore-credit-range: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-credit-range 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (coalesce((select coalesce(sum(aud_score.credit * (case when $2::boolean then aud_score.weight else 1 end)), 0) from (select pf_fact.org_person_id, pf_fact.event_id, pf_fact.weight,
+      case when pf_fact.mark_value_def_id is null then 0::numeric
+        else pf_fact.mark_credit end as credit,
+      case when pf_fact.mark_value_def_id is null then (case when 0::numeric is null then 0::numeric
+    when $3::text = 'floor' then floor((1 - 0::numeric) * pf_fact.weight)
+    else (1 - 0::numeric) * pf_fact.weight end)
+        else pf_fact.mark_points end as points
+    from (select pf_row.org_person_id, pf_event.event_id, pf_row.expected,
+      (case when pf_event.ends_at <= $4::timestamptz then 'past'
+    when pf_event.starts_at <= $5::timestamptz then 'in_progress' else 'future' end) as phase,
+      pf_event.weight, pf_row.mark_value_def_id, pf_row.mark_category, pf_row.mark_credit,
+      pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
+      pf_rsvp.value as rsvp_value,
+      coalesce(pf_rsvp.value = 'no'
+        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        as rsvp_prior,
+      pf_rsvp.source as rsvp_source
+    from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
+      ps_event.ends_at, coalesce(ps_event.weight_override, ps_type.default_weight) as weight
+    from "event" ps_event
+    join "production" ps_production
+      on ps_production.org_id = ps_event.org_id and ps_production.id = ps_event.production_id
+    join "event_type" ps_type
+      on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
+    where ps_event.org_id = $6::uuid and ps_production.org_id = $7::uuid
+      and ps_type.org_id = $8::uuid
+      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and ps_event.starts_at <= $9::timestamptz and $10::timestamptz is not null and ps_event.starts_at >= $11::timestamptz
+      and ($12::timestamptz is null or ps_event.starts_at < $13::timestamptz)) pf_event
+    join lateral (
+      select coalesce(pf_expected.org_person_id, pf_mark.org_person_id) as org_person_id,
+        pf_expected.org_person_id is not null as expected,
+        pf_mark.attendance_value_def_id as mark_value_def_id,
+        pf_mark.category as mark_category, pf_mark.credit as mark_credit,
+        pf_mark.flag_in_debrief as mark_flag_in_debrief, pf_mark.source as mark_source,
+        pf_mark.absence_points as mark_points
+      from (select pf_status.org_person_id from (select ers_person.org_person_id, ers_event.id as event_id, ers_event.production_id,
+      coalesce(ers_override.category, ers_state.category) as category,
+      ers_entry.roster_state_def_id,
+      case when ers_override.id is not null then 'override' else 'entry' end as source
+    from "event" ers_event
+    join lateral (
+      select ers_o.org_person_id from "roster_event_override" ers_o
+        where ers_o.org_id = ers_event.org_id and ers_o.event_id = ers_event.id
+          and ers_o.org_id = $14::uuid
+      union
+      select ers_e.org_person_id from "roster_entry" ers_e where "ers_e".org_id = ers_event.org_id
+      and "ers_e".production_id = ers_event.production_id
+      and "ers_e".valid_during @> ers_event.starts_at
+      and "ers_e".org_id = $15::uuid
+    ) ers_person on true
+    left join "roster_event_override" ers_override
+      on ers_override.org_id = ers_event.org_id and ers_override.event_id = ers_event.id
+      and ers_override.org_person_id = ers_person.org_person_id
+      and ers_override.org_id = $16::uuid
+    left join "roster_entry" ers_entry
+      on ers_entry.org_person_id = ers_person.org_person_id and "ers_entry".org_id = ers_event.org_id
+      and "ers_entry".production_id = ers_event.production_id
+      and "ers_entry".valid_during @> ers_event.starts_at
+      and "ers_entry".org_id = $17::uuid
+    left join "roster_state_def" ers_state
+      on ers_state.org_id = ers_entry.org_id and ers_state.id = ers_entry.roster_state_def_id
+      and ers_state.org_id = $18::uuid
+    where ers_event.production_id is not null
+      and ers_event.org_id = $19::uuid
+      and ers_event.id = pf_event.event_id
+      
+      and ers_person.org_person_id = "op"."id") pf_status
+          where pf_status.category = 'on_roster') pf_expected
+      full join (select pf_counted.* from (select a.org_person_id, a.event_id, a.attendance_value_def_id, d.category, d.credit,
+      coalesce(e.weight_override, t.default_weight) as weight,
+      (case when d.credit is null then 0::numeric
+    when $20::text = 'floor' then floor((1 - d.credit) * coalesce(e.weight_override, t.default_weight))
+    else (1 - d.credit) * coalesce(e.weight_override, t.default_weight) end) as absence_points,
+      (d.credit * coalesce(e.weight_override, t.default_weight)) as weighted_credit,
+      d.flag_in_debrief, a.source, a.recorded_at
+    from "attendance" a
+    join "event" e on e.org_id = a.org_id and e.id = a.event_id
+    join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
+    join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
+    where e.status <> 'cancelled' and t.tracks_attendance
+      and a.org_id = $21::uuid and e.org_id = $22::uuid
+        and t.org_id = $23::uuid and d.org_id = $24::uuid
+      
+      and a.org_person_id = "op"."id") pf_counted
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $25::timestamptz)) pf_mark
+        on pf_mark.org_person_id = pf_expected.org_person_id
+    ) pf_row on true
+    left join "rsvp" pf_rsvp
+      on pf_rsvp.org_id = $26::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $27::timestamptz or pf_rsvp.source = 'import')) pf_fact
+    where pf_fact.mark_value_def_id is not null
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $28::numeric, false)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > attendanceScore-rate-production: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-rate-production 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (coalesce((select sum(aud_score.credit * (case when $2::boolean then aud_score.weight else 1 end)) / nullif(sum((case when $3::boolean then aud_score.weight else 1 end)) filter (where aud_score.credit is not null), 0) from (select pf_fact.org_person_id, pf_fact.event_id, pf_fact.weight,
+      case when pf_fact.mark_value_def_id is null then 0::numeric
+        else pf_fact.mark_credit end as credit,
+      case when pf_fact.mark_value_def_id is null then (case when 0::numeric is null then 0::numeric
+    when $4::text = 'floor' then floor((1 - 0::numeric) * pf_fact.weight)
+    else (1 - 0::numeric) * pf_fact.weight end)
+        else pf_fact.mark_points end as points
+    from (select pf_row.org_person_id, pf_event.event_id, pf_row.expected,
+      (case when pf_event.ends_at <= $5::timestamptz then 'past'
+    when pf_event.starts_at <= $6::timestamptz then 'in_progress' else 'future' end) as phase,
+      pf_event.weight, pf_row.mark_value_def_id, pf_row.mark_category, pf_row.mark_credit,
+      pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
+      pf_rsvp.value as rsvp_value,
+      coalesce(pf_rsvp.value = 'no'
+        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        as rsvp_prior,
+      pf_rsvp.source as rsvp_source
+    from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
+      ps_event.ends_at, coalesce(ps_event.weight_override, ps_type.default_weight) as weight
+    from "event" ps_event
+    join "production" ps_production
+      on ps_production.org_id = ps_event.org_id and ps_production.id = ps_event.production_id
+    join "event_type" ps_type
+      on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
+    where ps_event.org_id = $7::uuid and ps_production.org_id = $8::uuid
+      and ps_type.org_id = $9::uuid
+      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and ps_event.starts_at <= $10::timestamptz and ps_event.production_id = $11::uuid) pf_event
+    join lateral (
+      select coalesce(pf_expected.org_person_id, pf_mark.org_person_id) as org_person_id,
+        pf_expected.org_person_id is not null as expected,
+        pf_mark.attendance_value_def_id as mark_value_def_id,
+        pf_mark.category as mark_category, pf_mark.credit as mark_credit,
+        pf_mark.flag_in_debrief as mark_flag_in_debrief, pf_mark.source as mark_source,
+        pf_mark.absence_points as mark_points
+      from (select pf_status.org_person_id from (select ers_person.org_person_id, ers_event.id as event_id, ers_event.production_id,
+      coalesce(ers_override.category, ers_state.category) as category,
+      ers_entry.roster_state_def_id,
+      case when ers_override.id is not null then 'override' else 'entry' end as source
+    from "event" ers_event
+    join lateral (
+      select ers_o.org_person_id from "roster_event_override" ers_o
+        where ers_o.org_id = ers_event.org_id and ers_o.event_id = ers_event.id
+          and ers_o.org_id = $12::uuid
+      union
+      select ers_e.org_person_id from "roster_entry" ers_e where "ers_e".org_id = ers_event.org_id
+      and "ers_e".production_id = ers_event.production_id
+      and "ers_e".valid_during @> ers_event.starts_at
+      and "ers_e".org_id = $13::uuid
+    ) ers_person on true
+    left join "roster_event_override" ers_override
+      on ers_override.org_id = ers_event.org_id and ers_override.event_id = ers_event.id
+      and ers_override.org_person_id = ers_person.org_person_id
+      and ers_override.org_id = $14::uuid
+    left join "roster_entry" ers_entry
+      on ers_entry.org_person_id = ers_person.org_person_id and "ers_entry".org_id = ers_event.org_id
+      and "ers_entry".production_id = ers_event.production_id
+      and "ers_entry".valid_during @> ers_event.starts_at
+      and "ers_entry".org_id = $15::uuid
+    left join "roster_state_def" ers_state
+      on ers_state.org_id = ers_entry.org_id and ers_state.id = ers_entry.roster_state_def_id
+      and ers_state.org_id = $16::uuid
+    where ers_event.production_id is not null
+      and ers_event.org_id = $17::uuid
+      and ers_event.id = pf_event.event_id
+      
+      and ers_person.org_person_id = "op"."id") pf_status
+          where pf_status.category = 'on_roster') pf_expected
+      full join (select pf_counted.* from (select a.org_person_id, a.event_id, a.attendance_value_def_id, d.category, d.credit,
+      coalesce(e.weight_override, t.default_weight) as weight,
+      (case when d.credit is null then 0::numeric
+    when $18::text = 'floor' then floor((1 - d.credit) * coalesce(e.weight_override, t.default_weight))
+    else (1 - d.credit) * coalesce(e.weight_override, t.default_weight) end) as absence_points,
+      (d.credit * coalesce(e.weight_override, t.default_weight)) as weighted_credit,
+      d.flag_in_debrief, a.source, a.recorded_at
+    from "attendance" a
+    join "event" e on e.org_id = a.org_id and e.id = a.event_id
+    join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
+    join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
+    where e.status <> 'cancelled' and t.tracks_attendance
+      and a.org_id = $19::uuid and e.org_id = $20::uuid
+        and t.org_id = $21::uuid and d.org_id = $22::uuid
+      
+      and a.org_person_id = "op"."id") pf_counted
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $23::timestamptz)) pf_mark
+        on pf_mark.org_person_id = pf_expected.org_person_id
+    ) pf_row on true
+    left join "rsvp" pf_rsvp
+      on pf_rsvp.org_id = $24::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $25::timestamptz or pf_rsvp.source = 'import')) pf_fact
+    where pf_fact.mark_value_def_id is not null
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $26::numeric, false)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > attendanceScore-rate-range: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-rate-range 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and (coalesce((select sum(aud_score.credit * (case when $2::boolean then aud_score.weight else 1 end)) / nullif(sum((case when $3::boolean then aud_score.weight else 1 end)) filter (where aud_score.credit is not null), 0) from (select pf_fact.org_person_id, pf_fact.event_id, pf_fact.weight,
+      case when pf_fact.mark_value_def_id is null then 0::numeric
+        else pf_fact.mark_credit end as credit,
+      case when pf_fact.mark_value_def_id is null then (case when 0::numeric is null then 0::numeric
+    when $4::text = 'floor' then floor((1 - 0::numeric) * pf_fact.weight)
+    else (1 - 0::numeric) * pf_fact.weight end)
+        else pf_fact.mark_points end as points
+    from (select pf_row.org_person_id, pf_event.event_id, pf_row.expected,
+      (case when pf_event.ends_at <= $5::timestamptz then 'past'
+    when pf_event.starts_at <= $6::timestamptz then 'in_progress' else 'future' end) as phase,
+      pf_event.weight, pf_row.mark_value_def_id, pf_row.mark_category, pf_row.mark_credit,
+      pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
+      pf_rsvp.value as rsvp_value,
+      coalesce(pf_rsvp.value = 'no'
+        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        as rsvp_prior,
+      pf_rsvp.source as rsvp_source
+    from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
+      ps_event.ends_at, coalesce(ps_event.weight_override, ps_type.default_weight) as weight
+    from "event" ps_event
+    join "production" ps_production
+      on ps_production.org_id = ps_event.org_id and ps_production.id = ps_event.production_id
+    join "event_type" ps_type
+      on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
+    where ps_event.org_id = $7::uuid and ps_production.org_id = $8::uuid
+      and ps_type.org_id = $9::uuid
+      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and ps_event.starts_at <= $10::timestamptz and $11::timestamptz is not null and ps_event.starts_at >= $12::timestamptz
+      and ($13::timestamptz is null or ps_event.starts_at < $14::timestamptz)) pf_event
+    join lateral (
+      select coalesce(pf_expected.org_person_id, pf_mark.org_person_id) as org_person_id,
+        pf_expected.org_person_id is not null as expected,
+        pf_mark.attendance_value_def_id as mark_value_def_id,
+        pf_mark.category as mark_category, pf_mark.credit as mark_credit,
+        pf_mark.flag_in_debrief as mark_flag_in_debrief, pf_mark.source as mark_source,
+        pf_mark.absence_points as mark_points
+      from (select pf_status.org_person_id from (select ers_person.org_person_id, ers_event.id as event_id, ers_event.production_id,
+      coalesce(ers_override.category, ers_state.category) as category,
+      ers_entry.roster_state_def_id,
+      case when ers_override.id is not null then 'override' else 'entry' end as source
+    from "event" ers_event
+    join lateral (
+      select ers_o.org_person_id from "roster_event_override" ers_o
+        where ers_o.org_id = ers_event.org_id and ers_o.event_id = ers_event.id
+          and ers_o.org_id = $15::uuid
+      union
+      select ers_e.org_person_id from "roster_entry" ers_e where "ers_e".org_id = ers_event.org_id
+      and "ers_e".production_id = ers_event.production_id
+      and "ers_e".valid_during @> ers_event.starts_at
+      and "ers_e".org_id = $16::uuid
+    ) ers_person on true
+    left join "roster_event_override" ers_override
+      on ers_override.org_id = ers_event.org_id and ers_override.event_id = ers_event.id
+      and ers_override.org_person_id = ers_person.org_person_id
+      and ers_override.org_id = $17::uuid
+    left join "roster_entry" ers_entry
+      on ers_entry.org_person_id = ers_person.org_person_id and "ers_entry".org_id = ers_event.org_id
+      and "ers_entry".production_id = ers_event.production_id
+      and "ers_entry".valid_during @> ers_event.starts_at
+      and "ers_entry".org_id = $18::uuid
+    left join "roster_state_def" ers_state
+      on ers_state.org_id = ers_entry.org_id and ers_state.id = ers_entry.roster_state_def_id
+      and ers_state.org_id = $19::uuid
+    where ers_event.production_id is not null
+      and ers_event.org_id = $20::uuid
+      and ers_event.id = pf_event.event_id
+      
+      and ers_person.org_person_id = "op"."id") pf_status
+          where pf_status.category = 'on_roster') pf_expected
+      full join (select pf_counted.* from (select a.org_person_id, a.event_id, a.attendance_value_def_id, d.category, d.credit,
+      coalesce(e.weight_override, t.default_weight) as weight,
+      (case when d.credit is null then 0::numeric
+    when $21::text = 'floor' then floor((1 - d.credit) * coalesce(e.weight_override, t.default_weight))
+    else (1 - d.credit) * coalesce(e.weight_override, t.default_weight) end) as absence_points,
+      (d.credit * coalesce(e.weight_override, t.default_weight)) as weighted_credit,
+      d.flag_in_debrief, a.source, a.recorded_at
+    from "attendance" a
+    join "event" e on e.org_id = a.org_id and e.id = a.event_id
+    join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
+    join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
+    where e.status <> 'cancelled' and t.tracks_attendance
+      and a.org_id = $22::uuid and e.org_id = $23::uuid
+        and t.org_id = $24::uuid and d.org_id = $25::uuid
+      
+      and a.org_person_id = "op"."id") pf_counted
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $26::timestamptz)) pf_mark
+        on pf_mark.org_person_id = pf_expected.org_person_id
+    ) pf_row on true
+    left join "rsvp" pf_rsvp
+      on pf_rsvp.org_id = $27::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $28::timestamptz or pf_rsvp.source = 'import')) pf_fact
+    where pf_fact.mark_value_def_id is not null
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $29::numeric, false)) order by "op"."id""
+`;
+
 exports[`compiler SQL security contract > attended-categories: exact SQL, literal invariance, and numbered bound parameters > attended-categories 1`] = `
 "select "op"."id" as org_person_id from "org_person" "op"
     where "op"."org_id" = $1::uuid and (exists (select 1 from "attendance" "t1"
@@ -307,6 +886,201 @@ exports[`compiler SQL security contract > number-neq: exact SQL, literal invaria
 exports[`compiler SQL security contract > people: exact SQL, literal invariance, and numbered bound parameters > people 1`] = `
 "select "op"."id" as org_person_id from "org_person" "op"
     where "op"."org_id" = $1::uuid and (coalesce("op"."id" = any($2::uuid[]), false)) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > performed: exact SQL, literal invariance, and numbered bound parameters > performed 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and ((select count(*) from "production" "t1"
+          join (select distinct on (e.production_id)
+      e.production_id, e.id as event_id, e.starts_at, e.ends_at
+    from "event" e
+    where e.production_id is not null and e.status <> 'cancelled'
+      and e.org_id = $2::uuid
+    order by e.production_id, e.starts_at desc, e.id desc) aud_anchor on aud_anchor.production_id = "t1"."id"
+          where "t1"."org_id" = $3::uuid and "t1"."org_id" = "op"."org_id" and "t1"."state" <> 'cancelled'
+          and $4::timestamptz is not null and aud_anchor.starts_at >= $5::timestamptz
+          and ($6::timestamptz is null or aud_anchor.starts_at < $7::timestamptz)
+          and aud_anchor.starts_at <= $8::timestamptz
+          and (select ers_status.category from (select ers_person.org_person_id, ers_event.id as event_id, ers_event.production_id,
+      coalesce(ers_override.category, ers_state.category) as category,
+      ers_entry.roster_state_def_id,
+      case when ers_override.id is not null then 'override' else 'entry' end as source
+    from "event" ers_event
+    join lateral (
+      select ers_o.org_person_id from "roster_event_override" ers_o
+        where ers_o.org_id = ers_event.org_id and ers_o.event_id = ers_event.id
+          and ers_o.org_id = $9::uuid
+      union
+      select ers_e.org_person_id from "roster_entry" ers_e where "ers_e".org_id = ers_event.org_id
+      and "ers_e".production_id = ers_event.production_id
+      and "ers_e".valid_during @> ers_event.starts_at
+      and "ers_e".org_id = $10::uuid
+    ) ers_person on true
+    left join "roster_event_override" ers_override
+      on ers_override.org_id = ers_event.org_id and ers_override.event_id = ers_event.id
+      and ers_override.org_person_id = ers_person.org_person_id
+      and ers_override.org_id = $11::uuid
+    left join "roster_entry" ers_entry
+      on ers_entry.org_person_id = ers_person.org_person_id and "ers_entry".org_id = ers_event.org_id
+      and "ers_entry".production_id = ers_event.production_id
+      and "ers_entry".valid_during @> ers_event.starts_at
+      and "ers_entry".org_id = $12::uuid
+    left join "roster_state_def" ers_state
+      on ers_state.org_id = ers_entry.org_id and ers_state.id = ers_entry.roster_state_def_id
+      and ers_state.org_id = $13::uuid
+    where ers_event.production_id is not null
+      and ers_event.org_id = $14::uuid
+      and ers_event.id = aud_anchor.event_id
+      
+      and ers_person.org_person_id = "op"."id") ers_status) = 'on_roster' ) >= $15::numeric) order by "op"."id""
+`;
+
+exports[`compiler SQL security contract > performed-where: exact SQL, literal invariance, and numbered bound parameters > performed-where 1`] = `
+"select "op"."id" as org_person_id from "org_person" "op"
+    where "op"."org_id" = $1::uuid and ((select count(*) from "production" "t1"
+          join (select distinct on (e.production_id)
+      e.production_id, e.id as event_id, e.starts_at, e.ends_at
+    from "event" e
+    where e.production_id is not null and e.status <> 'cancelled'
+      and e.org_id = $2::uuid
+    order by e.production_id, e.starts_at desc, e.id desc) aud_anchor on aud_anchor.production_id = "t1"."id"
+          where "t1"."org_id" = $3::uuid and "t1"."org_id" = "op"."org_id" and "t1"."state" <> 'cancelled'
+          and $4::timestamptz is not null and aud_anchor.starts_at >= $5::timestamptz
+          and ($6::timestamptz is null or aud_anchor.starts_at < $7::timestamptz)
+          and aud_anchor.starts_at <= $8::timestamptz
+          and (select ers_status.category from (select ers_person.org_person_id, ers_event.id as event_id, ers_event.production_id,
+      coalesce(ers_override.category, ers_state.category) as category,
+      ers_entry.roster_state_def_id,
+      case when ers_override.id is not null then 'override' else 'entry' end as source
+    from "event" ers_event
+    join lateral (
+      select ers_o.org_person_id from "roster_event_override" ers_o
+        where ers_o.org_id = ers_event.org_id and ers_o.event_id = ers_event.id
+          and ers_o.org_id = $9::uuid
+      union
+      select ers_e.org_person_id from "roster_entry" ers_e where "ers_e".org_id = ers_event.org_id
+      and "ers_e".production_id = ers_event.production_id
+      and "ers_e".valid_during @> ers_event.starts_at
+      and "ers_e".org_id = $10::uuid
+    ) ers_person on true
+    left join "roster_event_override" ers_override
+      on ers_override.org_id = ers_event.org_id and ers_override.event_id = ers_event.id
+      and ers_override.org_person_id = ers_person.org_person_id
+      and ers_override.org_id = $11::uuid
+    left join "roster_entry" ers_entry
+      on ers_entry.org_person_id = ers_person.org_person_id and "ers_entry".org_id = ers_event.org_id
+      and "ers_entry".production_id = ers_event.production_id
+      and "ers_entry".valid_during @> ers_event.starts_at
+      and "ers_entry".org_id = $12::uuid
+    left join "roster_state_def" ers_state
+      on ers_state.org_id = ers_entry.org_id and ers_state.id = ers_entry.roster_state_def_id
+      and ers_state.org_id = $13::uuid
+    where ers_event.production_id is not null
+      and ers_event.org_id = $14::uuid
+      and ers_event.id = aud_anchor.event_id
+      
+      and ers_person.org_person_id = "op"."id") ers_status) = 'on_roster' and (coalesce((select es_row.section_id from (select es_person.org_person_id, es_prod.id as production_id,
+      coalesce(es_override.section_id, es_anchor.section_id, es_span.section_id) as section_id,
+      case when es_override.section_id is not null then 'override'
+        when es_anchor.section_id is not null then 'anchor' else 'span' end as source
+    from "production" es_prod
+    join (select e.production_id, min(e.starts_at) as starts_at, max(e.ends_at) as ends_at
+    from "event" e where e.production_id is not null
+      and e.org_id = $15::uuid
+    group by e.production_id) es_dates on es_dates.production_id = es_prod.id
+    left join (select distinct on (e.production_id)
+      e.production_id, e.id as event_id, e.starts_at, e.ends_at
+    from "event" e
+    where e.production_id is not null and e.status <> 'cancelled'
+      and e.org_id = $16::uuid
+    order by e.production_id, e.starts_at desc, e.id desc) es_anchor_event on es_anchor_event.production_id = es_prod.id
+    join lateral (
+      select es_o.org_person_id from "production_section_override" es_o
+        where es_o.org_id = es_prod.org_id and es_o.production_id = es_prod.id
+          and es_o.org_id = $17::uuid
+      union
+      select es_a.org_person_id from "section_assignment" es_a
+        where "es_a".org_id = es_prod.org_id
+      and "es_a".ensemble_id = es_prod.ensemble_id
+      and "es_a".org_id = $18::uuid
+          and es_a.valid_during && tstzrange(es_dates.starts_at, es_dates.ends_at, '[)')
+    ) es_person on true
+    left join "production_section_override" es_override
+      on es_override.org_id = es_prod.org_id and es_override.production_id = es_prod.id
+      and es_override.org_person_id = es_person.org_person_id
+      and es_override.org_id = $19::uuid
+    left join lateral (
+      select es_a.section_id from "section_assignment" es_a
+        where "es_a".org_id = es_prod.org_id
+      and "es_a".ensemble_id = es_prod.ensemble_id
+      and "es_a".org_id = $20::uuid and es_a.org_person_id = es_person.org_person_id
+          and es_a.valid_during @> es_anchor_event.starts_at
+    ) es_anchor on true
+    left join lateral (
+      select es_a.section_id from "section_assignment" es_a
+        where "es_a".org_id = es_prod.org_id
+      and "es_a".ensemble_id = es_prod.ensemble_id
+      and "es_a".org_id = $21::uuid and es_a.org_person_id = es_person.org_person_id
+          and es_a.valid_during && tstzrange(es_dates.starts_at, es_dates.ends_at, '[)')
+        order by lower(es_a.valid_during) desc limit 1
+    ) es_span on true
+    where true
+      and es_prod.org_id = $22::uuid
+      and es_prod.id = "t1"."id"
+      and es_person.org_person_id = "op"."id") es_row) in (with recursive subtree (org_id, id) as (
+    select s.org_id, s.id from "section" s where s.id = $23::uuid
+      and s.org_id = $24::uuid
+    union
+    select c.org_id, c.id from "section" c
+      join subtree p on c.org_id = p.org_id and c.parent_section_id = p.id
+      where c.org_id = $25::uuid
+  ) select subtree.id from subtree), false) and exists (select 1 from "group_membership" "t2"
+          where "t2"."org_id" = $26::uuid and "t2"."org_id" = "op"."org_id" and "t2"."org_person_id" = "op"."id"
+          and "t2"."group_id" = $27::uuid
+          and "t2"."valid_during" @> aud_anchor.starts_at) and exists (select 1 from "position_holder" "t3"
+          where "t3"."org_id" = $28::uuid and "t3"."org_id" = "op"."org_id" and "t3"."org_person_id" = "op"."id"
+          and "t3"."position_id" = $29::uuid
+          and "t3"."valid_during" @> aud_anchor.starts_at) and exists (select 1 from "role_assignment" "t4"
+          where "t4"."org_id" = $30::uuid and "t4"."org_id" = "op"."org_id" and "t4"."org_person_id" = "op"."id"
+          and "t4"."role"::text = $31::text
+          and "t4"."valid_during" @> aud_anchor.starts_at) and exists (select 1 from (select rea_entry.org_person_id, rea_entry.production_id,
+      rea_entry.roster_state_def_id, rea_state.category
+    from "roster_entry" rea_entry
+    join "roster_state_def" rea_state
+      on rea_state.org_id = rea_entry.org_id and rea_state.id = rea_entry.roster_state_def_id
+    where rea_entry.valid_during @> aud_anchor.starts_at
+      and rea_entry.org_id = $32::uuid and rea_state.org_id = $33::uuid) aud_roster
+          where true and aud_roster.org_person_id = "op"."id"
+            and aud_roster.production_id = $34::uuid
+            and aud_roster.category = $35::text) and (exists (select 1 from "rsvp" "t5"
+      where "t5"."org_id" = $36::uuid and "t5"."org_id" = "op"."org_id"
+        and "t5"."org_person_id" = "op"."id" and "t5"."event_id" = $37::uuid
+        and ("t5"."recorded_at" <= aud_anchor.starts_at or "t5"."source" = 'import')
+        and "t5"."value" = any($38::text[])) or exists (select 1 from "event" "t6"
+            join "production" "t7" on "t7"."org_id" = "t6"."org_id" and "t7"."id" = "t6"."production_id" and "t7"."org_id" = $39::uuid
+            join "event_type" "t8" on "t8"."org_id" = "t6"."org_id" and "t8"."id" = "t6"."event_type_id" and "t8"."org_id" = $40::uuid
+            where "t6"."org_id" = $41::uuid and "t6"."org_id" = "op"."org_id"
+              and "t6"."production_id" = $42::uuid and "t6"."status" <> 'cancelled'
+              and coalesce("t6"."invitation_mode_override", "t7"."invitation_mode_override", "t8"."default_invitation_mode") <> 'calendar_only' and "t6"."starts_at" > aud_anchor.starts_at and (not (exists (select 1 from "rsvp" "t9"
+      where "t9"."org_id" = $43::uuid and "t9"."org_id" = "op"."org_id"
+        and "t9"."org_person_id" = "op"."id" and "t9"."event_id" = "t6"."id"
+        and ("t9"."recorded_at" <= aud_anchor.starts_at or "t9"."source" = 'import')
+        )))) or exists (select 1 from "attendance" "t10"
+          join "attendance_value_def" "t11" on "t11"."org_id" = "t10"."org_id" and "t11"."id" = "t10"."attendance_value_def_id" and "t11"."org_id" = $44::uuid
+          where "t10"."org_id" = $45::uuid and "t10"."org_id" = "op"."org_id"
+            and "t10"."org_person_id" = "op"."id" and "t10"."event_id" = $46::uuid
+            and ("t10"."recorded_at" <= aud_anchor.starts_at)
+            and "t11"."category" = any($47::text[]))) and exists (select 1 from "section_assignment" "t12"
+          where "t12"."org_id" = $48::uuid and "t12"."org_id" = "op"."org_id" and "t12"."org_person_id" = "op"."id"
+          and "t12"."section_id" in (with recursive subtree (org_id, id) as (
+    select s.org_id, s.id from "section" s where s.id = $49::uuid
+      and s.org_id = $50::uuid
+    union
+    select c.org_id, c.id from "section" c
+      join subtree p on c.org_id = p.org_id and c.parent_section_id = p.id
+      where c.org_id = $51::uuid
+  ) select subtree.id from subtree)
+          and "t12"."valid_during" @> $52::timestamptz))) >= $53::numeric) order by "op"."id""
 `;
 
 exports[`compiler SQL security contract > person_ref-eq: exact SQL, literal invariance, and numbered bound parameters > person_ref-eq 1`] = `
