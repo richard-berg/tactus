@@ -221,7 +221,7 @@ The structure commands (#31) are in [`src/structure/`](src/structure). Each is a
 
 - **`recordSectionHistory(tx, ctx, { orgPersonId, ensembleId, sectionId, validDuring })`** is an operation with no command: it inserts the given, possibly closed, range with `openFact()`, after the same checks as `section.assign` (with `validDuring.from` as the instant), and emits `section.assigned` with `at = validDuring.from`. An overlap fails with `23P01`, which `runCommand()` reports as `fact_overlap`. It returns `{ sectionAssignmentId }`. #56 writes "a SectionAssignment covering that season" with it and `seasonRange()`.
 - **An ID the tenant can't see** (another org's, or none) is `CommandNotFound`. Every other rejection is `CommandRejected(code)` with status 409, except `invalid_range` (422). Messages never include input values.
-- **No change, no write.** The update commands and `section.assign` read first and, if nothing differs, write, lock, and emit nothing (invariant 41). The fact helpers lock the key's rows, so `section.assign` checks for a no-op before calling them.
+- **No change, no write.** If nothing differs, the update commands and `section.assign` take no row lock, write nothing and emit nothing (invariant 41). Season date edits take a transaction advisory lock per org and season before reading the range so each edit sees the previous committed dates. The fact helpers lock the key's rows, so `section.assign` checks for a no-op before calling them.
 - **Payloads** carry IDs, names as `directoryText()`, field names, ISO instants, and ISO dates.
 
 ## Custom fields

@@ -21,7 +21,7 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
@@ -98,7 +98,7 @@ const eventsOf = (migrator: Client) =>
   rowsOf<EventRow>(
     migrator,
     `select type, payload, command, actor_purpose, xact_id::text from domain_event
-     order by xact_id, seq`,
+     order by domain_event.xact_id, seq`,
   );
 
 const auditOf = (migrator: Client, table: string) =>
@@ -110,7 +110,7 @@ const auditOf = (migrator: Client, table: string) =>
   }>(
     migrator,
     `select op, row_id, changed_columns, xact_id::text from audit_log
-     where table_name = $1 order by xact_id, xact_seq`,
+     where table_name = $1 order by audit_log.xact_id, xact_seq`,
     [table],
   );
 
@@ -469,6 +469,13 @@ describe('rejections', () => {
       'season.update: ending before it starts',
       updateSeasonCommand,
       { seasonId: ORG_A_SEASONS['2026-27'], endsOn: '2026-08-31' },
+      'invalid_range',
+      422,
+    ],
+    [
+      'season.update: starting after it ends',
+      updateSeasonCommand,
+      { seasonId: ORG_A_SEASONS['2026-27'], startsOn: '2027-09-01' },
       'invalid_range',
       422,
     ],
@@ -1066,12 +1073,14 @@ describe('seasons', () => {
           endsOn: '2028-09-15',
         }),
       ).toEqual({ changed: ['ends_on'] });
+      const before = await snapshot(migrator);
       expect(
         await run(pool, updateSeasonCommand, {
           seasonId,
           endsOn: '2028-09-15',
         }),
       ).toEqual({ changed: [] });
+      expect(await snapshot(migrator)).toEqual(before);
       expect((await eventsOf(migrator)).map((e) => e.payload)).toEqual([
         {
           seasonId,
@@ -1083,4 +1092,165 @@ describe('seasons', () => {
       ]);
     },
   );
+
+  dbTest(
+    'event and audit readers sort transaction IDs numerically across 999 and 1000',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      for (const endsOn of ['2027-08-28', '2027-08-29', '2027-08-30']) {
+        await runCommand(pool, inOrg(), updateSeasonCommand, {
+          seasonId: ORG_A_SEASONS['2026-27'],
+          endsOn,
+        });
+      }
+      // Project the three real edits onto fixed IDs for this connection only. The cluster's
+      // transaction counter depends on which other tests have run.
+      const db = drizzle({ client: migrator });
+      await db.execute(sql`
+        create temporary view domain_event as
+        select type, payload, command, actor_purpose, seq,
+               997 + dense_rank() over (order by xact_id) as xact_id
+        from public.domain_event where org_id = current_setting('tactus.org_id')::uuid
+      `);
+      await db.execute(sql`
+        create temporary view audit_log as
+        select table_name, op, row_id, changed_columns, xact_seq,
+               997 + dense_rank() over (order by xact_id) as xact_id
+        from public.audit_log where org_id = current_setting('tactus.org_id')::uuid
+          and table_name = 'season' and op = 'update'
+      `);
+      const events = await eventsOf(migrator);
+      const audit = await auditOf(migrator, 'season');
+      const expected = ['998', '999', '1000'];
+      expect({
+        events: events.map((row) => row.xact_id),
+        audit: audit.map((row) => row.xact_id),
+      }).toEqual({ events: expected, audit: expected });
+    },
+  );
+
+  const september = { startsOn: '2027-09-01', endsOn: '2027-09-30' };
+  const lateStart = { startsOn: '2027-09-20' };
+  const earlyEnd = { endsOn: '2027-09-10' };
+  const middle = { startsOn: '2027-09-10', endsOn: '2027-09-20' };
+
+  for (const { label, first, second, winner, next, expected } of [
+    {
+      label: 'reject an end before the committed start',
+      first: lateStart,
+      second: earlyEnd,
+      winner: 'starts_on',
+      next: 'invalid_range',
+      expected: { ...september, ...lateStart },
+    },
+    {
+      label: 'reject a start after the committed end',
+      first: earlyEnd,
+      second: lateStart,
+      winner: 'ends_on',
+      next: 'invalid_range',
+      expected: { ...september, ...earlyEnd },
+    },
+    {
+      label: 'keep a compatible end after a start change',
+      first: { startsOn: middle.startsOn },
+      second: { endsOn: middle.endsOn },
+      winner: 'starts_on',
+      next: 'ends_on',
+      expected: middle,
+    },
+    {
+      label: 'keep a compatible start after an end change',
+      first: { endsOn: middle.endsOn },
+      second: { startsOn: middle.startsOn },
+      winner: 'ends_on',
+      next: 'starts_on',
+      expected: middle,
+    },
+    {
+      label: 'treat the same change twice as a single write',
+      first: lateStart,
+      second: lateStart,
+      winner: 'starts_on',
+      next: 'unchanged',
+      expected: { ...september, ...lateStart },
+    },
+  ] as const) {
+    dbTest(`concurrent season edits: ${label}`, async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { seasonId } = await runCommand(
+        pool,
+        inOrg(),
+        createSeasonCommand,
+        {
+          name: 'September',
+          ...september,
+        },
+      );
+      const written = Promise.withResolvers<undefined>();
+      const holdFirst = defineCommand({
+        ...updateSeasonCommand,
+        async handler(tx, ctx, input) {
+          const result = await updateSeasonCommand.handler(tx, ctx, input);
+          written.resolve(undefined);
+          // Keep the first edit uncommitted until Postgres sees the second waiting on it.
+          const waiters = async () => {
+            const { rows } = await tx.execute(sql`
+              select 1 from pg_locks
+              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+            `);
+            return rows;
+          };
+          await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+          return result;
+        },
+      });
+      const [firstResult, secondResult] = await Promise.all([
+        runCommand(pool, inOrg(), holdFirst, { seasonId, ...first }),
+        written.promise.then(() =>
+          runCommand(pool, inOrg(), updateSeasonCommand, {
+            seasonId: seasonId.toUpperCase(),
+            ...second,
+          }).catch((error: unknown) => error),
+        ),
+      ]);
+
+      expect(firstResult).toEqual({ changed: [winner] });
+      const fields = [winner];
+      if (next === 'invalid_range') {
+        expect(secondResult).toBeInstanceOf(CommandRejected);
+        expect(secondResult).toMatchObject({
+          code: 'invalid_range',
+          status: 422,
+        });
+      } else {
+        expect(secondResult).toEqual({
+          changed: next === 'unchanged' ? [] : [next],
+        });
+        if (next !== 'unchanged') fields.push(next);
+      }
+      expect(
+        await rowsOf(
+          migrator,
+          `select starts_on::text as "startsOn", ends_on::text as "endsOn"
+           from season where org_id = $1 and id = $2`,
+          [ORG_A, seasonId],
+        ),
+      ).toEqual([expected]);
+      expect(
+        (await eventsOf(migrator)).map((e) => [e.type, e.payload]),
+      ).toEqual([
+        ['season.defined', { seasonId, name: 'September', ...september }],
+        ...fields.map((field) => [
+          'season.changed',
+          { seasonId, changedFields: [field] },
+        ]),
+      ]);
+      expect(
+        (await auditOf(migrator, 'season'))
+          .filter((row) => row.op === 'update')
+          .map((row) => [row.row_id, row.changed_columns]),
+      ).toEqual(fields.map((field) => [seasonId, [field]]));
+    });
+  }
 });
