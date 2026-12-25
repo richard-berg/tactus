@@ -15,6 +15,7 @@ import {
 } from '@tactus/domain';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { findAttendanceValueDef } from '../attendance/values.ts';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
@@ -22,8 +23,7 @@ import { isUniqueViolation } from '../pg-error.ts';
 import { operatorOnly } from './policies.ts';
 import { tenantOf } from './profile.ts';
 
-const { attendanceValueDef, org, orgSettings, policyBinding, position } =
-  schema;
+const { org, orgSettings, policyBinding, position } = schema;
 
 const nonEmpty = (value: object) =>
   Object.values(value).some((v) => v !== undefined);
@@ -222,16 +222,12 @@ export async function updateOrgSettings(
     if (!found) throw new CommandNotFound();
   }
   if (set.leaveAttendanceValueId != null) {
-    const [value] = await tx
-      .select({ category: attendanceValueDef.category })
-      .from(attendanceValueDef)
-      .where(
-        and(
-          eq(attendanceValueDef.orgId, orgId),
-          eq(attendanceValueDef.id, set.leaveAttendanceValueId),
-        ),
-      );
-    if (!value) throw new CommandNotFound();
+    const value = await findAttendanceValueDef(
+      tx,
+      orgId,
+      set.leaveAttendanceValueId,
+      'share',
+    );
     if (value.category !== 'excused') {
       throw new CommandRejected('leave_value_not_excused', { status: 422 });
     }

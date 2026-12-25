@@ -18,13 +18,17 @@ import { rejectTakenName } from '../structure/shared.ts';
 
 const { attendance, attendanceValueDef, orgSettings } = schema;
 
-/** The tenant's attendance value, or `CommandNotFound`. */
+/**
+ * The tenant's attendance value, or `CommandNotFound`. Leave configuration holds `FOR SHARE`
+ * through commit, conflicting with a category change's `FOR NO KEY UPDATE`.
+ */
 export async function findAttendanceValueDef(
   tx: CommandTx,
   orgId: string,
   attendanceValueDefId: string,
+  lock?: 'share' | 'no key update',
 ): Promise<typeof attendanceValueDef.$inferSelect> {
-  const [row] = await tx
+  const query = tx
     .select()
     .from(attendanceValueDef)
     .where(
@@ -33,6 +37,7 @@ export async function findAttendanceValueDef(
         eq(attendanceValueDef.id, attendanceValueDefId),
       ),
     );
+  const [row] = await (lock === undefined ? query : query.for(lock));
   if (!row) throw new CommandNotFound();
   return row;
 }
@@ -129,6 +134,8 @@ export async function updateAttendanceValueDef(
   const changed = ATTENDANCE_VALUE_DEF_FIELDS.filter((name) => names.has(name));
   if (changed.length === 0) return { changed };
   if (names.has('category')) {
+    // Check usage in fresh statements after any concurrent leave configuration commits.
+    await findAttendanceValueDef(tx, orgId, current.id, 'no key update');
     const [used] = await tx
       .select({ id: attendance.id })
       .from(attendance)
