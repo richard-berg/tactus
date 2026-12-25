@@ -25,9 +25,12 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
 import {
+  createAttendanceValueDefCommand,
   recordAttendanceCommand,
   updateAttendanceValueDefCommand,
 } from '../attendance/index.ts';
@@ -625,6 +628,113 @@ describe('events created or rescheduled into an approved leave (decision 5)', ()
 });
 
 describe('the leave value setting', () => {
+  async function race(freshDb: FreshDb, first: 'setting' | 'category') {
+    const { migrator, pool } = await seeded(freshDb);
+    // The fixture's Excused already has marks, which alone would forbid a category change.
+    const { attendanceValueDefId: id } = await runCommand(
+      pool,
+      inOrg(),
+      createAttendanceValueDefCommand,
+      {
+        name: 'Unused excused',
+        color: '#123456',
+        category: 'excused',
+        credit: null,
+      },
+    );
+    const seen = (await eventsOf(migrator)).length;
+    const configure = () =>
+      runCommand(pool, inOrg(), updateOrgSettingsCommand, {
+        leaveAttendanceValueId: id,
+      });
+    const recategorize = () =>
+      runCommand(pool, inOrg(), updateAttendanceValueDefCommand, {
+        attendanceValueDefId: id,
+        category: 'absent',
+      });
+    const order =
+      first === 'setting'
+        ? [configure, recategorize]
+        : [recategorize, configure];
+
+    // Queue both commands on this definition in order. Without locking reads,
+    // the writes (including the settings FK check) wait only after both checks passed.
+    const blocker = await freshDb.app();
+    const observer = drizzle({ client: migrator });
+    const waiting = async () => {
+      const { rows } = await observer.execute(sql`
+        select pid from pg_stat_activity
+        where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0
+      `);
+      return rows;
+    };
+    const pending: Promise<unknown>[] = [];
+    await asTenant(blocker, ORG_A, async () => {
+      await drizzle({ client: blocker }).execute(sql`
+        select 1 from ${schema.attendanceValueDef}
+        where org_id = ${ORG_A} and id = ${id} for update
+      `);
+      for (const start of order) {
+        pending.push(start().catch((error: unknown) => error));
+        await expect
+          .poll(waiting, { timeout: 5000 })
+          .toHaveLength(pending.length);
+      }
+    });
+
+    const [winner, loser] = await Promise.all(pending);
+    const { rows } = await asTenant(migrator, ORG_A, () =>
+      observer.execute(sql`
+        select configured.id as configured, configured.category, candidate.category as candidate
+        from ${schema.orgSettings} s
+        join ${schema.attendanceValueDef} configured
+          on configured.org_id = s.org_id and configured.id = s.leave_attendance_value_id
+        join ${schema.attendanceValueDef} candidate
+          on candidate.org_id = s.org_id and candidate.id = ${id}
+        where s.org_id = ${ORG_A}
+      `),
+    );
+    const events = (await eventsOf(migrator)).slice(seen).map((e) => e.type);
+    return { id, winner, loser, rows, events };
+  }
+
+  dbTest(
+    'configuring leave first rejects a concurrent category change with attendance_value_in_use',
+    async ({ freshDb }) => {
+      const { id, winner, loser, rows, events } = await race(
+        freshDb,
+        'setting',
+      );
+      expect(winner).toEqual({ changed: ['leave_attendance_value_id'] });
+      expect(loser).toBeInstanceOf(CommandRejected);
+      expect(loser).toMatchObject({
+        code: 'attendance_value_in_use',
+        status: 409,
+      });
+      expect(rows).toEqual([
+        { configured: id, category: 'excused', candidate: 'excused' },
+      ]);
+      expect(events).toEqual(['org_settings.updated']);
+    },
+  );
+
+  dbTest(
+    'changing category first rejects concurrent leave configuration with leave_value_not_excused',
+    async ({ freshDb }) => {
+      const { winner, loser, rows, events } = await race(freshDb, 'category');
+      expect(winner).toEqual({ changed: ['category'] });
+      expect(loser).toBeInstanceOf(CommandRejected);
+      expect(loser).toMatchObject({
+        code: 'leave_value_not_excused',
+        status: 422,
+      });
+      expect(rows).toEqual([
+        { configured: V.excused, category: 'excused', candidate: 'absent' },
+      ]);
+      expect(events).toEqual(['attendance_value_def.changed']);
+    },
+  );
+
   dbTest(
     'org_settings.update accepts an excused value and clears it with null',
     async ({ freshDb }) => {
