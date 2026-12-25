@@ -2,6 +2,7 @@
 // amendments to production.update and event.update and the one-person lookups.
 import { Temporal } from '@tactus/clock';
 import type { Actor } from '@tactus/db';
+import type { DomainEvent } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
@@ -39,6 +40,7 @@ import {
   updateEventCommand,
   updateProductionCommand,
 } from '../schedule/index.ts';
+import { createSectionCommand } from '../structure/index.ts';
 import { systemActor } from '../system.ts';
 import { context } from '../testing/fixtures.ts';
 import {
@@ -783,6 +785,170 @@ describe('the overrides', () => {
           fromSectionId: S.t2,
           toSectionId: null,
         },
+      ]);
+    },
+  );
+
+  // Hold the first write open until Postgres sees the second command waiting on it.
+  async function competingOverrides<I>(
+    pool: Pool,
+    command: CommandDefinition<string, I, { changed: boolean }, DomainEvent>,
+    first: I,
+    second: I,
+  ) {
+    const written = Promise.withResolvers<undefined>();
+    const holdFirst = defineCommand({
+      ...command,
+      async handler(tx, ctx, input) {
+        const result = await command.handler(tx, ctx, input);
+        written.resolve(undefined);
+        const waiters = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks
+            where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        return result;
+      },
+    });
+    return Promise.all([
+      runCommand(pool, inOrg(), holdFirst, first),
+      written.promise.then(() => runCommand(pool, inOrg(), command, second)),
+    ]);
+  }
+
+  dbTest(
+    'an event override persists after a concurrent removal and reports the committed predecessor',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const command = setRosterEventOverrideCommand;
+      const key = { orgPersonId: A_ALTO, eventId: E.winter.rehearsal2 };
+      const replacement = { ...key, category: 'on_roster' } as const;
+      const results = await competingOverrides(
+        pool,
+        command,
+        { ...key, category: null },
+        replacement,
+      );
+      expect(results).toEqual([{ changed: true }, { changed: true }]);
+      // The underlying entry is also on the roster, so check the source.
+      const status = await withReadTransaction(pool, inOrg(), (tx) =>
+        getEffectiveRosterStatus(tx, key),
+      );
+      expect
+        .soft(status)
+        .toMatchObject({ category: 'on_roster', source: 'override' });
+      expect((await eventsOf(migrator)).map((e) => e.payload)).toEqual([
+        { ...key, productionId: P.winter, from: 'off_roster', to: null },
+        { ...key, productionId: P.winter, from: null, to: 'on_roster' },
+      ]);
+
+      const before = await snapshot(migrator);
+      await expect(
+        runCommand(pool, inOrg(), command, replacement),
+      ).resolves.toEqual({ changed: false });
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    'a section override persists after a concurrent removal and reports the committed predecessor',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const command = setRosterSectionOverrideCommand;
+      const key = { orgPersonId: A_TENOR, productionId: P.winter };
+      const replacement = { ...key, sectionId: S.t2 };
+      const results = await competingOverrides(
+        pool,
+        command,
+        { ...key, sectionId: null },
+        replacement,
+      );
+      expect(results).toEqual([{ changed: true }, { changed: true }]);
+      // The assignment already gives the tenor T2 without an override.
+      const section = await withReadTransaction(pool, inOrg(), (tx) =>
+        getEffectiveSection(tx, key),
+      );
+      expect.soft(section).toEqual({ sectionId: S.t2, source: 'override' });
+      expect((await eventsOf(migrator)).map((e) => e.payload)).toEqual([
+        { ...key, fromSectionId: S.t1, toSectionId: null },
+        { ...key, fromSectionId: null, toSectionId: S.t2 },
+      ]);
+
+      const before = await snapshot(migrator);
+      await expect(
+        runCommand(pool, inOrg(), command, replacement),
+      ).resolves.toEqual({ changed: false });
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    'concurrent identical first event overrides write and emit only once',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const table = 'roster_event_override';
+      const before = await auditOf(migrator, table);
+      const input = {
+        orgPersonId: A_BASS,
+        eventId: E.gig.second,
+        category: 'on_roster',
+      } as const;
+      const results = await competingOverrides(
+        pool,
+        setRosterEventOverrideCommand,
+        input,
+        {
+          ...input,
+          orgPersonId: A_BASS.toUpperCase(),
+          eventId: E.gig.second.toUpperCase(),
+        },
+      );
+      expect(results).toEqual([{ changed: true }, { changed: false }]);
+      expect(await auditOf(migrator, table)).toHaveLength(before.length + 1);
+      expect(await eventsOf(migrator)).toHaveLength(1);
+    },
+  );
+
+  dbTest(
+    'concurrent identical first section overrides write and emit only once',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      // The seeded section IDs contain only digits. Exercise UUID case on the value too.
+      const { sectionId } = await runCommand(
+        pool,
+        inOrg(),
+        createSectionCommand,
+        {
+          ensembleId: ORG_A_ENSEMBLES.chorus,
+          name: 'Synthetic section',
+          color: '#123456',
+        },
+      );
+      const table = 'production_section_override';
+      const before = await auditOf(migrator, table);
+      const input = {
+        orgPersonId: A_BASS,
+        productionId: P.gig,
+        sectionId: sectionId.toUpperCase(),
+      };
+      const results = await competingOverrides(
+        pool,
+        setRosterSectionOverrideCommand,
+        input,
+        {
+          ...input,
+          orgPersonId: A_BASS.toUpperCase(),
+          productionId: P.gig.toUpperCase(),
+        },
+      );
+      expect(results).toEqual([{ changed: true }, { changed: false }]);
+      expect(await auditOf(migrator, table)).toHaveLength(before.length + 1);
+      expect((await eventsOf(migrator)).map((e) => e.type)).toEqual([
+        'section.defined',
+        'production_section_override.changed',
       ]);
     },
   );
