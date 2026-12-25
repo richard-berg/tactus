@@ -116,6 +116,9 @@ export async function resolveTiming(
       throw invalidRange();
     }
     const range = allDayRange(startDate, endDate, timeZone);
+    // A zone can skip an entire date, so both boundaries can resolve to the same instant.
+    if (Temporal.Instant.compare(range.to, range.from) <= 0)
+      throw invalidRange();
     return {
       allDay: true,
       startsAt: range.from,
