@@ -25,7 +25,7 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
@@ -988,6 +988,76 @@ describe('events and time', () => {
         }),
       ).toEqual({ changed: [], scheduleChanged: false });
       expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    'event.update: concurrent timing replacements commit a whole schedule and report each transition',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const timing = {
+        allDay: false,
+        timeZone: 'UTC',
+        startsAt: '2026-11-10T18:00:00Z',
+        endsAt: '2026-11-10T20:00:00Z',
+      };
+      const { eventId } = await create(pool, createEventCommand, {
+        eventTypeId: T.rehearsal,
+        title: 'Synthetic rehearsal',
+        timing,
+      });
+      const laterStart = { ...timing, startsAt: '2026-11-10T19:00:00Z' };
+      const laterEnd = { ...timing, endsAt: '2026-11-10T21:00:00Z' };
+
+      const written = Promise.withResolvers<undefined>();
+      const holdFirst = defineCommand({
+        ...updateEventCommand,
+        async handler(tx, ctx, input) {
+          const result = await updateEventCommand.handler(tx, ctx, input);
+          written.resolve(undefined);
+          // Commit only once Postgres sees the second writer waiting on this transaction.
+          const waiters = async () => {
+            const { rows } = await tx.execute(sql`
+              select 1 from pg_locks
+              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+            `);
+            return rows;
+          };
+          await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+          return result;
+        },
+      });
+      const results = await Promise.all([
+        run(pool, holdFirst, { eventId, timing: laterStart }),
+        written.promise.then(() =>
+          run(pool, updateEventCommand, {
+            eventId: eventId.toUpperCase(), // The same UUID still targets the same event.
+            timing: laterEnd,
+          }),
+        ),
+      ]);
+
+      const row = await eventRow(migrator, eventId);
+      expect([row?.startsAt.toString(), row?.endsAt.toString()]).toEqual([
+        laterEnd.startsAt,
+        laterEnd.endsAt,
+      ]);
+      expect(results).toEqual([
+        { changed: ['starts_at'], scheduleChanged: true },
+        { changed: ['starts_at', 'ends_at'], scheduleChanged: true },
+      ]);
+      expect(
+        (await eventsOf(migrator))
+          .filter((e) => e.type === 'event.changed')
+          .map((e) => e.payload),
+      ).toEqual([
+        { eventId, changedFields: ['starts_at'], scheduleChanged: true },
+        {
+          eventId,
+          changedFields: ['starts_at', 'ends_at'],
+          scheduleChanged: true,
+        },
+      ]);
     },
   );
 

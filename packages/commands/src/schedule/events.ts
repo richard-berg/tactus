@@ -14,7 +14,7 @@ import {
   type EventField,
   type EventStatus,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { HandlerContext } from '../context.ts';
 import {
@@ -160,6 +160,14 @@ export async function updateEvent(
   input: UpdateEventInput,
 ): Promise<{ changed: EventField[]; scheduleChanged: boolean }> {
   const orgId = tenantOf(ctx);
+  if (input.timing !== undefined) {
+    // Serialize replacements before findEvent so its snapshot includes the previous writer's
+    // commit. A row lock would assign a transaction ID even on an exact repeat (invariant 41).
+    const key = `tactus.event.timing:${orgId.toLowerCase()}:${input.eventId.toLowerCase()}`;
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
+    );
+  }
   const current = await findEvent(tx, orgId, input.eventId);
   const set: PgUpdateSetSource<typeof event> = {};
   const names = new Set<EventField>();
