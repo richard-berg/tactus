@@ -58,11 +58,11 @@ function isActiveOption(def: Definition, value: unknown): boolean {
 }
 
 /**
- * The stored form of `value` for `def`, or `undefined` for "no value" (an empty `multi_select`).
+ * The stored form of `value` for `def` after the caller has handled removals.
  * Throws `invalid_custom_field` with `wrong_type` or `unknown_option`. A `person_ref` is only checked
  * for shape here; the caller checks that the OrgPerson exists.
  */
-function normalize(def: Definition, value: unknown): CustomValue | undefined {
+function normalize(def: Definition, value: unknown): CustomValue {
   const wrongType = () => invalidCustomField(def.key, 'wrong_type');
   switch (def.type) {
     case 'text':
@@ -100,7 +100,7 @@ function normalize(def: Definition, value: unknown): CustomValue | undefined {
       if (!value.every((item) => isActiveOption(def, item))) {
         throw invalidCustomField(def.key, 'unknown_option');
       }
-      return value.length === 0 ? undefined : [...value].sort();
+      return [...value].sort();
     }
     case 'person_ref':
       if (typeof value !== 'string' || !Uuid.safeParse(value).success) {
@@ -164,16 +164,17 @@ export async function validateCustomValues(
       : undefined;
     if (!def) throw invalidCustomField(key, 'unknown_key');
     const value = patch[key];
-    if (value === null) {
+    if (
+      value === null ||
+      (def.type === 'multi_select' &&
+        Array.isArray(value) &&
+        value.length === 0)
+    ) {
       merged.delete(key);
       continue;
     }
     if (def.retiredAt !== null) throw invalidCustomField(key, 'retired');
     const stored = normalize(def, value);
-    if (stored === undefined) {
-      merged.delete(key);
-      continue;
-    }
     merged.set(key, stored);
     if (def.type === 'person_ref') people.set(key, stored as string);
   }
