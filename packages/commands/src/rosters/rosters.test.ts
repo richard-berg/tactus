@@ -22,6 +22,7 @@ import {
   SYNTHETIC_OPERATOR,
   WINTER_ROSTER_CHANGE,
 } from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
@@ -618,6 +619,89 @@ describe('recordRosterHistory()', () => {
         }),
       );
       expect(error.code).toBe('fact_overlap');
+    },
+  );
+});
+
+describe.each([
+  { command: setRosterStateCommand, category: 'on_roster' },
+  { command: recordHistoryCommand, category: 'off_roster' },
+])('$command.type', ({ command, category }) => {
+  dbTest(
+    'first use emits the category committed while waiting for the state lock',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { rosterStateDefId } = await runCommand(
+        pool,
+        inOrg(),
+        createRosterStateDefCommand,
+        { name: 'Waitlist', color: '#123456', category: 'candidate' },
+      );
+      const key = { orgPersonId: A_BASS, productionId: P.gig };
+      const entry = { ...key, rosterStateDefId };
+      const at = SYNTHETIC_NOW.toString();
+      const input =
+        command === recordHistoryCommand
+          ? { ...entry, from: at, to: null }
+          : entry;
+
+      const updated = Promise.withResolvers<undefined>();
+      const holdUpdate = defineCommand({
+        ...updateRosterStateDefCommand,
+        async handler(tx, ctx, patch) {
+          const result = await updateRosterStateDefCommand.handler(
+            tx,
+            ctx,
+            patch,
+          );
+          updated.resolve(undefined);
+          // Keep the update uncommitted until Postgres sees the entry writer blocked on it.
+          const waiters = async () => {
+            const { rows } = await tx.execute(sql`
+              select 1 from pg_locks
+              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+            `);
+            return rows;
+          };
+          await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+          return result;
+        },
+      });
+      await Promise.all([
+        run(pool, holdUpdate, { rosterStateDefId, category }),
+        updated.promise.then(() => run(pool, command, input)),
+      ]);
+
+      expect(await entriesOf(migrator, A_BASS, P.gig)).toEqual([
+        [rosterStateDefId, utc(SYNTHETIC_NOW), null],
+      ]);
+      expect(
+        await rowsOf(
+          migrator,
+          'select category from roster_state_def where org_id = $1 and id = $2',
+          [ORG_A, rosterStateDefId],
+        ),
+      ).toEqual([{ category }]);
+      const events = await eventsOf(migrator);
+      expect(
+        events
+          .filter((e) => e.type === 'roster_entry.state_changed')
+          .map((e) => e.payload),
+      ).toEqual([
+        { ...key, from: null, to: { rosterStateDefId, category }, at },
+      ]);
+
+      await expect(
+        run(pool, updateRosterStateDefCommand, {
+          rosterStateDefId,
+          category: 'candidate',
+        }),
+      ).rejects.toMatchObject({ code: 'roster_state_in_use', status: 409 });
+      await expect(run(pool, setRosterStateCommand, entry)).resolves.toEqual({
+        changed: false,
+        rosterEntryId: null,
+      });
+      expect(await eventsOf(migrator)).toEqual(events);
     },
   );
 });
