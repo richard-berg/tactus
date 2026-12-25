@@ -35,16 +35,18 @@ interface StateRef {
   category: RosterCategory;
 }
 
-/** Checks that the OrgPerson, production, and state (if any) exist (`CommandNotFound`). */
-async function checkEntry(
-  tx: CommandTx,
-  key: Key,
-  rosterStateDefId: string | null,
-): Promise<StateRef | null> {
+async function checkEntryKey(tx: CommandTx, key: Key): Promise<void> {
   await requireOrgPerson(tx, key.orgId, key.orgPersonId);
   await findProduction(tx, key.orgId, key.productionId);
-  if (rosterStateDefId === null) return null;
-  const def = await findRosterStateDef(tx, key.orgId, rosterStateDefId);
+}
+
+/** A category change can commit while the first entry waits for this lock. */
+async function lockRosterState(
+  tx: CommandTx,
+  orgId: string,
+  rosterStateDefId: string,
+): Promise<StateRef> {
+  const def = await findRosterStateDef(tx, orgId, rosterStateDefId, 'share');
   return { rosterStateDefId, category: asRosterCategory(def.category) };
 }
 
@@ -126,7 +128,7 @@ export async function setRosterState(
   const at = truncateInstant(
     input.at === undefined ? ctx.now : Temporal.Instant.from(input.at),
   );
-  const to = await checkEntry(tx, key, input.rosterStateDefId);
+  await checkEntryKey(tx, key);
   // Locks assign a transaction ID, so a no-op is found before any (invariant 41). An open entry with
   // the same state that started at or before `at` already says it.
   const open = await openEntry(tx, key);
@@ -137,19 +139,22 @@ export async function setRosterState(
         Temporal.Instant.compare(open.from, at) <= 0;
   if (unchanged) return { changed: false, rosterEntryId: null };
   const from = await stateAt(tx, key, at);
+  const to =
+    input.rosterStateDefId === null
+      ? null
+      : await lockRosterState(tx, key.orgId, input.rosterStateDefId);
   let rosterEntryId: string | null = null;
   let changed: boolean;
-  if (input.rosterStateDefId === null) {
+  if (to === null) {
     const closed = await closeFact(tx, rosterEntry, { key, at });
     changed = closed.closedId !== null || closed.deletedIds.length > 0;
   } else {
-    await findRosterStateDef(tx, key.orgId, input.rosterStateDefId, 'share');
     rosterEntryId = uuidv7(ctx.clock);
     const replaced = await replaceFact(tx, rosterEntry, {
       key,
       at,
       id: rosterEntryId,
-      values: { rosterStateDefId: input.rosterStateDefId },
+      values: { rosterStateDefId: to.rosterStateDefId },
     });
     changed = replaced.changed;
   }
@@ -201,13 +206,13 @@ export async function recordRosterHistory(
     productionId: input.productionId,
   };
   const from = truncateInstant(input.validDuring.from);
-  const to = await checkEntry(tx, key, input.rosterStateDefId);
-  await findRosterStateDef(tx, key.orgId, input.rosterStateDefId, 'share');
+  await checkEntryKey(tx, key);
+  const to = await lockRosterState(tx, key.orgId, input.rosterStateDefId);
   const rosterEntryId = uuidv7(ctx.clock);
   await openFact(tx, rosterEntry, {
     ...key,
     id: rosterEntryId,
-    rosterStateDefId: input.rosterStateDefId,
+    rosterStateDefId: to.rosterStateDefId,
     validDuring: input.validDuring,
   });
   await tx.emit({
