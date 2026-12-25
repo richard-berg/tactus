@@ -495,6 +495,22 @@ describe('rejections', () => {
       422,
     ],
     [
+      'event.create: an all-day event confined to a skipped local date',
+      createEventCommand,
+      {
+        eventTypeId: T.social,
+        title: 'Synthetic skipped day',
+        timing: {
+          allDay: true,
+          startDate: '2011-12-30',
+          endDate: '2011-12-30',
+          timeZone: 'Pacific/Apia',
+        },
+      },
+      'invalid_range',
+      422,
+    ],
+    [
       'event.create: a call after the start',
       createEventCommand,
       {
@@ -836,6 +852,42 @@ describe('events and time', () => {
         '2026-11-30T08:00:00Z',
       ]);
       expect(moved?.scheduleChangedAt?.toString()).toBe(NOW.toString());
+    },
+  );
+
+  dbTest(
+    'event.update: an all-day event can span a skipped date but cannot shrink to that date alone',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { eventId } = await create(pool, createEventCommand, {
+        eventTypeId: T.social,
+        title: 'Synthetic Apia weekend',
+        timing: {
+          allDay: true,
+          startDate: '2011-12-29',
+          endDate: '2011-12-31',
+          timeZone: 'Pacific/Apia',
+        },
+      });
+      const before = await snapshot(migrator);
+      const error = await rejection(
+        run(pool, updateEventCommand, {
+          eventId,
+          timing: {
+            allDay: true,
+            startDate: '2011-12-30',
+            endDate: '2011-12-30',
+          },
+        }),
+      );
+      expect(error).toMatchObject({ code: 'invalid_range', status: 422 });
+      expect(await snapshot(migrator)).toEqual(before);
+      const row = await eventRow(migrator, eventId);
+      expect(row?.startDate?.toString()).toBe('2011-12-29');
+      expect(row?.endDate?.toString()).toBe('2011-12-31');
+      expect(row?.startsAt.toString()).toBe('2011-12-29T10:00:00Z');
+      expect(row?.endsAt.toString()).toBe('2011-12-31T10:00:00Z');
+      expect(row?.scheduleChangedAt).toBeNull();
     },
   );
 
