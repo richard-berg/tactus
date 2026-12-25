@@ -1,4 +1,5 @@
 import { Temporal } from '@tactus/clock';
+import { CreateOrgInput } from '@tactus/commands';
 import { OrgSlug } from '@tactus/domain';
 import { SYNTHETIC_ANCHOR } from './constants.ts';
 import { GENERATION_STAGES } from './pipeline.ts';
@@ -70,9 +71,14 @@ export function generateOrg(options: GenerateOrgOptions): SyntheticOrg {
   const context: GenerationContext = {
     shape,
     anchor,
-    orgId: (options.orgId ?? defaultId).toLowerCase(),
+    orgId: (
+      CreateOrgInput.shape.id.parse(options.orgId) ?? defaultId
+    ).toLowerCase(),
     slug: options.slug === undefined ? undefined : OrgSlug.parse(options.slug),
-    name: options.name,
+    name:
+      options.name === undefined
+        ? undefined
+        : CreateOrgInput.shape.name.parse(options.name),
     status,
     rows: {
       person: [],

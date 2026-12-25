@@ -1,3 +1,4 @@
+import { truncateInstant } from '@tactus/db';
 import { isAfter } from '../calendar.ts';
 import { rosterRules } from '../rosters.ts';
 import { pickShare, type GenerationStage } from './context.ts';
@@ -45,7 +46,9 @@ export const rsvpsStage: GenerationStage = {
           ]),
           note: rng.chance(noteRate) ? rng.pick(NOTES) : null,
           source: rng.chance(adminShare) ? 'admin' : 'self',
-          recordedAt: (future ? anchor : event.startsAt).subtract({ hours }),
+          recordedAt: truncateInstant(
+            (future ? anchor : event.startsAt).subtract({ hours }),
+          ),
         });
       }
     }
