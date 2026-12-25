@@ -1,6 +1,6 @@
 // Custom-field commands, validateCustomValues(), and custom values on org_person.create and
 // org_person.update (#116), run through runCommand() as tactus_app after seedCustomFields().
-import { schema, type Actor } from '@tactus/db';
+import { schema, setSessionContext, type Actor } from '@tactus/db';
 import { CUSTOM_FIELD_TYPES, type CustomFieldType } from '@tactus/domain';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { dbTest, type FreshDb } from '@tactus/test-db';
@@ -19,6 +19,7 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
@@ -45,6 +46,7 @@ import {
   defineCustomFieldCommand,
   retireCustomFieldCommand,
   updateCustomFieldCommand,
+  type UpdateCustomFieldInput,
   validateCustomValues,
 } from './index.ts';
 
@@ -579,6 +581,125 @@ describe('custom_field.define and custom_field.update', () => {
           run(pool, command, { fieldId: F.joinedOn, label: 'X' }, inOrg(ORG_B)),
         ).rejects.toBeInstanceOf(CommandNotFound);
       }
+    },
+  );
+});
+
+describe('concurrent custom_field.update options', () => {
+  const high = { value: 'high', label: 'High' };
+  const low = { value: 'low', label: 'Low' };
+  const mid = { value: 'mid', label: 'Middle', retired: true };
+  const veryHigh = { value: 'very_high', label: 'Very high' };
+  const veryLow = { value: 'very_low', label: 'Very low' };
+  const changed = { changed: ['options'] };
+  const event = ['custom_field.updated', { fieldId: F.voiceRange, ...changed }];
+
+  type OptionEdit = Pick<
+    UpdateCustomFieldInput,
+    'addOptions' | 'retireOptions'
+  >;
+
+  async function race(freshDb: FreshDb, first: OptionEdit, second: OptionEdit) {
+    const { migrator, pool } = await seeded(freshDb);
+    const blocker = await freshDb.app();
+    const observer = drizzle({ client: migrator });
+    const waiting = async () => {
+      const { rows } = await observer.execute(sql`
+        select pid from pg_stat_activity
+        where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0
+      `);
+      return rows;
+    };
+
+    // Queue both commands in order behind a row lock. With an unlocked read,
+    // both have built their replacement arrays by the time both writes block.
+    const pending: Promise<unknown>[] = [];
+    await blocker.query('begin');
+    try {
+      await setSessionContext(blocker, {
+        orgId: ORG_A,
+        actor: { kind: 'person', id: SYNTHETIC_OPERATOR },
+        now: SYNTHETIC_NOW,
+      });
+      await drizzle({ client: blocker }).execute(sql`
+        select 1 from ${schema.customFieldDef}
+        where org_id = ${ORG_A} and id = ${F.voiceRange} for update
+      `);
+      for (const edit of [first, second]) {
+        const update = runCommand(pool, inOrg(), updateCustomFieldCommand, {
+          fieldId: F.voiceRange,
+          ...edit,
+        });
+        pending.push(update.catch((error: unknown) => error));
+        await expect
+          .poll(waiting, { timeout: 5_000 })
+          .toHaveLength(pending.length);
+      }
+    } finally {
+      await blocker.query('rollback');
+    }
+
+    const results = await Promise.all(pending);
+    const options = (await definition(migrator, F.voiceRange))?.options;
+    const events = await eventsOf(migrator);
+    return { migrator, results, options, events };
+  }
+
+  dbTest('keeps both distinct additions in order', async ({ freshDb }) => {
+    const { results, options, events } = await race(
+      freshDb,
+      { addOptions: [veryHigh] },
+      { addOptions: [veryLow] },
+    );
+    expect(results).toEqual([changed, changed]);
+    expect(options).toEqual([high, low, mid, veryHigh, veryLow]);
+    expect(events).toEqual([event, event]);
+  });
+
+  dbTest(
+    'an addition preserves a concurrent retirement and existing values',
+    async ({ freshDb }) => {
+      const { migrator, results, options, events } = await race(
+        freshDb,
+        { retireOptions: ['low'] },
+        { addOptions: [veryHigh] },
+      );
+      expect(results).toEqual([changed, changed]);
+      expect(options).toEqual([high, { ...low, retired: true }, mid, veryHigh]);
+      expect(events).toEqual([event, event]);
+      expect(await customOf(migrator, A_ALTO)).toMatchObject({
+        voice_range: 'low',
+      });
+    },
+  );
+
+  dbTest(
+    'rejects a duplicate addition with option_taken and emits once',
+    async ({ freshDb }) => {
+      const { results, options, events } = await race(
+        freshDb,
+        { addOptions: [veryHigh] },
+        { addOptions: [{ ...veryHigh, label: 'Other label' }] },
+      );
+      expect(results[0]).toEqual(changed);
+      expect(results[1]).toBeInstanceOf(CommandRejected);
+      expect(results[1]).toMatchObject({ code: 'option_taken', status: 409 });
+      expect(options).toEqual([high, low, mid, veryHigh]);
+      expect(events).toEqual([event]);
+    },
+  );
+
+  dbTest(
+    'a repeated retirement becomes a no-op after waiting',
+    async ({ freshDb }) => {
+      const { results, options, events } = await race(
+        freshDb,
+        { retireOptions: ['low'] },
+        { retireOptions: ['low'] },
+      );
+      expect(results).toEqual([changed, { changed: [] }]);
+      expect(options).toEqual([high, { ...low, retired: true }, mid]);
+      expect(events).toEqual([event]);
     },
   );
 });

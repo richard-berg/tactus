@@ -13,7 +13,7 @@ import {
   CustomFieldOption,
   type CustomFieldUpdatableField,
 } from '@tactus/domain';
-import { and, eq, max } from 'drizzle-orm';
+import { and, eq, max, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
@@ -229,6 +229,17 @@ export async function updateCustomField(
   input: UpdateCustomFieldInput,
 ): Promise<{ changed: CustomFieldUpdatableField[] }> {
   const orgId = tenantOf(ctx);
+  const editsOptions =
+    input.addOptions !== undefined || input.retireOptions !== undefined;
+  if (editsOptions) {
+    // Serialize the read and replacement of this field's options. A row lock
+    // would assign a transaction ID even for a no-op retirement (invariant 41).
+    await tx.execute(sql`
+      select pg_advisory_xact_lock(hashtextextended(
+        'tactus.custom_field.options:' || ${orgId}::uuid::text || ':' || ${input.fieldId}::uuid::text, 0
+      ))
+    `);
+  }
   const current = await findDefinition(tx, orgId, input.fieldId);
   const set: Partial<typeof customFieldDef.$inferInsert> = {};
   const names = new Set<CustomFieldUpdatableField>();
@@ -255,7 +266,7 @@ export async function updateCustomField(
     visibility: set.visibility ?? current.visibility,
     memberEditable: set.memberEditable ?? current.memberEditable,
   });
-  if (input.addOptions !== undefined || input.retireOptions !== undefined) {
+  if (editsOptions) {
     if (!hasOptions(current.type)) throw optionsNotAllowed();
     const before = current.options ?? [];
     const after = nextOptions(
