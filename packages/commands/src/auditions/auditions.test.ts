@@ -1,7 +1,13 @@
 // Audition commands (#36), run through runCommand() as tactus_app after seedAuditions(), including
 // the sensitive notes' paths (invariant 10).
 import { FixedClock } from '@tactus/clock';
-import { schema, sensitiveColumns, type Actor } from '@tactus/db';
+import {
+  auditionStages,
+  schema,
+  sensitiveColumns,
+  type Actor,
+} from '@tactus/db';
+import type { AuditionCategory, DomainEvent } from '@tactus/domain';
 import { createLogger, redactionPolicy } from '@tactus/observability';
 import {
   canary,
@@ -26,10 +32,12 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
 import type { CommandContext } from '../context.ts';
-import type { CommandDefinition } from '../define.ts';
+import { defineCommand, type CommandDefinition } from '../define.ts';
 import {
   CommandForbidden,
   CommandNotFound,
@@ -379,6 +387,148 @@ describe('audition.set_stage', () => {
       expect(await snapshot(migrator)).toEqual(before);
       // A re-inquiry moves the same audition back.
       await expect(set(S.inquiry)).resolves.toEqual({ changed: true });
+    },
+  );
+
+  const auditionId = AU.bassChorus;
+  const scheduled = {
+    auditionStageDefId: S.scheduled,
+    category: 'scheduled',
+  } as const;
+  const createCallback = (pool: Pool) =>
+    runCommand(pool, inOrg(), createAuditionStageDefCommand, {
+      name: 'Callback',
+      category: 'scheduled',
+    });
+
+  // Keep the first command uncommitted until Postgres sees the move waiting on it.
+  async function moveDuring<I, O>(
+    pool: Pool,
+    first: CommandDefinition<string, I, O, DomainEvent>,
+    input: I,
+    auditionStageDefId: string,
+  ) {
+    const written = Promise.withResolvers<undefined>();
+    const holdFirst = defineCommand({
+      ...first,
+      async handler(tx, ctx, patch) {
+        const result = await first.handler(tx, ctx, patch);
+        written.resolve(undefined);
+        const waiters = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks
+            where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        return result;
+      },
+    });
+    return Promise.all([
+      runCommand(pool, inOrg(), holdFirst, input),
+      written.promise.then(() =>
+        runCommand(pool, inOrg(), setAuditionStageCommand, {
+          auditionId,
+          auditionStageDefId,
+        }),
+      ),
+    ]);
+  }
+
+  async function expectPath(
+    migrator: Client,
+    stages: { auditionStageDefId: string; category: AuditionCategory }[],
+  ) {
+    const events = (await eventsOf(migrator)).filter(
+      (e) => e.command === setAuditionStageCommand.type,
+    );
+    const updates = (await auditOf(migrator, 'audition')).filter(
+      (row) => row.op === 'update',
+    );
+    expect(events).toHaveLength(stages.length - 1);
+    expect(updates).toHaveLength(events.length);
+    for (const [i, event] of events.entries()) {
+      const from = stages[i];
+      const to = stages[i + 1];
+      expect(event.type).toBe('audition.stage_changed');
+      expect(event.payload).toEqual({
+        auditionId,
+        orgPersonId: ORG_A_PEOPLE[3]?.id,
+        from,
+        to,
+      });
+      expect(updates[i]).toMatchObject({
+        row_id: auditionId,
+        xact_id: event.xact_id,
+        old_row: { audition_stage_def_id: from?.auditionStageDefId },
+        new_row: { audition_stage_def_id: to?.auditionStageDefId },
+      });
+    }
+    await asTenant(migrator, ORG_A, async () => {
+      const { rows } = await drizzle({ client: migrator }).execute(sql`
+        select s.audition_stage_def_id as "auditionStageDefId", s.category
+        from ${auditionStages({ orgId: ORG_A })} s where s.audition_id = ${auditionId}
+      `);
+      expect(rows).toEqual([stages.at(-1)]);
+    });
+  }
+
+  dbTest(
+    'emits the category committed while waiting for the destination stage lock',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { auditionStageDefId } = await createCallback(pool);
+      const destination = {
+        auditionStageDefId,
+        category: 'waitlisted',
+      } as const;
+      const results = await moveDuring(
+        pool,
+        updateAuditionStageDefCommand,
+        destination,
+        auditionStageDefId,
+      );
+      expect(results).toEqual([{ changed: ['category'] }, { changed: true }]);
+      await expectPath(migrator, [scheduled, destination]);
+    },
+  );
+
+  dbTest(
+    'competing moves emit a continuous sequence matching the recorded stages',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const results = await moveDuring(
+        pool,
+        setAuditionStageCommand,
+        { auditionId, auditionStageDefId: S.auditioned },
+        S.accepted,
+      );
+      expect(results).toEqual([{ changed: true }, { changed: true }]);
+      await expectPath(migrator, [
+        scheduled,
+        { auditionStageDefId: S.auditioned, category: 'auditioned' },
+        { auditionStageDefId: S.accepted, category: 'accepted' },
+      ]);
+    },
+  );
+
+  dbTest(
+    'a competing move to the same stage adds no audit row or event',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { auditionStageDefId } = await createCallback(pool);
+      const results = await moveDuring(
+        pool,
+        setAuditionStageCommand,
+        { auditionId, auditionStageDefId },
+        auditionStageDefId.toUpperCase(),
+      );
+      expect(results).toEqual([{ changed: true }, { changed: false }]);
+      await expectPath(migrator, [
+        scheduled,
+        { auditionStageDefId, category: 'scheduled' },
+      ]);
     },
   );
 });

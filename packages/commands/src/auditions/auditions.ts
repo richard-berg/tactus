@@ -11,7 +11,7 @@ import {
   UpdateAuditionInput,
   type AuditionField,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
@@ -206,11 +206,24 @@ export async function setAuditionStage(
   input: SetAuditionStageInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
+  // Serialize before reading the current stage. A row lock would assign a transaction ID
+  // even if the previous move made this a no-op (invariant 41). The last UUID byte limits
+  // a single-transaction seed to 256 advisory locks per org, regardless of audition count.
+  const bucket = input.auditionId.slice(-2).toLowerCase();
+  const key = `tactus.audition.stage:${orgId.toLowerCase()}:${bucket}`;
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
+  );
   const current = await findAudition(tx, orgId, input.auditionId);
-  const to = await findAuditionStageDef(tx, orgId, input.auditionStageDefId);
-  if (to.id === current.auditionStageDefId) return { changed: false };
-  // Locks assign a transaction ID, so only after the no-op check (invariant 41).
-  await findAuditionStageDef(tx, orgId, to.id, 'share');
+  if (current.auditionStageDefId === input.auditionStageDefId.toLowerCase()) {
+    return { changed: false };
+  }
+  const to = await findAuditionStageDef(
+    tx,
+    orgId,
+    input.auditionStageDefId,
+    'share',
+  );
   const from = await findAuditionStageDef(
     tx,
     orgId,
