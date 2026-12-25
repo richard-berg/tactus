@@ -116,6 +116,14 @@ export async function updateSeason(
   input: UpdateSeasonInput,
 ): Promise<{ changed: SeasonField[] }> {
   const orgId = tenantOf(ctx);
+  if (input.startsOn !== undefined || input.endsOn !== undefined) {
+    // Lock in a separate statement so the read sees the previous date edit's commit.
+    // A row lock would assign a transaction ID even on a no-op (invariant 41).
+    const key = `tactus.season.dates:${orgId.toLowerCase()}:${input.seasonId.toLowerCase()}`;
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
+    );
+  }
   const where = and(eq(season.orgId, orgId), eq(season.id, input.seasonId));
   const [current] = await tx.select().from(season).where(where);
   if (!current) throw new CommandNotFound();
