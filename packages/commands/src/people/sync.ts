@@ -343,11 +343,16 @@ export async function updateProfile(
     set.hideDeclinedEvents = input.hideDeclinedEvents;
   }
   if (Object.keys(set).length === 0) return { changed, synced: 0 };
-  await tx.update(person).set(set).where(eq(person.id, current.id));
+  // Another edit can change a different part of the shared name while this update waits.
+  const [updated] = await tx
+    .update(person)
+    .set(set)
+    .where(eq(person.id, current.id))
+    .returning();
+  if (!updated) throw new CommandNotFound();
   if (changed.length === 0) return { changed, synced: 0 };
-  const updated: PersonRow = { ...current, ...set };
   let synced = 0;
-  for (const { orgId, orgPersonId } of await orgsOfPerson(tx, current.id)) {
+  for (const { orgId, orgPersonId } of await orgsOfPerson(tx, updated.id)) {
     synced += await tx.forOrg(orgId, async (otx) => {
       const target = await findOrgPerson(otx, orgId, orgPersonId);
       const shared = new Set(target.sharedFields);

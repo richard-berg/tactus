@@ -1,6 +1,7 @@
 // Account linking, shared-profile sync, and account deletion (#115), run through runCommand() as
 // tactus_app after seedOrgs(): invariants 12 and 47.
 import { schema, setSessionContext, type Actor } from '@tactus/db';
+import type { DomainEvent } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
@@ -15,12 +16,12 @@ import {
   SYNTHETIC_OPERATOR,
   SYNTHETIC_REQUEST_ID,
 } from '@tactus/test-db/fixtures';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
 import type { CommandContext } from '../context.ts';
-import type { CommandDefinition } from '../define.ts';
+import { defineCommand, type CommandDefinition } from '../define.ts';
 import { CommandForbidden, CommandRejected } from '../errors.ts';
 import { commands } from '../registry.ts';
 import { runCommand } from '../run.ts';
@@ -313,6 +314,118 @@ describe('person.update_profile (invariant 47)', () => {
         [PERSON_LINKED],
       );
       expect(global.map((r) => r.xact_id)).toEqual([a?.xact_id]);
+    },
+  );
+
+  // Hold the first write until the family name edit has read the old person
+  // and Postgres sees it waiting to update that row.
+  function editFamilyNameDuring<I, O>(
+    pool: Pool,
+    first: CommandDefinition<string, I, O, DomainEvent>,
+    input: I,
+  ) {
+    const written = Promise.withResolvers<undefined>();
+    const holdFirst = defineCommand({
+      ...first,
+      async handler(tx, ctx, patch) {
+        const result = await first.handler(tx, ctx, patch);
+        written.resolve(undefined);
+        const waiters = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks
+            where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        return result;
+      },
+    });
+    return {
+      firstWrite: runCommand(pool, platform(LINKED), holdFirst, input),
+      edit: written.promise.then(() =>
+        update(pool, { patch: { familyName: 'Updated' } }),
+      ),
+    };
+  }
+
+  for (const override of [false, true]) {
+    dbTest(
+      override
+        ? 'concurrent name edits leave an overridden name untouched and emit no event there'
+        : 'concurrent given and family name edits reach every sharing org',
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const localName = {
+          givenName: 'Local',
+          familyName: 'Override',
+          preferredName: 'Alias',
+        };
+        if (override) {
+          await setOrgPerson(migrator, ORG_B, B_LIN, {
+            ...localName,
+            overriddenFields: ['name'],
+          });
+        }
+
+        const { firstWrite, edit } = editFamilyNameDuring(
+          pool,
+          updateProfileCommand,
+          {
+            personId: PERSON_LINKED,
+            patch: { givenName: 'Lindsey' },
+          },
+        );
+        const change = { changed: ['name'], synced: override ? 1 : 2 };
+        expect(await Promise.all([firstWrite, edit])).toEqual([change, change]);
+        const name = {
+          givenName: 'Lindsey',
+          familyName: 'Updated',
+          preferredName: null,
+        };
+        expect(await personOf(migrator, PERSON_LINKED)).toMatchObject(name);
+        for (const [orgId, orgPersonId] of [
+          [ORG_A, A_LIN],
+          [ORG_B, B_LIN],
+        ] as const) {
+          const overridden = override && orgId === ORG_B;
+          expect(await orgPersonOf(migrator, orgId, orgPersonId)).toMatchObject(
+            overridden ? { ...localName, overriddenFields: ['name'] } : name,
+          );
+          const event = {
+            type: 'org_person.profile_synced',
+            payload: { orgPersonId, changed: ['name'] },
+          };
+          const events = await eventsOf(migrator, orgId);
+          expect(
+            events.map(({ type, payload }) => ({ type, payload })),
+          ).toEqual(overridden ? [] : [event, event]);
+        }
+      },
+    );
+  }
+
+  dbTest(
+    'a profile edit waiting on account deletion rejects with not_found and syncs neither org',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { firstWrite, edit } = editFamilyNameDuring(
+        pool,
+        deletePersonCommand,
+        {
+          personId: PERSON_LINKED,
+        },
+      );
+      await Promise.all([
+        expect(firstWrite).resolves.toEqual({ unlinked: 2 }),
+        expect(edit).rejects.toMatchObject({ code: 'not_found' }),
+      ]);
+      expect(await personOf(migrator, PERSON_LINKED)).toBeUndefined();
+      for (const orgId of [ORG_A, ORG_B]) {
+        expect(
+          (await eventsOf(migrator, orgId)).map((event) => event.type),
+        ).toEqual(['org_person.unlinked']);
+      }
     },
   );
 
