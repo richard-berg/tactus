@@ -65,7 +65,7 @@ Every message is a fixed literal, and no error carries an input value.
 
 ## Read paths: `withReadTransaction(pool, ctx, fn)`
 
-It runs `fn` with a Drizzle database in one transaction, with the session context set. Under time travel the transaction is `READ ONLY`, so a buggy read path can't write either.
+It runs `fn` with a Drizzle database in a `REPEATABLE READ` transaction with the session context set. All reads share one snapshot, so a concurrent cancellation can't leave a rehearsal in the attendance policy's event list while removing its absence points. Under time travel the transaction is also `READ ONLY`.
 
 ## Adding an event type
 

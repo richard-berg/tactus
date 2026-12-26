@@ -47,7 +47,7 @@ import {
 } from '@tactus/test-db/fixtures';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { CommandContext } from '../context.ts';
 import {
   CommandForbidden,
@@ -57,6 +57,7 @@ import {
 } from '../errors.ts';
 import { commands } from '../registry.ts';
 import { runCommand, withReadTransaction } from '../run.ts';
+import { setEventStatusCommand } from '../schedule/index.ts';
 import { context } from '../testing/fixtures.ts';
 import {
   configureAttendancePolicyCommand,
@@ -355,6 +356,76 @@ describe('parity with cantori-attendance', () => {
       );
     },
   );
+
+  for (const timeTravel of [null, { instant: at('2026-10-16T12:00:00Z') }]) {
+    dbTest(
+      `events and scores share a snapshot across cancellation${timeTravel ? ' under time travel' : ''}`,
+      async ({ freshDb }) => {
+        const { pool } = await seeded(freshDb);
+        await configure(pool);
+        const { r1, r2, now, f1 } = E.marked;
+        const eventIds = [r1, r2, now, f1];
+        const instant = timeTravel?.instant ?? SYNTHETIC_NOW;
+        const clock = new FixedClock(instant);
+        const before = await evaluate(pool, r2, { now: instant });
+        const during = await withReadTransaction(
+          pool,
+          inOrg({ clock, timeTravel }),
+          (tx) => {
+            // Drizzle executes lazily. Once either events or facts return r1,
+            // commit its cancellation on a second connection before continuing.
+            const execute = tx.execute.bind(tx);
+            const spy = vi.spyOn(tx, 'execute');
+            spy.mockImplementation((query) => {
+              const statement = execute(query);
+              const read = statement.execute;
+              statement.execute = async () => {
+                const result = await read();
+                if (result.rows.some((row) => row.event_id === r1)) {
+                  spy.mockRestore();
+                  await runCommand(pool, inOrg(), setEventStatusCommand, {
+                    eventId: r1,
+                    status: 'cancelled',
+                  });
+                }
+                return result;
+              };
+              return statement;
+            });
+            return evaluateAttendancePolicy(
+              tx,
+              { clock, orgId: ORG_A },
+              { anchorEventId: r2 },
+            );
+          },
+        );
+
+        const id = H.soprano5;
+        expect(during.events.map((event) => event.eventId)).toEqual(eventIds);
+        expect(person(during, id).expectedEventIds).toEqual(eventIds);
+        expect(absences(during, id)).toEqual([
+          [r1, 'awol', true, '1', '1', null],
+          [r2, 'marked', true, '1', '2', 1],
+        ]);
+        expect(totals(during, id)).toEqual(['2', '0', '2']);
+        expect(person(during, id).stepPosition).toBe(1);
+        expect(during).toEqual(before);
+
+        const after = await evaluate(pool, r2, { now: instant });
+        expect(after.events.map((event) => event.eventId)).toEqual([
+          r2,
+          now,
+          f1,
+        ]);
+        expect(person(after, id).expectedEventIds).toEqual([r2, now, f1]);
+        expect(absences(after, id)).toEqual([
+          [r2, 'marked', true, '1', '1', null],
+        ]);
+        expect(totals(after, id)).toEqual(['1', '0', '1']);
+        expect(person(after, id).stepPosition).toBeNull();
+      },
+    );
+  }
 
   dbTest(
     'an unmarked absence at the retreat scores the full weight',
