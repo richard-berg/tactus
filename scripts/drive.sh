@@ -74,7 +74,8 @@ if [ -z "${DRIVE_LOCKED:-}" ]; then
 fi
 unset DRIVE_LOCKED # or a driver started from inside a session would skip the lock
 
-cd "$(git rev-parse --show-toplevel)" || exit 1
+launcher=$(git rev-parse --show-toplevel) || exit 1
+[ -n "$launcher" ] && cd "$launcher" || exit 1
 
 STOP="$LOGS/STOP"
 rm -f "$STOP"
