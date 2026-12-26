@@ -2,6 +2,7 @@
 import { Temporal } from '@tactus/clock';
 import { schema, type Actor } from '@tactus/db';
 import {
+  EventTiming,
   PRODUCTION_STATES,
   productionTransition,
   type ProductionState,
@@ -36,6 +37,7 @@ import { defineCustomFieldCommand } from '../custom-fields/index.ts';
 import { defineCommand, type CommandDefinition } from '../define.ts';
 import {
   CommandForbidden,
+  CommandInputError,
   CommandNotFound,
   CommandRejected,
 } from '../errors.ts';
@@ -48,7 +50,7 @@ import {
   createSectionCommand,
 } from '../structure/index.ts';
 import { systemActor } from '../system.ts';
-import { context } from '../testing/fixtures.ts';
+import { context, poolDouble } from '../testing/fixtures.ts';
 import {
   createEventCommand,
   createEventTypeCommand,
@@ -62,6 +64,7 @@ import {
   updateEventTypeCommand,
   updateProductionCommand,
 } from './index.ts';
+import { resolveTiming } from './shared.ts';
 
 const OPERATOR: Actor = { kind: 'person', id: SYNTHETIC_OPERATOR };
 const NON_OPERATOR: Actor = { kind: 'person', id: PERSON_LINKED };
@@ -833,6 +836,30 @@ describe('invariant 7: production.transition', () => {
 });
 
 describe('events and time', () => {
+  test('event.create rejects excessive fractional precision before connecting', async () => {
+    const pool = poolDouble();
+    const result = runCommand(pool, inOrg(), createEventCommand, {
+      eventTypeId: T.rehearsal,
+      title: 'Synthetic rehearsal',
+      timing: { ...timed(1), startsAt: '2027-03-01T00:00:00.1234567890Z' },
+    });
+    await expect(result).rejects.toBeInstanceOf(CommandInputError);
+    await expect(result).rejects.toMatchObject({
+      code: 'invalid_input',
+      issues: [{ path: ['timing', 'startsAt'], code: 'custom' }],
+    });
+    expect(pool.connects).toBe(0);
+  });
+
+  test('timed events truncate nanoseconds to microseconds after applying the offset', async () => {
+    const timing = EventTiming.parse({
+      ...timed(1),
+      startsAt: '2027-03-01T01:00:00.123456789+01:00',
+    });
+    const resolved = await resolveTiming(timing, () => Promise.resolve('UTC'));
+    expect(resolved.startsAt.toString()).toBe('2027-03-01T00:00:00.123456Z');
+  });
+
   dbTest(
     'a timed event in Europe/London round-trips its instants, zone, and call time exactly',
     async ({ freshDb }) => {

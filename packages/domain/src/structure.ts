@@ -58,11 +58,22 @@ export const IsoDate = z.iso
   .date({ error: 'Invalid date' })
   .refine(isPlainDate, { error: 'Invalid date' });
 
+function isInstant(value: string): boolean {
+  try {
+    Temporal.Instant.from(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** An ISO instant with `Z` or an offset, such as `2026-09-01T04:00:00Z`. */
-export const IsoInstant = z.iso.datetime({
-  offset: true,
-  error: 'Invalid instant',
-});
+export const IsoInstant = z.iso
+  .datetime({ offset: true, error: 'Invalid instant' })
+  .refine(isInstant, {
+    error: 'Invalid instant',
+    when: ({ issues }) => issues.length === 0,
+  });
 
 const id = z.uuid({ error: 'Invalid ID' });
 

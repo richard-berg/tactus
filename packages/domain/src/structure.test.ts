@@ -5,6 +5,7 @@ import {
   CreateSectionInput,
   dateRangeToInstants,
   HexColor,
+  IsoInstant,
   seasonRange,
   UpdateEnsembleInput,
   UpdateSeasonInput,
@@ -79,6 +80,31 @@ describe('HexColor', () => {
       expect(JSON.stringify(result.error?.issues)).not.toContain(`"${input}"`);
     },
   );
+});
+
+describe('IsoInstant', () => {
+  test('rejects more than nine fractional digits with a fixed message', () => {
+    const result = IsoInstant.safeParse('2027-03-01T00:00:00.1234567890Z');
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      'Invalid instant',
+    ]);
+  });
+
+  test('a missing offset still gives a single format error', () => {
+    const result = IsoInstant.safeParse('2027-03-01T00:00:00');
+    expect(result.error?.issues).toMatchObject([
+      { code: 'invalid_format', message: 'Invalid instant' },
+    ]);
+  });
+
+  test.each([
+    '2027-03-01T00:00:00.123456789Z',
+    '2027-03-01T00:00:00.123456789+05:30',
+    '2027-03-01T00:00:00-04:00',
+  ])('preserves %s unchanged', (value) => {
+    expect(IsoInstant.parse(value)).toBe(value);
+  });
 });
 
 describe('the command inputs', () => {
