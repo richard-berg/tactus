@@ -1,0 +1,35 @@
+name: Offline infrastructure checks
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Draft only. A stock runner lacks the checkout and verified toolchain.
+      # The operator must wire an isolated runner with the PR merge checkout,
+      # Node 26 and an independently verified OpenTofu installation before use.
+      - name: Require the pull request checkout
+        shell: bash
+        run: |
+          if [[ ! -f scripts/infra-check.ts || "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+            echo 'The runner must stage the pull request merge commit.' >&2
+            exit 1
+          fi
+
+      - name: Check preinstalled tools
+        shell: bash
+        run: |
+          node -e 'if (process.versions.node.split(".")[0] !== "26") process.exit(1)'
+          # This checks the release only. The runner must verify provenance.
+          if ! CHECKPOINT_DISABLE=1 tofu version | grep -Fx 'OpenTofu v1.13.13'; then
+            echo 'A preinstalled, verified OpenTofu 1.13.13 is required.' >&2
+            exit 1
+          fi
+
+      - name: Check formatting and root locks offline
+        run: node scripts/infra-check.ts
