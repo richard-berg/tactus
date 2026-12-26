@@ -23,7 +23,7 @@ export function sesNames(
   if (origin.kind === 'platform') {
     return { configurationSetName: `${namePrefix}-platform-tx` };
   }
-  const tenantName = `${namePrefix}-org-${origin.orgId}`;
+  const tenantName = `${namePrefix}-org-${origin.orgId.toLowerCase()}`;
   return { tenantName, configurationSetName: `${tenantName}-tx` };
 }
 

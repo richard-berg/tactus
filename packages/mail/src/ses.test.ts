@@ -101,6 +101,35 @@ describe('SES', () => {
     });
   });
 
+  const lowercaseId = '0192abcd-0000-7000-8000-000000007f02';
+  const spellings = [
+    lowercaseId,
+    lowercaseId.toUpperCase(),
+    '0192AbCd-0000-7000-8000-000000007f02',
+  ];
+
+  test.each(spellings)(
+    'sesNames() lowercases only the org UUID %s',
+    (orgId) => {
+      expect(sesNames('Tactus-Test', { kind: 'org', orgId })).toEqual({
+        tenantName: `Tactus-Test-org-${lowercaseId}`,
+        configurationSetName: `Tactus-Test-org-${lowercaseId}-tx`,
+      });
+    },
+  );
+
+  test.each(spellings)(
+    'sends the same SES names for org UUID %s',
+    async (orgId) => {
+      const { fetch, requests } = fakeFetch();
+      await provider(fetch).send(mail({ origin: { kind: 'org', orgId } }));
+      expect(JSON.parse(requests[0]?.body ?? '')).toMatchObject({
+        TenantName: `tactus-test-org-${lowercaseId}`,
+        ConfigurationSetName: `tactus-test-org-${lowercaseId}-tx`,
+      });
+    },
+  );
+
   test('a platform message has no tenant', async () => {
     const { fetch, requests } = fakeFetch();
     await provider(fetch).send(
