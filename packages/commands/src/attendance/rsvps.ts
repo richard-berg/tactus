@@ -9,7 +9,7 @@ import {
   type RsvpSource,
   type RsvpValue,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
@@ -83,8 +83,14 @@ async function writeRsvp(
     });
     return 'superseded';
   };
-  // Read without a lock first: a lock assigns a transaction ID, which an exact repeat must not
-  // (invariant 41).
+  // Serialize before reading, even for a first answer. The next statement sees the previous
+  // commit, and an exact repeat takes no row lock or transaction ID (invariant 41).
+  // Limit a single-transaction seed to 256 advisory locks per org by using one hash byte.
+  const namespace = `tactus.rsvp:${write.orgId.toLowerCase()}`;
+  const pair = `${write.orgPersonId}:${write.eventId}`.toLowerCase();
+  await tx.execute(sql`
+    select pg_advisory_xact_lock(hashtext(${namespace}::text), hashtext(${pair}::text) & 255)
+  `);
   const [existing] = await tx.select().from(rsvp).where(where);
   if (existing && same(existing)) return 'unchanged';
   if (existing && !mayReplace(existing)) return superseded();
