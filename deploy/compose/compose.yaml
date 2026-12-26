@@ -1,0 +1,153 @@
+# The distroless entrypoint runs Node. Only db-bootstrap builds the shared image.
+x-app: &app
+  image: tactus-app:local
+  pull_policy: never
+  user: '65532:65532'
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+
+x-runtime: &runtime
+  DATABASE_URL: &app-url postgresql://tactus_app:${TACTUS_APP_DB_PASSWORD:?required}@postgres:5432/tactus
+  TACTUS_ENV: local
+  TACTUS_MAIL_PROVIDER: smtp
+  TACTUS_MAIL_FROM_DOMAINS: ${TACTUS_MAIL_FROM_DOMAINS:-mail.example.test}
+  TACTUS_SMTP_HOST: ${TACTUS_SMTP_HOST:-}
+  TACTUS_SMTP_PORT: '${TACTUS_SMTP_PORT:-587}'
+  TACTUS_SMTP_SECURITY: ${TACTUS_SMTP_SECURITY:-starttls}
+  TACTUS_SMTP_ALLOW_INSECURE: '${TACTUS_SMTP_ALLOW_INSECURE:-false}'
+  TACTUS_SMTP_USER: ${TACTUS_SMTP_USER:-}
+  TACTUS_SMTP_PASSWORD: ${TACTUS_SMTP_PASSWORD:-}
+
+x-ready: &ready
+  db-migrate:
+    condition: service_completed_successfully
+  garage-init:
+    condition: service_completed_successfully
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_PASSWORD: ${TACTUS_PG_ADMIN_PASSWORD:?required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Wait for TCP. The entrypoint's temporary server only accepts sockets.
+      test:
+        [
+          'CMD',
+          'pg_isready',
+          '-h',
+          '127.0.0.1',
+          '-U',
+          'postgres',
+          '-d',
+          'postgres',
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  db-bootstrap:
+    <<: *app
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    command: ['apps/api/dist/bin/db-bootstrap.js']
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:${TACTUS_PG_ADMIN_PASSWORD:?required}@postgres:5432/postgres
+      TACTUS_APP_DATABASE_URL: *app-url
+      TACTUS_MIGRATOR_DATABASE_URL: &migrator-url postgresql://tactus_migrator:${TACTUS_MIGRATOR_DB_PASSWORD:?required}@postgres:5432/tactus
+      TACTUS_WORKER_DATABASE_URL: &worker-url postgresql://tactus_worker:${TACTUS_WORKER_DB_PASSWORD:?required}@postgres:5432/tactus
+
+  db-migrate:
+    <<: *app
+    command: ['packages/db/dist/bin/migrate.js']
+    restart: 'no'
+    depends_on:
+      db-bootstrap:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: *migrator-url
+
+  api:
+    <<: *app
+    depends_on: *ready
+    environment:
+      <<: *runtime
+      PORT: '8080'
+      TACTUS_APP_ORIGIN: http://localhost:${TACTUS_HTTP_PORT:-8080}
+      TACTUS_AUTH_SECRET: ${TACTUS_AUTH_SECRET:?required}
+      TACTUS_AUTH_MAIL_FROM: ${TACTUS_AUTH_MAIL_FROM:-Tactus <login@mail.example.test>}
+      TACTUS_CLIENT_IP_HEADER: x-tactus-client-ip
+
+  worker:
+    <<: *app
+    command: ['apps/api/dist/worker.js']
+    depends_on: *ready
+    environment:
+      <<: *runtime
+      DATABASE_URL_WORKER: *worker-url
+      TACTUS_BOOTSTRAP_EMAILS: ${TACTUS_BOOTSTRAP_EMAILS:-}
+
+  garage:
+    image: dxflrs/garage:v2.1.0@sha256:4c9b34c113e61358466e83fd6e7d66e6d18657ede14b776eb78a93ee8da7cf6a
+    environment:
+      GARAGE_RPC_SECRET: ${TACTUS_GARAGE_RPC_SECRET:?required}
+      GARAGE_ADMIN_TOKEN: ${TACTUS_GARAGE_ADMIN_TOKEN:?required}
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+
+  garage-init:
+    image: curlimages/curl@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+    entrypoint: ['/bin/sh', '/garage-init.sh']
+    restart: 'no'
+    depends_on:
+      garage:
+        condition: service_started
+    environment:
+      GARAGE_ADMIN_TOKEN: ${TACTUS_GARAGE_ADMIN_TOKEN:?required}
+      TACTUS_S3_ACCESS_KEY_ID: ${TACTUS_S3_ACCESS_KEY_ID:?required}
+      TACTUS_S3_SECRET_ACCESS_KEY: ${TACTUS_S3_SECRET_ACCESS_KEY:?required}
+    volumes:
+      - ./garage-init.sh:/garage-init.sh:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+  caddy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    depends_on:
+      api:
+        condition: service_started
+    ports:
+      - '127.0.0.1:${TACTUS_HTTP_PORT:-8080}:80'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web:/srv/web:ro
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'wget',
+          '-q',
+          '-O',
+          '/dev/null',
+          'http://127.0.0.1/api/v1/health',
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
+  garage-meta:
+  garage-data:

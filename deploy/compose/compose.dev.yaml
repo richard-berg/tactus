@@ -1,0 +1,26 @@
+# Compose interpolates the core file before merging. Clear upstream credentials.
+x-mailpit: &mailpit
+  TACTUS_SMTP_HOST: mailpit
+  TACTUS_SMTP_PORT: '1025'
+  TACTUS_SMTP_SECURITY: none
+  TACTUS_SMTP_ALLOW_INSECURE: 'true'
+  TACTUS_SMTP_USER: ''
+  TACTUS_SMTP_PASSWORD: ''
+
+services:
+  mailpit:
+    image: axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    ports:
+      - '127.0.0.1:8025:8025'
+
+  api:
+    depends_on:
+      mailpit:
+        condition: service_started
+    environment: *mailpit
+
+  worker:
+    depends_on:
+      mailpit:
+        condition: service_started
+    environment: *mailpit
