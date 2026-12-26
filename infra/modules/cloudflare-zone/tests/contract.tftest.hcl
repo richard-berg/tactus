@@ -1,0 +1,112 @@
+mock_provider "cloudflare" {}
+
+# Supply account_id externally. A plan does not expose lifecycle or import blocks.
+run "the_existing_zone_is_protected_and_imported_by_external_id" {
+  command = plan
+
+  assert {
+    condition = (
+      cloudflare_zone.this.name == "jointactus.com" &&
+      cloudflare_zone.this.type == "full" &&
+      cloudflare_zone.this.account.id == var.account_id &&
+      can(regex(
+        "(?m)^\\s*lifecycle\\s*\\{\\s*prevent_destroy\\s*=\\s*true\\s*\\}",
+        regex("(?ms)^resource\\s+\"cloudflare_zone\"\\s+\"this\"\\s*\\{.*?^\\}", file("${path.module}/main.tf"))
+      ))
+    )
+    error_message = "Manage the existing full jointactus.com zone with prevent_destroy enabled."
+  }
+
+  assert {
+    condition = (
+      cloudflare_zone.this.name == "jointactus.com" &&
+      can(regex(
+        "(?m)^import\\s*\\{\\s*to\\s*=\\s*module\\.zone\\.cloudflare_zone\\.this\\s+id\\s*=\\s*var\\.zone_id\\s*\\}",
+        file("${path.module}/../../roots/cloudflare/main.tf")
+      ))
+    )
+    error_message = "The root must import this resource using the external zone ID."
+  }
+}
+
+run "all_five_https_settings_match_the_baseline" {
+  command = plan
+
+  assert {
+    condition = tomap({
+      for setting in cloudflare_zone_setting.baseline : setting.setting_id => setting.value
+      }) == tomap({
+      ssl                      = "strict"
+      always_use_https         = "on"
+      min_tls_version          = "1.2"
+      tls_1_3                  = "on"
+      automatic_https_rewrites = "on"
+    })
+    error_message = "Keep strict origin TLS, HTTPS redirects and rewrites, TLS 1.2 minimum and TLS 1.3."
+  }
+}
+
+run "dnssec_is_active" {
+  command = plan
+
+  assert {
+    condition     = cloudflare_zone_dnssec.this.status == "active"
+    error_message = "Enable DNSSEC for the zone."
+  }
+}
+
+run "only_the_three_approved_cas_can_issue" {
+  command = plan
+
+  assert {
+    condition = sort([
+      for record in cloudflare_dns_record.caa :
+      "${record.name} ${record.type} ${record.data.flags} ${record.data.tag} ${record.data.value}"
+      ]) == sort([
+      "jointactus.com CAA 0 issue pki.goog",
+      "jointactus.com CAA 0 issue letsencrypt.org",
+      "jointactus.com CAA 0 issue ssl.com",
+    ])
+    error_message = "The apex must have exactly the three approved CAA issue records."
+  }
+}
+
+run "null_mx_rejects_inbound_apex_mail" {
+  command = plan
+
+  assert {
+    condition = (
+      cloudflare_dns_record.null_mx.name == "jointactus.com" &&
+      cloudflare_dns_record.null_mx.type == "MX" &&
+      cloudflare_dns_record.null_mx.priority == 0 &&
+      cloudflare_dns_record.null_mx.content == "."
+    )
+    error_message = "Publish MX 0 . at the apex."
+  }
+}
+
+run "spf_denies_all_apex_senders" {
+  command = plan
+
+  assert {
+    condition = (
+      cloudflare_dns_record.spf.name == "jointactus.com" &&
+      cloudflare_dns_record.spf.type == "TXT" &&
+      cloudflare_dns_record.spf.content == "\"v=spf1 -all\""
+    )
+    error_message = "The apex SPF record must authorize no senders."
+  }
+}
+
+run "dmarc_rejects_mail_without_strict_alignment" {
+  command = plan
+
+  assert {
+    condition = (
+      cloudflare_dns_record.dmarc.name == "_dmarc.jointactus.com" &&
+      cloudflare_dns_record.dmarc.type == "TXT" &&
+      cloudflare_dns_record.dmarc.content == "\"v=DMARC1; p=reject; adkim=s; aspf=s\""
+    )
+    error_message = "Require reject policy and strict DKIM and SPF alignment at _dmarc."
+  }
+}
