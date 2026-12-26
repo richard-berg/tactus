@@ -608,6 +608,14 @@ describe('checkTimeRangeCoverage() reports', () => {
       expected: [`${t}: constraint ${t}_no_overlap is missing`],
     },
     {
+      name: 'a partial exclusion constraint',
+      ddl: [
+        `alter table ${t} drop constraint ${t}_no_overlap`,
+        `alter table ${t} add constraint ${t}_no_overlap exclude using gist (org_id with =, key_id with =, valid_during with &&) where (note is not null)`,
+      ],
+      expected: [`${t}: constraint ${t}_no_overlap must not be partial`],
+    },
+    {
       name: 'an exclusion constraint without org_id',
       ddl: [
         `alter table ${t} drop constraint ${t}_no_overlap`,
