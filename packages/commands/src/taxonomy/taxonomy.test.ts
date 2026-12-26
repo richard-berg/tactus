@@ -20,6 +20,7 @@ import {
   SYNTHETIC_OPERATOR,
   SYNTHETIC_ROLE_ASSIGNMENTS,
 } from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
@@ -38,6 +39,7 @@ import { systemActor } from '../system.ts';
 import { context } from '../testing/fixtures.ts';
 import {
   addGroupMemberCommand,
+  addPositionHolder,
   addPositionHolderCommand,
   createGroupCommand,
   createPositionCommand,
@@ -709,6 +711,88 @@ describe('positions: max_holders', () => {
       expect(
         await run(pool, updatePositionCommand, { positionId, maxHolders: 3 }),
       ).toEqual({ changed: ['max_holders'] });
+    },
+  );
+
+  dbTest(
+    'a limit increase that becomes a decrease while waiting rejects without changing the position or its holders',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { positionId } = await runCommand(
+        pool,
+        inOrg(),
+        createPositionCommand,
+        {
+          name: 'Synthetic Archivist',
+          maxHolders: 1,
+        },
+      );
+      const holders = [A_LIN, A_ALTO, A_TENOR];
+      const filled = Promise.withResolvers<undefined>();
+      const raiseAndFill = defineCommand({
+        ...updatePositionCommand,
+        async handler(tx, ctx, patch) {
+          const result = await updatePositionCommand.handler(tx, ctx, patch);
+          for (const orgPersonId of holders) {
+            await addPositionHolder(tx, ctx, { positionId, orgPersonId });
+          }
+          filled.resolve(undefined);
+          // Keep the new limit and holders uncommitted until the second writer blocks.
+          const waiters = async () => {
+            const { rows } = await tx.execute(sql`
+              select 1 from pg_locks
+              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+            `);
+            return rows;
+          };
+          await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+          return result;
+        },
+      });
+      await Promise.all([
+        run(pool, raiseAndFill, { positionId, maxHolders: 3 }),
+        filled.promise.then(async () => {
+          await expect(
+            run(pool, updatePositionCommand, { positionId, maxHolders: 2 }),
+          ).rejects.toMatchObject({
+            code: 'max_holders_exceeded',
+            status: 409,
+          });
+        }),
+      ]);
+
+      expect(
+        await rowsOf(
+          migrator,
+          `select p.max_holders, h.org_person_id from position p
+           join position_holder h on h.org_id = p.org_id and h.position_id = p.id
+           where p.org_id = $1 and p.id = $2 and h.valid_during @> $3::timestamptz
+           order by h.org_person_id`,
+          [ORG_A, positionId, NOW.toString()],
+        ),
+      ).toEqual(
+        holders.toSorted().map((id) => ({ max_holders: 3, org_person_id: id })),
+      );
+      expect(
+        (await eventsOf(migrator))
+          .filter((e) => e.type === 'position.changed')
+          .map((e) => e.payload),
+      ).toEqual([{ positionId, changedFields: ['max_holders'] }]);
+    },
+  );
+
+  dbTest(
+    'repeating the current limit writes and emits nothing',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const before = await snapshot(migrator);
+      expect(
+        await run(pool, updatePositionCommand, {
+          positionId: P.president,
+          maxHolders: 1,
+        }),
+      ).toEqual({ changed: [] });
+      expect(await snapshot(migrator)).toEqual(before);
     },
   );
 
