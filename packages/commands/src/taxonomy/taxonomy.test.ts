@@ -1,7 +1,11 @@
 // Taxonomy commands (#35), run through runCommand() as tactus_app after seedTaxonomy().
 import { Temporal } from '@tactus/clock';
 import { decodeInstant, getOrgSettings, schema, type Actor } from '@tactus/db';
-import { seasonRange } from '@tactus/domain';
+import {
+  seasonRange,
+  type DomainEvent,
+  type GroupMemberInput,
+} from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
@@ -491,6 +495,36 @@ describe('rejections', () => {
   );
 });
 
+// Keep the first write uncommitted until Postgres sees the second command waiting on it.
+async function concurrentMembershipChanges<O>(
+  pool: Pool,
+  command: CommandDefinition<string, GroupMemberInput, O, DomainEvent>,
+  first: GroupMemberInput,
+  second: GroupMemberInput,
+) {
+  const written = Promise.withResolvers<undefined>();
+  const holdFirst = defineCommand({
+    ...command,
+    async handler(tx, ctx, input) {
+      const result = await command.handler(tx, ctx, input);
+      written.resolve(undefined);
+      const waiters = async () => {
+        const { rows } = await tx.execute(sql`
+          select 1 from pg_locks
+          where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+        `);
+        return rows;
+      };
+      await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+      return result;
+    },
+  });
+  return Promise.all([
+    runCommand(pool, inOrg(), holdFirst, first),
+    written.promise.then(() => runCommand(pool, inOrg(), command, second)),
+  ]);
+}
+
 describe('groups', () => {
   dbTest(
     'add_member and remove_member open and close at the given instant with one event each; repeats are no-ops',
@@ -528,6 +562,125 @@ describe('groups', () => {
       ).toEqual([{ from: opened, to: closed }]);
     },
   );
+
+  for (const { label, second } of [
+    {
+      label: 'identical inputs',
+      second: { groupId: G.socialEmails, orgPersonId: A_LIN },
+    },
+    {
+      label: 'uppercase UUIDs and a later instant',
+      second: {
+        groupId: G.socialEmails.toUpperCase(),
+        orgPersonId: A_LIN.toUpperCase(),
+        at: NOW.add({ seconds: 1 }).toString(),
+      },
+    },
+  ]) {
+    dbTest(
+      `concurrent first add_member calls with ${label} return the same membership`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const key = { groupId: G.socialEmails, orgPersonId: A_LIN };
+        const before = (await auditOf(migrator, 'group_membership')).length;
+        const [added, repeat] = await concurrentMembershipChanges(
+          pool,
+          addGroupMemberCommand,
+          key,
+          second,
+        );
+
+        const { groupMembershipId } = added;
+        expect(added.changed).toBe(true);
+        expect(groupMembershipId).toEqual(expect.any(String));
+        expect(repeat).toEqual({ changed: false, groupMembershipId });
+        expect(
+          await rowsOf(
+            migrator,
+            `select id, valid_during = tstzrange($4, null, '[)') as expected_range
+             from group_membership
+             where org_id = $1 and group_id = $2 and org_person_id = $3`,
+            [ORG_A, key.groupId, key.orgPersonId, NOW.toString()],
+          ),
+        ).toEqual([{ id: groupMembershipId, expected_range: true }]);
+        const events = await eventsOf(migrator);
+        expect(events.map((e) => [e.type, e.command, e.payload])).toEqual([
+          [
+            'group.member_added',
+            addGroupMemberCommand.type,
+            { ...key, at: NOW.toString() },
+          ],
+        ]);
+        expect(
+          (await auditOf(migrator, 'group_membership')).slice(before),
+        ).toEqual([
+          {
+            op: 'insert',
+            row_id: groupMembershipId,
+            xact_id: events[0]?.xact_id,
+          },
+        ]);
+      },
+    );
+  }
+
+  for (const { label, from, op } of [
+    {
+      label: 'close an active membership',
+      from: '2026-10-01T00:00:00Z',
+      op: 'update',
+    },
+    {
+      label: 'delete a future membership',
+      from: '2027-01-01T00:00:00Z',
+      op: 'delete',
+    },
+  ]) {
+    dbTest(
+      `concurrent remove_member calls ${label} only once`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const key = { groupId: G.socialEmails, orgPersonId: A_LIN };
+        const { groupMembershipId } = await runCommand(
+          pool,
+          inOrg(),
+          addGroupMemberCommand,
+          { ...key, at: from },
+        );
+        const before = (await auditOf(migrator, 'group_membership')).length;
+        const results = await concurrentMembershipChanges(
+          pool,
+          removeGroupMemberCommand,
+          key,
+          {
+            groupId: key.groupId.toUpperCase(),
+            orgPersonId: key.orgPersonId.toUpperCase(),
+          },
+        );
+
+        const events = (await eventsOf(migrator)).filter(
+          (event) => event.type === 'group.member_removed',
+        );
+        expect(events.map((e) => [e.command, e.payload])).toEqual([
+          [removeGroupMemberCommand.type, { ...key, at: NOW.toString() }],
+        ]);
+        expect(results).toEqual([{ changed: true }, { changed: false }]);
+        expect(
+          (await auditOf(migrator, 'group_membership')).slice(before),
+        ).toEqual([
+          { op, row_id: groupMembershipId, xact_id: events[0]?.xact_id },
+        ]);
+        expect(
+          await rangesOf(
+            migrator,
+            'group_membership',
+            'group_id = $1 and org_person_id = $2',
+            [key.groupId, key.orgPersonId],
+          ),
+        ).toEqual(op === 'update' ? [{ from, to: NOW.toString() }] : []);
+      },
+    );
+  }
 
   dbTest(
     'add_member before a future-dated membership deletes it (C6)',

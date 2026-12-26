@@ -289,3 +289,112 @@ jobs:
             sbom.spdx.json
           if-no-files-found: error
           retention-days: 30
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: deploy/compose/compose.yaml:deploy/compose/compose.dev.yaml
+      COMPOSE_ENV_FILES: deploy/compose/.env
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Generate disposable credentials
+        run: node scripts/compose-env.ts
+      - name: Boot the dev stack
+        run: docker compose up --build --wait --wait-timeout 300
+      - name: Check health and request ID
+        run: |
+          curl -fsS -D "$RUNNER_TEMP/health.headers" http://127.0.0.1:8080/api/v1/health | jq -e '. == {"status":"ok"}'
+          grep -Eiq '^x-request-id:[[:blank:]]*[^[:space:]]' "$RUNNER_TEMP/health.headers"
+      - name: Check / and placeholder headers
+        run: |
+          curl -fsS -D "$RUNNER_TEMP/web.headers" http://127.0.0.1:8080/ | grep -F tactus-web-placeholder
+          grep -Fiq "Content-Security-Policy: default-src 'none'" "$RUNNER_TEMP/web.headers"
+          grep -Fiq 'X-Content-Type-Options: nosniff' "$RUNNER_TEMP/web.headers"
+      - name: Check /some/deep/link and placeholder headers
+        run: |
+          curl -fsS -D "$RUNNER_TEMP/web.headers" http://127.0.0.1:8080/some/deep/link | grep -F tactus-web-placeholder
+          grep -Fiq "Content-Security-Policy: default-src 'none'" "$RUNNER_TEMP/web.headers"
+          grep -Fiq 'X-Content-Type-Options: nosniff' "$RUNNER_TEMP/web.headers"
+      - name: Check the API docs
+        run: test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/docs)" = 200
+      - name: Check Mailpit
+        run: test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8025/api/v1/info)" = 200
+      - name: Check db-bootstrap
+        run: |
+          id=$(docker compose ps -aq db-bootstrap)
+          test "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$id")" = exited:0
+          docker inspect -f '{{.State.StartedAt}}' "$id" > "$RUNNER_TEMP/db-bootstrap.start"
+      - name: Check db-migrate
+        run: |
+          id=$(docker compose ps -aq db-migrate)
+          test "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$id")" = exited:0
+          docker inspect -f '{{.State.StartedAt}}' "$id" > "$RUNNER_TEMP/db-migrate.start"
+      - name: Check garage-init
+        run: |
+          id=$(docker compose ps -aq garage-init)
+          test "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$id")" = exited:0
+          docker inspect -f '{{.State.StartedAt}}' "$id" > "$RUNNER_TEMP/garage-init.start"
+      - name: Check worker readiness
+        run: |
+          id=$(docker compose ps -aq worker)
+          started=$(docker inspect -f '{{.State.StartedAt}}' "$id")
+          echo "$started" > "$RUNNER_TEMP/worker.start"
+          for attempt in {1..30}; do
+            test "$(docker inspect -f '{{.State.Running}}' "$id")" = true
+            if docker logs --since "$started" "$id" 2>&1 | grep -F 'the worker is running' >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Start again with the same volumes
+        run: |
+          docker compose stop worker
+          docker compose up --wait --wait-timeout 300
+      - name: Check db-bootstrap after restart
+        run: |
+          id=$(docker compose ps -aq db-bootstrap)
+          test "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$id")" = exited:0
+          test "$(docker inspect -f '{{.State.StartedAt}}' "$id")" != "$(cat "$RUNNER_TEMP/db-bootstrap.start")"
+      - name: Check db-migrate after restart
+        run: |
+          id=$(docker compose ps -aq db-migrate)
+          test "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$id")" = exited:0
+          test "$(docker inspect -f '{{.State.StartedAt}}' "$id")" != "$(cat "$RUNNER_TEMP/db-migrate.start")"
+      - name: Check garage-init after restart
+        run: |
+          id=$(docker compose ps -aq garage-init)
+          test "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$id")" = exited:0
+          test "$(docker inspect -f '{{.State.StartedAt}}' "$id")" != "$(cat "$RUNNER_TEMP/garage-init.start")"
+      - name: Check worker readiness after restart
+        run: |
+          id=$(docker compose ps -aq worker)
+          started=$(docker inspect -f '{{.State.StartedAt}}' "$id")
+          test "$started" != "$(cat "$RUNNER_TEMP/worker.start")"
+          for attempt in {1..30}; do
+            test "$(docker inspect -f '{{.State.Running}}' "$id")" = true
+            if docker logs --since "$started" "$id" 2>&1 | grep -F 'the worker is running' >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Check logs for generated credentials without printing them
+        run: |
+          umask 077
+          cut -d= -f2- deploy/compose/.env | sed '/^$/d' > "$RUNNER_TEMP/credentials"
+          test -s "$RUNNER_TEMP/credentials"
+          docker compose logs --no-color > "$RUNNER_TEMP/compose.log"
+          status=0
+          grep -Fq -f "$RUNNER_TEMP/credentials" "$RUNNER_TEMP/compose.log" || status=$?
+          test "$status" = 1
+      - name: Remove disposable containers and volumes
+        if: always()
+        run: docker compose down -v

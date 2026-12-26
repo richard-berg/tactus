@@ -8,6 +8,7 @@ import {
   checkAuditCoverage,
   checkRlsCoverage,
   checkSchema,
+  decodeInstant,
   leaveCoveredEvents,
   onApprovedLeave,
   schema,
@@ -547,6 +548,92 @@ describe('leaveCoveredEvents()', () => {
       expect(await covered(app, id(1))).toEqual([id(20)]);
     },
   );
+});
+
+describe('repeated midnight in America/Havana', () => {
+  const timeZone = 'America/Havana';
+  const firstHour = {
+    from: Temporal.Instant.from('2024-11-03T04:00:00Z'),
+    to: Temporal.Instant.from('2024-11-03T05:00:00Z'),
+  };
+
+  for (const [date, includesFirstHour] of [
+    ['2024-11-03', true],
+    ['2024-11-02', false],
+  ] as const) {
+    dbTest(
+      `leave on ${date} ${includesFirstHour ? 'includes' : 'excludes'} the first midnight hour`,
+      async ({ freshDb }) => {
+        const { app } = await seeded(freshDb);
+        const day = Temporal.PlainDate.from(date);
+        const dates = { startsOn: day, endsOn: day };
+        const range = dateRangeToInstants(dates, timeZone);
+        const asOf = firstHour.from;
+        const leaveId = id(1);
+        const eventId = id(20);
+        const productionId = ORG_A_PRODUCTIONS.winter;
+
+        await asApp(app, ORG_A, async (db) => {
+          await db.insert(schema.leave).values({
+            orgId: ORG_A,
+            id: leaveId,
+            orgPersonId: A_LIN,
+            ...dates,
+            status: 'approved',
+            approverOrgPersonId: A_BASS,
+            approvedAt: asOf,
+          });
+          await db.insert(schema.event).values({
+            orgId: ORG_A,
+            id: eventId,
+            productionId,
+            eventTypeId: ORG_A_EVENT_TYPES.rehearsal,
+            title: 'Synthetic midnight rehearsal',
+            startsAt: firstHour.from,
+            endsAt: firstHour.to,
+            timeZone,
+            status: 'scheduled',
+          });
+          // The rehearsal predates the fixture's production roster.
+          await db.insert(schema.rosterEventOverride).values({
+            orgId: ORG_A,
+            id: id(21),
+            orgPersonId: A_LIN,
+            eventId,
+            productionId,
+            category: 'on_roster',
+          });
+
+          const { rows } = await db.execute<{
+            starts_at: string;
+            ends_at: string;
+            on_leave: boolean;
+            covered: boolean;
+          }>(sql`select l.starts_at, l.ends_at,
+              ${onApprovedLeave(A_LIN, firstHour, timeZone, asOf)} as on_leave,
+              exists (select from ${leaveCoveredEvents(leaveId, timeZone)} c
+                where c.event_id = ${eventId}) as covered
+            from ${approvedLeaves({ timeZone, asOf, orgPersonId: A_LIN })} l
+            where l.leave_id = ${leaveId}`);
+          expect(
+            rows.map((row) => ({
+              from: decodeInstant(row.starts_at).toString(),
+              to: decodeInstant(row.ends_at).toString(),
+              onLeave: row.on_leave,
+              covered: row.covered,
+            })),
+          ).toEqual([
+            {
+              from: range.from.toString(),
+              to: range.to.toString(),
+              onLeave: includesFirstHour,
+              covered: includesFirstHour,
+            },
+          ]);
+        });
+      },
+    );
+  }
 });
 
 describe('on approved leave (K8)', () => {

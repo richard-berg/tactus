@@ -92,6 +92,43 @@ describe('the command inputs', () => {
     ).toEqual({ ensembleId: ID, name: 'Soprano 1', color: '#e57373' });
   });
 
+  const mixedId = '01920000-0000-7000-8000-00000000aBcD';
+
+  test('section.create normalizes ensemble and parent UUIDs', () => {
+    expect(
+      CreateSectionInput.parse({
+        ensembleId: mixedId,
+        parentSectionId: ID.toUpperCase(),
+        name: 'Soprano 1',
+        color: '#123456',
+      }),
+    ).toMatchObject({ ensembleId: mixedId.toLowerCase(), parentSectionId: ID });
+  });
+
+  test('section.update normalizes section and parent UUIDs', () => {
+    expect(
+      UpdateSectionInput.parse({
+        sectionId: ID.toUpperCase(),
+        parentSectionId: mixedId,
+      }),
+    ).toEqual({ sectionId: ID, parentSectionId: mixedId.toLowerCase() });
+  });
+
+  test('section.assign normalizes person, ensemble and section UUIDs', () => {
+    const orgPersonId = '01920000-0000-7000-8000-0000000004a1';
+    expect(
+      AssignSectionInput.parse({
+        orgPersonId: orgPersonId.toUpperCase(),
+        ensembleId: mixedId,
+        sectionId: ID.toUpperCase(),
+      }),
+    ).toEqual({
+      orgPersonId,
+      ensembleId: mixedId.toLowerCase(),
+      sectionId: ID,
+    });
+  });
+
   test('the update inputs need at least one field besides the ID', () => {
     expect(UpdateEnsembleInput.safeParse({ ensembleId: ID }).success).toBe(
       false,

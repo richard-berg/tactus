@@ -168,6 +168,17 @@ export const ProfileFields = z.object({
 });
 export type ProfileFields = z.infer<typeof ProfileFields>;
 
+/** Use the profile from the relevant context (person or org person). */
+export function displayName(profile: {
+  givenName: string;
+  preferredName?: string | null | undefined;
+  familyName?: string | null | undefined;
+}): string {
+  const { preferredName, givenName, familyName } = profile;
+  if (preferredName?.trim()) return preferredName.trim();
+  return [givenName.trim(), familyName?.trim()].filter(Boolean).join(' ');
+}
+
 /**
  * A partial update of `ProfileFields`, with at least one field. An optional field may be `null`,
  * which clears it; `givenName` can't be cleared.

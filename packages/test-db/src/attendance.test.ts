@@ -565,6 +565,7 @@ describe('countedAttendance()', () => {
   type Counted = {
     org_person_id: string;
     event_id: string;
+    credit: string | null;
     weight: string;
     absence_points: string;
     weighted_credit: string | null;
@@ -638,6 +639,51 @@ describe('countedAttendance()', () => {
         orgPersonId: A_LIN,
       });
       expect([...one.keys()]).toEqual([key(A_LIN, SPRING.retreat)]);
+    },
+  );
+
+  dbTest(
+    "honors a zero weight override for partial credit and restores the type's default when cleared",
+    async ({ freshDb }) => {
+      const { app } = await seeded(freshDb);
+      await asApp(app, ORG_A, async (db) => {
+        const eventId = SPRING.retreat;
+        const marks = countedAttendance({
+          orgId: sql`${ORG_A}::uuid`,
+          eventId,
+          orgPersonId: A_LIN,
+          rounding: 'none',
+        });
+        const scoreWithOverride = async (weightOverride: string | null) => {
+          await db
+            .update(schema.event)
+            .set({ weightOverride })
+            .where(
+              and(eq(schema.event.orgId, ORG_A), eq(schema.event.id, eventId)),
+            );
+          const { rows } = await db.execute<Counted>(
+            sql`select c.* from ${marks} c`,
+          );
+          return rows.map((mark) => ({
+            credit: mark.credit,
+            weight: mark.weight,
+            points: normalize(mark.absence_points),
+            weightedCredit: normalize(mark.weighted_credit),
+          }));
+        };
+
+        expect(await scoreWithOverride('0.00')).toEqual([
+          { credit: '0.500', weight: '0.00', points: '0', weightedCredit: '0' },
+        ]);
+        expect(await scoreWithOverride(null)).toEqual([
+          {
+            credit: '0.500',
+            weight: '1.00',
+            points: '0.5',
+            weightedCredit: '0.5',
+          },
+        ]);
+      });
     },
   );
 
