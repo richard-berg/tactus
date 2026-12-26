@@ -65,7 +65,7 @@ export const seedOrgCommand: CommandDefinition<
     if (problems.length > 0) {
       throw new CommandRejected('invalid_plan', {
         status: 422,
-        details: { problems },
+        problemDetails: { problems },
       });
     }
 

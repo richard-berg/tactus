@@ -522,7 +522,7 @@ describe('running a command', () => {
       expect(error).toMatchObject({
         code: 'fact_overlap',
         status: 409,
-        details: { constraint: 'synthetic_parent_label_excl' },
+        problemDetails: { constraint: 'synthetic_parent_label_excl' },
       });
     },
   );

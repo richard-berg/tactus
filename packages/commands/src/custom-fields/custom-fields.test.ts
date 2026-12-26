@@ -892,19 +892,20 @@ describe('validateCustomValues()', () => {
           {
             code: error.code,
             status: error.status,
-            details: error.details,
+            problemDetails: error.problemDetails,
           },
           JSON.stringify(Object.keys(patch)),
         ).toEqual({
           code: 'invalid_custom_field',
           status: 422,
-          details: { key, reason },
+          problemDetails: { key, reason },
         });
         expectNoCanaries(
           {
             message: error.message,
             stack: error.stack,
             details: error.details,
+            problemDetails: error.problemDetails,
           },
           [secret],
         );
@@ -914,14 +915,14 @@ describe('validateCustomValues()', () => {
       // The first bad key in key order; people are looked up once every shape is valid.
       expect(
         (await rejection(validate(pool, { voice_range: 'mid', buddy: 'x' })))
-          .details,
+          .problemDetails,
       ).toEqual({ key: 'buddy', reason: 'wrong_type' });
       expect(
         (
           await rejection(
             validate(pool, { voice_range: 'mid', buddy: B_SOPRANO }),
           )
-        ).details,
+        ).problemDetails,
       ).toEqual({ key: 'voice_range', reason: 'unknown_option' });
     },
   );
@@ -934,12 +935,12 @@ describe('validateCustomValues()', () => {
         buddy: A_LIN,
       });
       expect(
-        (await rejection(validate(pool, { buddy: B_SOPRANO }))).details,
+        (await rejection(validate(pool, { buddy: B_SOPRANO }))).problemDetails,
       ).toEqual({ key: 'buddy', reason: 'missing_person' });
       // ORG_B has no `buddy` field at all.
       expect(
         (await rejection(validate(pool, { buddy: B_SOPRANO }, {}, ORG_B)))
-          .details,
+          .problemDetails,
       ).toEqual({ key: 'buddy', reason: 'unknown_key' });
     },
   );
@@ -1080,7 +1081,7 @@ describe('org_person.create and org_person.update with custom', () => {
         await expect(update(['two'])).rejects.toMatchObject({
           code: 'invalid_custom_field',
           status: 422,
-          details: { key: 'f_multi_select', reason: 'retired' },
+          problemDetails: { key: 'f_multi_select', reason: 'retired' },
         });
         expect(await snapshot(migrator)).toEqual(retired);
 

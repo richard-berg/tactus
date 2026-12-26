@@ -57,11 +57,11 @@ Every message is a fixed literal, and no error carries an input value.
 | `CommandInputError`                             | `invalid_input`            | 422 `validation-failed`, `errors[].pointer` under `/body`            |
 | `CommandForbidden`                              | `forbidden`                | 403 `forbidden`                                                      |
 | `CommandNotFound`                               | `not_found`                | 404 `not-found`                                                      |
-| `CommandRejected(code, { status?, details? })`  | a snake_case domain code   | 409 or 422 `command-rejected`, with `code` and optional `details`    |
+| `CommandRejected(code, { status?, problemDetails?, details?, cause? })`  | a snake_case domain code   | 409 or 422 `command-rejected`, with `code` and optional `details`    |
 | `CommandConflictError`                          | `conflict`                 | 409 `command-rejected`, `code: 'conflict'`                           |
 | `CommandWithoutEventError`, `CommandMisuseError` | (bugs)                    | 500 `internal-error`                                                 |
 
-`details` may hold only `directory` data, such as IDs.
+Only `problemDetails` is sent to clients as `details`. It may hold only JSON-valued `directory` data, such as IDs. Inherited `details` and `cause` are internal diagnostics subject to redaction.
 
 ## Read paths: `withReadTransaction(pool, ctx, fn)`
 
@@ -237,7 +237,7 @@ The custom-field commands (#116) are in [`src/custom-fields/`](src/custom-fields
 - **`validateCustomValues(tx, entity, patch, current?)`** ([`src/custom-fields/validate.ts`](src/custom-fields/validate.ts)) loads the tenant's definitions for `entity`, applies `patch` to `current` (default `{}`), and returns the merged values with keys sorted. Every entity with a `custom` column (#32) writes through it, in the command's transaction. Keys the patch doesn't name are kept as they are, retired fields' values included.
   - **Value shapes:** `text` is a string of at most 2,000 characters; `number` a finite number; `date` `YYYY-MM-DD`; `select` an active option value; `multi_select` an array of distinct active option values, stored sorted; `boolean` a boolean; `person_ref` the UUID of an OrgPerson visible in the tenant, stored lower-case.
   - **Removing:** `null` removes a key, as does an empty `multi_select`. Clearing a retired field is allowed.
-  - **Rejections** are `CommandRejected('invalid_custom_field', { status: 422, details: { key, reason } })`, `reason` one of `CUSTOM_VALUE_REJECTIONS`: `unknown_key`, `retired`, `wrong_type`, `unknown_option` (unknown or retired), or `missing_person`. The first bad key in key order is reported; people are looked up only once every value has a valid shape. `details` never holds a value, which may be `sensitive`.
+  - **Rejections** are `CommandRejected('invalid_custom_field', { status: 422, problemDetails: { key, reason } })`, `reason` one of `CUSTOM_VALUE_REJECTIONS`: `unknown_key`, `retired`, `wrong_type`, `unknown_option` (unknown or retired), or `missing_person`. The first bad key in key order is reported; people are looked up only once every value has a valid shape. `problemDetails` never holds a value, which may be `sensitive`.
 - **`org_person.create` and `org_person.update`** take `custom` and run it through `validateCustomValues()`, so an invalid patch writes nothing. The update merges only the changed keys in SQL with `customPatch()`, so a concurrent edit to other keys isn't lost. The production and event commands (#32) do the same.
 - **An ID the tenant can't see** is `CommandNotFound`. **No change, no write:** update and retire read first and, if nothing differs, write and emit nothing (invariant 41).
 - **Payloads** carry IDs, the entity, and column names: never labels, option values, or custom values.

@@ -10,6 +10,7 @@ import type {
   ProductionState,
   RosterCategory,
 } from '@tactus/domain';
+import { AppError } from '@tactus/observability';
 
 export interface InstantRange {
   from: Temporal.Instant;
@@ -80,13 +81,12 @@ export type AudienceErrorCode =
   /** A hand-built resolved tree that `resolveAudience()` can't produce. */
   | 'invalidTree';
 
-export class AudienceError extends Error {
+export class AudienceError extends AppError<'Audience expression could not be resolved'> {
   readonly code: AudienceErrorCode;
   readonly path: AudienceIssue['path'];
 
   constructor(code: AudienceErrorCode, path: AudienceIssue['path'] = []) {
     super('Audience expression could not be resolved');
-    this.name = 'AudienceError';
     this.code = code;
     this.path = path;
   }

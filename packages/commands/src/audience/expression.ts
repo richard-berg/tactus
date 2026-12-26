@@ -35,7 +35,9 @@ function invalidAudience(
 ): CommandRejected {
   return new CommandRejected('invalid_audience', {
     status: 422,
-    details: { issues: issues.map(({ code, path }) => ({ code, path })) },
+    problemDetails: {
+      issues: issues.map(({ code, path }) => ({ code, path })),
+    },
   });
 }
 
@@ -63,7 +65,7 @@ export async function checkExpression(
     if (error instanceof GroupCycleError) {
       throw new CommandRejected('group_cycle', {
         status: 409,
-        details: { cycle: error.cycle },
+        problemDetails: { cycle: error.cycle },
       });
     }
     if (error instanceof AudienceError) throw invalidAudience([error]);

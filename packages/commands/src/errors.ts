@@ -1,5 +1,14 @@
-// Command errors (#28). Every message is a fixed literal and nothing carries an input value, so they
-// are safe to log and to map to problem responses. They become AppErrors when #104 lands.
+import { AppError, type AppErrorOptions } from '@tactus/observability';
+
+type CommandMessage =
+  | 'Commands are refused while time travel is on'
+  | 'The command input is invalid'
+  | 'The actor may not run this command'
+  | 'The command target was not found'
+  | 'The command was rejected'
+  | 'The command conflicts with existing data'
+  | 'The command wrote state without emitting a domain event'
+  | 'The command layer was used incorrectly';
 
 export type JsonValue =
   | string
@@ -10,13 +19,12 @@ export type JsonValue =
   | { readonly [key: string]: JsonValue };
 
 /** Base class, so callers can tell command errors from everything else. */
-export abstract class CommandError extends Error {
+export abstract class CommandError extends AppError<CommandMessage> {
   abstract readonly code: string;
 }
 
 /** A command was run while a time-travel instant was set (invariant 16). */
 export class TimeTravelActiveError extends CommandError {
-  override readonly name = 'TimeTravelActiveError';
   readonly code = 'time_travel_active';
   constructor() {
     super('Commands are refused while time travel is on');
@@ -31,7 +39,6 @@ export interface InputIssue {
 
 /** The input failed the command's schema. Keeps Zod's paths and codes, never its messages. */
 export class CommandInputError extends CommandError {
-  override readonly name = 'CommandInputError';
   readonly code = 'invalid_input';
   readonly issues: readonly InputIssue[];
   constructor(issues: readonly InputIssue[]) {
@@ -42,7 +49,6 @@ export class CommandInputError extends CommandError {
 
 /** `authorize` refused the command. */
 export class CommandForbidden extends CommandError {
-  override readonly name = 'CommandForbidden';
   readonly code = 'forbidden';
   constructor() {
     super('The actor may not run this command');
@@ -51,7 +57,6 @@ export class CommandForbidden extends CommandError {
 
 /** The command's target doesn't exist, or the actor can't see it. */
 export class CommandNotFound extends CommandError {
-  override readonly name = 'CommandNotFound';
   readonly code = 'not_found';
   constructor() {
     super('The command target was not found');
@@ -60,28 +65,26 @@ export class CommandNotFound extends CommandError {
 
 /** A domain rule refused the command. `code` is a snake_case domain code. */
 export class CommandRejected extends CommandError {
-  override readonly name = 'CommandRejected';
   readonly code: string;
   readonly status: 409 | 422;
-  /** Only `directory` data, such as IDs. */
-  readonly details: Readonly<Record<string, JsonValue>> | undefined;
+  /** Public problem data. Only `directory` data, such as IDs. */
+  readonly problemDetails: Readonly<Record<string, JsonValue>> | undefined;
   constructor(
     code: string,
-    options: {
+    options: AppErrorOptions & {
       status?: 409 | 422;
-      details?: Readonly<Record<string, JsonValue>>;
+      problemDetails?: Readonly<Record<string, JsonValue>>;
     } = {},
   ) {
-    super('The command was rejected');
+    super('The command was rejected', options);
     this.code = code;
     this.status = options.status ?? 409;
-    this.details = options.details;
+    this.problemDetails = options.problemDetails;
   }
 }
 
 /** A unique constraint refused the write. Names the constraint, never the value. */
 export class CommandConflictError extends CommandError {
-  override readonly name = 'CommandConflictError';
   readonly code = 'conflict';
   readonly constraint: string | undefined;
   constructor(constraint: string | undefined) {
@@ -92,7 +95,6 @@ export class CommandConflictError extends CommandError {
 
 /** An org-scoped command wrote state without emitting a domain event (a bug). */
 export class CommandWithoutEventError extends CommandError {
-  override readonly name = 'CommandWithoutEventError';
   readonly code = 'command_without_event';
   constructor() {
     super('The command wrote state without emitting a domain event');
@@ -112,7 +114,6 @@ export type MisuseReason =
 
 /** The command layer was used incorrectly (a bug). */
 export class CommandMisuseError extends CommandError {
-  override readonly name = 'CommandMisuseError';
   readonly code = 'command_misuse';
   readonly reason: MisuseReason;
   constructor(reason: MisuseReason) {

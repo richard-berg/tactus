@@ -1568,7 +1568,7 @@ describe('event types and productions', () => {
         [updateEventCommand, { eventId, custom: { nope: 1 } }],
       ] as const) {
         const error = await rejection(run(pool, command, input));
-        expect([error.code, error.details]).toEqual([
+        expect([error.code, error.problemDetails]).toEqual([
           'invalid_custom_field',
           { key: 'nope', reason: 'unknown_key' },
         ]);

@@ -52,7 +52,8 @@ function mapError(error: unknown): unknown {
   if (pg?.code === EXCLUSION_VIOLATION) {
     return new CommandRejected('fact_overlap', {
       status: 409,
-      details: pg.constraint === undefined ? {} : { constraint: pg.constraint },
+      problemDetails:
+        pg.constraint === undefined ? {} : { constraint: pg.constraint },
     });
   }
   return error;

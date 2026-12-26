@@ -178,7 +178,7 @@ dbTest(
         throw new Error('Expected invalid audience');
       } catch (error) {
         expect(error).toMatchObject({ code: 'invalid_audience', status: 422 });
-        expect(error).toHaveProperty('details.issues');
+        expect(error).toHaveProperty('problemDetails.issues');
         expectNoCanaries(error, [secret]);
       }
     }
@@ -191,7 +191,7 @@ dbTest(
       ).rejects.toMatchObject({
         code: 'unknown_group',
         status: 422,
-        details: { groupId: group },
+        problemDetails: { groupId: group },
       });
     await asTenant(migrator, ORG_A, async () => {
       await drizzle({ client: migrator }).insert(schema.customFieldDef).values({
@@ -217,7 +217,9 @@ dbTest(
       }),
     ).rejects.toMatchObject({
       code: 'invalid_audience',
-      details: { issues: [{ code: 'sensitiveField', path: ['root', 'test'] }] },
+      problemDetails: {
+        issues: [{ code: 'sensitiveField', path: ['root', 'test'] }],
+      },
     });
   },
 );

@@ -18,7 +18,7 @@ import { CommandRejected } from '../errors.ts';
 
 const { customFieldDef, orgPerson } = schema;
 
-/** Why `validateCustomValues()` refused a key, in `CommandRejected.details.reason`. */
+/** Why `validateCustomValues()` refused a key, in `CommandRejected.problemDetails.reason`. */
 export const CUSTOM_VALUE_REJECTIONS = [
   'unknown_key',
   'retired',
@@ -35,7 +35,7 @@ export function invalidCustomField(
 ): CommandRejected {
   return new CommandRejected('invalid_custom_field', {
     status: 422,
-    details: { key, reason },
+    problemDetails: { key, reason },
   });
 }
 
@@ -125,11 +125,11 @@ function sortedKeys(values: Map<string, unknown>): Record<string, unknown> {
  * a key, as does an empty `multi_select`; a `multi_select` is stored sorted and a `person_ref` in lower
  * case. Keys the patch doesn't name are kept as they are, retired fields' values included.
  *
- * Rejects with `CommandRejected('invalid_custom_field', { status: 422, details: { key, reason } })`:
+ * Rejects with `CommandRejected('invalid_custom_field', { status: 422, problemDetails: { key, reason } })`:
  * first for the first bad key in key order, with `unknown_key` (no definition for the entity),
  * `retired` (writing a retired field; clearing one is allowed), `wrong_type`, or `unknown_option`
  * (unknown or retired); then, once every value has a valid shape, with `missing_person` (no OrgPerson
- * visible in the tenant). `details` never holds a value.
+ * visible in the tenant). `problemDetails` never holds a value.
  */
 export async function validateCustomValues(
   tx: CommandTx,

@@ -226,7 +226,7 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
         const before = await writes(t.migrator);
         const error = await rejection(t.set(groupId, root));
         expect(error.code).toBe('group_cycle');
-        expect(error.details).toEqual({ cycle });
+        expect(error.problemDetails).toEqual({ cycle });
         expect(await writes(t.migrator)).toEqual(before);
       };
 
@@ -278,7 +278,7 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
         const error = await rejection(t.set(groupId, root));
         expect(error.code).toBe('group_cycle');
         expect(error.status).toBe(409);
-        expect(error.details).toEqual({ cycle });
+        expect(error.problemDetails).toEqual({ cycle });
         expect(await writes(t.migrator)).toEqual(before);
       }
 
@@ -472,7 +472,7 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
         );
         expect(error.code).toBe('invalid_audience');
         expect(error.status).toBe(422);
-        expect(error.details).toEqual({ issues: [issue] });
+        expect(error.problemDetails).toEqual({ issues: [issue] });
         expect(JSON.stringify(error)).not.toContain('planted-value');
         expect(await writes(t.migrator)).toEqual(before);
       }

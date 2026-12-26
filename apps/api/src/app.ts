@@ -163,7 +163,9 @@ function commandProblem(c: Context<AppEnv>, err: Error): Response | undefined {
       detail: 'The change was refused.',
       status: err.status,
       code: err.code,
-      ...(err.details === undefined ? {} : { details: err.details }),
+      ...(err.problemDetails === undefined
+        ? {}
+        : { details: err.problemDetails }),
     });
   }
   if (err instanceof CommandConflictError) {

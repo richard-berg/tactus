@@ -26,7 +26,7 @@ function invalidAudience(
 ): never {
   throw new CommandRejected('invalid_audience', {
     status: 422,
-    details: {
+    problemDetails: {
       issues: issues.map((issue) => ({ path: issue.path, code: issue.code })),
     },
   });
@@ -65,7 +65,7 @@ export async function validatePolicyAudience(
       if (!found.has(groupId))
         throw new CommandRejected('unknown_group', {
           status: 422,
-          details: { groupId },
+          problemDetails: { groupId },
         });
   }
   try {

@@ -54,7 +54,7 @@ export async function goLive(
   if (unmet.length > 0) {
     throw new CommandRejected('go_live_gated', {
       status: 409,
-      details: { gates: unmet },
+      problemDetails: { gates: unmet },
     });
   }
   const wentLiveAt = truncateInstant(ctx.now);

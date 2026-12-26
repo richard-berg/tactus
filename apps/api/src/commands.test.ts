@@ -1,3 +1,5 @@
+import { CommandRejected } from '@tactus/commands';
+import { canary } from '@tactus/observability/testing';
 import { describe, expect, test } from 'vitest';
 import { mountFixtures, setup } from './fixtures/app.ts';
 import {
@@ -110,3 +112,31 @@ describe('command errors (#28) map to problems', () => {
     ]);
   });
 });
+
+test.each([undefined, {}, { stepIndex: 1 }] as const)(
+  'command rejection exposes only supplied public details (%j)',
+  async (problemDetails) => {
+    const { app } = setup();
+    const privateNote = canary('private_note');
+    app.get('/api/v1/fixtures/rejection', () => {
+      throw new CommandRejected('invalid_step', {
+        status: 422,
+        details: { privateNote },
+        ...(problemDetails === undefined ? {} : { problemDetails }),
+      });
+    });
+    const res = await app.request('/api/v1/fixtures/rejection');
+    expect(res.status).toBe(422);
+    const text = await res.text();
+    expect(text).not.toContain(privateNote);
+    const body = ProblemSchema.parse(JSON.parse(text));
+    expect(body).toMatchObject({
+      status: 422,
+      code: 'invalid_step',
+      type: problemTypeUri('command-rejected'),
+    });
+    if (problemDetails === undefined)
+      expect(body).not.toHaveProperty('details');
+    else expect(body.details).toStrictEqual(problemDetails);
+  },
+);
