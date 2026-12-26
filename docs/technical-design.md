@@ -120,6 +120,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
     - Role names are `tactus_app` and `tactus_migrator`. #21 defines them.
       - **2026-11, #156:** and `tactus_worker`, the queue's role (ADR-005).
   - **Row-level security (2026-10, #21):** see "Row-level security" in [`packages/db/README.md`](../packages/db/README.md) and the matching note in ADR-021.
+    - databases are created by `bootstrapDatabase()` (#49).
     - `bootstrapRoles()` in `@tactus/db` creates these roles as `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`, or corrects them, idempotently. It runs as an admin before `migrate()`; the migrator owns the database and so `public`.
     - `tenantTable()` attaches the `tenant_isolation` policy, `USING` and `WITH CHECK` `org_id = tactus_org_id()`, so Drizzle Kit enables RLS and creates it. Every tenant table also gets a one-line custom migration, `ALTER TABLE <table> FORCE ROW LEVEL SECURITY`.
     - **Strict FORCE:** the policy applies to every role, including the migrator that owns the tables, and to `SECURITY DEFINER` functions. Backfills set the tenant per org. A migration that truly needs every org may lift FORCE and must restore it within the same migration.
@@ -378,6 +379,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 ## ADR-016 Self-host artifact
 - **Docker Compose stack:** app, worker, Postgres, Garage, Caddy. Built from the same images as production.
   - **2026-11, #24:** #49 builds the Compose app and worker from the root `Dockerfile`, the one production uses.
+  - **2026-11, #49** — [The core stack](../deploy/compose/README.md) provisions Postgres and Garage before the API and worker start. Caddy publishes only on loopback. The development override adds Mailpit. CI boots the stack twice on the same volumes for every PR and push to main.
   - Until the web app exists (#70), Caddy serves a placeholder page (interview, 2026-11-01).
 - **Open defaults for each adapter:** SMTP for mail, S3 API for storage, and Expo push or direct APNs/FCM.
 - CI boots the Compose stack and runs smoke tests on every release, so the self-host exit can't quietly rot.
@@ -468,6 +470,7 @@ Likely attack vectors for this project, most likely first:
     - The `migrator` role is used only by the deploy job.
     - **Interview (2026-11-01):** the worker gets its own database role, `tactus_worker` (ADR-005). Only the migrator writes `platform_operator` (domain model §1), and only the migrator can delete `audit_log` rows, for the wipe of an evaluation org (ADR-022).
     - **Defined (2026-10, #21):** see [`packages/db/README.md`](../packages/db/README.md#row-level-security) and ADR-004.
+      - databases are created by `bootstrapDatabase()` (#49).
       - **Roles:** `bootstrapRoles()` creates `tactus_app`, `tactus_migrator`, and (2026-11, #156) `tactus_worker`, or corrects them, as `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`, members of nothing. It sends only a SCRAM-SHA-256 verifier it computes itself, never the cleartext password, so passwords can't reach the server's statement or error logs. Role DDL can't take bound parameters, so it escapes the name and verifier with `pg`'s helpers. On Neon, bootstrap over SQL and verify the resulting role memberships and privileges before migration.
       - **Strict FORCE:** every tenant table forces RLS, so the policy also binds the migrator and its `SECURITY DEFINER` functions; the migrator gets no permissive policy. Backfills set the tenant per org. A migration that truly needs every org may turn FORCE off and back on within itself.
         - **2026-11, #27:** that includes the audit trigger, which is a `SECURITY DEFINER` function owned by the migrator, writing to the forced `audit_log`. So a cross-org backfill turns FORCE off and back on for `audit_log` as well as its source table; otherwise its first audit row for another org fails with `42501`. `checkRlsCoverage()` reports either table left unforced.

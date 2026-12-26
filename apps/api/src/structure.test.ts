@@ -57,7 +57,12 @@ describe('module-level state', () => {
       .filter(({ text }) => /new\s+SystemClock\b/.test(text))
       .map(({ file }) => file);
     // instrument.ts runs before main.ts, and logs its own fatal record (#50).
-    expect(found.sort()).toEqual(['instrument.ts', 'main.ts', 'worker.ts']);
+    expect(found.sort()).toEqual([
+      'bin/db-bootstrap.ts',
+      'instrument.ts',
+      'main.ts',
+      'worker.ts',
+    ]);
   });
 
   test('the check sees a module-level app', () => {
