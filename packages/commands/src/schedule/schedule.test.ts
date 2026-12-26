@@ -13,6 +13,7 @@ import {
   ORG_A_ENSEMBLES,
   ORG_A_EVENT_TYPES,
   ORG_A_EVENTS,
+  ORG_A_PEOPLE,
   ORG_A_PRODUCTIONS,
   ORG_A_SEASONS,
   ORG_B_ENSEMBLES,
@@ -39,7 +40,13 @@ import {
   CommandRejected,
 } from '../errors.ts';
 import { commands } from '../registry.ts';
+import { setRosterSectionOverrideCommand } from '../rosters/index.ts';
 import { runCommand } from '../run.ts';
+import {
+  createEnsembleCommand,
+  createSeasonCommand,
+  createSectionCommand,
+} from '../structure/index.ts';
 import { systemActor } from '../system.ts';
 import { context } from '../testing/fixtures.ts';
 import {
@@ -1239,6 +1246,136 @@ describe('event types and productions', () => {
           seasonId: ORG_B_SEASONS['2026-27'],
         }),
       ).rejects.toBeInstanceOf(CommandNotFound);
+    },
+  );
+
+  // The seeded ensemble and season IDs are digits only. UUIDv7s at SYNTHETIC_NOW
+  // have letters in the timestamp, regardless of the random suffix.
+  async function productionWithCasedIds(freshDb: FreshDb) {
+    const { migrator, pool } = await seeded(freshDb);
+    const { ensembleId } = await runCommand(
+      pool,
+      inOrg(),
+      createEnsembleCommand,
+      {
+        name: 'Synthetic Quartet',
+      },
+    );
+    const { seasonId } = await runCommand(pool, inOrg(), createSeasonCommand, {
+      name: '2027-28',
+      startsOn: '2027-09-01',
+      endsOn: '2028-08-31',
+    });
+    const ids = {
+      productionId: P.gig,
+      ensembleId: ensembleId.toUpperCase(),
+      seasonId: seasonId.replace(/[a-f]/, (letter) => letter.toUpperCase()),
+    };
+    expect(ids.ensembleId).not.toBe(ensembleId);
+    expect(ids.seasonId).not.toBe(seasonId);
+    expect(await run(pool, updateProductionCommand, ids)).toEqual({
+      changed: ['ensemble_id', 'season_id'],
+    });
+    return { migrator, pool, ids };
+  }
+
+  async function productionWithOverride(freshDb: FreshDb) {
+    const { migrator, pool, ids } = await productionWithCasedIds(freshDb);
+    const { sectionId } = await runCommand(
+      pool,
+      inOrg(),
+      createSectionCommand,
+      {
+        ensembleId: ids.ensembleId,
+        name: 'Upper',
+        color: '#123456',
+      },
+    );
+    await run(pool, setRosterSectionOverrideCommand, {
+      productionId: ids.productionId,
+      orgPersonId: ORG_A_PEOPLE[0]?.id,
+      sectionId,
+    });
+    return { migrator, pool, ids };
+  }
+
+  for (const [label, setup] of [
+    ['without', productionWithCasedIds],
+    ['with', productionWithOverride],
+  ] as const) {
+    dbTest(
+      `production.update writes and emits nothing for equivalent ensemble and season UUIDs ${label} section overrides`,
+      async ({ freshDb }) => {
+        const { migrator, pool, ids } = await setup(freshDb);
+        const before = await snapshot(migrator);
+        expect(await run(pool, updateProductionCommand, ids)).toEqual({
+          changed: [],
+        });
+        expect(await snapshot(migrator)).toEqual(before);
+      },
+    );
+  }
+
+  dbTest(
+    'production.update reports only the rename when UUIDs differ only in case',
+    async ({ freshDb }) => {
+      const { migrator, pool, ids } = await productionWithOverride(freshDb);
+      const seen = (await eventsOf(migrator)).length;
+      const name = 'Synthetic Quartet Gig';
+      expect(
+        await run(pool, updateProductionCommand, { ...ids, name }),
+      ).toEqual({ changed: ['name'] });
+      expect((await eventsOf(migrator)).slice(seen)).toMatchObject([
+        {
+          type: 'production.changed',
+          payload: { productionId: ids.productionId, changedFields: ['name'] },
+        },
+      ]);
+      expect(
+        await rowsOf(
+          migrator,
+          'select name from production where org_id = $1 and id = $2',
+          [ORG_A, ids.productionId],
+        ),
+      ).toEqual([{ name }]);
+    },
+  );
+
+  dbTest(
+    'production.update still rejects a different ensemble with section overrides',
+    async ({ freshDb }) => {
+      const { migrator, pool, ids } = await productionWithOverride(freshDb);
+      const before = await snapshot(migrator);
+      await expect(
+        run(pool, updateProductionCommand, {
+          ...ids,
+          ensembleId: ORG_A_ENSEMBLES.chamber,
+        }),
+      ).rejects.toMatchObject({
+        code: 'production_has_section_overrides',
+        status: 409,
+      });
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    'production.update returns not_found for foreign ensembles and seasons even with section overrides',
+    async ({ freshDb }) => {
+      const { migrator, pool, ids } = await productionWithOverride(freshDb);
+      const before = await snapshot(migrator);
+      for (const foreign of [
+        { ensembleId: ORG_B_ENSEMBLES.chorus },
+        { seasonId: ORG_B_SEASONS['2026-27'] },
+      ]) {
+        const update = run(pool, updateProductionCommand, {
+          ...ids,
+          ...foreign,
+        });
+        await expect(update).rejects.toBeInstanceOf(CommandNotFound);
+        await expect(update).rejects.toMatchObject({ code: 'not_found' });
+      }
+      expect(await snapshot(migrator)).toEqual(before);
     },
   );
 

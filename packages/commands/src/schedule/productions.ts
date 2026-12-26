@@ -104,11 +104,11 @@ export async function updateProduction(
   const current = await findProduction(tx, orgId, input.productionId);
   const set: PgUpdateSetSource<typeof production> = {};
   const names = new Set<ProductionField>();
-  if (
-    input.ensembleId !== undefined &&
-    input.ensembleId !== current.ensembleId
-  ) {
-    await findEnsemble(tx, orgId, input.ensembleId);
+  // PostgreSQL returns UUIDs in lowercase, even when the caller used mixed case.
+  const ensembleId = input.ensembleId?.toLowerCase();
+  const seasonId = input.seasonId?.toLowerCase();
+  if (ensembleId !== undefined && ensembleId !== current.ensembleId) {
+    await findEnsemble(tx, orgId, ensembleId);
     // Decision 6 of #33: the overrides' sections are in the old ensemble. The foreign key's cascade
     // would fail with 23503 anyway; this names the reason.
     const [override] = await tx
@@ -126,12 +126,12 @@ export async function updateProduction(
         status: 409,
       });
     }
-    set.ensembleId = input.ensembleId;
+    set.ensembleId = ensembleId;
     names.add('ensemble_id');
   }
-  if (input.seasonId !== undefined && input.seasonId !== current.seasonId) {
-    await requireSeason(tx, orgId, input.seasonId);
-    set.seasonId = input.seasonId;
+  if (seasonId !== undefined && seasonId !== current.seasonId) {
+    await requireSeason(tx, orgId, seasonId);
+    set.seasonId = seasonId;
     names.add('season_id');
   }
   if (input.name !== undefined && input.name !== current.name) {
