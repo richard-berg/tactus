@@ -809,6 +809,8 @@ describe('validateCustomValues()', () => {
         [{ joined_on: secret }, 'joined_on', 'wrong_type'],
         [{ joined_on: '2021-02-30' }, 'joined_on', 'wrong_type'],
         [{ active: 'true' }, 'active', 'wrong_type'],
+        [{ active: [] }, 'active', 'wrong_type'],
+        [{ retired_flag: [] }, 'retired_flag', 'retired'],
         [{ voice_range: ['high'] }, 'voice_range', 'wrong_type'],
         [{ parts: ['a', 'a'] }, 'parts', 'wrong_type'],
         [{ parts: 'a' }, 'parts', 'wrong_type'],
@@ -991,6 +993,54 @@ describe('org_person.create and org_person.update with custom', () => {
       expect(await snapshot(migrator)).toEqual(unchanged);
     },
   );
+
+  for (const clear of [[], null]) {
+    dbTest(
+      `${JSON.stringify(clear)} clears a retired multi_select once and preserves unrelated values`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const { fieldId } = await runCommand(
+          pool,
+          inOrg(),
+          defineCustomFieldCommand,
+          field('multi_select'),
+        );
+        const update = (value: string[] | null) =>
+          run(pool, updateOrgPersonCommand, {
+            orgPersonId: A_ALTO,
+            custom: { f_multi_select: value },
+          });
+        await update(['one']);
+        await run(pool, retireCustomFieldCommand, { fieldId });
+        expect(await customOf(migrator, A_ALTO)).toEqual({
+          ...ORG_A_CUSTOM_VALUES[A_ALTO],
+          f_multi_select: ['one'],
+        });
+
+        const retired = await snapshot(migrator);
+        await expect(update(['two'])).rejects.toMatchObject({
+          code: 'invalid_custom_field',
+          status: 422,
+          details: { key: 'f_multi_select', reason: 'retired' },
+        });
+        expect(await snapshot(migrator)).toEqual(retired);
+
+        const events = await eventsOf(migrator);
+        expect(await update(clear)).toEqual({ changed: ['custom'] });
+        expect(await customOf(migrator, A_ALTO)).toEqual(
+          ORG_A_CUSTOM_VALUES[A_ALTO],
+        );
+        expect(await eventsOf(migrator)).toEqual([
+          ...events,
+          ['org_person.updated', { orgPersonId: A_ALTO, changed: ['custom'] }],
+        ]);
+
+        const cleared = await snapshot(migrator);
+        expect(await update(clear)).toEqual({ changed: [] });
+        expect(await snapshot(migrator)).toEqual(cleared);
+      },
+    );
+  }
 
   dbTest(
     'an invalid patch writes nothing, profile fields included',
