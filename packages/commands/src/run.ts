@@ -260,8 +260,8 @@ function commandTx<E extends { type: string }>(
 }
 
 /**
- * Runs `fn` in one transaction with the session context set, for read paths. Under time travel the
- * transaction is `READ ONLY`, so a buggy read path can't write either.
+ * Runs `fn` with the session context set and one database snapshot across all its reads.
+ * Under time travel the transaction is also `READ ONLY`.
  */
 export async function withReadTransaction<T>(
   pool: Pool,
@@ -274,7 +274,11 @@ export async function withReadTransaction<T>(
   const client = await pool.connect();
   let destroy = false;
   try {
-    await client.query(ctx.timeTravel === null ? 'begin' : 'begin read only');
+    await client.query(
+      ctx.timeTravel === null
+        ? 'begin isolation level repeatable read'
+        : 'begin isolation level repeatable read, read only',
+    );
     try {
       await setSessionContext(client, sessionContext(ctx, ctx.clock.now()));
       const result = await fn(drizzle({ client, schema }));
