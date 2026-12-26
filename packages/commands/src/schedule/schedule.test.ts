@@ -4,6 +4,7 @@ import { schema, type Actor } from '@tactus/db';
 import {
   PRODUCTION_STATES,
   productionTransition,
+  type DomainEvent,
   type ProductionState,
 } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
@@ -104,9 +105,14 @@ const eventsOf = (migrator: Client) =>
   );
 
 const auditOf = (migrator: Client, table: string) =>
-  rowsOf<{ op: string; row_id: string; xact_id: string }>(
+  rowsOf<{
+    op: string;
+    row_id: string;
+    changed_columns: string[] | null;
+    xact_id: string;
+  }>(
     migrator,
-    `select op, row_id, xact_id::text from audit_log
+    `select op, row_id, changed_columns, xact_id::text from audit_log
      where table_name = $1 order by audit_log.xact_id, audit_log.xact_seq`,
     [table],
   );
@@ -743,6 +749,36 @@ describe('invariant 7: production.transition', () => {
   );
 });
 
+// Commit the first edit only once Postgres sees the second waiting on its transaction.
+async function concurrentEventEdits<I, O>(
+  pool: Pool,
+  command: CommandDefinition<string, I, O, DomainEvent>,
+  first: I,
+  second: I,
+) {
+  const written = Promise.withResolvers<undefined>();
+  const holdFirst = defineCommand({
+    ...command,
+    async handler(tx, ctx, input) {
+      const result = await command.handler(tx, ctx, input);
+      written.resolve(undefined);
+      const waiters = async () => {
+        const { rows } = await tx.execute(sql`
+          select 1 from pg_locks
+          where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+        `);
+        return rows;
+      };
+      await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+      return result;
+    },
+  });
+  return Promise.all([
+    runCommand(pool, inOrg(), holdFirst, first),
+    written.promise.then(() => runCommand(pool, inOrg(), command, second)),
+  ]);
+}
+
 describe('events and time', () => {
   dbTest(
     'a timed event in Europe/London round-trips its instants, zone, and call time exactly',
@@ -1007,7 +1043,7 @@ describe('events and time', () => {
         timeZone: 'UTC',
         startsAt: '2026-11-10T18:00:00Z',
         endsAt: '2026-11-10T20:00:00Z',
-      };
+      } as const;
       const { eventId } = await create(pool, createEventCommand, {
         eventTypeId: T.rehearsal,
         title: 'Synthetic rehearsal',
@@ -1016,33 +1052,12 @@ describe('events and time', () => {
       const laterStart = { ...timing, startsAt: '2026-11-10T19:00:00Z' };
       const laterEnd = { ...timing, endsAt: '2026-11-10T21:00:00Z' };
 
-      const written = Promise.withResolvers<undefined>();
-      const holdFirst = defineCommand({
-        ...updateEventCommand,
-        async handler(tx, ctx, input) {
-          const result = await updateEventCommand.handler(tx, ctx, input);
-          written.resolve(undefined);
-          // Commit only once Postgres sees the second writer waiting on this transaction.
-          const waiters = async () => {
-            const { rows } = await tx.execute(sql`
-              select 1 from pg_locks
-              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
-            `);
-            return rows;
-          };
-          await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
-          return result;
-        },
-      });
-      const results = await Promise.all([
-        run(pool, holdFirst, { eventId, timing: laterStart }),
-        written.promise.then(() =>
-          run(pool, updateEventCommand, {
-            eventId: eventId.toUpperCase(), // The same UUID still targets the same event.
-            timing: laterEnd,
-          }),
-        ),
-      ]);
+      const results = await concurrentEventEdits(
+        pool,
+        updateEventCommand,
+        { eventId, timing: laterStart },
+        { eventId: eventId.toUpperCase(), timing: laterEnd },
+      );
 
       const row = await eventRow(migrator, eventId);
       expect([row?.startsAt.toString(), row?.endsAt.toString()]).toEqual([
@@ -1158,6 +1173,62 @@ describe('events and time', () => {
       }
     },
   );
+
+  const eventId = E.winter.rehearsal2;
+  for (const { name, first, expected } of [
+    {
+      name: 'concurrent cancellations update the status and emit event.cancelled only once',
+      first: 'cancelled',
+      expected: [
+        [
+          'event.cancelled',
+          { eventId, productionId: P.winter, from: 'scheduled' },
+        ],
+      ],
+    },
+    {
+      name: 'a concurrent cancellation reports the tentative status committed first',
+      first: 'tentative',
+      expected: [
+        [
+          'event.changed',
+          { eventId, changedFields: ['status'], scheduleChanged: false },
+        ],
+        [
+          'event.cancelled',
+          { eventId, productionId: P.winter, from: 'tentative' },
+        ],
+      ],
+    },
+  ] as const) {
+    dbTest(`event.set_status: ${name}`, async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const results = await concurrentEventEdits(
+        pool,
+        setEventStatusCommand,
+        { eventId, status: first },
+        { eventId: eventId.toUpperCase(), status: 'cancelled' },
+      );
+
+      const events = await eventsOf(migrator);
+      expect(events.map((e) => [e.type, e.payload])).toEqual(expected);
+      expect(results).toEqual([
+        { changed: true },
+        { changed: first === 'tentative' },
+      ]);
+      expect((await eventRow(migrator, eventId))?.status).toBe('cancelled');
+      expect(
+        (await auditOf(migrator, 'event')).filter((r) => r.op === 'update'),
+      ).toEqual(
+        events.map((e) => ({
+          op: 'update',
+          row_id: eventId,
+          changed_columns: ['status'],
+          xact_id: e.xact_id,
+        })),
+      );
+    });
+  }
 });
 
 describe('event types and productions', () => {
