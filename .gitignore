@@ -10,3 +10,6 @@ coverage/
 .pnpm-store/
 # Playwright's reports, screenshots, and logs (apps/web).
 test-results/
+# Machine-local Compose credentials, including interrupted rotations.
+/deploy/compose/.env
+/deploy/compose/.env.tmp-*
