@@ -27,6 +27,7 @@ import {
   ORG_A_SECTIONS,
   ORG_B_AUDITION_STAGES,
   ORG_B_SEASONS,
+  ORG_B_SECTIONS,
   PERSON_LINKED,
   seedAuditions,
   SYNTHETIC_NOW,
@@ -45,6 +46,10 @@ import {
 } from '../errors.ts';
 import { commands } from '../registry.ts';
 import { runCommand } from '../run.ts';
+import {
+  createEnsembleCommand,
+  createSectionCommand,
+} from '../structure/index.ts';
 import { systemActor } from '../system.ts';
 import { context } from '../testing/fixtures.ts';
 import {
@@ -359,6 +364,109 @@ describe('rejections', () => {
           }),
         ).resolves.toHaveProperty('auditionId');
       }
+    },
+  );
+});
+
+describe('audition voice parts', () => {
+  // The seeded IDs are digits only. UUIDv7s at SYNTHETIC_NOW have letters in the timestamp.
+  async function voicePart(pool: Pool) {
+    const { ensembleId } = await runCommand(
+      pool,
+      inOrg(),
+      createEnsembleCommand,
+      {
+        name: 'Synthetic Quartet',
+      },
+    );
+    const { sectionId } = await runCommand(
+      pool,
+      inOrg(),
+      createSectionCommand,
+      {
+        ensembleId,
+        name: 'Upper',
+        color: '#123456',
+      },
+    );
+    return { ensembleId, sectionId };
+  }
+
+  function mixedCase(id: string) {
+    const mixed = id.replace(/[a-f]/, (letter) => letter.toUpperCase());
+    expect(mixed).not.toBe(id);
+    return mixed;
+  }
+
+  dbTest(
+    'audition.create accepts a voice part in the same ensemble with mixed-case UUIDs',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { ensembleId, sectionId } = await voicePart(pool);
+      const { auditionId } = await runCommand(
+        pool,
+        inOrg(),
+        createAuditionCommand,
+        {
+          ...newAudition(1),
+          ensembleId: mixedCase(ensembleId),
+          sectionId: mixedCase(sectionId),
+        },
+      );
+      expect((await auditOf(migrator, 'audition')).at(-1)).toMatchObject({
+        op: 'insert',
+        row_id: auditionId,
+        new_row: { ensemble_id: ensembleId, section_id: sectionId },
+      });
+      expect((await eventsOf(migrator)).at(-1)).toMatchObject({
+        type: 'audition.created',
+        payload: { auditionId },
+      });
+    },
+  );
+
+  dbTest(
+    'audition.update adds no audit row or event when only the section UUID casing changes',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { ensembleId, sectionId } = await voicePart(pool);
+      const { auditionId } = await runCommand(
+        pool,
+        inOrg(),
+        createAuditionCommand,
+        {
+          ...newAudition(1),
+          ensembleId,
+          sectionId,
+        },
+      );
+      const before = await snapshot(migrator);
+      await expect(
+        run(pool, updateAuditionCommand, {
+          auditionId,
+          sectionId: mixedCase(sectionId),
+        }),
+      ).resolves.toEqual({ changed: [] });
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    "audition.create and audition.update cannot see another org's voice part",
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const before = await snapshot(migrator);
+      const sectionId = ORG_B_SECTIONS.s1;
+      await expect(
+        run(pool, createAuditionCommand, { ...newAudition(1), sectionId }),
+      ).rejects.toBeInstanceOf(CommandNotFound);
+      await expect(
+        run(pool, updateAuditionCommand, {
+          auditionId: AU.altoChorus,
+          sectionId,
+        }),
+      ).rejects.toBeInstanceOf(CommandNotFound);
+      expect(await snapshot(migrator)).toEqual(before);
     },
   );
 });
