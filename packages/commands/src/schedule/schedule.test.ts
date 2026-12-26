@@ -131,6 +131,28 @@ const snapshot = (migrator: Client) =>
 const run = (pool: Pool, command: unknown, input: unknown, ctx = inOrg()) =>
   runCommand(pool, ctx, command as CommandDefinition, input);
 
+function holdUntilBlocked(command: CommandDefinition) {
+  const written = Promise.withResolvers<undefined>();
+  const holdFirst = defineCommand({
+    ...command,
+    async handler(tx, ctx, input) {
+      const result = await command.handler(tx, ctx, input);
+      written.resolve(undefined);
+      // Commit only once Postgres sees the second writer waiting on this transaction.
+      const waiters = async () => {
+        const { rows } = await tx.execute(sql`
+          select 1 from pg_locks
+          where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+        `);
+        return rows;
+      };
+      await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+      return result;
+    },
+  });
+  return { holdFirst, written: written.promise };
+}
+
 /** Runs a create command and returns its output, the new ID by key. */
 const create = (pool: Pool, command: unknown, input: unknown) =>
   run(pool, command, input) as Promise<{
@@ -664,6 +686,60 @@ describe('invariant 7: production.transition', () => {
     },
   );
 
+  for (const [first, second] of [
+    ['completed', 'cancelled'],
+    ['cancelled', 'completed'],
+  ] as const) {
+    dbTest(
+      `a concurrent move to ${second} rechecks the state after confirmed → ${first} commits`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const productionId = P.winter;
+        const before = (await auditOf(migrator, 'production')).length;
+        const { holdFirst, written } = holdUntilBlocked(
+          transitionProductionCommand,
+        );
+        const [result, error] = await Promise.all([
+          run(pool, holdFirst, { productionId, to: first }),
+          rejection(
+            written.then(() =>
+              run(pool, transitionProductionCommand, {
+                productionId,
+                to: second,
+              }),
+            ),
+          ),
+        ]);
+
+        const expected = { from: 'confirmed', to: first, direction: 'forward' };
+        expect(result).toEqual(expected);
+        expect(error).toMatchObject({
+          code: 'invalid_transition',
+          status: 409,
+        });
+        expect(
+          await rowsOf(
+            migrator,
+            'select state from production where org_id = $1 and id = $2',
+            [ORG_A, productionId],
+          ),
+        ).toEqual([{ state: first }]);
+
+        const events = await eventsOf(migrator);
+        expect(events).toMatchObject([
+          {
+            type: 'production.state_changed',
+            command: transitionProductionCommand.type,
+            payload: { productionId, ...expected },
+          },
+        ]);
+        expect((await auditOf(migrator, 'production')).slice(before)).toEqual([
+          { op: 'update', row_id: productionId, xact_id: events[0]?.xact_id },
+        ]);
+      },
+    );
+  }
+
   dbTest(
     'production.create accepts proposed, polling, and confirmed',
     async ({ freshDb }) => {
@@ -1016,27 +1092,10 @@ describe('events and time', () => {
       const laterStart = { ...timing, startsAt: '2026-11-10T19:00:00Z' };
       const laterEnd = { ...timing, endsAt: '2026-11-10T21:00:00Z' };
 
-      const written = Promise.withResolvers<undefined>();
-      const holdFirst = defineCommand({
-        ...updateEventCommand,
-        async handler(tx, ctx, input) {
-          const result = await updateEventCommand.handler(tx, ctx, input);
-          written.resolve(undefined);
-          // Commit only once Postgres sees the second writer waiting on this transaction.
-          const waiters = async () => {
-            const { rows } = await tx.execute(sql`
-              select 1 from pg_locks
-              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
-            `);
-            return rows;
-          };
-          await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
-          return result;
-        },
-      });
+      const { holdFirst, written } = holdUntilBlocked(updateEventCommand);
       const results = await Promise.all([
         run(pool, holdFirst, { eventId, timing: laterStart }),
-        written.promise.then(() =>
+        written.then(() =>
           run(pool, updateEventCommand, {
             eventId: eventId.toUpperCase(), // The same UUID still targets the same event.
             timing: laterEnd,
