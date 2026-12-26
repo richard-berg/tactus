@@ -396,7 +396,7 @@ It runs as either role, and the harness runs it on the migrated template alongsi
 
 - A column that isn't `tstzrange NOT NULL`.
 - A `<table>_valid_during_check` that's missing, not validated, or not exactly the recipe's (`VALID_DURING_CHECK`).
-- A `<table>_no_overlap` that's missing, isn't an exclusion constraint `USING gist`, doesn't begin with `org_id WITH =` and end with `valid_during WITH &&`, or has a key element that isn't a `NOT NULL` column `WITH =`.
+- A `<table>_no_overlap` that's missing, isn't an exclusion constraint `USING gist`, is partial (has a `WHERE` clause), doesn't begin with `org_id WITH =` and end with `valid_during WITH &&`, or has a key element that isn't a `NOT NULL` column `WITH =`.
 - A `fact_guard` that's missing, disabled, or isn't exactly `BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION public.tactus_fact_guard()`.
 
 It also reports a missing `btree_gist`, and a `tactus_fact_guard()` that's `SECURITY DEFINER`, doesn't pin `search_path`, or is executable by `PUBLIC` or `tactus_app`.
