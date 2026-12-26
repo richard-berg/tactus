@@ -21,7 +21,7 @@ import { requireOrgPerson } from '../structure/shared.ts';
 import { clampRecordedAt, type WriteOutcome } from './rsvps.ts';
 import { asCategory, findAttendanceValueDef } from './values.ts';
 
-const { attendance } = schema;
+const { attendance, event, leave } = schema;
 
 /**
  * The tenant's event, checked for marking: its type must track attendance
@@ -113,7 +113,29 @@ async function writeMark(
   const [existing] = await tx.select().from(attendance).where(where);
   if (existing && same(existing)) return 'unchanged';
   if (existing && !mayReplace(existing)) return superseded();
-  if (!existing) {
+  if (existing?.leaveId) {
+    // Keep the leave from ending while replacing its mark. Scheduling can
+    // share this lock. Take the guard's event lock before the attendance row
+    // so a reschedule holding the event can still finish applying leaves.
+    await tx
+      .select({ id: leave.id })
+      .from(leave)
+      .where(and(eq(leave.orgId, write.orgId), eq(leave.id, existing.leaveId)))
+      .for('share');
+    await tx
+      .select({ id: event.id })
+      .from(event)
+      .where(and(eq(event.orgId, write.orgId), eq(event.id, write.eventId)))
+      .for('share');
+  }
+  const lockMark = async () => {
+    const [row] = await tx.select().from(attendance).where(where).for('update');
+    return row;
+  };
+  let current = existing ? await lockMark() : undefined;
+  // A withdrawal or denial can delete the mark before we lock it, even
+  // after an insert conflict. In that case this is a first write again.
+  while (!current) {
     const inserted = await tx
       .insert(attendance)
       .values({
@@ -126,17 +148,13 @@ async function writeMark(
         recordedAt: write.recordedAt,
         leaveId: write.leaveId,
       })
-      .onConflictDoNothing()
+      .onConflictDoNothing({
+        target: [attendance.orgId, attendance.orgPersonId, attendance.eventId],
+      })
       .returning({ id: attendance.id });
     if (inserted.length > 0) return recorded(null);
+    current = await lockMark();
   }
-  const [current] = await tx
-    .select()
-    .from(attendance)
-    .where(where)
-    .for('update');
-  if (!current)
-    throw new Error('attendance: the row vanished while locking it');
   if (!mayReplace(current)) return superseded();
   if (resolveWrite(current, write) === 'superseded') return superseded();
   await tx
