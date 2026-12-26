@@ -11,6 +11,7 @@ import {
   ORG_A_SEASON_STARTS,
   ORG_A_SEASONS,
   ORG_A_SECTIONS,
+  ORG_B,
   ORG_B_ENSEMBLES,
   ORG_B_PEOPLE,
   ORG_B_SEASONS,
@@ -603,6 +604,192 @@ describe('ensembles', () => {
         }),
       ).toEqual({ changed: [] });
       expect(await eventsOf(migrator)).toHaveLength(4);
+    },
+  );
+});
+
+describe('section UUID casing', () => {
+  async function withSection(freshDb: FreshDb) {
+    const { migrator, pool } = await seeded(freshDb);
+    const { ensembleId } = await runCommand(
+      pool,
+      inOrg(),
+      createEnsembleCommand,
+      {
+        name: 'Synthetic Youth',
+      },
+    );
+    const { sectionId } = await runCommand(
+      pool,
+      inOrg(),
+      createSectionCommand,
+      {
+        ensembleId,
+        name: 'Treble',
+        color: '#123456',
+      },
+    );
+    // Unlike the numbered fixtures, UUIDv7s at SYNTHETIC_NOW have letters in their timestamp.
+    expect(ensembleId).not.toBe(ensembleId.toUpperCase());
+    expect(sectionId).not.toBe(sectionId.toUpperCase());
+    return { migrator, pool, ensembleId, sectionId };
+  }
+
+  const createChild = (
+    pool: Pool,
+    ensembleId: string,
+    parentSectionId: string,
+  ) =>
+    runCommand(pool, inOrg(), createSectionCommand, {
+      ensembleId,
+      parentSectionId,
+      name: 'Treble 1',
+      color: '#abcdef',
+    });
+
+  dbTest(
+    'section.create accepts mixed-case references and emits canonical IDs',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const child = await createChild(
+        pool,
+        ensembleId.toUpperCase(),
+        sectionId.replace(/[a-f]/, (letter) => letter.toUpperCase()),
+      );
+      const ids = {
+        sectionId: child.sectionId,
+        ensembleId,
+        parentSectionId: sectionId,
+      };
+      expect((await eventsOf(migrator)).at(-1)).toMatchObject({
+        type: 'section.defined',
+        payload: { ...ids, name: 'Treble 1' },
+      });
+      const { section } = schema;
+      const rows = await asTenant(migrator, ORG_A, () =>
+        drizzle({ client: migrator })
+          .select({
+            sectionId: section.id,
+            ensembleId: section.ensembleId,
+            parentSectionId: section.parentSectionId,
+          })
+          .from(section)
+          .where(
+            and(eq(section.orgId, ORG_A), eq(section.id, child.sectionId)),
+          ),
+      );
+      expect(rows).toEqual([ids]);
+    },
+  );
+
+  dbTest(
+    'section.update leaves the same parent untouched regardless of UUID case',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const child = await createChild(pool, ensembleId, sectionId);
+      const before = await snapshot(migrator);
+      expect(
+        await run(pool, updateSectionCommand, {
+          sectionId: child.sectionId.toUpperCase(),
+          parentSectionId: sectionId.toUpperCase(),
+        }),
+      ).toEqual({ changed: [] });
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    'section.assign accepts upper-case references and emits canonical IDs',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const at = ORG_A_SEASON_STARTS['2026-27'].toString();
+      await run(pool, assignSectionCommand, {
+        orgPersonId: A_TENOR.toUpperCase(),
+        ensembleId: ensembleId.toUpperCase(),
+        sectionId: sectionId.toUpperCase(),
+        at,
+      });
+      expect((await eventsOf(migrator)).at(-1)).toMatchObject({
+        type: 'section.assigned',
+        payload: {
+          orgPersonId: A_TENOR,
+          ensembleId,
+          fromSectionId: null,
+          toSectionId: sectionId,
+          at,
+        },
+      });
+      expect(await assignments(migrator, A_TENOR, ensembleId)).toEqual([
+        { sectionId, from: at, to: null },
+      ]);
+    },
+  );
+
+  dbTest(
+    'section.assign leaves the open assignment untouched when only the section UUID case differs',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const at = ORG_A_SEASON_STARTS['2026-27'].toString();
+      await run(pool, assignSectionCommand, {
+        orgPersonId: A_TENOR,
+        ensembleId,
+        sectionId,
+        at,
+      });
+      const before = await snapshot(migrator);
+      expect(
+        await run(pool, assignSectionCommand, {
+          orgPersonId: A_TENOR,
+          ensembleId,
+          sectionId: sectionId.toUpperCase(),
+        }),
+      ).toEqual({ changed: false, sectionAssignmentId: null });
+      expect(await snapshot(migrator)).toEqual(before);
+      expect(await assignments(migrator, A_TENOR, ensembleId)).toEqual([
+        { sectionId, from: at, to: null },
+      ]);
+    },
+  );
+
+  dbTest(
+    'upper-case section references still distinguish a different ensemble from another tenant',
+    async ({ freshDb }) => {
+      const { migrator, pool, sectionId } = await withSection(freshDb);
+      const foreign = await runCommand(
+        pool,
+        context({ orgId: ORG_B, actor: OPERATOR }),
+        createSectionCommand,
+        {
+          ensembleId: ORG_B_ENSEMBLES.chorus,
+          name: 'Treble',
+          color: '#123456',
+        },
+      );
+      const before = await snapshot(migrator);
+      for (const [id, error] of [
+        [sectionId, { code: 'ensemble_mismatch', status: 409 }],
+        [foreign.sectionId, { code: 'not_found' }],
+      ] as const) {
+        const parentSectionId = id.toUpperCase();
+        await expect(
+          createChild(pool, E.chorus, parentSectionId),
+        ).rejects.toMatchObject(error);
+        await expect(
+          run(pool, updateSectionCommand, { sectionId: S.s1, parentSectionId }),
+        ).rejects.toMatchObject(error);
+        await expect(
+          run(pool, assignSectionCommand, {
+            orgPersonId: A_TENOR,
+            ensembleId: E.chorus,
+            sectionId: parentSectionId,
+          }),
+        ).rejects.toMatchObject(error);
+      }
+      expect(await snapshot(migrator)).toEqual(before);
     },
   );
 });
