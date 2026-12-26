@@ -7,7 +7,7 @@ import {
   type EventTiming,
   type InvitationMode,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
 
@@ -27,12 +27,28 @@ export async function findEventType(
   return row;
 }
 
-/** The tenant's production, or `CommandNotFound`. */
+/**
+ * The tenant's production, or `CommandNotFound`. Section overrides share the ensemble lock.
+ * An ensemble change holds it exclusively until commit.
+ */
 export async function findProduction(
   tx: CommandTx,
   orgId: string,
   productionId: string,
+  ensembleLock?: 'shared' | 'exclusive',
 ): Promise<typeof production.$inferSelect> {
+  if (ensembleLock !== undefined) {
+    // Wait before the lookup so its snapshot includes the previous commit. Advisory locks
+    // leave no-ops without a transaction ID (invariant 41). As for roster overrides, limit
+    // a single-transaction seed to 256 locks per org.
+    const scope = `tactus.production.ensemble:${orgId.toLowerCase()}`;
+    const key = sql`hashtext(${scope}::text), hashtext(${productionId.toLowerCase()}::text) & 255`;
+    await tx.execute(
+      ensembleLock === 'shared'
+        ? sql`select pg_advisory_xact_lock_shared(${key})`
+        : sql`select pg_advisory_xact_lock(${key})`,
+    );
+  }
   const [row] = await tx
     .select()
     .from(production)

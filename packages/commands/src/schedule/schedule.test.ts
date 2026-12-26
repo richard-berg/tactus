@@ -17,6 +17,7 @@ import {
   ORG_A_PEOPLE,
   ORG_A_PRODUCTIONS,
   ORG_A_SEASONS,
+  ORG_A_SECTIONS,
   ORG_B_ENSEMBLES,
   ORG_B_EVENT_TYPES,
   ORG_B_EVENTS,
@@ -1642,6 +1643,103 @@ describe('event types and productions', () => {
       expect(await snapshot(migrator)).toEqual(before);
     },
   );
+
+  for (const [first, code] of [
+    ['section override', 'production_has_section_overrides'],
+    ['ensemble change', 'section_not_in_ensemble'],
+  ] as const) {
+    dbTest(
+      `concurrent ensemble change and section override: ${code} when the ${first} commits first`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const before = (await auditOf(migrator, 'production')).length;
+        const productionId = P.gig;
+        const orgPersonId = ORG_A_PEOPLE[0]?.id;
+        const sectionId = ORG_A_SECTIONS.s2;
+        const override = {
+          command: setRosterSectionOverrideCommand,
+          input: { productionId, orgPersonId, sectionId },
+        };
+        const move = {
+          command: updateProductionCommand,
+          input: {
+            productionId: productionId.toUpperCase(),
+            ensembleId: ORG_A_ENSEMBLES.chamber,
+          },
+        };
+        const overrideFirst = first === 'section override';
+        const [winner, loser] = overrideFirst
+          ? [override, move]
+          : [move, override];
+        const { holdFirst, written } = holdUntilBlocked(winner.command);
+        const [result, error] = await Promise.all([
+          run(pool, holdFirst, winner.input),
+          rejection(written.then(() => run(pool, loser.command, loser.input))),
+        ]);
+        expect(error).toMatchObject({ code, status: 409 });
+
+        const production = await rowsOf(
+          migrator,
+          'select ensemble_id from production where org_id = $1 and id = $2',
+          [ORG_A, productionId],
+        );
+        const overrides = await rowsOf<{ id: string }>(
+          migrator,
+          `select id, org_person_id, section_id, ensemble_id from production_section_override
+           where org_id = $1 and production_id = $2`,
+          [ORG_A, productionId],
+        );
+        const events = await eventsOf(migrator);
+        const xact_id = events[0]?.xact_id;
+        const updates = (await auditOf(migrator, 'production')).slice(before);
+        const inserts = await auditOf(migrator, 'production_section_override');
+        if (overrideFirst) {
+          expect(result).toEqual({ changed: true });
+          expect(production).toEqual([{ ensemble_id: ORG_A_ENSEMBLES.chorus }]);
+          expect(overrides).toMatchObject([
+            {
+              org_person_id: orgPersonId,
+              section_id: sectionId,
+              ensemble_id: ORG_A_ENSEMBLES.chorus,
+            },
+          ]);
+          expect(events).toMatchObject([
+            {
+              command: override.command.type,
+              type: 'production_section_override.changed',
+              payload: {
+                productionId,
+                orgPersonId,
+                fromSectionId: null,
+                toSectionId: sectionId,
+              },
+            },
+          ]);
+          expect(updates).toEqual([]);
+          expect(inserts).toEqual([
+            { op: 'insert', row_id: overrides[0]?.id, xact_id },
+          ]);
+        } else {
+          expect(result).toEqual({ changed: ['ensemble_id'] });
+          expect(production).toEqual([
+            { ensemble_id: ORG_A_ENSEMBLES.chamber },
+          ]);
+          expect(overrides).toEqual([]);
+          expect(events).toMatchObject([
+            {
+              command: move.command.type,
+              type: 'production.changed',
+              payload: { productionId, changedFields: ['ensemble_id'] },
+            },
+          ]);
+          expect(updates).toEqual([
+            { op: 'update', row_id: productionId, xact_id },
+          ]);
+          expect(inserts).toEqual([]);
+        }
+      },
+    );
+  }
 
   dbTest(
     'production.update returns not_found for foreign ensembles and seasons even with section overrides',

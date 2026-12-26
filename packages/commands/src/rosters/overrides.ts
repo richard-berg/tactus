@@ -124,7 +124,7 @@ export async function setRosterSectionOverride(
     input.orgPersonId,
     input.productionId,
   );
-  const target = await findProduction(tx, orgId, input.productionId);
+  const target = await findProduction(tx, orgId, input.productionId, 'shared');
   await requireOrgPerson(tx, orgId, input.orgPersonId);
   if (input.sectionId !== null) {
     const section = await findSection(tx, orgId, input.sectionId);

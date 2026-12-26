@@ -101,7 +101,12 @@ export async function updateProduction(
   input: UpdateProductionInput,
 ): Promise<{ changed: ProductionField[] }> {
   const orgId = tenantOf(ctx);
-  const current = await findProduction(tx, orgId, input.productionId);
+  const current = await findProduction(
+    tx,
+    orgId,
+    input.productionId,
+    input.ensembleId === undefined ? undefined : 'exclusive',
+  );
   const set: PgUpdateSetSource<typeof production> = {};
   const names = new Set<ProductionField>();
   // PostgreSQL returns UUIDs in lowercase, even when the caller used mixed case.
