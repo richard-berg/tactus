@@ -2,6 +2,7 @@
 // amendments to production.update and event.update and the one-person lookups.
 import { Temporal } from '@tactus/clock';
 import type { Actor } from '@tactus/db';
+import type { DomainEvent, SetRosterStateInput } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
@@ -52,6 +53,7 @@ import {
   setRosterStateCommand,
   updateRosterStateDefCommand,
 } from './index.ts';
+import { findRosterStateDef } from './states.ts';
 
 const OPERATOR: Actor = { kind: 'person', id: SYNTHETIC_OPERATOR };
 const NON_OPERATOR: Actor = { kind: 'person', id: PERSON_LINKED };
@@ -645,6 +647,139 @@ describe('roster.set_state', () => {
       expect(await entriesOf(migrator, A_TENOR, P.winter)).toEqual([
         [A.maybe, '2026-09-01T04:00:00Z', utc(WINTER_ROSTER_CHANGE)],
         [A.yes, utc(WINTER_ROSTER_CHANGE), null],
+      ]);
+    },
+  );
+});
+
+describe('competing roster changes', () => {
+  const key = { orgPersonId: A_LIN, productionId: P.winter };
+  const first = utc(SYNTHETIC_NOW);
+  const later = utc(SYNTHETIC_NOW.add({ seconds: 1 }));
+  const maybe = { rosterStateDefId: A.maybe, category: 'candidate' };
+
+  const pending = { ...key, rosterStateDefId: A.maybe, at: first };
+
+  async function changeWhilePending<I, O>(
+    pool: Pool,
+    command: CommandDefinition<string, I, O, DomainEvent>,
+    input: I,
+    next: SetRosterStateInput,
+  ) {
+    const written = Promise.withResolvers<undefined>();
+    const holdFirst = defineCommand({
+      ...command,
+      async handler(tx, ctx, patch) {
+        const result = await command.handler(tx, ctx, patch);
+        // Without serialization the second writer reads the old state, then waits
+        // here for the destination lock. Its fact replacement sees the new state.
+        if (next.rosterStateDefId !== null) {
+          await findRosterStateDef(
+            tx,
+            ORG_A,
+            next.rosterStateDefId,
+            'no key update',
+          );
+        }
+        written.resolve(undefined);
+        const waiters = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks
+            where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        return result;
+      },
+    });
+    return Promise.all([
+      runCommand(pool, inOrg(), holdFirst, input),
+      written.promise.then(() =>
+        runCommand(pool, inOrg(), setRosterStateCommand, next),
+      ),
+    ]);
+  }
+
+  dbTest(
+    'the two events follow the committed ranges at successive instants',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      await changeWhilePending(pool, setRosterStateCommand, pending, {
+        ...key,
+        rosterStateDefId: A.no,
+        at: later,
+      });
+
+      expect(await entriesOf(migrator, A_LIN, P.winter)).toEqual([
+        [A.yes, '2026-09-01T04:00:00Z', first],
+        [A.maybe, first, later],
+        [A.no, later, null],
+      ]);
+      const events = await eventsOf(migrator);
+      expect(events.map((e) => e.type)).toEqual([
+        'roster_entry.state_changed',
+        'roster_entry.state_changed',
+      ]);
+      expect(events.map((e) => e.payload)).toEqual([
+        {
+          ...key,
+          from: { rosterStateDefId: A.yes, category: 'on_roster' },
+          to: maybe,
+          at: first,
+        },
+        {
+          ...key,
+          from: maybe,
+          to: { rosterStateDefId: A.no, category: 'off_roster' },
+          at: later,
+        },
+      ]);
+    },
+  );
+
+  dbTest(
+    'a waiting change to the same state is a no-op',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const [, repeat] = await changeWhilePending(
+        pool,
+        setRosterStateCommand,
+        pending,
+        {
+          orgPersonId: key.orgPersonId.toUpperCase(),
+          productionId: key.productionId.toUpperCase(),
+          rosterStateDefId: A.maybe,
+          at: later,
+        },
+      );
+      expect(repeat).toEqual({ changed: false, rosterEntryId: null });
+      expect(await entriesOf(migrator, A_LIN, P.winter)).toEqual([
+        [A.yes, '2026-09-01T04:00:00Z', first],
+        [A.maybe, first, null],
+      ]);
+      expect(await eventsOf(migrator)).toHaveLength(1);
+    },
+  );
+
+  dbTest(
+    'closing a previously empty key waits for its first history entry',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const empty = { orgPersonId: A_BASS, productionId: P.gig };
+      const [, closed] = await changeWhilePending(
+        pool,
+        recordHistoryCommand,
+        { ...empty, rosterStateDefId: A.maybe, from: first, to: null },
+        { ...empty, rosterStateDefId: null, at: later },
+      );
+      expect(closed).toEqual({ changed: true, rosterEntryId: null });
+      expect(await entriesOf(migrator, A_BASS, P.gig)).toEqual([
+        [A.maybe, first, later],
+      ]);
+      expect((await eventsOf(migrator)).map((e) => e.payload)).toEqual([
+        { ...empty, from: null, to: maybe, at: first },
+        { ...empty, from: maybe, to: null, at: later },
       ]);
     },
   );
