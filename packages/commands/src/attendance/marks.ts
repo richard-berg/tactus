@@ -113,7 +113,12 @@ async function writeMark(
   const [existing] = await tx.select().from(attendance).where(where);
   if (existing && same(existing)) return 'unchanged';
   if (existing && !mayReplace(existing)) return superseded();
-  if (!existing) {
+  const lockMark = () =>
+    tx.select().from(attendance).where(where).for('update');
+  let [current] = existing ? await lockMark() : [];
+  // Withdrawal or denial can delete a leave mark before we lock it, even
+  // after an insert conflict. Retry the insert until it succeeds or we lock a replacement.
+  while (!current) {
     const inserted = await tx
       .insert(attendance)
       .values({
@@ -129,14 +134,8 @@ async function writeMark(
       .onConflictDoNothing()
       .returning({ id: attendance.id });
     if (inserted.length > 0) return recorded(null);
+    [current] = await lockMark();
   }
-  const [current] = await tx
-    .select()
-    .from(attendance)
-    .where(where)
-    .for('update');
-  if (!current)
-    throw new Error('attendance: the row vanished while locking it');
   if (!mayReplace(current)) return superseded();
   if (resolveWrite(current, write) === 'superseded') return superseded();
   await tx

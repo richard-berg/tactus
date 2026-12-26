@@ -343,7 +343,10 @@ export async function applyApprovedLeaves(
           where c.event_id = ${eventId}::uuid)`,
       ),
     )
-    .orderBy(leave.id);
+    .orderBy(leave.id)
+    // Keep each leave approved through its mark writes. If withdrawal or
+    // denial locked it first, PostgreSQL rechecks the status after waiting.
+    .for('share');
   if (covering.length === 0) return 0;
   const valueId = await usableLeaveValue(tx, orgId);
   if (valueId === null) return 0;
