@@ -331,6 +331,10 @@ export async function applyApprovedLeaves(
   eventId: string,
 ): Promise<number> {
   const orgId = tenantOf(ctx);
+  // Without a usable value, don't wait on a leave. Withdrawal may itself be
+  // waiting on a real attendance write whose guard needs this event.
+  const valueId = await usableLeaveValue(tx, orgId);
+  if (valueId === null) return 0;
   const { timeZone } = await getOrg(tx);
   const covering = await tx
     .select({ id: leave.id, orgPersonId: leave.orgPersonId })
@@ -343,10 +347,10 @@ export async function applyApprovedLeaves(
           where c.event_id = ${eventId}::uuid)`,
       ),
     )
-    .orderBy(leave.id);
-  if (covering.length === 0) return 0;
-  const valueId = await usableLeaveValue(tx, orgId);
-  if (valueId === null) return 0;
+    .orderBy(leave.id)
+    // Hold approval through the mark writes. If lockLeave() got there first,
+    // PostgreSQL rechecks the approved status after waiting for it.
+    .for('share');
   let written = 0;
   for (const row of covering) {
     written += await writeMarks(tx, ctx, row, valueId, [eventId]);

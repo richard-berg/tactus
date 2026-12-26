@@ -622,6 +622,247 @@ describe('events created or rescheduled into an approved leave (decision 5)', ()
       expect(await leaveMarksOf(migrator, A_BASS)).toEqual([]);
     },
   );
+
+  type Call = [command: CommandDefinition, input: unknown];
+  const timing = {
+    allDay: false,
+    startsAt: '2026-11-16T00:00:00Z',
+    endsAt: '2026-11-16T02:30:00Z',
+  };
+  const reschedule: Call = [
+    updateEventCommand,
+    { eventId: W.rehearsal4, timing },
+  ];
+  const leaveInput = { leaveId: L.linApproved };
+  const withdraw: Call = [withdrawLeaveCommand, leaveInput];
+
+  // Pause the first command after its event has been written, before commit.
+  // Run the other commands on separate connections in the same private database.
+  async function overlap(
+    { pool, migrator }: { pool: Pool; migrator: Client },
+    [first, input]: Call,
+    pauseAt: string,
+    ...others: Call[]
+  ) {
+    const pending: Promise<unknown>[] = [];
+    async function startAndWait([command, data]: Call) {
+      const running = run(pool, command, data);
+      pending.push(running);
+      // Wait for a database lock, or for completion so a missing lock fails
+      // on the committed state. Propagate any rejection after releasing the first command.
+      let finished = false;
+      const settled = () => {
+        finished = true;
+      };
+      void running.then(settled, settled);
+      const ready = async () => {
+        const { rowCount } = await migrator.query(
+          `select pid from pg_stat_activity
+           where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0`,
+        );
+        return finished || rowCount === pending.length;
+      };
+      await expect.poll(ready, { timeout: 5000 }).toBe(true);
+    }
+
+    const paused: CommandDefinition = {
+      ...first,
+      async handler(tx, ctx, data) {
+        const emit = tx.emit.bind(tx);
+        tx.emit = async (event) => {
+          await emit(event);
+          if (event.type !== pauseAt) return;
+          for (const call of others) await startAndWait(call);
+        };
+        return first.handler(tx, ctx, data);
+      },
+    };
+    let result: unknown;
+    try {
+      result = await run(pool, paused, input);
+    } finally {
+      await Promise.allSettled(pending);
+    }
+    expect(pending).toHaveLength(others.length);
+    return Promise.all([result, ...pending]);
+  }
+
+  const changed = (eventId: string) => ({
+    command: updateEventCommand.type,
+    type: 'event.changed',
+    payload: { eventId, scheduleChanged: true },
+  });
+
+  const withdrawn = (marksRemoved: number) => ({
+    command: withdrawLeaveCommand.type,
+    type: 'leave.withdrawn',
+    payload: {
+      ...leaveInput,
+      orgPersonId: A_LIN,
+      status: 'withdrawn',
+      marksRemoved,
+    },
+  });
+
+  async function expectEnded(migrator: Client, status: 'withdrawn' | 'denied') {
+    expect(await leaveOf(migrator, L.linApproved)).toMatchObject({
+      status,
+      ended: true,
+    });
+    expect(await leaveMarksOf(migrator, A_LIN)).toEqual([]);
+    expect((await marksOf(migrator, A_LIN))[W.rehearsal1]).toEqual([
+      V.late,
+      'admin',
+      null,
+    ]);
+  }
+
+  const attendanceWrites = async (migrator: Client, events: EventRow[]) =>
+    (await auditOf(migrator, 'attendance')).filter((row) =>
+      events.some((event) => event.xact_id === row.xact_id),
+    );
+
+  dbTest(
+    'withdrawal waits for rescheduling to commit and removes both leave marks',
+    async ({ freshDb }) => {
+      const db = await seeded(freshDb);
+      const results = await overlap(
+        db,
+        reschedule,
+        'attendance.recorded',
+        withdraw,
+      );
+      await expectEnded(db.migrator, 'withdrawn');
+      expect(results).toMatchObject([
+        { scheduleChanged: true },
+        { marksRemoved: 2 },
+      ]);
+      const events = await eventsOf(db.migrator);
+      expect(events).toMatchObject([
+        changed(W.rehearsal4),
+        {
+          command: updateEventCommand.type,
+          type: 'attendance.recorded',
+          xact_id: events[0]?.xact_id,
+          payload: {
+            eventId: W.rehearsal4,
+            orgPersonId: A_LIN,
+            source: 'leave',
+            from: null,
+            to: { attendanceValueDefId: V.excused, category: 'excused' },
+          },
+        },
+        withdrawn(2),
+      ]);
+      const writes = await attendanceWrites(db.migrator, events);
+      const deletion = { op: 'delete', xact_id: events[2]?.xact_id };
+      expect(writes).toMatchObject([
+        { op: 'insert', xact_id: events[0]?.xact_id },
+        deletion,
+        deletion,
+      ]);
+      expect(writes.slice(1).map((row) => row.row_id)).toContain(
+        writes[0]?.row_id,
+      );
+    },
+  );
+
+  dbTest(
+    'rescheduling during denial adds no mark and denial deletes the existing mark',
+    async ({ freshDb }) => {
+      const db = await seeded(freshDb);
+      const results = await overlap(
+        db,
+        [denyLeaveCommand, leaveInput],
+        'leave.denied',
+        reschedule,
+      );
+      await expectEnded(db.migrator, 'denied');
+      expect(results).toMatchObject([
+        { marksRemoved: 1 },
+        { scheduleChanged: true },
+      ]);
+      const events = await eventsOf(db.migrator);
+      expect(events).toMatchObject([
+        {
+          command: denyLeaveCommand.type,
+          type: 'leave.denied',
+          payload: {
+            ...leaveInput,
+            orgPersonId: A_LIN,
+            status: 'denied',
+            marksRemoved: 1,
+          },
+        },
+        changed(W.rehearsal4),
+      ]);
+      expect(await attendanceWrites(db.migrator, events)).toMatchObject([
+        { op: 'delete', xact_id: events[0]?.xact_id },
+      ]);
+    },
+  );
+
+  dbTest(
+    'with no leave value, rescheduling lets a real mark and withdrawal commit together',
+    async ({ freshDb }) => {
+      const db = await seeded(freshDb);
+      await run(db.pool, updateOrgSettingsCommand, {
+        leaveAttendanceValueId: null,
+      });
+      const eventId = W.rehearsal2;
+      // Recording holds the mark while the attendance guard waits for the event.
+      // Withdrawal then holds the leave while waiting to delete the same mark.
+      const results = await overlap(
+        db,
+        [updateEventCommand, { eventId, timing }],
+        'event.changed',
+        [
+          recordAttendanceCommand,
+          {
+            orgPersonId: A_LIN,
+            eventId,
+            attendanceValueDefId: V.present,
+            source: 'kiosk',
+          },
+        ],
+        withdraw,
+      );
+      expect(results).toMatchObject([
+        { scheduleChanged: true },
+        { outcome: 'applied' },
+        { marksRemoved: 0 },
+      ]);
+      await expectEnded(db.migrator, 'withdrawn');
+      expect((await marksOf(db.migrator, A_LIN))[eventId]).toEqual([
+        V.present,
+        'kiosk',
+        null,
+      ]);
+      const events = await eventsOf(db.migrator);
+      expect(events).toMatchObject([
+        {
+          command: updateOrgSettingsCommand.type,
+          type: 'org_settings.updated',
+        },
+        changed(eventId),
+        {
+          command: recordAttendanceCommand.type,
+          type: 'attendance.recorded',
+          payload: {
+            eventId,
+            orgPersonId: A_LIN,
+            source: 'kiosk',
+            from: { attendanceValueDefId: V.excused, category: 'excused' },
+            to: { attendanceValueDefId: V.present, category: 'present' },
+          },
+        },
+        withdrawn(0),
+      ]);
+      expect(await attendanceWrites(db.migrator, events)).toMatchObject([
+        { op: 'update', xact_id: events[2]?.xact_id },
+      ]);
+    },
+  );
 });
 
 describe('the leave value setting', () => {
