@@ -1,0 +1,261 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test } from 'vitest';
+import { composeEnvTemplate } from './compose-env.ts';
+
+const script = fileURLToPath(new URL('./compose-env.ts', import.meta.url));
+
+function source(file: string): string {
+  return readFileSync(
+    new URL(`../deploy/compose/${file}`, import.meta.url),
+    'utf8',
+  );
+}
+
+test('the template covers each Compose interpolation once, plus the reserved adapter settings', () => {
+  const expected = new Set([
+    'TACTUS_SECRET_STORE',
+    'TACTUS_SECRETS_DIR',
+    'TACTUS_SECRETS_KEY',
+    'TACTUS_S3_ENDPOINT',
+    'TACTUS_S3_REGION',
+    'TACTUS_S3_MEDIA_BUCKET',
+    'TACTUS_S3_IMPORTS_BUCKET',
+  ]);
+  for (const file of ['compose.yaml', 'compose.dev.yaml']) {
+    for (const match of source(file).matchAll(/\$\{([A-Z][A-Z0-9_]*)/g)) {
+      const name = match[1];
+      if (name === undefined) throw new Error('Missing interpolation name');
+      expected.add(name);
+    }
+  }
+  const lines = composeEnvTemplate().trimEnd().split('\n');
+  expect(lines.toSorted()).toEqual(
+    [...expected].map((name) => `${name}=`).sort(),
+  );
+});
+
+test('the admin, all three database roles, auth and Garage have separate empty slots', () => {
+  expect(composeEnvTemplate().split('\n')).toEqual(
+    expect.arrayContaining([
+      'TACTUS_PG_ADMIN_PASSWORD=',
+      'TACTUS_APP_DB_PASSWORD=',
+      'TACTUS_MIGRATOR_DB_PASSWORD=',
+      'TACTUS_WORKER_DB_PASSWORD=',
+      'TACTUS_AUTH_SECRET=',
+      'TACTUS_GARAGE_RPC_SECRET=',
+      'TACTUS_GARAGE_ADMIN_TOKEN=',
+      'TACTUS_S3_ACCESS_KEY_ID=',
+      'TACTUS_S3_SECRET_ACCESS_KEY=',
+    ]),
+  );
+});
+
+test('the CLI emits only empty assignments even when the caller supplies values', () => {
+  const result = spawnSync(process.execPath, [script], {
+    encoding: 'utf8',
+    env: {
+      TACTUS_AUTH_SECRET: 'synthetic-canary',
+      TACTUS_SMTP_PASSWORD: 'synthetic-canary',
+    },
+  });
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe('');
+  expect(result.stdout).toEqual(composeEnvTemplate());
+  expect(result.stdout).toMatch(/^(?:TACTUS_[A-Z0-9_]+=\n)+$/);
+});
+
+test('the template CLI rejects overwrite flags without echoing arguments', () => {
+  const result = spawnSync(
+    process.execPath,
+    [script, '--force', 'synthetic-canary'],
+    {
+      encoding: 'utf8',
+      env: {},
+    },
+  );
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toBe('Usage: node scripts/compose-env.ts\n');
+});
+
+// Use the cached YAML parser, including pnpm's copy visible to the test runner
+// until the operator adds a direct development dependency.
+const require = createRequire(import.meta.url);
+const yaml: unknown = require(
+  require.resolve('yaml', {
+    paths: [import.meta.dirname, dirname(require.resolve('vitest'))],
+  }),
+);
+
+function checkMapping(
+  value: unknown,
+): asserts value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Expected a YAML mapping');
+  }
+}
+
+function isYamlParser(value: unknown): value is {
+  parse(text: string, options: { merge: true }): unknown;
+} {
+  checkMapping(value);
+  return typeof value.parse === 'function';
+}
+
+function environments(files: string[]) {
+  if (!isYamlParser(yaml)) throw new Error('Missing YAML parser');
+  const resolved: Record<string, Record<string, string>> = {};
+  for (const file of files) {
+    const compose: unknown = yaml.parse(source(file), { merge: true });
+    checkMapping(compose);
+    checkMapping(compose.services);
+    for (const [name, service] of Object.entries(compose.services)) {
+      checkMapping(service);
+      const inputs = service.environment ?? {};
+      checkMapping(inputs);
+      const env = (resolved[name] ??= {});
+      for (const [key, value] of Object.entries(inputs)) {
+        if (typeof value !== 'string')
+          throw new Error('Expected a string environment value');
+        // Supply every input, including upstream SMTP credentials in dev.
+        env[key] = value.replace(/\$\{([A-Z0-9_]+)[^}]*\}/g, 'synthetic-$1');
+      }
+    }
+  }
+  return resolved;
+}
+
+test.each(['core', 'dev'])(
+  '%s gives only the API the auth secret and keeps both worker URLs',
+  (mode) => {
+    const dev = mode === 'dev';
+    const services = environments(
+      dev ? ['compose.yaml', 'compose.dev.yaml'] : ['compose.yaml'],
+    );
+    const auth = 'synthetic-TACTUS_AUTH_SECRET';
+    expect(services.api).toHaveProperty('TACTUS_AUTH_SECRET', auth);
+    for (const [name, env] of Object.entries(services)) {
+      if (name !== 'api') {
+        expect(env).not.toHaveProperty('TACTUS_AUTH_SECRET');
+        expect(Object.values(env).join('\n')).not.toContain(auth);
+      }
+    }
+    expect(services.worker).toMatchObject({
+      DATABASE_URL:
+        'postgresql://tactus_app:synthetic-TACTUS_APP_DB_PASSWORD@postgres:5432/tactus',
+      DATABASE_URL_WORKER:
+        'postgresql://tactus_worker:synthetic-TACTUS_WORKER_DB_PASSWORD@postgres:5432/tactus',
+      TACTUS_BOOTSTRAP_EMAILS: 'synthetic-TACTUS_BOOTSTRAP_EMAILS',
+    });
+    for (const env of [services.api, services.worker]) {
+      expect(env).toMatchObject({
+        TACTUS_MAIL_PROVIDER: 'smtp',
+        TACTUS_SMTP_HOST: dev ? 'mailpit' : 'synthetic-TACTUS_SMTP_HOST',
+        TACTUS_SMTP_PORT: dev ? '1025' : 'synthetic-TACTUS_SMTP_PORT',
+        TACTUS_SMTP_SECURITY: dev ? 'none' : 'synthetic-TACTUS_SMTP_SECURITY',
+        TACTUS_SMTP_ALLOW_INSECURE: dev
+          ? 'true'
+          : 'synthetic-TACTUS_SMTP_ALLOW_INSECURE',
+        TACTUS_SMTP_USER: dev ? '' : 'synthetic-TACTUS_SMTP_USER',
+        TACTUS_SMTP_PASSWORD: dev ? '' : 'synthetic-TACTUS_SMTP_PASSWORD',
+      });
+    }
+  },
+);
+
+const appKey = 'GK' + 'a'.repeat(24);
+const otherKey = 'GK' + 'b'.repeat(24);
+const mediaId = 'c'.repeat(64);
+const fullAccess = { read: true, write: true };
+
+// Intercept curl in the same shell. Only grant payloads may appear on stderr.
+// Any other mutation or unexpected request fails the initializer.
+const garageFixture = `
+curl() {
+  for url do :; done
+  case "$url" in
+    */GetClusterStatus) printf '%s' '{"layoutVersion":1}:200' ;;
+    */GetKeyInfo?id="$TACTUS_S3_ACCESS_KEY_ID") printf '%s' '{"name":"tactus-app"}:200' ;;
+    */GetBucketInfo?globalAlias=tactus-media) printf '%s:200' "$MEDIA" ;;
+    */GetBucketInfo?globalAlias=tactus-imports) printf '%s:200' "$IMPORTS" ;;
+    */AllowBucketKey) cat <&3 >&2; printf ':204' ;;
+    *) printf ':400' ;;
+  esac
+}
+`;
+
+function initializeGarage(keys: object[]) {
+  const result = spawnSync('/bin/sh', ['-s'], {
+    input: garageFixture + source('garage-init.sh'),
+    encoding: 'utf8',
+    env: {
+      GARAGE_ADMIN_TOKEN: '0'.repeat(64),
+      TACTUS_S3_ACCESS_KEY_ID: appKey,
+      TACTUS_S3_SECRET_ACCESS_KEY: '1'.repeat(64),
+      MEDIA: JSON.stringify({ id: mediaId, keys }),
+      IMPORTS: JSON.stringify(
+        {
+          keys: [{ permissions: fullAccess, accessKeyId: appKey }],
+          id: 'd'.repeat(64),
+        },
+        null,
+        2,
+      ),
+    },
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe('');
+  return result.stderr.trim() === ''
+    ? []
+    : result.stderr
+        .trim()
+        .split('\n')
+        .map((line): unknown => JSON.parse(line));
+}
+
+const mediaGrant = {
+  bucketId: mediaId,
+  accessKeyId: appKey,
+  permissions: { ...fullAccess, owner: false },
+};
+
+test('Garage grants an absent app key even when another key names it in quoted text', () => {
+  const other = {
+    accessKeyId: otherKey,
+    name: `other }, {"accessKeyId":"${appKey}"}`,
+    localAliases: ['media'],
+    permissions: fullAccess,
+  };
+  expect(initializeGarage([other])).toEqual([mediaGrant]);
+  expect(
+    initializeGarage([other, { permissions: fullAccess, accessKeyId: appKey }]),
+  ).toEqual([]);
+});
+
+test.each([
+  { permissionsFirst: true, appFirst: true },
+  { permissionsFirst: true, appFirst: false },
+  { permissionsFirst: false, appFirst: true },
+  { permissionsFirst: false, appFirst: false },
+])(
+  'Garage grants only the incomplete app key, then performs no mutations with %o',
+  ({ permissionsFirst, appFirst }) => {
+    function entry(accessKeyId: string, permissions: typeof fullAccess) {
+      return permissionsFirst
+        ? { permissions, accessKeyId }
+        : { accessKeyId, permissions };
+    }
+    const other = entry(otherKey, fullAccess);
+    function run(permissions: typeof fullAccess) {
+      const app = entry(appKey, permissions);
+      return initializeGarage(appFirst ? [app, other] : [other, app]);
+    }
+    expect(run({ read: true, write: false })).toEqual([mediaGrant]);
+    expect(run({ read: false, write: true })).toEqual([mediaGrant]);
+    expect(run(fullAccess)).toEqual([]);
+  },
+);
