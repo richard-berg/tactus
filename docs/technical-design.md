@@ -400,7 +400,8 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 
   - **Interview (2026-11-01):**
     - "Admins only" is refined to **per area, by role**: each `sensitive` column belongs to one area (ADR-028), and reading or writing it needs that area's `read_sensitive`. `org_admin` holds it for every area. The role matrix is in domain model §5.
-    - Until per-field visibility exists, `personal` fields go only to holders of `admin:read`.
+    - **#159 (2026-12).** [`SENSITIVE_COLUMN_AREAS`](../packages/domain/src/permissions.ts) assigns each sensitive SQL column to one area (domain model §5, invariant 51). Check `attendance:read_sensitive` on the affected person for attendance notes and leave reasons, and `auditions:read_sensitive` for audition notes. Audit rows use `admin`, including global audit rows whose SQL privileges remain separate.
+    - Until per-field visibility exists, personal profile fields require `admin:read` (W6). Sensitive custom fields on OrgPerson, Production and Event require `people:read_sensitive` and remain admin-only (C11).
 - **GDPR must-haves (all cheap):**
   - **Lawful basis for each purpose.** Health data (Art. 9) requires **explicit consent**, recorded with a timestamp.
   - **Minimization and storage limitation:** passport and ID numbers are **never stored on the profile**. They're collected per tour through a tour-scoped form and **automatically purged** a set number of days after the tour.
@@ -1015,6 +1016,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
   - Each scope is a resource area plus `read` or `write`. The areas: people, schedule, attendance, rosters, auditions (added in the interview, 2026-11-01), music, mail, comms, production ops, admin.
   - Each credential also has a data-class ceiling. Reading an area's `sensitive` values requires that area's `read_sensitive` scope, and only org admins can grant it.
     - **Interview (2026-11-01):** this replaces a single `sensitive:read` scope. Sensitive reads are granted per area for roles as well as credentials, not only to org admins; e.g., an auditions role can read audition notes. The role matrix is in domain model §5. A credential's data-class ceiling intersects with it once credentials ship.
+    - **#159 (2026-12).** The six-role checker evaluates `area:access` on a tenant-visible target at wall time using live group membership (domain model §5). Neither `read` nor `write` implies `read_sensitive`. A scoped section leader can read event attendance across the org. Attendance edits and access to notes and leave reasons require checking the affected person in the group. An org capability list alone cannot authorize those operations. Personal profile fields still require `admin:read` (W6), and sensitive custom fields remain admin-only (C11).
   - **A credential never exceeds its owner's permissions.**
 - **Conventions:**
   - Versioned under `/v1`. Only additive changes within a version. A breaking change means a new version, with at least 12 months of overlap and `Deprecation` / `Sunset` headers.
