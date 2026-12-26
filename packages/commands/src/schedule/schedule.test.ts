@@ -1016,7 +1016,7 @@ describe('events and time', () => {
 
   async function eventWithCasedIds(freshDb: FreshDb) {
     const { migrator, pool } = await seeded(freshDb);
-    // The seeded IDs have only one letter. The fixed clock gives this UUID several.
+    // The seeded IDs have one letter. At SYNTHETIC_NOW the UUIDv7 timestamp has several.
     const { productionId } = await runCommand(
       pool,
       inOrg(),
@@ -1120,7 +1120,7 @@ describe('events and time', () => {
   );
 
   dbTest(
-    'event.update returns not_found for foreign productions and event types regardless of case',
+    'event.update returns not_found for uppercase foreign production and event type UUIDs',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
       const before = await snapshot(migrator);

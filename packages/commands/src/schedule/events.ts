@@ -175,7 +175,7 @@ export async function updateEvent(
     Object.assign(set, values);
     names.add(name);
   };
-  // Match PostgreSQL's lowercase UUIDs while preserving null for a move to standalone.
+  // PostgreSQL returns lowercase UUIDs. Explicit null moves the event to standalone.
   const productionId =
     input.productionId === null ? null : input.productionId?.toLowerCase();
   const eventTypeId = input.eventTypeId?.toLowerCase();

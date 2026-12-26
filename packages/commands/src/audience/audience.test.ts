@@ -1,9 +1,9 @@
 // Expression groups (#40): the DAG check, materialization, and the refresh trigger and jobs.
-import { setTimeout as delay } from 'node:timers/promises';
 import {
   evaluateAudience,
   groupMembers,
   isInExpressionGroup,
+  lockAudiences,
 } from '@tactus/audience';
 import { FixedClock, Temporal } from '@tactus/clock';
 import { schema, sensitiveColumns, type Actor } from '@tactus/db';
@@ -27,12 +27,18 @@ import {
   seedTaxonomy,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { runOnce } from 'graphile-worker';
 import type { Client, Pool } from 'pg';
 import { describe, expect } from 'vitest';
 import { z } from 'zod';
 import type { CommandContext } from '../context.ts';
-import { defineCommand, type CommandDefinition } from '../define.ts';
+import {
+  defineCommand,
+  type CommandDefinition,
+  type CommandTx,
+} from '../define.ts';
 import {
   CommandForbidden,
   CommandNotFound,
@@ -331,7 +337,7 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
       const orgB = await t.group(section(ORG_B_SECTIONS.soprano), inOrg(ORG_B));
 
       const gate = Promise.withResolvers<undefined>();
-      const saved = Promise.withResolvers<undefined>();
+      const saved = Promise.withResolvers<CommandTx>();
       const holdOpen = defineCommand({
         type: 'synthetic.hold_save',
         scope: 'org',
@@ -342,15 +348,16 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
             groupId: a,
             expression: expr(inGroup(b)),
           });
-          saved.resolve(undefined);
+          saved.resolve(tx);
           await gate.promise;
         },
       });
       const first = t.run(holdOpen, {});
       let settled = false;
       let second: Promise<unknown> | undefined;
+      let otherSave: Promise<unknown> | undefined;
       try {
-        await saved.promise;
+        const firstTx = await saved.promise;
         second = t.set(b, inGroup(a)).then(
           () => undefined,
           (error: unknown) => error,
@@ -358,23 +365,37 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
         void second.then(() => (settled = true));
         // Another org saves while org A's lock is held.
         await t.set(orgB, section(ORG_B_SECTIONS.alto), inOrg(ORG_B));
-        for (let i = 0; i < 100; i += 1) {
-          const { rows } = await t.migrator.query(
-            `select 1 from pg_locks where locktype = 'advisory' and not granted`,
-          );
-          if (rows.length > 0) break;
-          await delay(20);
-        }
-        const { rows } = await t.migrator.query(
-          `select 1 from pg_locks where locktype = 'advisory' and not granted`,
-        );
-        expect(rows).toHaveLength(1);
-        expect(settled).toBe(false);
+        // pg_locks spans the whole server. Count only saves blocked by this holder.
+        const waiters = async (holder: Pick<CommandTx, 'execute'>) => {
+          const { rows } = await holder.execute(sql`
+            select 1 from pg_locks
+            where locktype = 'advisory' and not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+
+        // Keep an unrelated advisory waiter active, as a parallel test can do.
+        await asTenant(t.migrator, ORG_B, async () => {
+          const other = drizzle({ client: t.migrator });
+          await lockAudiences(other, ORG_B);
+          otherSave = t
+            .set(orgB, section(ORG_B_SECTIONS.tenor), inOrg(ORG_B))
+            .catch((error: unknown) => error);
+          await expect
+            .poll(() => waiters(other), { timeout: 5000 })
+            .toHaveLength(1);
+          await expect
+            .poll(() => waiters(firstTx), { timeout: 5000 })
+            .toHaveLength(1);
+          expect(settled).toBe(false);
+        });
       } finally {
         gate.resolve(undefined);
         await first;
       }
       expect(await second).toMatchObject({ code: 'group_cycle' });
+      expect(await otherSave).toEqual({ changed: true });
     },
   );
 
