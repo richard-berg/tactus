@@ -96,36 +96,39 @@ export type UpdateEnsembleInput = z.infer<typeof UpdateEnsembleInput>;
 
 const SortOrder = z.int({ error: 'Invalid sort order' }).min(0).max(100_000);
 
+// Section commands compare these IDs directly with the lowercase UUIDs PostgreSQL returns.
+const canonicalId = id.toLowerCase();
+
 export const CreateSectionInput = z.object({
-  ensembleId: id,
+  ensembleId: canonicalId,
   name: SectionName,
   abbreviation: SectionAbbreviation.optional(),
   color: HexColor,
   /** Defaults to one past the last sibling. */
   sortOrder: SortOrder.optional(),
-  parentSectionId: id.optional(),
+  parentSectionId: canonicalId.optional(),
 });
 export type CreateSectionInput = z.infer<typeof CreateSectionInput>;
 
 export const UpdateSectionInput = patchOf('sectionId', {
-  sectionId: id,
+  sectionId: canonicalId,
   name: SectionName.optional(),
   /** `null` clears it. */
   abbreviation: SectionAbbreviation.nullable().optional(),
   color: HexColor.optional(),
   sortOrder: SortOrder.optional(),
   /** `null` makes it a top-level section. */
-  parentSectionId: id.nullable().optional(),
+  parentSectionId: canonicalId.nullable().optional(),
   /** `true` retires it now; `false` clears `retired_at`. */
   retired: z.boolean().optional(),
 });
 export type UpdateSectionInput = z.infer<typeof UpdateSectionInput>;
 
 export const AssignSectionInput = z.object({
-  orgPersonId: id,
-  ensembleId: id,
+  orgPersonId: canonicalId,
+  ensembleId: canonicalId,
   /** `null` only closes the current assignment. */
-  sectionId: id.nullable(),
+  sectionId: canonicalId.nullable(),
   /** Defaults to the command's instant. */
   at: IsoInstant.optional(),
 });
