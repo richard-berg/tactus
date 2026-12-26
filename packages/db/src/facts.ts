@@ -265,6 +265,7 @@ interface ConstraintRow {
   validated: boolean;
   definition: string;
   method: string | null;
+  has_predicate: boolean;
   elements: { column: string | null; not_null: boolean; operator: string }[];
 }
 
@@ -290,6 +291,9 @@ function checkExclusion(table: string, c: ConstraintRow | undefined): string[] {
     return [
       `${table}: constraint ${name} must be an exclusion constraint USING gist`,
     ];
+  }
+  if (c.has_predicate) {
+    problems.push(`${table}: constraint ${name} must not be partial`);
   }
   const first = c.elements[0];
   const last = c.elements.at(-1);
@@ -322,7 +326,7 @@ function checkExclusion(table: string, c: ConstraintRow | undefined): string[] {
 /**
  * Checks the connected database's time-ranged facts (#29), as either role. For every table in
  * `public` with a `valid_during` column: the column is `tstzrange NOT NULL`, it has the exact
- * `<table>_valid_during_check`, a `<table>_no_overlap` exclusion constraint `USING gist` on
+ * `<table>_valid_during_check`, a non-partial `<table>_no_overlap` exclusion constraint `USING gist` on
  * `(org_id WITH =, <NOT NULL keys> WITH =, valid_during WITH &&)`, and the enabled `fact_guard`
  * trigger. Also: `btree_gist` is installed, and `tactus_fact_guard()` is `SECURITY INVOKER` with a
  * pinned `search_path` that neither `PUBLIC` nor `tactus_app` can execute. Returns one message per
@@ -384,7 +388,7 @@ export async function checkTimeRangeCoverage(
   const constraints = await client.query<ConstraintRow>(
     `select c.relname as table, k.conname as name, k.contype::text as kind,
        k.convalidated as validated, pg_get_constraintdef(k.oid) as definition,
-       am.amname as method,
+       am.amname as method, idx.indpred is not null as has_predicate,
        coalesce((
          select json_agg(json_build_object(
                   'column', a.attname, 'not_null', coalesce(a.attnotnull, false),
@@ -397,6 +401,7 @@ export async function checkTimeRangeCoverage(
      join pg_class c on c.oid = k.conrelid
      join pg_namespace n on n.oid = c.relnamespace
      left join pg_class i on i.oid = k.conindid
+     left join pg_index idx on idx.indexrelid = k.conindid
      left join pg_am am on am.oid = i.relam
      where n.nspname = 'public' and c.relname = any($1::text[])
        and k.conname in (c.relname || '_valid_during_check', c.relname || '_no_overlap')`,

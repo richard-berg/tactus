@@ -21,9 +21,20 @@ const instantOf = (at: Temporal.Instant | SQL): SQL =>
 function leaveInstants(alias: string, timeZone: string) {
   const zone = sql`${timeZone}::text`;
   const table = sql.identifier(alias);
+
+  const startOfDay = (date: SQL) => {
+    // Postgres picks the later midnight when clocks go back. Try the previous local noon's
+    // offset first, regardless of the size of the rollback. If that instant doesn't map back
+    // to midnight (e.g. a DST gap or an earlier offset change), use the usual conversion.
+    const midnight = sql`(${date})::timestamp`;
+    const candidate = sql`(((${midnight} - interval '12 hours') at time zone ${zone}) + interval '12 hours')`;
+    return sql`(case when (${candidate} at time zone ${zone}) = ${midnight}
+      then ${candidate} else ${midnight} at time zone ${zone} end)`;
+  };
+
   return {
-    startsAt: sql`(${table}.starts_on::timestamp at time zone ${zone})`,
-    endsAt: sql`((${table}.ends_on + 1)::timestamp at time zone ${zone})`,
+    startsAt: startOfDay(sql`${table}.starts_on`),
+    endsAt: startOfDay(sql`${table}.ends_on + 1`),
   };
 }
 

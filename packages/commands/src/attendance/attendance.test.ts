@@ -1,7 +1,10 @@
 // RSVP and attendance commands (#34), run through runCommand() as tactus_app after seedAttendance().
 import { Temporal } from '@tactus/clock';
 import { countedAttendance, type Actor } from '@tactus/db';
-import { ATTENDANCE_POLICY_PRESETS } from '@tactus/domain';
+import {
+  ATTENDANCE_POLICY_PRESETS,
+  type RecordRsvpInput,
+} from '@tactus/domain';
 import { canary } from '@tactus/observability/testing';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
@@ -570,6 +573,106 @@ describe('last writer wins (invariant 34)', () => {
     },
   );
 
+  async function concurrentRsvps(
+    pool: Pool,
+    first: RecordRsvpInput,
+    second: RecordRsvpInput,
+  ) {
+    const written = Promise.withResolvers<undefined>();
+    const holdFirst = defineCommand({
+      ...recordRsvpCommand,
+      async handler(tx, ctx, input) {
+        const result = await recordRsvpCommand.handler(tx, ctx, input);
+        written.resolve(undefined);
+        // Keep the first answer uncommitted until Postgres sees the second writer waiting on it.
+        const waiters = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks
+            where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        return result;
+      },
+    });
+    return Promise.all([
+      outcome(pool, holdFirst, first),
+      written.promise.then(() => outcome(pool, recordRsvpCommand, second)),
+    ]);
+  }
+
+  for (const { label, orgPersonId, from, op } of [
+    {
+      label: 'first submissions',
+      orgPersonId: A_BASS,
+      from: null,
+      op: 'insert',
+    },
+    { label: 'replacements', orgPersonId: A_LIN, from: 'yes', op: 'update' },
+  ] as const) {
+    dbTest(
+      `concurrent identical RSVP ${label} apply, audit and emit only once`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const key = { orgPersonId, eventId: WINTER.rehearsal1 };
+        const recordedAt = '2026-10-25T12:00:00Z';
+        const input = { ...key, value: 'no', recordedAt } as const;
+        const before = (await auditOf(migrator, 'rsvp')).length;
+        expect(await concurrentRsvps(pool, input, input)).toEqual([
+          'applied',
+          'unchanged',
+        ]);
+        expect(await rsvpOf(migrator, orgPersonId, key.eventId)).toEqual({
+          value: 'no',
+          source: 'self',
+          recorded_at: iso(recordedAt),
+        });
+        const events = await eventsOf(migrator);
+        expect(events.map((e) => [e.type, e.payload])).toEqual([
+          [
+            'rsvp.changed',
+            { ...key, from, to: 'no', source: 'self', recordedAt },
+          ],
+        ]);
+        expect((await auditOf(migrator, 'rsvp')).slice(before)).toMatchObject([
+          { op, xact_id: events[0]?.xact_id },
+        ]);
+      },
+    );
+  }
+
+  dbTest(
+    'concurrent different RSVP answers at the same instant apply in arrival order',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const key = { orgPersonId: A_BASS, eventId: WINTER.rehearsal1 };
+      const recordedAt = '2026-10-25T12:00:00Z';
+      expect(
+        await concurrentRsvps(
+          pool,
+          { ...key, value: 'no', recordedAt },
+          { ...key, value: 'maybe', recordedAt },
+        ),
+      ).toEqual(['applied', 'applied']);
+      expect(await rsvpOf(migrator, key.orgPersonId, key.eventId)).toEqual({
+        value: 'maybe',
+        source: 'self',
+        recorded_at: iso(recordedAt),
+      });
+      expect(
+        (await eventsOf(migrator)).map((e) => [
+          e.type,
+          e.payload.from,
+          e.payload.to,
+        ]),
+      ).toEqual([
+        ['rsvp.changed', null, 'no'],
+        ['rsvp.changed', 'no', 'maybe'],
+      ]);
+    },
+  );
+
   dbTest(
     'two concurrent writes end with the later recorded_at, with one changed event per applied write',
     async ({ freshDb }) => {
@@ -710,6 +813,119 @@ describe('RSVP rules', () => {
 });
 
 describe('attendance values', () => {
+  async function raceFirstUse(freshDb: FreshDb, first: 'mark' | 'category') {
+    const { migrator, pool } = await seeded(freshDb);
+    // Every seeded value already has marks.
+    const { attendanceValueDefId } = await runCommand(
+      pool,
+      inOrg(),
+      createAttendanceValueDefCommand,
+      { name: 'Early', color: '#123456', category: 'partial', credit: '0.5' },
+    );
+    const seen = (await eventsOf(migrator)).length;
+    const key = { orgPersonId: A_BASS, eventId: SPRING.rehearsal1 };
+    const mark = {
+      command: recordAttendanceCommand,
+      input: { ...key, attendanceValueDefId, source: 'admin' },
+    };
+    const change = {
+      command: updateAttendanceValueDefCommand,
+      input: { attendanceValueDefId, category: 'present' },
+    };
+    const leader = first === 'mark' ? mark : change;
+    const follower = first === 'mark' ? change : mark;
+    const command: CommandDefinition = leader.command;
+    const written = Promise.withResolvers<undefined>();
+    let finished = false;
+    const holdFirst = defineCommand({
+      ...command,
+      async handler(tx, ctx, input) {
+        const result = await command.handler(tx, ctx, input);
+        written.resolve(undefined);
+        // Hold the first write until Postgres sees the second waiting. If it
+        // slips through, let both commit so the assertions see the bad result.
+        const blockedOrFinished = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks
+            where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return finished || rows.length > 0;
+        };
+        await expect.poll(blockedOrFinished, { timeout: 5000 }).toBe(true);
+        return result;
+      },
+    });
+    const [firstResult, secondResult] = await Promise.all([
+      run(pool, holdFirst, leader.input),
+      written.promise
+        .then(() => run(pool, follower.command, follower.input))
+        .catch((error: unknown) => error)
+        .finally(() => {
+          finished = true;
+        }),
+    ]);
+
+    expect(await markOf(migrator, key.orgPersonId, key.eventId)).toMatchObject({
+      value: attendanceValueDefId,
+    });
+    const { rows } = await asTenant(migrator, ORG_A, () =>
+      drizzle({ client: migrator }).execute(sql`
+        select category from attendance_value_def
+        where org_id = ${ORG_A} and id = ${attendanceValueDefId}
+      `),
+    );
+    const events = (await eventsOf(migrator)).slice(seen);
+    return { attendanceValueDefId, firstResult, secondResult, rows, events };
+  }
+
+  dbTest(
+    'a first mark rejects a concurrent category change without a change event',
+    async ({ freshDb }) => {
+      const { attendanceValueDefId, firstResult, secondResult, rows, events } =
+        await raceFirstUse(freshDb, 'mark');
+      expect(firstResult).toEqual({ outcome: 'applied' });
+      expect(secondResult).toBeInstanceOf(CommandRejected);
+      expect(secondResult).toMatchObject({
+        code: 'attendance_value_in_use',
+        status: 409,
+      });
+      expect(rows).toEqual([{ category: 'partial' }]);
+      expect(events).toMatchObject([
+        {
+          type: 'attendance.recorded',
+          payload: {
+            from: null,
+            to: { attendanceValueDefId, category: 'partial' },
+          },
+        },
+      ]);
+    },
+  );
+
+  dbTest(
+    'a category change makes a concurrent first mark emit the new category',
+    async ({ freshDb }) => {
+      const { attendanceValueDefId, firstResult, secondResult, rows, events } =
+        await raceFirstUse(freshDb, 'category');
+      expect(firstResult).toEqual({ changed: ['category'] });
+      expect(secondResult).toEqual({ outcome: 'applied' });
+      expect(rows).toEqual([{ category: 'present' }]);
+      expect(events).toMatchObject([
+        {
+          type: 'attendance_value_def.changed',
+          payload: { attendanceValueDefId, changedFields: ['category'] },
+        },
+        {
+          type: 'attendance.recorded',
+          payload: {
+            from: null,
+            to: { attendanceValueDefId, category: 'present' },
+          },
+        },
+      ]);
+    },
+  );
+
   dbTest(
     "changing a used value's credit is allowed and re-scores countedAttendance()",
     async ({ freshDb }) => {

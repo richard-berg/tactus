@@ -114,9 +114,16 @@ export const updateGroupCommand = defineCommand({
 
 type Key = { orgId: string; groupId: string; orgPersonId: string };
 
-/** The key's memberships, read without locking. */
-const membershipsOf = (tx: CommandTx, key: Key) =>
-  tx
+// Share the existing removal lock with additions, even when there's no row to lock.
+// A separate read sees the previous commit without assigning a transaction ID to a no-op
+// (invariant 41).
+async function openMembershipForChange(tx: CommandTx, key: Key) {
+  const lockKey =
+    `tactus.group.remove_member:${key.orgId}:${key.groupId}:${key.orgPersonId}`.toLowerCase();
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}::text, 0))`,
+  );
+  const rows = await tx
     .select({
       id: groupMembership.id,
       validDuring: groupMembership.validDuring,
@@ -129,6 +136,8 @@ const membershipsOf = (tx: CommandTx, key: Key) =>
         eq(groupMembership.orgPersonId, key.orgPersonId),
       ),
     );
+  return openOf(rows);
+}
 
 /**
  * Makes the person a member of the manual group from `at` (default: the command's instant) onward,
@@ -150,9 +159,7 @@ export async function addGroupMember(
   await findManualGroup(tx, key.orgId, key.groupId);
   await requireOrgPerson(tx, key.orgId, key.orgPersonId);
   const at = atOf(ctx, input.at);
-  // The fact helpers lock the key's rows, which assigns a transaction ID, so a no-op is found first
-  // (invariant 41).
-  const open = openOf(await membershipsOf(tx, key));
+  const open = await openMembershipForChange(tx, key);
   if (open && inEffectBy(open, at)) {
     return { changed: false, groupMembershipId: open.id };
   }
@@ -163,7 +170,7 @@ export async function addGroupMember(
     id: groupMembershipId,
     values: {},
   });
-  // Only when a concurrent command added it first; runCommand() then refuses the lock without an event.
+  // History imports use openFact() directly. Emit only if replaceFact() inserted a row.
   if (!changed) return { changed: false, groupMembershipId: null };
   await tx.emit({
     type: 'group.member_added',
@@ -201,14 +208,7 @@ export async function removeGroupMember(
   await findGroup(tx, key.orgId, key.groupId);
   await requireOrgPerson(tx, key.orgId, key.orgPersonId);
   const at = atOf(ctx, input.at);
-  // Serialize removals before reading so a waiter sees the previous commit. A row lock
-  // would assign a transaction ID even for a no-op (invariant 41).
-  const lockKey =
-    `tactus.group.remove_member:${key.orgId}:${key.groupId}:${key.orgPersonId}`.toLowerCase();
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}::text, 0))`,
-  );
-  if (!openOf(await membershipsOf(tx, key))) return { changed: false };
+  if (!(await openMembershipForChange(tx, key))) return { changed: false };
   const { closedId, deletedIds } = await closeFact(tx, groupMembership, {
     key,
     at,

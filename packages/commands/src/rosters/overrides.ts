@@ -8,7 +8,7 @@ import {
   SetRosterSectionOverrideInput,
   type OverrideCategory,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
@@ -18,6 +18,23 @@ import { findEvent, findProduction } from '../schedule/shared.ts';
 import { findSection, requireOrgPerson } from '../structure/shared.ts';
 
 const { productionSectionOverride, rosterEventOverride } = schema;
+
+// Lock before reading, even for a missing override. A row lock would also assign a
+// transaction ID on a no-op (invariant 41). As for audition stages, bound the locks
+// held by a single-transaction seed to 256 per org and kind.
+async function lockOverride(
+  tx: CommandTx,
+  orgId: string,
+  kind: 'event' | 'section',
+  orgPersonId: string,
+  targetId: string,
+): Promise<void> {
+  const scope = `tactus.roster.${kind}_override:${orgId}`.toLowerCase();
+  const key = `${orgPersonId}:${targetId}`.toLowerCase();
+  await tx.execute(sql`
+    select pg_advisory_xact_lock(hashtext(${scope}::text), hashtext(${key}::text) & 255)
+  `);
+}
 
 /**
  * Sets, changes, or (with `category: null`) removes the person's override for one event of a
@@ -30,6 +47,7 @@ export async function setRosterEventOverride(
   input: SetRosterEventOverrideInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
+  await lockOverride(tx, orgId, 'event', input.orgPersonId, input.eventId);
   const target = await findEvent(tx, orgId, input.eventId);
   await requireOrgPerson(tx, orgId, input.orgPersonId);
   const productionId = target.productionId;
@@ -99,6 +117,13 @@ export async function setRosterSectionOverride(
   input: SetRosterSectionOverrideInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
+  await lockOverride(
+    tx,
+    orgId,
+    'section',
+    input.orgPersonId,
+    input.productionId,
+  );
   const target = await findProduction(tx, orgId, input.productionId);
   await requireOrgPerson(tx, orgId, input.orgPersonId);
   if (input.sectionId !== null) {
@@ -117,7 +142,9 @@ export async function setRosterSectionOverride(
     .from(productionSectionOverride)
     .where(where);
   const fromSectionId = current?.sectionId ?? null;
-  if (fromSectionId === input.sectionId) return { changed: false };
+  if (fromSectionId === (input.sectionId?.toLowerCase() ?? null)) {
+    return { changed: false };
+  }
   if (input.sectionId === null) {
     await tx.delete(productionSectionOverride).where(where);
   } else if (current) {

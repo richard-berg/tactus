@@ -1,4 +1,5 @@
 export { AUDIT_TABLES, checkAuditCoverage } from './audit.ts';
+export { bootstrapDatabase } from './bootstrap.ts';
 export { checkCommandLayer, COMMAND_LAYER_CHECKS } from './command-layer.ts';
 export type { CommandLayerCheck } from './command-layer.ts';
 export { bootstrapRoles, checkRolePosture, ROLES } from './roles.ts';

@@ -1,5 +1,6 @@
 // Custom-field commands, validateCustomValues(), and custom values on org_person.create and
 // org_person.update (#116), run through runCommand() as tactus_app after seedCustomFields().
+import { FixedClock } from '@tactus/clock';
 import { schema, setSessionContext, type Actor } from '@tactus/db';
 import { CUSTOM_FIELD_TYPES, type CustomFieldType } from '@tactus/domain';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
@@ -734,6 +735,64 @@ describe('custom_field.retire', () => {
       );
     },
   );
+
+  dbTest(
+    'concurrent retirements preserve the first instant with one update and one event',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const field = { fieldId: F.voiceRange };
+      const written = Promise.withResolvers<undefined>();
+      const holdFirst = defineCommand({
+        ...retireCustomFieldCommand,
+        async handler(tx, ctx, input) {
+          const result = await retireCustomFieldCommand.handler(tx, ctx, input);
+          written.resolve(undefined);
+          // Keep the first retirement uncommitted until the second is waiting on it.
+          const waiters = async () => {
+            const { rows } = await tx.execute(sql`
+              select 1 from pg_locks
+              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+            `);
+            return rows;
+          };
+          await expect.poll(waiters, { timeout: 5_000 }).toHaveLength(1);
+          return result;
+        },
+      });
+      const later = {
+        ...inOrg(ORG_A.toUpperCase()),
+        clock: new FixedClock(SYNTHETIC_NOW.add({ minutes: 1 })),
+      };
+      const results = await Promise.all([
+        runCommand(pool, inOrg(), holdFirst, field),
+        written.promise.then(() =>
+          runCommand(pool, later, retireCustomFieldCommand, field),
+        ),
+      ]);
+
+      const retiredAt = (await definition(migrator, field.fieldId))?.retiredAt;
+      const updates = await rowsOf(
+        migrator,
+        `select row_id, changed_columns from audit_log
+         where org_id = $1 and table_name = 'custom_field_def' and op = 'update'`,
+        [ORG_A],
+      );
+      expect({
+        results,
+        retiredAt: retiredAt?.toString(),
+        events: await eventsOf(migrator),
+        updates,
+      }).toEqual({
+        results: [{ changed: true }, { changed: false }],
+        retiredAt: SYNTHETIC_NOW.toString(),
+        events: [['custom_field.retired', field]],
+        updates: [{ row_id: field.fieldId, changed_columns: ['retired_at'] }],
+      });
+      for (const [id, values] of Object.entries(ORG_A_CUSTOM_VALUES)) {
+        expect(await customOf(migrator, id)).toEqual(values);
+      }
+    },
+  );
 });
 
 describe('validateCustomValues()', () => {
@@ -809,6 +868,8 @@ describe('validateCustomValues()', () => {
         [{ joined_on: secret }, 'joined_on', 'wrong_type'],
         [{ joined_on: '2021-02-30' }, 'joined_on', 'wrong_type'],
         [{ active: 'true' }, 'active', 'wrong_type'],
+        [{ active: [] }, 'active', 'wrong_type'],
+        [{ retired_flag: [] }, 'retired_flag', 'retired'],
         [{ voice_range: ['high'] }, 'voice_range', 'wrong_type'],
         [{ parts: ['a', 'a'] }, 'parts', 'wrong_type'],
         [{ parts: 'a' }, 'parts', 'wrong_type'],
@@ -991,6 +1052,54 @@ describe('org_person.create and org_person.update with custom', () => {
       expect(await snapshot(migrator)).toEqual(unchanged);
     },
   );
+
+  for (const clear of [[], null]) {
+    dbTest(
+      `${JSON.stringify(clear)} clears a retired multi_select once and preserves unrelated values`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const { fieldId } = await runCommand(
+          pool,
+          inOrg(),
+          defineCustomFieldCommand,
+          field('multi_select'),
+        );
+        const update = (value: string[] | null) =>
+          run(pool, updateOrgPersonCommand, {
+            orgPersonId: A_ALTO,
+            custom: { f_multi_select: value },
+          });
+        await update(['one']);
+        await run(pool, retireCustomFieldCommand, { fieldId });
+        expect(await customOf(migrator, A_ALTO)).toEqual({
+          ...ORG_A_CUSTOM_VALUES[A_ALTO],
+          f_multi_select: ['one'],
+        });
+
+        const retired = await snapshot(migrator);
+        await expect(update(['two'])).rejects.toMatchObject({
+          code: 'invalid_custom_field',
+          status: 422,
+          details: { key: 'f_multi_select', reason: 'retired' },
+        });
+        expect(await snapshot(migrator)).toEqual(retired);
+
+        const events = await eventsOf(migrator);
+        expect(await update(clear)).toEqual({ changed: ['custom'] });
+        expect(await customOf(migrator, A_ALTO)).toEqual(
+          ORG_A_CUSTOM_VALUES[A_ALTO],
+        );
+        expect(await eventsOf(migrator)).toEqual([
+          ...events,
+          ['org_person.updated', { orgPersonId: A_ALTO, changed: ['custom'] }],
+        ]);
+
+        const cleared = await snapshot(migrator);
+        expect(await update(clear)).toEqual({ changed: [] });
+        expect(await snapshot(migrator)).toEqual(cleared);
+      },
+    );
+  }
 
   dbTest(
     'an invalid patch writes nothing, profile fields included',
