@@ -216,7 +216,7 @@ erDiagram
 - **Weighted attendance** = Σ(credit × event weight) over counted values.
 - **Absence points** per event = (1 − credit) × event weight, rounded per the org's absence-rounding setting. Values with NULL credit score nothing. Escalation thresholds and at-risk counts use absence points.
 - **Unmarked (interview, 2026-11-01):** a person expected at a past event (effectively on its roster, §3) with no mark counts as absent, flagged `unmarked`. `AttendanceScore` (§5) and the reports use the same rule.
-- **Marked vs. AWOL (interview, 2026-11-01):** an absence counts as marked if the person's RSVP was `no` and was recorded before the event started; an imported RSVP always counts.
+- **Marked vs. AWOL.** The 2026-11-01 interview described the cutoff as "before the event started." The [attendance policy](#escalation) counts an absence as **marked** if the person has a visible `no` RSVP recorded at or before the event's start (`recorded_at <= starts_at`). An imported `no` counts regardless of when it was recorded. Otherwise the absence is **AWOL**.
 - **Projected absences (interview, 2026-11-01):** a `partial` RSVP projects a credit of 0.5.
 - **How these are computed (2026-12, #62):** what's AWOL, unmarked, and projected, and every total, is defined once, by the attendance policy evaluator; see the "Built (2026-12, #62)" note under [Escalation](#escalation).
 - **`recorded_at`** is when the RSVP or mark was recorded. It defaults to now; imports set a best guess (ADR-024). Time travel hides rows recorded after the pretend instant.
@@ -495,7 +495,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 3. An event is **past** once it has ended, **in progress** from its start to its end, and otherwise **future**.
 4. **Points so far** come from past and in-progress events. A visible mark scores its own points, expected or not. An expected person with no visible mark at a past event scores as credit 0, flagged `unmarked`. An in-progress event without a mark scores nothing yet.
 5. **Projected points** come from future events. A visible mark (such as a leave mark) wins. Otherwise a visible RSVP `no` projects credit 0, `partial` projects 0.5, and anything else nothing.
-6. An absence (a mark in the `absent` category, or an unmarked one) is **marked** if the person has a visible RSVP `no` recorded by the event's start, or imported; otherwise **AWOL**.
+6. An absence (a mark in the `absent` category, or an unmarked one) is **marked** if the person has a visible `no` RSVP recorded at or before the event's start or an imported `no` RSVP. Otherwise it is **AWOL**. The [regression test](../packages/commands/src/attendance/policy.test.ts#L451-L471) checks that a member's `no` recorded exactly at the start yields `marked` and one recorded a microsecond later yields `awol`.
 7. Each absence carries the **running total** of points through its event, in `(starts_at, id)` order.
 8. The **step reached** is the highest whose threshold is at most the points (exact decimals).
 9. **At risk:** the ladder (or the caller's override) has a threshold, the person is expected at an event in scope, and their points so far, plus projected ones if it says so, reach it.
