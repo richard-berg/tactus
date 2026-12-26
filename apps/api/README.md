@@ -69,6 +69,10 @@ interface RequestContext {
 
 It doesn't depend on Hono. #144 widens it with `ctx.org` and `ctx.actor` (X8; #71 supplies signed-in actors), and #59 with time travel.
 
+For #144, build one [`createPermissions` checker](../../packages/commands/src/permissions/checker.ts) in the request's tenant transaction using `actorOrgPersonId`, the wall-clock instant, `defaultResolver` and the redacting logger. Keep it local to that actor and transaction. The time-travel clock is for domain reads. #159 supplies the checker only. Routes and `RequestContext` wiring follow separately.
+
+Check the target in [domain model §5](../../docs/domain-model.md#5-groups-positions-roles-audiences). A scoped section leader can read event attendance across the choir. Check the affected person before allowing edits or revealing notes or leave reasons. Personal profile fields still require `admin:read` (W6), and sensitive custom fields remain admin-only (C11).
+
 ## Request IDs
 
 - Each request gets `uuidv7(clock)` from the app's clock.

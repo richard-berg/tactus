@@ -270,7 +270,7 @@ erDiagram
 - **The last admin:** revoking the last open org-wide `org_admin` is refused (`last_org_admin`); another must be in effect by the revocation instant.
 - **`max_holders`** is enforced by the commands, with the position row locked, at every instant of the new range; lowering it below the current or future holders is refused.
 - **Help position:** `org_settings.help_position_id` (§1, C7) references a position; `org_settings.update` sets it and `getOrgSettings()` returns it.
-- **Deferred:** list addresses, allowed senders, and position email aliases (Phase 1 mail, ADR-023) have no columns yet; `treasurer` waits for the ledger. The permission checker is #118; expression groups, the DAG check, and AudienceMember are #40 (below).
+- **Deferred:** list addresses, allowed senders, and position email aliases (Phase 1 mail, ADR-023) have no columns yet; `treasurer` waits for the ledger. The permission checker is #159 under #118. Expression groups, the DAG check and AudienceMember are #40 (below).
 
 **Built (2026-12, #40):** expression groups and their materialized membership.
 - **AudienceMember** is `audience_member` (`group_id`, `org_person_id`; expression groups only, manual groups' members stay in `group_membership`), plus `audience_refresh`, one row per expression group: `status` (`ok` or `failed`), `error_code`, `members_as_of`, `member_count`. Both cascade with the group.
@@ -282,24 +282,36 @@ erDiagram
 - **A group delete command doesn't exist yet.** It must refuse a group that an expression references, or that expression fails closed on every refresh.
 
 ### Roles and permissions (interview, 2026-11-01)
-- **Capabilities** are an area plus an access. The areas are ADR-028's: `people`, `schedule`, `attendance`, `rosters`, `auditions`, `music`, `mail`, `comms`, `production_ops`, `admin`. The accesses are `read`, `write`, and `read_sensitive`.
-- **Sensitive access is per area.** Every `sensitive` column belongs to one area, and reading or writing it needs that area's `read_sensitive`: audition notes → `auditions`; attendance notes and leave reasons → `attendance`; sensitive profile and custom fields → `people`; audit rows → `admin`.
+- **Capabilities** use `area:access`. [The domain catalog](../packages/domain/src/permissions.ts) defines `AREAS`, `ACCESS`, and `ROLE_CAPABILITIES` keyed by the six `ORG_ROLES`. ADR-028 defines the areas as `people`, `schedule`, `attendance`, `rosters`, `auditions`, `music`, `mail`, `comms`, `production_ops`, `admin`. The accesses are `read`, `write`, and `read_sensitive`.
+- **Sensitive access is per area.** Reading or writing a sensitive value requires the area's `read_sensitive` in addition to the operation's permission. `SENSITIVE_COLUMN_AREAS` maps every sensitive SQL column (invariant 51).
+
+  | Area | SQL columns |
+  |---|---|
+  | `attendance` | `attendance.attendance_note`, `leave.leave_reason` |
+  | `auditions` | `audition.audition_notes` |
+  | `people` | `org_person.custom`, `production.custom`, `event.custom` |
+  | `admin` | `audit_log.old_row`, `audit_log.new_row`, `global_audit_log.old_row`, `global_audit_log.new_row` |
+
+  Future native sensitive profile columns belong to `people`. Sensitive custom fields remain admin-only (C11) on all three entities. The map grants no SQL access to `global_audit_log`.
+
 - **The approved role matrix** (R = read, W = write, S = read_sensitive; — = none):
 
   | Role | Applies to | people | schedule | attendance | rosters | auditions | music | mail | comms | production_ops | admin |
   |---|---|---|---|---|---|---|---|---|---|---|---|
   | `org_admin` | the whole org | R W S | R W S | R W S | R W S | R W S | R W S | R W S | R W S | R W S | R W S |
   | `member` | the whole org | R | R | — | — | — | R | — | — | — | — |
-  | `section_leader` | people in its scope group (whole org if unscoped) | R | R | R W S | R | — | — | — | — | — | — |
+  | `section_leader` | optional group scope, as below | R | R | R W S | R | — | — | — | — | — | — |
   | `production_manager` | its production and that production's events | R | R W | R | R W | — | R | — | W | R W | — |
-  | `librarian` | the whole org, or its scope group's people | R | R | — | — | — | R W | — | — | — | — |
-  | `membership_coordinator` | the whole org, or its scope group's people | R W | R | R | R | R W S | — | — | — | — | — |
+  | `librarian` | optional group scope, as below | R | R | — | — | — | R W | — | — | — | — |
+  | `membership_coordinator` | optional group scope, as below | R W | R | R | R | R W S | — | — | — | — | — |
 
-  - A section leader's `attendance` S covers leave reasons as well as attendance notes.
-  - Only `org_admin` has `people` S (emergency contacts, medical notes).
-  - `people` R means directory data and the `personal` fields a person shares; per-field visibility still applies on top. Until per-field visibility exists, `personal` fields go only to holders of `admin:read` (ADR-017).
-- **Checks use the wall clock**, never the time-travel instant (ADR-024): a role assignment counts only if it's active now.
-- **A scope on an expression group is checked live,** by evaluating the group's expression for that person, never from AudienceMember. Anything the check can't answer counts as "no" (fail closed).
+  - `people` R covers directory data. Until per-field visibility ships, personal profile fields require `admin:read` (W6, ADR-017). Only `org_admin` has `people` S.
+- **Targets and scopes** (invariant 52). [`createPermissions`](../packages/commands/src/permissions/checker.ts) checks visibility under the current tenant even for `org_admin`. `assert` reports a missing or foreign target as 404 and a visible one without a grant as 403.
+  - Org-wide and unscoped roles apply to every visible target. A `production_manager` applies only to the assigned production and its events. A standalone event has no production.
+  - A group scope requires membership for every person grant. On the org (the default target), a production or an event, that assignment contributes only R. A scoped section leader can read event attendance across the choir. Editing attendance or accessing attendance notes and leave reasons requires checking the affected person in the assigned group.
+  - Grants from active assignments combine. `orgCapabilities()` includes the group read grants and excludes production-only and person-only grants.
+- **Checks use the explicit wall-clock instant** (ADR-024). Assignments and manual memberships include the start and exclude the end. A pretend clock cannot revive an expired grant. Expression scopes use live `isInExpressionGroup()` at the same instant, never AudienceMember. Missing actors, unanswered scopes and errors grant nothing. Failure logs contain only fixed classifications.
+- **Lifetime** (invariant 53). Create a checker for one actor in one tenant transaction per command or request. Only that instance shares assignment loads and answers. `operatorOr` checks platform operators first, then the actor's current-tenant OrgPerson. System admission stays with `runCommand` and its explicit purpose lists. Product command rollout is separate from #159.
 - **Imports** need `admin:read` to view and `admin:write` to run or commit (interview, 2026-11-01).
 
 ### Audience-expression grammar (v1)
@@ -688,6 +700,9 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The tests (2026-11, #58) are [`packages/test-db/src/org-lifecycle.test.ts`](../packages/test-db/src/org-lifecycle.test.ts) for the database guard, and "org.go_live" in [`packages/commands/src/people/go-live.test.ts`](../packages/commands/src/people/go-live.test.ts) for the command.
 50. No org goes live while a go-live gate is unmet. (NEW-58-2 in #58's spec.)
     - The tests (2026-11, #58) are "go-live gates" in [`packages/commands/src/people/go-live.test.ts`](../packages/commands/src/people/go-live.test.ts), plus [`packages/commands/src/people/go-live-structure.test.ts`](../packages/commands/src/people/go-live-structure.test.ts), which keeps an ungated `goLive()` call out of shipped code.
+51. Every sensitive SQL column maps to one permission area. [Coverage tests](../packages/commands/src/permissions/sensitive-columns.test.ts) include a synthetic unmapped column.
+52. Permission grants follow §5 at the supplied wall instant on tenant-visible targets. The [role matrix](../packages/commands/src/permissions/matrix.test.ts), [checker](../packages/commands/src/permissions/checker.test.ts) and [live scope tests](../packages/commands/src/permissions/resolvers.test.ts) cover scope, time and failure cases.
+53. Permission assignments and answers are cached only inside one checker instance. [Checker tests](../packages/commands/src/permissions/checker.test.ts) verify isolation across grants and revocations.
 
 ## Open questions
 None. New ones get added here as they come up.

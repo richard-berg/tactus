@@ -371,7 +371,7 @@ export function evaluateAudience(
 }
 
 export async function isAudienceMember(
-  client: ClientBase,
+  client: ClientBase | AudienceExecutor,
   expr: AudienceExpression,
   ctx: EvaluationContext & { orgPersonId: string },
 ): Promise<boolean> {
@@ -379,7 +379,7 @@ export async function isAudienceMember(
 }
 
 export async function isInExpressionGroup(
-  client: ClientBase,
+  client: ClientBase | AudienceExecutor,
   args: {
     orgId: string;
     groupId: string;
@@ -388,7 +388,9 @@ export async function isInExpressionGroup(
   },
 ): Promise<boolean> {
   await assertTenant(client, args.orgId);
-  const [group] = await database(client)
+  const db: AudienceCatalogReader =
+    'select' in client ? client : database(client);
+  const [group] = await db
     .select({
       kind: schema.personGroup.kind,
       expression: schema.personGroup.expression,

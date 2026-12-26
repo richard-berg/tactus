@@ -1,0 +1,256 @@
+import { isInExpressionGroup } from '@tactus/audience';
+import { FixedClock } from '@tactus/clock';
+import { schema, sensitiveColumns } from '@tactus/db';
+import { createLogger, redactionPolicy } from '@tactus/observability';
+import { captureLogs } from '@tactus/observability/testing';
+import { dbTest, type FreshDb } from '@tactus/test-db';
+import {
+  asTenant,
+  ORG_A,
+  ORG_A_EVENTS,
+  ORG_A_GROUPS,
+  ORG_A_PEOPLE,
+  ORG_A_SEASON_STARTS,
+  ORG_B_EVENTS,
+  ORG_B_GROUPS,
+  ORG_B_PEOPLE,
+  seedTaxonomy,
+  SYNTHETIC_NOW,
+} from '@tactus/test-db/fixtures';
+import { and, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { expect, vi } from 'vitest';
+import {
+  combineResolvers,
+  createPermissions,
+  defaultResolver,
+  expressionGroupResolver,
+  manualGroupResolver,
+  type AudienceResolver,
+} from './index.ts';
+
+const clock = new FixedClock(SYNTHETIC_NOW);
+const at = clock.now();
+const start = ORG_A_SEASON_STARTS['2026-27'];
+const end = ORG_A_SEASON_STARTS['2027-28'];
+const manual = ORG_A_GROUPS.socialEmails;
+const expression = ORG_A_GROUPS.expression;
+const inside = ORG_A_PEOPLE[1]?.id ?? '';
+const outside = ORG_A_PEOPLE[0]?.id ?? '';
+const leader = ORG_A_PEOPLE[3]?.id ?? '';
+const missing = '01920000-0000-7000-8000-000000007f09';
+
+async function scopedLeader(freshDb: FreshDb, reference: string) {
+  const migrator = await freshDb.migrator();
+  await seedTaxonomy(migrator);
+  const { personGroup, audienceMember, roleAssignment } = schema;
+  await asTenant(migrator, ORG_A, async () => {
+    const db = drizzle({ client: migrator });
+    await db
+      .update(personGroup)
+      .set({
+        expression: { version: 1, root: { kind: 'inGroup', group: reference } },
+      })
+      .where(and(eq(personGroup.orgId, ORG_A), eq(personGroup.id, expression)));
+    // Deliberately stale in both directions. The live member has no materialized row.
+    await db.insert(audienceMember).values({
+      orgId: ORG_A,
+      id: '01920000-0000-7000-8000-000000007f10',
+      groupId: expression,
+      orgPersonId: outside,
+    });
+    await db.insert(roleAssignment).values({
+      orgId: ORG_A,
+      id: '01920000-0000-7000-8000-000000007f11',
+      orgPersonId: leader,
+      role: 'section_leader',
+      scopeGroupId: expression,
+      validDuring: { from: start, to: null },
+    });
+  });
+  return freshDb.app();
+}
+
+dbTest(
+  'manual membership is half-open and resolvers defer other kinds and unknown groups',
+  async ({ freshDb }) => {
+    const app = await scopedLeader(freshDb, manual);
+    await asTenant(app, ORG_A, async () => {
+      const tx = drizzle({ client: app });
+      for (const [instant, expected] of [
+        [start.subtract({ microseconds: 1 }), false],
+        [start, true],
+        [end.subtract({ microseconds: 1 }), true],
+        [end, false],
+      ] as const) {
+        expect(
+          await manualGroupResolver.contains(tx, manual, inside, instant),
+        ).toBe(expected);
+        expect(
+          await expressionGroupResolver.contains(
+            tx,
+            expression,
+            inside,
+            instant,
+          ),
+        ).toBe(expected);
+      }
+      expect(
+        await manualGroupResolver.contains(tx, expression, inside, at),
+      ).toBeUndefined();
+      expect(
+        await expressionGroupResolver.contains(tx, manual, inside, at),
+      ).toBeUndefined();
+      for (const id of [missing, ORG_B_GROUPS.sopranos]) {
+        expect(
+          await defaultResolver.contains(tx, id, inside, at),
+        ).toBeUndefined();
+      }
+      expect(await defaultResolver.contains(tx, manual, inside, at)).toBe(true);
+      expect(await defaultResolver.contains(tx, manual, outside, at)).toBe(
+        false,
+      );
+    });
+  },
+);
+
+dbTest(
+  'the first defined answer wins, including false, and a thrown error cannot fall through',
+  async ({ freshDb }) => {
+    const app = await freshDb.app();
+    await asTenant(app, ORG_A, async () => {
+      const tx = drizzle({ client: app });
+      const unknown: AudienceResolver = {
+        contains: () => Promise.resolve(undefined),
+      };
+      const no: AudienceResolver = { contains: () => Promise.resolve(false) };
+      const yes = { contains: vi.fn(() => Promise.resolve(true)) };
+      const failure: AudienceResolver = {
+        contains: () => Promise.reject(new Error('Resolver failed')),
+      };
+      const check = (...chain: AudienceResolver[]) =>
+        combineResolvers(...chain).contains(tx, manual, inside, at);
+      expect(await check()).toBeUndefined();
+      expect(await check(unknown, unknown)).toBeUndefined();
+      expect(await check(unknown, no, yes)).toBe(false);
+      await expect(check(failure, yes)).rejects.toThrow('Resolver failed');
+      expect(yes.contains).not.toHaveBeenCalled();
+      expect(await check(unknown, yes, no)).toBe(true);
+    });
+  },
+);
+
+dbTest(
+  'invariant 52: section leaders read event attendance choir-wide but edit and see notes and leave reasons only for live members',
+  async ({ freshDb }) => {
+    const app = await scopedLeader(freshDb, manual);
+    const statements: string[] = [];
+    const tx = drizzle({
+      client: app,
+      logger: {
+        logQuery(query) {
+          statements.push(query);
+        },
+      },
+    });
+    await asTenant(app, ORG_A, async () => {
+      const checker = createPermissions(tx, {
+        orgPersonId: leader,
+        at,
+        resolver: defaultResolver,
+      });
+      for (const eventId of [
+        ORG_A_EVENTS.winter.concert,
+        ORG_A_EVENTS.spring.concert,
+        ORG_A_EVENTS.social,
+      ]) {
+        const event = { kind: 'event', eventId } as const;
+        expect(await checker.can('attendance:read', event)).toBe(true);
+        expect(await checker.can('attendance:write', event)).toBe(false);
+        expect(await checker.can('attendance:read_sensitive', event)).toBe(
+          false,
+        );
+      }
+      for (const orgPersonId of [inside, outside, ORG_B_PEOPLE[0]?.id ?? '']) {
+        const person = { kind: 'person', orgPersonId } as const;
+        for (const capability of [
+          'attendance:read',
+          'attendance:write',
+          'attendance:read_sensitive',
+        ] as const) {
+          expect(await checker.can(capability, person)).toBe(
+            orgPersonId === inside,
+          );
+        }
+      }
+      await expect(
+        checker.assert('attendance:read', {
+          kind: 'event',
+          eventId: ORG_B_EVENTS.winter.concert,
+        }),
+      ).rejects.toMatchObject({ code: 'not_found' });
+      expect(
+        statements.some((query) => query.includes('group_membership')),
+      ).toBe(true);
+      expect(statements.join(' ')).not.toMatch(/audience_member/i);
+    });
+  },
+);
+
+for (const [reference, code] of [
+  [expression, 'groupCycle'],
+  [missing, 'unknownReference'],
+] as const) {
+  dbTest(
+    `live evaluation fails closed on ${code} even with a stale positive row`,
+    async ({ freshDb }) => {
+      const app = await scopedLeader(freshDb, reference);
+      const logs = captureLogs();
+      const logger = createLogger({
+        clock,
+        destination: logs.destination,
+        policy: redactionPolicy(sensitiveColumns(schema)),
+      });
+      await asTenant(app, ORG_A, async () => {
+        const tx = drizzle({ client: app });
+        await expect(
+          isInExpressionGroup(tx, {
+            orgId: ORG_A,
+            groupId: expression,
+            orgPersonId: outside,
+            at,
+          }),
+        ).rejects.toMatchObject({ code });
+        expect(
+          await expressionGroupResolver.contains(
+            tx,
+            expression,
+            outside,
+            at,
+            logger,
+          ),
+        ).toBeUndefined();
+        const checker = createPermissions(tx, {
+          orgPersonId: leader,
+          at,
+          resolver: defaultResolver,
+          logger,
+        });
+        await expect(
+          checker.assert('attendance:read_sensitive', {
+            kind: 'person',
+            orgPersonId: outside,
+          }),
+        ).rejects.toMatchObject({ code: 'forbidden' });
+      });
+      const record = {
+        level: 'error',
+        time: at.toString(),
+        component: 'permissions',
+        stage: 'expression',
+        msg: 'Permission check failed',
+      };
+      expect(logs.records()).toEqual([record, record]);
+    },
+  );
+}
