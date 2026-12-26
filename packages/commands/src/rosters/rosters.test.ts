@@ -522,6 +522,81 @@ describe('roster.set_state', () => {
   );
 
   dbTest(
+    'a mixed-case state UUID preserves roster history at the entry start and later',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      // Unlike the seeded state IDs, UUIDv7s at SYNTHETIC_NOW have letters in the timestamp.
+      const { rosterStateDefId } = await runCommand(
+        pool,
+        inOrg(),
+        createRosterStateDefCommand,
+        { name: 'Reserve', color: '#123456', category: 'on_roster' },
+      );
+      const mixed = rosterStateDefId.replace(/[a-f]/, (letter) =>
+        letter.toUpperCase(),
+      );
+      expect(mixed).not.toBe(rosterStateDefId);
+      const key = { orgPersonId: A_BASS, productionId: P.gig };
+      const set = (id: string, at: Temporal.Instant) =>
+        runCommand(pool, inOrg(), setRosterStateCommand, {
+          ...key,
+          rosterStateDefId: id,
+          at: at.toString(),
+        });
+      const history = async () => ({
+        entries: await rowsOf(
+          migrator,
+          `select id, roster_state_def_id, valid_during::text from roster_entry
+           where org_id = $1 and org_person_id = $2 and production_id = $3
+           order by lower(valid_during)`,
+          [ORG_A, key.orgPersonId, key.productionId],
+        ),
+        audit: await auditOf(migrator, 'roster_entry'),
+        events: await eventsOf(migrator),
+      });
+
+      const first = await set(rosterStateDefId.toUpperCase(), SYNTHETIC_NOW);
+      const before = await history();
+      expect(before.entries).toMatchObject([
+        { id: first.rosterEntryId, roster_state_def_id: rosterStateDefId },
+      ]);
+      const later = SYNTHETIC_NOW.add({ hours: 1 });
+      for (const at of [SYNTHETIC_NOW, later]) {
+        await expect(set(mixed, at)).resolves.toEqual({
+          changed: false,
+          rosterEntryId: null,
+        });
+        expect(await history()).toEqual(before);
+      }
+      expect(before.events.at(-1)?.payload.to).toEqual({
+        rosterStateDefId,
+        category: 'on_roster',
+      });
+
+      // A different state in the same category still replaces the open entry.
+      const next = await set(A.partial, later);
+      expect(next.changed).toBe(true);
+      expect(next.rosterEntryId).toEqual(expect.any(String));
+      expect(next.rosterEntryId).not.toBe(first.rosterEntryId);
+      expect(await entriesOf(migrator, A_BASS, P.gig)).toEqual([
+        [rosterStateDefId, utc(SYNTHETIC_NOW), utc(later)],
+        [A.partial, utc(later), null],
+      ]);
+      expect(
+        (await eventsOf(migrator)).slice(before.events.length),
+      ).toMatchObject([
+        {
+          type: 'roster_entry.state_changed',
+          payload: {
+            from: { rosterStateDefId, category: 'on_roster' },
+            to: { rosterStateDefId: A.partial, category: 'on_roster' },
+          },
+        },
+      ]);
+    },
+  );
+
+  dbTest(
     'at an instant before a future-dated entry deletes it (C6); inside a closed past entry it is fact_overlap and writes nothing',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
