@@ -15,12 +15,12 @@ import {
   SYNTHETIC_OPERATOR,
   SYNTHETIC_REQUEST_ID,
 } from '@tactus/test-db/fixtures';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
 import type { CommandContext } from '../context.ts';
-import type { CommandDefinition } from '../define.ts';
+import { defineCommand, type CommandDefinition } from '../define.ts';
 import { CommandForbidden, CommandRejected } from '../errors.ts';
 import { commands } from '../registry.ts';
 import { runCommand } from '../run.ts';
@@ -315,6 +315,83 @@ describe('person.update_profile (invariant 47)', () => {
       expect(global.map((r) => r.xact_id)).toEqual([a?.xact_id]);
     },
   );
+
+  for (const override of [false, true]) {
+    dbTest(
+      override
+        ? 'concurrent name edits leave an overridden name untouched and emit no event there'
+        : 'concurrent given and family name edits reach every sharing org',
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const localName = {
+          givenName: 'Local',
+          familyName: 'Override',
+          preferredName: 'Alias',
+        };
+        if (override) {
+          await setOrgPerson(migrator, ORG_B, B_LIN, {
+            ...localName,
+            overriddenFields: ['name'],
+          });
+        }
+
+        const written = Promise.withResolvers<undefined>();
+        const holdFirst = defineCommand({
+          ...updateProfileCommand,
+          async handler(tx, ctx, input) {
+            const result = await updateProfileCommand.handler(tx, ctx, input);
+            written.resolve(undefined);
+            // Keep the first edit uncommitted until the second has read the old name
+            // and Postgres sees it waiting to update the same person.
+            const waiters = async () => {
+              const { rows } = await tx.execute(sql`
+                select 1 from pg_locks
+                where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+              `);
+              return rows;
+            };
+            await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+            return result;
+          },
+        });
+        const results = await Promise.all([
+          runCommand(pool, platform(LINKED), holdFirst, {
+            personId: PERSON_LINKED,
+            patch: { givenName: 'Lindsey' },
+          }),
+          written.promise.then(() =>
+            update(pool, { patch: { familyName: 'Updated' } }),
+          ),
+        ]);
+
+        const change = { changed: ['name'], synced: override ? 1 : 2 };
+        expect(results).toEqual([change, change]);
+        const name = {
+          givenName: 'Lindsey',
+          familyName: 'Updated',
+          preferredName: null,
+        };
+        expect(await personOf(migrator, PERSON_LINKED)).toMatchObject(name);
+        for (const [orgId, orgPersonId] of [
+          [ORG_A, A_LIN],
+          [ORG_B, B_LIN],
+        ] as const) {
+          const overridden = override && orgId === ORG_B;
+          expect(await orgPersonOf(migrator, orgId, orgPersonId)).toMatchObject(
+            overridden ? { ...localName, overriddenFields: ['name'] } : name,
+          );
+          const event = {
+            type: 'org_person.profile_synced',
+            payload: { orgPersonId, changed: ['name'] },
+          };
+          const events = await eventsOf(migrator, orgId);
+          expect(
+            events.map(({ type, payload }) => ({ type, payload })),
+          ).toEqual(overridden ? [] : [event, event]);
+        }
+      },
+    );
+  }
 
   dbTest(
     'a change to an unshared field, or a preference, reaches no org',
