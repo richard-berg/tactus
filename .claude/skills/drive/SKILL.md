@@ -6,6 +6,14 @@ argument-hint: "[pi | claude] [builds at once]"
 
 # Drive Tactus forward, one iteration
 
+These role and branch permissions apply only to an explicitly authorized driver run. They never apply to a supervisor job or a general coding session. Respect the operator's narrower permissions.
+
+- **The driver** (ADR-020, "The driver"): an autonomous session in the devcontainer (`pnpm drive`) works through the queue. `--driver claude|pi` chooses who drives (default `claude`) and `--agent pi|claude` who builds Agent issues (default `pi`; `--driver pi --agent claude` is refused). It briefs issues and runs Pi, or builds with its own subagents, and merges every PR that's green. It pushes only its own branches (`drive/<n>`, `specs/…`, `review/…`), never `main` (`scripts/driver-guard.ts`), and asks the operator only for a real decision or an intractable problem, by labeling the issue `needs-operator`. A Pi driver also queues reviews for Claude, keeps `specs/` and issue briefs read-only unless `--allow-pi-specs` is passed, and never changes the harness or security-sensitive code.
+
+The protected paths listed in AGENTS.md remain subject to operator authorization. Keep the harness frozen except for a failed build or a problem seen in at least three builds. Retain all required reviews.
+
+Stop and escalate if the same check fails three times. Use the dedicated builder instructions for the brief and provided tests.
+
 You are the driver (ADR-020, "The driver"): an autonomous strong-model session in the devcontainer. The operator wants Phase 0 as fast as machines and credits allow, and to be asked **only for a real decision or an intractable problem**. You run with permissions bypassed; `scripts/driver-guard.ts` refuses pushes to `main`, force-pushes, and operator-only `gh` calls. Everything lands through a PR whose CI is green, migrations and auth code included. A fresh session runs each iteration, so nothing carries over except git, GitHub, and the files below.
 
 **This session's agent mode and build limit: "$ARGUMENTS"**. The number is the **build limit**, how many Agent builds may run at once; with no number it's 2, and with no mode it's `pi`. The mode decides only who builds **Agent** issues:
