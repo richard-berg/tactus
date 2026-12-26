@@ -132,17 +132,19 @@ export async function setRosterState(
   // Locks assign a transaction ID, so a no-op is found before any (invariant 41). An open entry with
   // the same state that started at or before `at` already says it.
   const open = await openEntry(tx, key);
+  // Match PostgreSQL's lowercase UUIDs both here and in replaceFact().
+  const rosterStateDefId = input.rosterStateDefId?.toLowerCase() ?? null;
   const unchanged =
-    input.rosterStateDefId === null
+    rosterStateDefId === null
       ? open === undefined
-      : open?.rosterStateDefId === input.rosterStateDefId &&
+      : open?.rosterStateDefId === rosterStateDefId &&
         Temporal.Instant.compare(open.from, at) <= 0;
   if (unchanged) return { changed: false, rosterEntryId: null };
   const from = await stateAt(tx, key, at);
   const to =
-    input.rosterStateDefId === null
+    rosterStateDefId === null
       ? null
-      : await lockRosterState(tx, key.orgId, input.rosterStateDefId);
+      : await lockRosterState(tx, key.orgId, rosterStateDefId);
   let rosterEntryId: string | null = null;
   let changed: boolean;
   if (to === null) {
