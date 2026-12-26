@@ -146,8 +146,8 @@ export async function revokeRole(
   input: RevokeRoleInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
-  // Wait before reading so a competing revocation sees the committed range. A row
-  // lock would assign a transaction ID even to a no-op (invariant 41).
+  // Read the committed range after a competing revocation finishes. A row lock
+  // would assign a transaction ID even to a no-op (invariant 41).
   const lockKey =
     `tactus.role.revoke:${orgId}:${input.roleAssignmentId}`.toLowerCase();
   await tx.execute(

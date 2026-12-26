@@ -1059,6 +1059,27 @@ describe('roles', () => {
   );
 
   dbTest(
+    'revoking a grant at its start deletes it and emits a revocation',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const roleAssignmentId = roleId(ORG_A, A_ALTO, 'member');
+      const at = '2025-09-01T04:00:00Z';
+      expect(
+        await run(pool, revokeRoleCommand, { roleAssignmentId, at }),
+      ).toEqual({ changed: true });
+      expect(
+        await rangesOf(migrator, 'role_assignment', 'org_id = $1 and id = $2', [
+          ORG_A,
+          roleAssignmentId,
+        ]),
+      ).toEqual([]);
+      expect(await eventsOf(migrator)).toMatchObject([
+        { type: 'role_assignment.revoked', payload: { roleAssignmentId, at } },
+      ]);
+    },
+  );
+
+  dbTest(
     'revoking the last org-wide org_admin fails, a scoped role does not count, and a second admin allows it',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);

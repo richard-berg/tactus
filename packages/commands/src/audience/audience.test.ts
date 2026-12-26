@@ -324,7 +324,7 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
 
   dbTest(
     'invariant 8: concurrent saves in one org are serialized; another org is not blocked',
-    async ({ freshDb }) => {
+    async ({ freshDb, db }) => {
       const t = await seeded(freshDb);
       const a = await t.group(section(S.soprano));
       const b = await t.group(section(S.alto));
@@ -358,18 +358,22 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
         void second.then(() => (settled = true));
         // Another org saves while org A's lock is held.
         await t.set(orgB, section(ORG_B_SECTIONS.alto), inOrg(ORG_B));
-        for (let i = 0; i < 100; i += 1) {
-          const { rows } = await t.migrator.query(
-            `select 1 from pg_locks where locktype = 'advisory' and not granted`,
+        const advisoryWaiters = (client: Client) =>
+          client.query<{ pid: number }>(
+            `select pid from pg_locks
+             where locktype = 'advisory' and not granted
+               and database = (select oid from pg_database where datname = current_database())`,
           );
+        for (let i = 0; i < 100; i += 1) {
+          const { rows } = await advisoryWaiters(t.migrator);
           if (rows.length > 0) break;
           await delay(20);
         }
-        const { rows } = await t.migrator.query(
-          `select 1 from pg_locks where locktype = 'advisory' and not granted`,
-        );
+        const { rows } = await advisoryWaiters(t.migrator);
         expect(rows).toHaveLength(1);
         expect(settled).toBe(false);
+        // A parallel test in another database must not count this blocked save.
+        expect((await advisoryWaiters(db)).rows).not.toContainEqual(rows[0]);
       } finally {
         gate.resolve(undefined);
         await first;
