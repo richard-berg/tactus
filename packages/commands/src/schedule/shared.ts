@@ -27,26 +27,39 @@ export async function findEventType(
   return row;
 }
 
-/**
- * The tenant's production, or `CommandNotFound`. Section overrides share the ensemble lock.
- * An ensemble change holds it exclusively until commit.
- */
+type OverrideLock = 'shared' | 'exclusive';
+
+// Overrides share the lock on their target's parent. A move holds it exclusively through
+// commit. Wait in a separate statement so the lookup sees the preceding commit. Advisory
+// locks leave no-ops without a transaction ID (invariant 41). Limit single-transaction
+// seeds to 256 locks per org and kind, as for the overrides themselves.
+async function lockOverrideTarget(
+  tx: CommandTx,
+  scope: string,
+  targetId: string,
+  mode: OverrideLock,
+): Promise<void> {
+  const key = sql`hashtext(${scope.toLowerCase()}::text), hashtext(${targetId.toLowerCase()}::text) & 255`;
+  await tx.execute(
+    mode === 'shared'
+      ? sql`select pg_advisory_xact_lock_shared(${key})`
+      : sql`select pg_advisory_xact_lock(${key})`,
+  );
+}
+
+/** The tenant's production, or `CommandNotFound`. Section overrides share the ensemble lock. */
 export async function findProduction(
   tx: CommandTx,
   orgId: string,
   productionId: string,
-  ensembleLock?: 'shared' | 'exclusive',
+  ensembleLock?: OverrideLock,
 ): Promise<typeof production.$inferSelect> {
   if (ensembleLock !== undefined) {
-    // Wait before the lookup so its snapshot includes the previous commit. Advisory locks
-    // leave no-ops without a transaction ID (invariant 41). As for roster overrides, limit
-    // a single-transaction seed to 256 locks per org.
-    const scope = `tactus.production.ensemble:${orgId.toLowerCase()}`;
-    const key = sql`hashtext(${scope}::text), hashtext(${productionId.toLowerCase()}::text) & 255`;
-    await tx.execute(
-      ensembleLock === 'shared'
-        ? sql`select pg_advisory_xact_lock_shared(${key})`
-        : sql`select pg_advisory_xact_lock(${key})`,
+    await lockOverrideTarget(
+      tx,
+      `tactus.production.ensemble:${orgId}`,
+      productionId,
+      ensembleLock,
     );
   }
   const [row] = await tx
@@ -57,12 +70,21 @@ export async function findProduction(
   return row;
 }
 
-/** The tenant's event, or `CommandNotFound`. */
+/** The tenant's event, or `CommandNotFound`. Roster overrides share the production lock. */
 export async function findEvent(
   tx: CommandTx,
   orgId: string,
   eventId: string,
+  productionLock?: OverrideLock,
 ): Promise<typeof event.$inferSelect> {
+  if (productionLock !== undefined) {
+    await lockOverrideTarget(
+      tx,
+      `tactus.event.production:${orgId}`,
+      eventId,
+      productionLock,
+    );
+  }
   const [row] = await tx
     .select()
     .from(event)
