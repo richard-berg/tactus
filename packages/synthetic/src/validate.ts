@@ -17,8 +17,14 @@ export interface ValidationRule {
 
 type Row = Readonly<Record<string, unknown>> & { id: string };
 
+const scannedRows = Symbol('scannedRows');
+type ValidationInput = (SyntheticOrg | SeededOrg) & {
+  readonly [scannedRows]?: readonly [string, Row][];
+};
+
 /** Every row with its table key, including tables a later stage adds. */
-function allRows(org: SyntheticOrg | SeededOrg): [string, Row][] {
+function allRows(org: ValidationInput): readonly [string, Row][] {
+  if (org[scannedRows]) return org[scannedRows];
   return Object.entries(org.rows).flatMap(([table, rows]) =>
     (rows as Row[]).map((row): [string, Row] => [table, row]),
   );
@@ -391,7 +397,24 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
   { name: 'handles', check: checkHandles },
 ];
 
+// Keep the receiver explicit when reading a check to compare its identity.
+interface RegisteredRule extends ValidationRule {
+  check: (this: ValidationRule, org: SyntheticOrg | SeededOrg) => string[];
+}
+
+// Only the original checks are known to leave the plan unchanged.
+const originalChecks = new WeakMap(
+  VALIDATION_RULES.map((rule: RegisteredRule) => [rule, rule.check]),
+);
+
 /** Every registered rule's problems; `[]` when the org is valid. */
 export function validateSyntheticOrg(org: SyntheticOrg | SeededOrg): string[] {
-  return VALIDATION_RULES.flatMap((rule) => rule.check(org));
+  let input: ValidationInput | undefined;
+  return VALIDATION_RULES.flatMap((rule: RegisteredRule) => {
+    const check = rule.check;
+    // A replacement can swap out rows. Give it and all subsequent checks the live plan.
+    if (check !== originalChecks.get(rule)) input = org;
+    input ??= { ...org, [scannedRows]: allRows(org) };
+    return check.call(rule, input);
+  });
 }
