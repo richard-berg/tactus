@@ -1,11 +1,7 @@
 // Taxonomy commands (#35), run through runCommand() as tactus_app after seedTaxonomy().
 import { Temporal } from '@tactus/clock';
 import { decodeInstant, getOrgSettings, schema, type Actor } from '@tactus/db';
-import {
-  seasonRange,
-  type DomainEvent,
-  type GroupMemberInput,
-} from '@tactus/domain';
+import { seasonRange, type DomainEvent } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
@@ -496,11 +492,11 @@ describe('rejections', () => {
 });
 
 // Keep the first write uncommitted until Postgres sees the second command waiting on it.
-async function concurrentMembershipChanges<O>(
+async function concurrentChanges<I, O>(
   pool: Pool,
-  command: CommandDefinition<string, GroupMemberInput, O, DomainEvent>,
-  first: GroupMemberInput,
-  second: GroupMemberInput,
+  command: CommandDefinition<string, I, O, DomainEvent>,
+  first: NoInfer<I>,
+  second: NoInfer<I>,
 ) {
   const written = Promise.withResolvers<undefined>();
   const holdFirst = defineCommand({
@@ -583,7 +579,7 @@ describe('groups', () => {
         const { migrator, pool } = await seeded(freshDb);
         const key = { groupId: G.socialEmails, orgPersonId: A_LIN };
         const before = (await auditOf(migrator, 'group_membership')).length;
-        const [added, repeat] = await concurrentMembershipChanges(
+        const [added, repeat] = await concurrentChanges(
           pool,
           addGroupMemberCommand,
           key,
@@ -648,7 +644,7 @@ describe('groups', () => {
           { ...key, at: from },
         );
         const before = (await auditOf(migrator, 'group_membership')).length;
-        const results = await concurrentMembershipChanges(
+        const results = await concurrentChanges(
           pool,
           removeGroupMemberCommand,
           key,
@@ -1015,6 +1011,50 @@ describe('roles', () => {
         productionId: ORG_A_PRODUCTIONS.gig,
         at: NOW.toString(),
       });
+    },
+  );
+
+  dbTest(
+    'concurrent revocations of one active role assignment close it and emit only once',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const roleAssignmentId = roleId(ORG_A, A_ALTO, 'member');
+      const before = (await auditOf(migrator, 'role_assignment')).length;
+      const results = await concurrentChanges(
+        pool,
+        revokeRoleCommand,
+        { roleAssignmentId },
+        {
+          roleAssignmentId: roleAssignmentId.toUpperCase(),
+          at: NOW.add({ seconds: 1 }).toString(),
+        },
+      );
+
+      expect.soft(results).toEqual([{ changed: true }, { changed: false }]);
+      expect(
+        await rangesOf(migrator, 'role_assignment', 'org_id = $1 and id = $2', [
+          ORG_A,
+          roleAssignmentId,
+        ]),
+      ).toEqual([{ from: '2025-09-01T04:00:00Z', to: NOW.toString() }]);
+      const events = await eventsOf(migrator);
+      expect(
+        (await auditOf(migrator, 'role_assignment')).slice(before),
+      ).toEqual([
+        { op: 'update', row_id: roleAssignmentId, xact_id: events[0]?.xact_id },
+      ]);
+      expect(events.map((e) => [e.type, e.command, e.payload])).toEqual([
+        [
+          'role_assignment.revoked',
+          revokeRoleCommand.type,
+          {
+            roleAssignmentId,
+            orgPersonId: A_ALTO,
+            role: 'member',
+            at: NOW.toString(),
+          },
+        ],
+      ]);
     },
   );
 
