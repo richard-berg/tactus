@@ -11,6 +11,7 @@ import {
   ORG_A_SEASON_STARTS,
   ORG_A_SEASONS,
   ORG_A_SECTIONS,
+  ORG_B,
   ORG_B_ENSEMBLES,
   ORG_B_PEOPLE,
   ORG_B_SEASONS,
@@ -21,7 +22,7 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
@@ -98,7 +99,7 @@ const eventsOf = (migrator: Client) =>
   rowsOf<EventRow>(
     migrator,
     `select type, payload, command, actor_purpose, xact_id::text from domain_event
-     order by xact_id, seq`,
+     order by domain_event.xact_id, seq`,
   );
 
 const auditOf = (migrator: Client, table: string) =>
@@ -256,6 +257,30 @@ const CASES: Case[] = [
     orgB: { seasonId: ORG_B_SEASONS['2026-27'], name: 'Renamed' },
   },
 ];
+
+dbTest(
+  'eventsOf orders transactions numerically across 999 to 1000, then by sequence',
+  async ({ freshDb }) => {
+    const migrator = await freshDb.migrator();
+    // Give this connection fixed transaction IDs without relying on the cluster's counter.
+    await drizzle({ client: migrator }).execute(sql`
+      create temporary view domain_event as
+      select xact_id, seq, type, '{}'::jsonb as payload,
+             'synthetic.seed_structure' as command, null::text as actor_purpose
+      from (values (998::bigint, 1, 'ensemble.defined'),
+                   (999, 1, 'section.defined'),
+                   (1000, 2, 'section.assigned'),
+                   (1000, 1, 'section.defined')) as events(xact_id, seq, type)
+    `);
+    const events = await eventsOf(migrator);
+    expect(events.map((event) => [event.xact_id, event.type])).toEqual([
+      ['998', 'ensemble.defined'],
+      ['999', 'section.defined'],
+      ['1000', 'section.defined'],
+      ['1000', 'section.assigned'],
+    ]);
+  },
+);
 
 describe('the registry', () => {
   test('lists every structure command', () => {
@@ -603,6 +628,186 @@ describe('ensembles', () => {
         }),
       ).toEqual({ changed: [] });
       expect(await eventsOf(migrator)).toHaveLength(4);
+    },
+  );
+});
+
+describe('section UUID casing', () => {
+  async function withSection(freshDb: FreshDb) {
+    const { migrator, pool } = await seeded(freshDb);
+    const { ensembleId } = await runCommand(
+      pool,
+      inOrg(),
+      createEnsembleCommand,
+      { name: 'Synthetic Youth' },
+    );
+    const { sectionId } = await runCommand(
+      pool,
+      inOrg(),
+      createSectionCommand,
+      { ensembleId, name: 'Treble', color: '#123456' },
+    );
+    // Unlike the numbered fixtures, UUIDv7s at SYNTHETIC_NOW have letters in their timestamp.
+    expect(ensembleId).not.toBe(ensembleId.toUpperCase());
+    expect(sectionId).not.toBe(sectionId.toUpperCase());
+    return { migrator, pool, ensembleId, sectionId };
+  }
+
+  const createChild = (
+    pool: Pool,
+    ensembleId: string,
+    parentSectionId: string,
+  ) =>
+    runCommand(pool, inOrg(), createSectionCommand, {
+      ensembleId,
+      parentSectionId,
+      name: 'Treble 1',
+      color: '#abcdef',
+    });
+
+  dbTest(
+    'section.create accepts mixed-case references and emits canonical IDs',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const child = await createChild(
+        pool,
+        ensembleId.toUpperCase(),
+        sectionId.replace(/[a-f]/, (letter) => letter.toUpperCase()),
+      );
+      const ids = {
+        sectionId: child.sectionId,
+        ensembleId,
+        parentSectionId: sectionId,
+      };
+      expect((await eventsOf(migrator)).at(-1)).toMatchObject({
+        type: 'section.defined',
+        payload: { ...ids, name: 'Treble 1' },
+      });
+      const { section } = schema;
+      const rows = await asTenant(migrator, ORG_A, () =>
+        drizzle({ client: migrator })
+          .select({
+            sectionId: section.id,
+            ensembleId: section.ensembleId,
+            parentSectionId: section.parentSectionId,
+          })
+          .from(section)
+          .where(
+            and(eq(section.orgId, ORG_A), eq(section.id, child.sectionId)),
+          ),
+      );
+      expect(rows).toEqual([ids]);
+    },
+  );
+
+  dbTest(
+    'section.update leaves the same parent untouched regardless of UUID case',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const child = await createChild(pool, ensembleId, sectionId);
+      const before = await snapshot(migrator);
+      expect(
+        await run(pool, updateSectionCommand, {
+          sectionId: child.sectionId.toUpperCase(),
+          parentSectionId: sectionId.toUpperCase(),
+        }),
+      ).toEqual({ changed: [] });
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    'section.assign accepts uppercase references and emits canonical IDs',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const at = ORG_A_SEASON_STARTS['2026-27'].toString();
+      await run(pool, assignSectionCommand, {
+        orgPersonId: A_TENOR.toUpperCase(),
+        ensembleId: ensembleId.toUpperCase(),
+        sectionId: sectionId.toUpperCase(),
+        at,
+      });
+      expect((await eventsOf(migrator)).at(-1)).toMatchObject({
+        type: 'section.assigned',
+        payload: {
+          orgPersonId: A_TENOR,
+          ensembleId,
+          fromSectionId: null,
+          toSectionId: sectionId,
+          at,
+        },
+      });
+      expect(await assignments(migrator, A_TENOR, ensembleId)).toEqual([
+        { sectionId, from: at, to: null },
+      ]);
+    },
+  );
+
+  dbTest(
+    'section.assign leaves the open assignment untouched when only the section UUID case differs',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const at = ORG_A_SEASON_STARTS['2026-27'].toString();
+      await run(pool, assignSectionCommand, {
+        orgPersonId: A_TENOR,
+        ensembleId,
+        sectionId,
+        at,
+      });
+      const before = await snapshot(migrator);
+      expect(
+        await run(pool, assignSectionCommand, {
+          orgPersonId: A_TENOR,
+          ensembleId,
+          sectionId: sectionId.toUpperCase(),
+        }),
+      ).toEqual({ changed: false, sectionAssignmentId: null });
+      expect(await snapshot(migrator)).toEqual(before);
+      expect(await assignments(migrator, A_TENOR, ensembleId)).toEqual([
+        { sectionId, from: at, to: null },
+      ]);
+    },
+  );
+
+  dbTest(
+    'uppercase section references still distinguish a different ensemble from another tenant',
+    async ({ freshDb }) => {
+      const { migrator, pool, sectionId } = await withSection(freshDb);
+      const foreign = await runCommand(
+        pool,
+        context({ orgId: ORG_B, actor: OPERATOR }),
+        createSectionCommand,
+        {
+          ensembleId: ORG_B_ENSEMBLES.chorus,
+          name: 'Treble',
+          color: '#123456',
+        },
+      );
+      const before = await snapshot(migrator);
+      for (const [id, error] of [
+        [sectionId, { code: 'ensemble_mismatch', status: 409 }],
+        [foreign.sectionId, { code: 'not_found', name: 'CommandNotFound' }],
+      ] as const) {
+        const parentSectionId = id.toUpperCase();
+        await expect(
+          createChild(pool, E.chorus, parentSectionId),
+        ).rejects.toMatchObject(error);
+        await expect(
+          run(pool, updateSectionCommand, { sectionId: S.s1, parentSectionId }),
+        ).rejects.toMatchObject(error);
+        await expect(
+          run(pool, assignSectionCommand, {
+            orgPersonId: A_TENOR,
+            ensembleId: E.chorus,
+            sectionId: parentSectionId,
+          }),
+        ).rejects.toMatchObject(error);
+      }
+      expect(await snapshot(migrator)).toEqual(before);
     },
   );
 });
