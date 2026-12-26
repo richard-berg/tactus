@@ -78,13 +78,16 @@ case "$version" in
 esac
 
 # Only a confirmed 404 authorizes creation.
-request "GetKeyInfo?id=$key"
+request "GetKeyInfo?id=$key&showSecretKey=true"
 if [ "$status" = 404 ]; then
     post ImportKey "{\"name\":\"tactus-app\",\"accessKeyId\":\"$key\",\"secretAccessKey\":\"$secret\"}"
 else
     require_success
     printf '%s' "$body" | grep -Eq '"name"[[:space:]]*:[[:space:]]*"tactus-app"' ||
         fail 'Garage key has an unexpected name'
+    # Keep both the response and the comparison out of process arguments.
+    stored=$(printf '%s' "$body" | grep -Eo '"secretAccessKey"[[:space:]]*:[[:space:]]*"[0-9a-f]{64}"' | cut -d '"' -f 4)
+    [ "$stored" = "$secret" ] || fail 'Garage credentials do not match the persisted key'
 fi
 
 # Garage v2 GetBucketInfo returns {id, keys: [{accessKeyId, permissions, ...}]}.

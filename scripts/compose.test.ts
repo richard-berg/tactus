@@ -1,8 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname } from 'node:path';
 import { expect, test } from 'vitest';
+import { parse } from 'yaml';
 import { composeEnvTemplate } from './compose-env.ts';
 
 function source(file: string): string {
@@ -36,15 +35,6 @@ test('the template covers each Compose interpolation once, plus the reserved ada
   );
 });
 
-// Use the cached YAML parser, including pnpm's copy visible to the test runner
-// until the operator adds a direct development dependency.
-const require = createRequire(import.meta.url);
-const yaml: unknown = require(
-  require.resolve('yaml', {
-    paths: [import.meta.dirname, dirname(require.resolve('vitest'))],
-  }),
-);
-
 function checkMapping(
   value: unknown,
 ): asserts value is Record<string, unknown> {
@@ -53,16 +43,8 @@ function checkMapping(
   }
 }
 
-function isYamlParser(value: unknown): value is {
-  parse(text: string, options: { merge: true }): unknown;
-} {
-  checkMapping(value);
-  return typeof value.parse === 'function';
-}
-
 function services(file: string) {
-  if (!isYamlParser(yaml)) throw new Error('Missing YAML parser');
-  const compose = yaml.parse(source(file), { merge: true });
+  const compose: unknown = parse(source(file), { merge: true });
   checkMapping(compose);
   checkMapping(compose.services);
   return compose.services;
@@ -230,7 +212,7 @@ curl() {
   for url do :; done
   case "$url" in
     */GetClusterStatus) printf '%s' '{"layoutVersion":1}:200' ;;
-    */GetKeyInfo?id="$TACTUS_S3_ACCESS_KEY_ID") printf '%s' '{"name":"tactus-app"}:200' ;;
+    */GetKeyInfo?id="$TACTUS_S3_ACCESS_KEY_ID&showSecretKey=true") printf '%s:200' "$KEY_INFO" ;;
     */GetBucketInfo?globalAlias=tactus-media) printf '%s:200' "$MEDIA" ;;
     */GetBucketInfo?globalAlias=tactus-imports) printf '%s:200' "$IMPORTS" ;;
     */AllowBucketKey) cat <&3 >&2; printf ':204' ;;
@@ -239,14 +221,15 @@ curl() {
 }
 `;
 
-function initializeGarage(keys: object[]) {
-  const result = spawnSync('/bin/sh', ['-s'], {
+function runGarage(keys: object[], secretAccessKey: string) {
+  return spawnSync('/bin/sh', ['-s'], {
     input: garageFixture + source('garage-init.sh'),
     encoding: 'utf8',
     env: {
       GARAGE_ADMIN_TOKEN: '0'.repeat(64),
       TACTUS_S3_ACCESS_KEY_ID: appKey,
       TACTUS_S3_SECRET_ACCESS_KEY: '1'.repeat(64),
+      KEY_INFO: JSON.stringify({ name: 'tactus-app', secretAccessKey }),
       MEDIA: JSON.stringify({ id: mediaId, keys }),
       IMPORTS: JSON.stringify(
         {
@@ -258,6 +241,19 @@ function initializeGarage(keys: object[]) {
       ),
     },
   });
+}
+
+test('Garage rejects a stale secret without disclosing either credential', () => {
+  const result = runGarage([], '2'.repeat(64));
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe('');
+  expect(result.stderr).toBe(
+    'Garage credentials do not match the persisted key\n',
+  );
+});
+
+function initializeGarage(keys: object[]) {
+  const result = runGarage(keys, '1'.repeat(64));
   expect(result.status).toBe(0);
   expect(result.stdout).toBe('');
   return result.stderr.trim() === ''

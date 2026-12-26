@@ -1,4 +1,6 @@
-import { escapeIdentifier, type ClientBase } from 'pg';
+import { sql, type SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { ClientBase } from 'pg';
 import { bootstrapRoles, ROLES } from './roles.ts';
 
 /** Provision the roles and database on a dedicated admin connection outside a transaction. */
@@ -37,6 +39,15 @@ export async function bootstrapDatabase(
   }
 }
 
+// Postgres utility statements take identifiers, not bind parameters. Compile
+// tagged SQL for the same dedicated admin connection used by bootstrapRoles.
+async function ddl(admin: ClientBase, statement: SQL) {
+  const query = new PgDialect().sqlToQuery(statement);
+  if (query.params.length)
+    throw new Error('unexpected parameter in database DDL');
+  await admin.query(query.sql);
+}
+
 async function ensureOwner(admin: ClientBase, database: string) {
   const { rows } = await admin.query<{
     owned: boolean | null;
@@ -51,15 +62,15 @@ async function ensureOwner(admin: ClientBase, database: string) {
   if (!state) throw new Error('cannot determine database ownership');
   if (state.owned) return { createdDatabase: false };
 
-  const name = escapeIdentifier(database);
-  const owner = escapeIdentifier(ROLES.migrator);
+  const name = sql.identifier(database);
+  const owner = sql.identifier(ROLES.migrator);
   const createdDatabase = state.owned === null;
-  const restore = state.can_set ? undefined : await grantSet(admin, owner);
+  const restore = state.can_set ? undefined : await grantSet(admin);
   try {
     if (createdDatabase) {
-      await admin.query(`CREATE DATABASE ${name} OWNER ${owner}`);
+      await ddl(admin, sql`CREATE DATABASE ${name} OWNER ${owner}`);
     } else {
-      await admin.query(`ALTER DATABASE ${name} OWNER TO ${owner}`);
+      await ddl(admin, sql`ALTER DATABASE ${name} OWNER TO ${owner}`);
     }
     return { createdDatabase };
   } finally {
@@ -67,7 +78,8 @@ async function ensureOwner(admin: ClientBase, database: string) {
   }
 }
 
-async function grantSet(admin: ClientBase, owner: string) {
+async function grantSet(admin: ClientBase) {
+  const owner = sql.identifier(ROLES.migrator);
   // PG16+ tracks membership per grantor. Prefer a direct ADMIN option, otherwise
   // pin the inherited source explicitly for both the grant and its cleanup.
   const { rows } = await admin.query<{
@@ -89,23 +101,27 @@ async function grantSet(admin: ClientBase, owner: string) {
   );
   const source = rows[0];
   if (!source) throw new Error('cannot determine role grantor');
-  const grantor = escapeIdentifier(source.grantor);
-  await admin.query(
-    `GRANT ${owner} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE GRANTED BY ${grantor}`,
+  const grantor = sql.identifier(source.grantor);
+  await ddl(
+    admin,
+    sql`GRANT ${owner} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE GRANTED BY ${grantor}`,
   );
   return async () => {
     // SET was false on every prior row. Neither GRANT changes ADMIN.
     if (source.prior_inherit === null) {
-      await admin.query(
-        `REVOKE ${owner} FROM CURRENT_USER GRANTED BY ${grantor}`,
+      await ddl(
+        admin,
+        sql`REVOKE ${owner} FROM CURRENT_USER GRANTED BY ${grantor}`,
       );
     } else if (source.prior_inherit) {
-      await admin.query(
-        `GRANT ${owner} TO CURRENT_USER WITH SET FALSE, INHERIT TRUE GRANTED BY ${grantor}`,
+      await ddl(
+        admin,
+        sql`GRANT ${owner} TO CURRENT_USER WITH SET FALSE, INHERIT TRUE GRANTED BY ${grantor}`,
       );
     } else {
-      await admin.query(
-        `REVOKE SET OPTION FOR ${owner} FROM CURRENT_USER GRANTED BY ${grantor}`,
+      await ddl(
+        admin,
+        sql`REVOKE SET OPTION FOR ${owner} FROM CURRENT_USER GRANTED BY ${grantor}`,
       );
     }
   };
