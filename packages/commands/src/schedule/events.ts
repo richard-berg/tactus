@@ -175,12 +175,13 @@ export async function updateEvent(
     Object.assign(set, values);
     names.add(name);
   };
-  if (
-    input.productionId !== undefined &&
-    input.productionId !== current.productionId
-  ) {
-    if (input.productionId !== null) {
-      await findProduction(tx, orgId, input.productionId);
+  // Match PostgreSQL's lowercase UUIDs while preserving null for a move to standalone.
+  const productionId =
+    input.productionId === null ? null : input.productionId?.toLowerCase();
+  const eventTypeId = input.eventTypeId?.toLowerCase();
+  if (productionId !== undefined && productionId !== current.productionId) {
+    if (productionId !== null) {
+      await findProduction(tx, orgId, productionId);
     } else {
       // #33: its roster overrides need a production. The foreign key's cascade would fail with 23502
       // anyway; this names the reason. Moving to another production carries them along.
@@ -200,14 +201,11 @@ export async function updateEvent(
         });
       }
     }
-    change('production_id', { productionId: input.productionId });
+    change('production_id', { productionId });
   }
-  if (
-    input.eventTypeId !== undefined &&
-    input.eventTypeId !== current.eventTypeId
-  ) {
-    await findEventType(tx, orgId, input.eventTypeId);
-    change('event_type_id', { eventTypeId: input.eventTypeId });
+  if (eventTypeId !== undefined && eventTypeId !== current.eventTypeId) {
+    await findEventType(tx, orgId, eventTypeId);
+    change('event_type_id', { eventTypeId });
   }
   if (input.title !== undefined && input.title !== current.title) {
     change('title', { title: input.title });

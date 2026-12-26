@@ -1014,6 +1014,131 @@ describe('events and time', () => {
     },
   );
 
+  async function eventWithCasedIds(freshDb: FreshDb) {
+    const { migrator, pool } = await seeded(freshDb);
+    // The seeded IDs have only one letter. The fixed clock gives this UUID several.
+    const { productionId } = await runCommand(
+      pool,
+      inOrg(),
+      createProductionCommand,
+      {
+        ensembleId: ORG_A_ENSEMBLES.chorus,
+        seasonId: ORG_A_SEASONS['2026-27'],
+        name: 'Synthetic Matinee',
+        state: 'confirmed',
+      },
+    );
+    const ids = {
+      eventId: E.winter.rehearsal1,
+      productionId: productionId.replace(/[a-f]/, (letter) =>
+        letter.toUpperCase(),
+      ),
+      eventTypeId: T.concert.toUpperCase(),
+    };
+    expect(ids.productionId).not.toBe(productionId);
+    expect(ids.productionId).not.toBe(productionId.toUpperCase());
+    expect(ids.eventTypeId).not.toBe(T.concert);
+    expect(await run(pool, updateEventCommand, ids)).toEqual({
+      changed: ['production_id', 'event_type_id'],
+      scheduleChanged: false,
+    });
+    expect(await eventRow(migrator, ids.eventId)).toMatchObject({
+      productionId,
+      eventTypeId: T.concert,
+    });
+    return { migrator, pool, ids };
+  }
+
+  dbTest(
+    'event.update writes and emits nothing for equivalent production and event type UUIDs',
+    async ({ freshDb }) => {
+      const { migrator, pool, ids } = await eventWithCasedIds(freshDb);
+      const before = await snapshot(migrator);
+      const row = await eventRow(migrator, ids.eventId);
+      const events = await eventsOf(migrator);
+      expect(await run(pool, updateEventCommand, ids)).toEqual({
+        changed: [],
+        scheduleChanged: false,
+      });
+      expect(await snapshot(migrator)).toEqual(before);
+      expect(await eventRow(migrator, ids.eventId)).toEqual(row);
+      expect(await eventsOf(migrator)).toEqual(events);
+    },
+  );
+
+  dbTest(
+    'event.update reports only the title when UUIDs differ only in case',
+    async ({ freshDb }) => {
+      const { migrator, pool, ids } = await eventWithCasedIds(freshDb);
+      const row = await eventRow(migrator, ids.eventId);
+      const seen = (await eventsOf(migrator)).length;
+      const title = 'Synthetic Matinee Concert';
+      expect(await run(pool, updateEventCommand, { ...ids, title })).toEqual({
+        changed: ['title'],
+        scheduleChanged: false,
+      });
+      expect(await eventRow(migrator, ids.eventId)).toEqual({ ...row, title });
+      expect((await eventsOf(migrator)).slice(seen)).toMatchObject([
+        {
+          type: 'event.changed',
+          payload: {
+            eventId: ids.eventId,
+            changedFields: ['title'],
+            scheduleChanged: false,
+          },
+        },
+      ]);
+    },
+  );
+
+  dbTest(
+    'event.update keeps an omitted production and clears it only on explicit null',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const eventId = E.winter.rehearsal1;
+      const eventTypeId = T.concert.toUpperCase();
+      expect(
+        await run(pool, updateEventCommand, { eventId, eventTypeId }),
+      ).toEqual({
+        changed: ['event_type_id'],
+        scheduleChanged: false,
+      });
+      expect((await eventRow(migrator, eventId))?.productionId).toBe(P.winter);
+      const standalone = { eventId, productionId: null, eventTypeId };
+      expect(await run(pool, updateEventCommand, standalone)).toEqual({
+        changed: ['production_id'],
+        scheduleChanged: false,
+      });
+      expect((await eventRow(migrator, eventId))?.productionId).toBeNull();
+      const before = await snapshot(migrator);
+      expect(await run(pool, updateEventCommand, standalone)).toEqual({
+        changed: [],
+        scheduleChanged: false,
+      });
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    'event.update returns not_found for foreign productions and event types regardless of case',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const before = await snapshot(migrator);
+      for (const foreign of [
+        { productionId: ORG_B_PRODUCTIONS.winter.toUpperCase() },
+        { eventTypeId: ORG_B_EVENT_TYPES.rehearsal.toUpperCase() },
+      ]) {
+        const update = run(pool, updateEventCommand, {
+          eventId: E.winter.rehearsal1,
+          ...foreign,
+        });
+        await expect(update).rejects.toBeInstanceOf(CommandNotFound);
+        await expect(update).rejects.toMatchObject({ code: 'not_found' });
+      }
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
   dbTest(
     'event.update: a new start, end, or call time sets schedule_changed_at; a title or location alone does not',
     async ({ freshDb }) => {
