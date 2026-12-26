@@ -1,0 +1,283 @@
+mock_provider "google" {}
+
+# Supply the four non-secret IDs externally.
+variables {
+  environment = "production"
+}
+
+run "bootstrap_only_enables_the_six_required_apis" {
+  command = plan
+
+  assert {
+    condition = sort([for api in google_project_service.bootstrap : api.service]) == sort([
+      "iam.googleapis.com",
+      "iamcredentials.googleapis.com",
+      "sts.googleapis.com",
+      "cloudresourcemanager.googleapis.com",
+      "serviceusage.googleapis.com",
+      "storage.googleapis.com",
+      ]) && alltrue([
+      for api in google_project_service.bootstrap : api.project == var.project_id && !api.disable_on_destroy
+    ])
+    error_message = "Enable only the bootstrap APIs in the target project and preserve them on teardown."
+  }
+}
+
+run "state_is_private_versioned_and_expires_only_archived_objects_after_90_days" {
+  command = plan
+
+  assert {
+    condition = (
+      google_storage_bucket.state.project == var.project_id &&
+      google_storage_bucket.state.name == "${var.project_id}-tfstate" &&
+      lower(google_storage_bucket.state.location) == "us-east1" &&
+      google_storage_bucket.state.uniform_bucket_level_access &&
+      google_storage_bucket.state.public_access_prevention == "enforced" &&
+      !google_storage_bucket.state.force_destroy &&
+      one(google_storage_bucket.state.versioning).enabled &&
+      one(one(google_storage_bucket.state.lifecycle_rule).action).type == "Delete" &&
+      one(one(google_storage_bucket.state.lifecycle_rule).condition).with_state == "ARCHIVED" &&
+      one(one(google_storage_bucket.state.lifecycle_rule).condition).days_since_noncurrent_time == 90
+    )
+    error_message = "The private state bucket must retain current objects and expire noncurrent versions after 90 days."
+  }
+}
+
+run "github_trust_requires_repository_owner_and_main" {
+  command = plan
+
+  assert {
+    condition = (
+      google_iam_workload_identity_pool.github.project == var.project_id &&
+      google_iam_workload_identity_pool.github.workload_identity_pool_id == "github-actions" &&
+      google_iam_workload_identity_pool_provider.github.project == var.project_id &&
+      google_iam_workload_identity_pool_provider.github.workload_identity_pool_id == "github-actions" &&
+      google_iam_workload_identity_pool_provider.github.workload_identity_pool_provider_id == "github" &&
+      one(google_iam_workload_identity_pool_provider.github.oidc).issuer_uri == "https://token.actions.githubusercontent.com" &&
+      google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_id == \"${var.repository_id}\" && assertion.repository_owner_id == \"${var.owner_id}\" && assertion.ref == \"refs/heads/main\""
+    )
+    error_message = "Trust only GitHub Actions on main in the expected repository under the expected owner."
+  }
+}
+
+run "github_claims_include_the_environment" {
+  command = plan
+
+  assert {
+    condition = google_iam_workload_identity_pool_provider.github.attribute_mapping == tomap({
+      "google.subject"         = "assertion.sub"
+      "attribute.environment"  = "assertion.environment"
+      "attribute.workflow_ref" = "assertion.workflow_ref"
+    })
+    error_message = "Map the subject, required environment and workflow reference exactly."
+  }
+}
+
+run "golden_iam_matches_every_member_role_and_target" {
+  command = plan
+
+  variables {
+    environment = "production"
+  }
+
+  assert {
+    condition     = length(google_service_account.tofu) == 2
+    error_message = "Keep separate production plan and apply identities."
+  }
+
+  # Sorted lists preserve duplicate grants. The second case must reject an extra project grant.
+  assert {
+    condition = alltrue([
+      for extra in [
+        [],
+        ["serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com roles/storage.admin projects/${var.project_id}"],
+        ] : (sort(concat(
+          [for grant in google_project_iam_member.apply : "${grant.member} ${grant.role} projects/${grant.project}"],
+          [for grant in google_project_iam_member.plan : "${grant.member} ${grant.role} projects/${grant.project}"],
+          [for grant in google_service_account_iam_member.github : "${grant.member} ${grant.role} ${grant.service_account_id}"],
+          ["${google_storage_bucket_iam_member.plan.member} ${google_storage_bucket_iam_member.plan.role} buckets/${google_storage_bucket_iam_member.plan.bucket}"],
+          extra,
+          )) == sort(concat(
+          [for role in [
+            "roles/serviceusage.serviceUsageAdmin",
+            "roles/iam.serviceAccountAdmin",
+            "roles/iam.serviceAccountUser",
+            "roles/resourcemanager.projectIamAdmin",
+            "roles/iam.roleAdmin",
+            "roles/iam.workloadIdentityPoolAdmin",
+            "roles/storage.admin",
+            "roles/logging.configWriter",
+            "roles/monitoring.alertPolicyEditor",
+            "roles/monitoring.notificationChannelEditor",
+            "roles/run.admin",
+            "roles/secretmanager.admin",
+            "roles/artifactregistry.admin",
+            "roles/workflows.admin",
+            "roles/cloudscheduler.admin",
+          ] : "serviceAccount:tactus-tofu@${var.project_id}.iam.gserviceaccount.com ${role} projects/${var.project_id}"],
+          [for role in [
+            "roles/browser",
+            "roles/iam.securityReviewer",
+            "roles/serviceusage.serviceUsageViewer",
+            "roles/iam.workloadIdentityPoolViewer",
+            "roles/logging.viewer",
+            "roles/monitoring.viewer",
+            "roles/run.viewer",
+            "roles/secretmanager.viewer",
+            "roles/artifactregistry.reader",
+            "roles/workflows.viewer",
+            "roles/cloudscheduler.viewer",
+          ] : "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com ${role} projects/${var.project_id}"],
+          [
+            "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com roles/storage.objectUser buckets/${var.project_id}-tfstate",
+            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-production roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu@${var.project_id}.iam.gserviceaccount.com",
+            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com",
+          ],
+      ))) == (length(extra) == 0)
+    ])
+    error_message = "The production project, state bucket and impersonation grants must equal the reviewed IAM list."
+  }
+}
+
+run "staging_golden_iam_matches_every_member_role_and_target" {
+  command = plan
+
+  variables {
+    environment = "staging"
+  }
+
+  assert {
+    condition     = length(google_service_account.tofu) == 2
+    error_message = "Keep separate staging plan and apply identities."
+  }
+
+  # Sorted lists preserve duplicate grants. The second case must reject an extra project grant.
+  assert {
+    condition = alltrue([
+      for extra in [
+        [],
+        ["serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com roles/storage.admin projects/${var.project_id}"],
+        ] : (sort(concat(
+          [for grant in google_project_iam_member.apply : "${grant.member} ${grant.role} projects/${grant.project}"],
+          [for grant in google_project_iam_member.plan : "${grant.member} ${grant.role} projects/${grant.project}"],
+          [for grant in google_service_account_iam_member.github : "${grant.member} ${grant.role} ${grant.service_account_id}"],
+          ["${google_storage_bucket_iam_member.plan.member} ${google_storage_bucket_iam_member.plan.role} buckets/${google_storage_bucket_iam_member.plan.bucket}"],
+          extra,
+          )) == sort(concat(
+          [for role in [
+            "roles/serviceusage.serviceUsageAdmin",
+            "roles/iam.serviceAccountAdmin",
+            "roles/iam.serviceAccountUser",
+            "roles/resourcemanager.projectIamAdmin",
+            "roles/iam.roleAdmin",
+            "roles/iam.workloadIdentityPoolAdmin",
+            "roles/storage.admin",
+            "roles/logging.configWriter",
+            "roles/monitoring.alertPolicyEditor",
+            "roles/monitoring.notificationChannelEditor",
+            "roles/run.admin",
+            "roles/secretmanager.admin",
+            "roles/artifactregistry.admin",
+            "roles/workflows.admin",
+            "roles/cloudscheduler.admin",
+          ] : "serviceAccount:tactus-tofu@${var.project_id}.iam.gserviceaccount.com ${role} projects/${var.project_id}"],
+          [for role in [
+            "roles/browser",
+            "roles/iam.securityReviewer",
+            "roles/serviceusage.serviceUsageViewer",
+            "roles/iam.workloadIdentityPoolViewer",
+            "roles/logging.viewer",
+            "roles/monitoring.viewer",
+            "roles/run.viewer",
+            "roles/secretmanager.viewer",
+            "roles/artifactregistry.reader",
+            "roles/workflows.viewer",
+            "roles/cloudscheduler.viewer",
+          ] : "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com ${role} projects/${var.project_id}"],
+          [
+            "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com roles/storage.objectUser buckets/${var.project_id}-tfstate",
+            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-staging roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu@${var.project_id}.iam.gserviceaccount.com",
+            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com",
+          ],
+      ))) == (length(extra) == 0)
+    ])
+    error_message = "The staging project, state bucket and impersonation grants must equal the reviewed IAM list."
+  }
+}
+
+run "staging_only_accepts_infra_staging_and_infra_plan" {
+  command = plan
+
+  variables {
+    environment = "staging"
+  }
+
+  assert {
+    condition = (
+      length(google_service_account_iam_member.github) == 2 &&
+      google_service_account_iam_member.github["tactus-tofu"].service_account_id == "projects/${var.project_id}/serviceAccounts/tactus-tofu@${var.project_id}.iam.gserviceaccount.com" &&
+      google_service_account_iam_member.github["tactus-tofu"].role == "roles/iam.workloadIdentityUser" &&
+      google_service_account_iam_member.github["tactus-tofu"].member == "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-staging" &&
+      google_service_account_iam_member.github["tactus-tofu-plan"].service_account_id == "projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com" &&
+      google_service_account_iam_member.github["tactus-tofu-plan"].role == "roles/iam.workloadIdentityUser" &&
+      google_service_account_iam_member.github["tactus-tofu-plan"].member == "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan"
+    )
+    error_message = "Staging must isolate apply from plan and reject production impersonation."
+  }
+}
+
+run "only_reviewed_iam_and_api_resources_are_declared" {
+  command = plan
+
+  # A plan assertion on known resource addresses would miss a new resource.
+  # Check native and JSON files in every root and module. Ignore dotted references.
+  # Inject each negative control into a sibling in memory to test discovery too.
+  assert {
+    condition = length(google_project_service.bootstrap) == 6 && alltrue([
+      for addition in [
+        "",
+        "resource \"google_project_iam_member\" \"unreviewed\" { role = \"roles/storage.admin\" }",
+        "resource \"google_project_service\" \"unreviewed\" { service = \"sqladmin.googleapis.com\" }",
+        ] : (sort(flatten([
+          for name in fileset("${path.module}/../..", "{modules,roots}/*/*.{tf,tofu,tf.json,tofu.json}") : [
+            for match in regexall(
+              "\\b(google_[a-z0-9_]+_iam_(?:member|binding|policy)|google_service_account_key|google_project_services?)\\b(?:[^.]|$)",
+              join("\n", [file("${path.module}/../../${name}"), name == "modules/gcp-bootstrap/outputs.tf" ? addition : ""])
+            ) : "${name} ${match[0]}"
+          ]
+          ])) == sort([
+          "modules/gcp-bootstrap/main.tf google_project_service",
+          "modules/gcp-bootstrap/main.tf google_project_iam_member",
+          "modules/gcp-bootstrap/main.tf google_project_iam_member",
+          "modules/gcp-bootstrap/main.tf google_service_account_iam_member",
+          "modules/gcp-bootstrap/main.tf google_storage_bucket_iam_member",
+      ])) == (addition == "")
+    ])
+    error_message = "Include every grant in both golden comparisons and every API in the bootstrap allowlist."
+  }
+}
+
+run "bootstrap_and_runtime_roots_exclude_cloud_sql" {
+  command = plan
+
+  assert {
+    condition = (
+      alltrue([for grant in concat(values(google_project_iam_member.apply), values(google_project_iam_member.plan)) : !startswith(grant.role, "roles/cloudsql.")]) &&
+      alltrue([
+        for addition in [
+          "",
+          "resource \"google_project_service\" \"unreviewed\" { service = \"sqladmin.googleapis.com\" }",
+          "resource \"google_sql_database_instance\" \"unreviewed\" {}",
+          "resource \"google_project_iam_member\" \"unreviewed\" { role = \"roles/cloudsql.admin\" }",
+          ] : alltrue([
+            for name in fileset("${path.module}/../..", "{modules,roots}/*/*.{tf,tofu,tf.json,tofu.json}") :
+            length(regexall(
+              "(?i)google_sql_|sqladmin[.]googleapis[.]com|roles/cloudsql[.]",
+              join("\n", [file("${path.module}/../../${name}"), name == "modules/gcp-bootstrap/outputs.tf" ? addition : ""])
+            )) == 0
+        ]) == (addition == "")
+      ])
+    )
+    error_message = "Keep Cloud SQL resources, API enablement and grants out of every root and module."
+  }
+}
