@@ -62,7 +62,7 @@ LOGS="$HOME/.tactus/drive"
 QUEUE="$LOGS/review-queue.json"
 mkdir -p "$LOGS"
 
-# One driver at a time: two would share this checkout, the STOP file, and the same issues. flock runs this script
+# One driver at a time: two would share the STOP file, and the same issues. flock runs this script
 # again and holds the lock until it ends, however it ends. -o keeps the lock from the detached Pi builds, which
 # outlive the driver and would otherwise block the next one.
 if [ -z "${DRIVE_LOCKED:-}" ]; then
@@ -74,7 +74,7 @@ if [ -z "${DRIVE_LOCKED:-}" ]; then
 fi
 unset DRIVE_LOCKED # or a driver started from inside a session would skip the lock
 
-cd "$(git rev-parse --show-toplevel)"
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
 STOP="$LOGS/STOP"
 rm -f "$STOP"
@@ -135,14 +135,17 @@ pi_outage() {
     grep -qiE '402 Payment Required|insufficient.?credit|out of credit|credit balance|rate.?limit|too many requests|overloaded|"(errorMessage|error)":"[^"]*(402|429|5[0-9][0-9])|ENOTFOUND|ECONNREFUSED|ECONNRESET|socket hang up' <<<"$tail_text"
 }
 
-# Gets this checkout onto an up-to-date main. A session can end mid-edit (the usage limit ends it at any moment): keep
-# what it left, out of the way; its committed work is on its drive/<n> branch, where the next session finds it.
+# Each iteration gets a new worktree. Preserve interrupted work for its owner.
+# Detached builders can outlive this session.
 update_main() {
-  if [ -n "$(git status --porcelain)" ]; then
-    git stash push -q --include-untracked -m "drive.sh: left uncommitted on $(git branch --show-current) before $(date -u +%FT%TZ)" &&
-      say "the last session left uncommitted changes: stashed (git stash list)"
-  fi
-  git switch -q main && git pull -q --rebase && pnpm install --frozen-lockfile --silent
+  local dir
+  # Do not share build outputs across iterations.
+  git fetch -q --no-write-fetch-head origin main &&
+    dir=$(mktemp -d "$LOGS/iteration.XXXXXXXX") &&
+    git worktree add -q --detach "$dir" origin/main &&
+    cd "$dir" &&
+    export TURBO_CACHE_DIR="$dir/.turbo/cache" &&
+    pnpm install --frozen-lockfile --silent
 }
 
 # One round of what needs no Claude session: merge the green PRs, then start one briefed build if there's room.
@@ -162,7 +165,7 @@ work_without_claude() {
   [ -n "$issue" ] || return 1
   say "  building #$issue"
   mkdir -p "$HOME/.pi/agent/runs"
-  setsid nohup pnpm pi:runs "$issue" >"$HOME/.pi/agent/runs/launch-$issue.log" 2>&1 </dev/null &
+  setsid nohup pnpm pi:runs "$issue" >"$HOME/.pi/agent/runs/launch-$issue-$$-$RANDOM.log" 2>&1 </dev/null &
 }
 
 # Waits $1 seconds, or until STOP, doing that work every 5 minutes (a minute after starting a build).
@@ -292,7 +295,7 @@ while [ ! -e "$STOP" ]; do
   if [ -n "$scope" ] && { [ "$scope" != "$failed_scope" ] || [ "$failures" -lt 2 ]; }; then
     session_claude "${DRIVE_REVIEW_MODEL:-opus}" \
       "/review-builds $scope. You were started by scripts/drive.sh: follow \"Run by the driver\"." "-review"
-    git pull -q --rebase
+    git fetch -q --no-write-fetch-head origin main
     if [ "$(review_scope)" != "$scope" ]; then
       say "review exit $code: landed"
     elif ! limited; then

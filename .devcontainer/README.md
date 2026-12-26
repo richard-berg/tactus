@@ -1,6 +1,8 @@
 # Agent sandbox
 
-Pi runs with no permission prompts, so cheap-model sessions run in this container. The container works in **its own clone** of the repo, on a Docker volume (`tactus-agent-workspace`), never in your host checkout. So Pi can't touch `C:\Code\tactus`, your other files, or your cached credentials, and the Windows and Linux `node_modules` never collide. Work reaches the host through git: a branch and a PR from the container, then a pull on the host once it's merged. The container has its own Docker engine for Testcontainers, and `.pi/extensions/guard/` adds path and git guards on top.
+Start every interactive editing session in a private worktree. From the launcher clone run `dir=$(bash scripts/agent-worktree.sh pi/41) && cd "$dir" && pnpm install --frozen-lockfile && pi` for issue 41. Use `bash scripts/agent-worktree.sh` for a general task. Verify the directory and branch on resume. GitHub is the only handoff. Never deploy or clean another session’s worktree.
+
+Pi runs with no permission prompts, so cheap-model sessions run in this container. The container works in **its own clone** of the repo, on a Docker volume (`tactus-agent-workspace`), never in your host checkout. So Pi can't touch `C:\Code\tactus`, your other files, or your cached credentials, and the Windows and Linux `node_modules` never collide. Work reaches the host through git: a branch and a PR from the container, then a fresh worktree from GitHub after merge. The container has its own Docker engine for Testcontainers, and `.pi/extensions/guard/` adds path and git guards on top.
 
 ## Pre-push tests
 
@@ -18,22 +20,21 @@ No GitHub token is configured. **The container uses the GitHub credentials VS Co
 - git clones, pulls, and pushes through VS Code's forwarded helper;
 - `gh` is a wrapper (`/usr/local/bin/gh`) that asks the same helper for `GH_TOKEN` on every call, so it works in Pi's non-interactive shells however the terminal was opened. Nothing is stored.
 
-That's the operator's decision (2026-11-27): reuse the general token. Tactus's work is safe in-repo: a ruleset lets changes reach `main` only through a PR with green CI. No one can bypass that ruleset, so `gh pr merge --admin`, which a second ruleset needs (only an admin may update a branch, `renovate/**` aside), can't merge past a failing check. The token also reaches your other private repos. If that ever matters, give the container a fine-grained token for this repo only, by setting `GH_TOKEN` in `remoteEnv`. It can't edit user-owned Projects, so you'd set Status by hand.
+That's the operator's decision (2026-11-27): reuse the general token. Tactus's work is safe in-repo: a ruleset lets changes reach `main` only through a PR with green CI. If a ruleset refuses a merge, leave it to the operator. The token also reaches your other private repos. If that ever matters, give the container a fine-grained token for this repo only, by setting `GH_TOKEN` in `remoteEnv`. It can't edit user-owned Projects, so you'd set Status by hand.
 
 Because the credentials come from VS Code, **this container is VS Code-only**. With the `devcontainer` CLI, git and `gh` have no credentials (they fail fast; `GIT_TERMINAL_PROMPT=0`).
 
 ## Each session
 
 1. In VS Code on the host checkout, run **"Dev Containers: Reopen in Container"**. The first time, it builds the image, clones the repo into the volume, and runs `pnpm install`; that takes several minutes. Later attaches are quick.
-2. Open a terminal and run `pi`. On first launch, trust the project. Then run `/issue <n>`.
-3. Review diffs in the Source Control view. `/issue` asks before it pushes branch `pi/<n>` and opens a PR.
-4. `pnpm agent:merge` merges every green agent PR that matches its brief (`--dry-run` to look first). Then, on the host, `git pull` (and `pnpm install` if the lockfile changed).
+2. Start Pi in a new worktree as shown above and run `/issue <n>` there.
+3. Review diffs in the Source Control view. `/issue` asks before it pushes branch `pi/<n>-<id>` and opens a PR.
 
 To let it work on its own instead, see "Driving".
 
 ## Unattended runs
 
-`pnpm pi:runs <issue> [<issue> …]` builds briefed issues with nobody at the keyboard, one issue after another: one attempt, and one retry if the build fails (`--attempts 2` by default), each `pi -p` with `.pi/prompts/build.md`, in its own git worktree (`~/runs/<issue>-<k>`, branch `run/<issue>-<k>`). Run it in a terminal in this container with VS Code attached (git and `gh` borrow its credentials). Attempts never push; the runner pushes the one that passes as `pi/<issue>` and opens its PR (`--no-push` to skip that).
+`pnpm pi:runs <issue> [<issue> …]` builds briefed issues with nobody at the keyboard, one issue after another: one attempt, and one retry if the build fails (`--attempts 2` by default), each `pi -p` with `.pi/prompts/build.md`, in its own git worktree (`~/runs/<issue>-<unique>-<k>`, branch `pi/<issue>-<id>`). Run it in a terminal in this container with VS Code attached (git and `gh` borrow its credentials). Attempts never push; the runner pushes the one that passes as `pi/<issue>-<id>` and opens its PR (`--no-push` to skip that).
 - **The guard refuses instead of asking.** It lets a protected edit through only when the edit's text is exactly the brief's fenced text (`.pi/extensions/guard/brief.ts`), so a well-hardened brief needs no one, and anything else ends that attempt with a STOP.
 - When an attempt has finished (or hit `--timeout-min 45`), it's checked with `pnpm verify --all`, twice if the first run fails, since tests time out on a busy machine. It passes with one commit, a passing verify, and no question. If it failed, the retry starts afresh from the same commit, told why; if it stopped with a question, there's no retry until someone answers it. The summary (`~/.pi/agent/runs/<issue>-<time>/summary.txt`, with each attempt's final message beside it as `<k>.out`) links the PR, or says what to do next. Merge green PRs in batches with `pnpm agent:merge` (here or on the host), or let the driver; it checks each against its brief first (`scripts/review-check.ts`) and says when a strong-model batch review is due.
 - Sessions are in `~/.pi/agent/sessions/runs/<issue>/`, for `review-builds`.
@@ -44,18 +45,16 @@ To let it work on its own instead, see "Driving".
 |---|---|---|
 | `--attempts <n>` | 2 | The most attempts per issue. `1` means no retry. |
 | `--model <id>` | `deepseek-flash-latest` (`PI_BUILD_MODEL`, else `PI_MODEL`) | The model, as `<provider/model>`. |
-| `--fresh-eyes` | | Runs a second Pi session, with `.pi/prompts/fresh-eyes.md`, to review a passing build before it wins; `REVIEW: fix`, or no verdict in two tries, counts as that attempt failing; an outage doesn't. The Pi driver passes it. |
+| `--fresh-eyes` | | Publish the passing commit on a unique GitHub branch, then review that SHA in a separate detached worktree before opening the PR. Incompatible with `--no-push`. |
 | `--timeout-min <n>` | 45 | Stops an attempt after this many minutes. |
 | `--no-push` | | Leaves the passing build on its local branch, with no PR. |
 | `--dry-run` | | Prints the prompt without running Pi. |
-| `--clean <issue>` | | Builds nothing: removes that issue's worktrees and branches. Needed before building it again. |
-| `--keep <k>` | | With `--clean`: keeps attempt `k`. |
 
-- A SPEC QUESTION in an attempt's `<k>.out` goes to `/fix-spec <issue>` in Claude Code on the host; once the fixed spec is on `main`, clean up and run the retry with `--attempts 1`.
+- A SPEC QUESTION in an attempt's `<k>.out` goes to `/fix-spec <issue>` in Claude Code on the host; once the fixed spec is on `main`, run the retry with `--attempts 1`.
 - Pi model defaults: builds use `PI_BUILD_MODEL`, else `PI_MODEL`, else `deepseek-flash-latest`; fresh-eyes reviews use `PI_REVIEW_MODEL`, else `PI_MODEL`, else `deepseek-flash-latest`. Commits use the harness-and-model identity (`pi-deepseek-flash@jointactus.com` with the default).
 
 ## Merging
-`pnpm agent:merge` merges every open `pi/<n>` PR, in order, whose CI is green, that has no conflict, and that matches its brief, as one squashed commit, and sets the issue Done. It prints a HOLD line, with the reasons, for each one it leaves. Then it says how many builds have landed since the last strong-model review.
+`pnpm agent:merge` merges every open `pi/<n>-<id>` PR, in order, whose CI is green, that has no conflict, and that matches its brief, as one squashed commit, and sets the issue Done. It prints a HOLD line, with the reasons, for each one it leaves. Then it says how many builds have landed since the last strong-model review.
 - `--dry-run` prints what it would merge, and merges nothing.
 - `--drive-prs` also merges the driver's own green PRs (`drive/<n>`), which have no brief to check. It leaves drafts, conflicts, and any PR that is labeled, or whose issue is labeled, `needs-operator`, `needs-review`, or `external`. `drive.sh` uses it while Claude's usage limit lasts.
 - `--review-due` merges nothing and prints only the last review's commit (or `start`) when 10 builds have landed since, else nothing. `drive.sh` uses it.
@@ -104,7 +103,6 @@ touch ~/.tactus/drive/STOP            # stop after the current session
 
 ## Looking after the container
 
-**Inside the container, after pulling others' work:** `git pull --rebase && pnpm install --frozen-lockfile`. `/issue` pulls before it starts, but only you run `pnpm install`.
 
 **To start fresh** (for example, the clone is in a bad state): close the container window, then remove the container and its workspace volume in PowerShell on the host, and reopen. Any unpushed work in the clone is lost. Docker won't delete a volume while any container uses it, even a stopped one.
 ```powershell

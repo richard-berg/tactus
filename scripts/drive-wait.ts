@@ -52,7 +52,9 @@ export function overlap(
 export function launched(names: readonly string[]): Set<number> {
   return new Set(
     names.flatMap((name) => {
-      const n = /^(?:([1-9]\d*)-|launch-([1-9]\d*)\.log$)/.exec(name);
+      const n = /^(?:([1-9]\d*)-|launch-([1-9]\d*)(?:-\d+-\d+)?\.log$)/.exec(
+        name,
+      );
       return n ? [Number(n[1] ?? n[2])] : [];
     }),
   );

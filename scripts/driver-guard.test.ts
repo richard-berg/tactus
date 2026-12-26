@@ -22,8 +22,7 @@ test("the driver's ordinary work is allowed", () => {
     'git pull --rebase',
     'gh pr create --base main --head drive/145 --title "x" --body "Closes #145"',
     'gh pr checks 12 --watch',
-    // --admin passes the branch lock only: no one can bypass the CI ruleset (scripts/agent-merge.ts, mergeArgs).
-    'gh pr merge 12 --squash --admin --subject "app: scaffold (#145)" --delete-branch',
+    'gh pr merge 12 --squash --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --subject "app: scaffold (#145)"',
     'gh issue comment 145 --body x',
     'gh issue edit 145 --add-label needs-operator',
     'gh api -X POST repos/richard-berg/tactus/issues/145/sub_issues -F sub_issue_id=1',
@@ -36,6 +35,10 @@ test("the driver's ordinary work is allowed", () => {
 
 test('main, force, and skipped checks are refused', () => {
   for (const command of [
+    'git switch --ignore-other-worktrees topic',
+    'git stash push',
+    'gh workflow run deploy.yml',
+    'gh pr merge 12 --squash --admin --delete-branch',
     'git push',
     'git push origin main',
     'git push origin HEAD:main',
@@ -177,7 +180,7 @@ test("a Pi driver can't change its own controls, or security-sensitive code, eve
     'echo x > docs/a.md',
     'echo x > apps/api/src/a.ts',
     'pnpm add zod',
-    'gh pr merge 12 --rebase',
+    'gh pr merge 12 --squash --match-head-commit cccccccccccccccccccccccccccccccccccccccc',
   ])
     expect(decide(command, PI).action, command).toBe('allow');
 });
@@ -292,7 +295,7 @@ test("the Pi guard, in a driver's session, refuses the push of a locked change h
 
 test('a merge runs on its own, after checks read whole (#156)', () => {
   for (const command of [
-    'cd /workspaces/tactus && gh pr merge 12 --rebase --delete-branch',
+    'cd /workspaces/tactus && gh pr merge 12 --squash --match-head-commit bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
     'gh pr checks 12',
   ])
     expect(act(command), command).toBe('allow');

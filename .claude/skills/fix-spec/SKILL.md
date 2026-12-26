@@ -5,6 +5,8 @@ argument-hint: <issue number> (then paste the builder's SPEC QUESTION block)
 model: sonnet
 ---
 
+Follow AGENTS.md for every entry point. Before writing, verify that you own a private isolated worktree on a unique topic branch from GitHub. Never use the caller’s checkout or another agent’s tree. Use GitHub exclusively for handoffs and PR integration. Never deploy. A conflict holds only that PR. Leave its branch untouched and continue independent work.
+
 # Answer a builder's spec question
 
 A Light brief isn't proven against a reference build (`.claude/skills/harden-spec`), so a test bug can reach the builder. The builder then stops with a **SPEC QUESTION** block (`.pi/prompts/issue.md`): the test, the assertion, what it got, the code it depends on, and what it thinks is wrong. Your job is a quick, correct ruling, so the build continues. You are the cheap path: if the question turns out to need judgment beyond the brief, hand it up instead of deciding.
@@ -16,7 +18,7 @@ A Light brief isn't proven against a reference build (`.claude/skills/harden-spe
 - `.agents/skills/tactus-domain/SKILL.md` for the canonical function involved.
 
 ## 2. Reproduce, then rule
-Reproduce in a `git worktree` in your scratch directory (`git worktree add <scratch>/fix-<n> origin/main`, `pnpm install --frozen-lockfile`), never in the shared checkout: other sessions edit it. Rebuild just enough of the builder's code from the block, or probe the premise directly (a throwaway test). Then pick exactly one ruling:
+Reproduce in a `git worktree` in your scratch directory (`git worktree add --detach <scratch>/fix-<unique-id> origin/main`, `pnpm install --frozen-lockfile`), never in the shared checkout: use only your own isolated tree. Rebuild just enough of the builder's code from the block, or probe the premise directly (a throwaway test). Then pick exactly one ruling:
 
 | Ruling | When | What you do |
 |---|---|---|
@@ -27,7 +29,7 @@ Reproduce in a `git worktree` in your scratch directory (`git worktree add <scra
 
 ## 3. Land a fix (test or brief bug only)
 - Run the fixed spec in the worktree against whatever stub or partial code you rebuilt. It must still fail for an unbuilt feature, fail at the stub or its own assertion, and compile against the brief's Contracts.
-- Commit only `specs/<n>/` with explicit paths, as "Spec fix for #<n>: <what>", with the Co-Authored-By trailer, on branch `specs/<n>-fix`. Push it, open a PR, and merge it when CI is green. In a session with the operator, ask before pushing; the driver doesn't.
+- Commit only `specs/<n>/` with explicit paths, as "Spec fix for #<n>: <what>", with the Co-Authored-By trailer, on branch `specs/<n>-fix-<id>`. Push it, open a PR, and merge it when CI is green. In a session with the operator, ask before pushing; the driver doesn't.
 - Amend the brief: append to the issue body, under the brief, a line `**Amended <YYYY-MM-DD>:** <what changed and why>` (`gh issue view <n> --json body --jq .body > <scratch>/body.md`, edit, `gh issue edit <n> --body-file <scratch>/body.md`). Never rewrite the brief's text above it.
 - Remove the worktree.
 

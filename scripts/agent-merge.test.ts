@@ -15,6 +15,7 @@ import {
 import { commitIdentity } from './identity.ts';
 
 test("only a builder's pi/<n> branch is an agent PR", () => {
+  expect(branchIssue('pi/41-0011223344556677')).toBe(41);
   expect(branchIssue('pi/41')).toBe(41);
   expect(branchIssue('pi/41-old')).toBeUndefined();
   expect(branchIssue('run/41-1')).toBeUndefined();
@@ -67,7 +68,7 @@ test('merges a green, mergeable PR with no holding flags; holds anything else, s
     merge: true,
     why: 'green, and matches its brief',
   });
-  expect(verdict('green', 'UNKNOWN', []).merge).toBe(true);
+  expect(verdict('green', 'UNKNOWN', []).merge).toBe(false);
   expect(verdict('pending', 'MERGEABLE', [])).toEqual({
     merge: false,
     why: 'CI is pending',
@@ -150,14 +151,20 @@ test("the cadence counts rebased and squashed builds, once each, and nobody else
 });
 
 test("a merge squashes, and keeps the title ending in the issue's number", () => {
-  expect(mergeArgs({ number: 460, title: 'scale: rounding (#41)' })).toEqual([
+  expect(
+    mergeArgs({
+      number: 460,
+      headRefOid: 'abc',
+      title: 'scale: rounding (#41)',
+    }),
+  ).toEqual([
     'pr',
     'merge',
     '460',
     '--squash',
-    '--admin',
+    '--match-head-commit',
+    'abc',
     '--subject',
     'scale: rounding (#41)',
-    '--delete-branch',
   ]);
 });

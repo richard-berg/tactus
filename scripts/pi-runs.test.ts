@@ -36,7 +36,7 @@ test('the summary names the build that passed and how to land it', () => {
   const runs = [attempt(1, { verifyOk: false }), attempt(2)];
   const won = summary(41, runs, 2);
   expect(won).toContain('Winner: attempt 2 (run/41-2)');
-  expect(won).toContain('git push origin run/41-2:pi/41');
+  expect(won).toContain('new unique pi/41-<id> branch');
   expect(
     summary(41, runs, 2, 'Pushed as pi/41: https://github.com/o/r/pull/9'),
   ).toContain('Pushed as pi/41: https://');
@@ -138,6 +138,9 @@ test("a fresh-eyes review: an outage isn't a rejection, silence is, and the revi
     writeFileSync(join(dir, 'a.ts'), 'built\n');
     git('add', 'a.ts');
     git('commit', '-qm', 'the build');
+    git('init', '--bare', '-q', 'remote.git');
+    git('remote', 'add', 'origin', join(dir, 'remote.git'));
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), 'remote.git/\n');
     const built = git('rev-parse', 'HEAD');
     const review = (
       session: (
@@ -165,17 +168,17 @@ test("a fresh-eyes review: an outage isn't a rejection, silence is, and the revi
       'gave no verdict',
     );
 
-    const meddle = () => {
-      writeFileSync(join(dir, 'a.ts'), "the reviewer's\n");
-      git('commit', '-qam', 'a fix nobody checked');
-      git('switch', '-qc', 'elsewhere');
+    const meddle = (_n: number, isolated: string) => {
+      expect(isolated).not.toBe(dir);
+      expect(readFileSync(join(isolated, 'a.ts'), 'utf8')).toBe('built\n');
+      writeFileSync(join(isolated, 'a.ts'), 'review probe\n');
       return Promise.resolve({
         text: 'REVIEW: pass',
         outage: false,
         timedOut: false,
       });
     };
-    expect((await review(meddle)).rejected).toBe('');
+    expect((await freshEyesReview(dir, 'run/41-1', meddle)).rejected).toBe('');
     expect(git('rev-parse', 'run/41-1')).toBe(built);
     expect(git('branch', '--show-current')).toBe('run/41-1');
     expect(git('status', '--porcelain')).toBe('');

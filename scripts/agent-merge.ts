@@ -45,19 +45,22 @@ export function countBuilds(log: string): number {
 
 /**
  * `gh` arguments that land a PR as one commit. The subject is given because GitHub's own adds the PR's number.
- * --admin is for the ruleset "apps: only renovate branches", which lets only an admin update a branch: without it, gh
- * refuses. It can't merge past CI while the ruleset that requires CI has no bypass, so never give that one a bypass.
+ * Bind the GitHub merge to the checked head. Never switch or delete a local branch.
  */
-export function mergeArgs(pr: { number: number; title: string }): string[] {
+export function mergeArgs(pr: {
+  number: number;
+  title: string;
+  headRefOid: string;
+}): string[] {
   return [
     'pr',
     'merge',
     String(pr.number),
     '--squash',
-    '--admin',
+    '--match-head-commit',
+    pr.headRefOid,
     '--subject',
     pr.title,
-    '--delete-branch',
   ];
 }
 
@@ -74,7 +77,7 @@ export interface Check {
 
 /** The issue a builder's branch is for: pi/41 → 41; undefined for any other branch. */
 export function branchIssue(head: string): number | undefined {
-  const m = /^pi\/([1-9]\d*)$/.exec(head);
+  const m = /^pi\/([1-9]\d*)(?:-[a-f0-9]{16})?$/.exec(head);
   return m ? Number(m[1]) : undefined;
 }
 
@@ -130,10 +133,13 @@ export function verdict(
   holding: readonly Finding[],
 ): { merge: boolean; why: string } {
   if (ci !== 'green') return { merge: false, why: `CI is ${ci}` };
-  if (mergeable === 'CONFLICTING')
+  if (mergeable !== 'MERGEABLE')
     return {
       merge: false,
-      why: 'conflicts with main: rebuild it, or rebase pi/<n>',
+      why:
+        mergeable === 'CONFLICTING'
+          ? 'conflicts with main'
+          : 'waiting for mergeability',
     };
   if (holding.length > 0)
     return {
@@ -155,14 +161,21 @@ export function driveVerdict(
   if (waits.length > 0)
     return { merge: false, why: `labeled ${waits.join(', ')}` };
   if (ci !== 'green') return { merge: false, why: `CI is ${ci}` };
-  if (mergeable === 'CONFLICTING')
-    return { merge: false, why: 'conflicts with main' };
+  if (mergeable !== 'MERGEABLE')
+    return {
+      merge: false,
+      why:
+        mergeable === 'CONFLICTING'
+          ? 'conflicts with main'
+          : 'waiting for mergeability',
+    };
   return { merge: true, why: 'green' };
 }
 
 interface Pr {
   number: number;
   title: string;
+  baseRefName: string;
   headRefName: string;
   headRefOid: string;
   mergeable: string;
@@ -221,7 +234,7 @@ function land(
 
 function main(): number {
   const dryRun = process.argv.includes('--dry-run');
-  run('git', ['fetch', '-q', 'origin']);
+  run('git', ['fetch', '-q', '--no-write-fetch-head', 'origin']);
   if (process.argv.includes('--review-due')) {
     const { builds, last } = sinceReview();
     const due = reviewDue(builds, last);
@@ -238,18 +251,24 @@ function main(): number {
         '--limit',
         '100',
         '--json',
-        'number,title,headRefName,headRefOid,mergeable,isDraft,isCrossRepository,labels,statusCheckRollup',
+        'number,title,baseRefName,headRefName,headRefOid,mergeable,isDraft,isCrossRepository,labels,statusCheckRollup',
       ]),
     ) as Pr[]
   )
     // A fork can name its branch pi/<n> too.
-    .filter((p) => !p.isCrossRepository)
+    .filter((p) => !p.isCrossRepository && p.baseRefName === 'main')
     .sort((a, b) => a.number - b.number);
   const prs = listed.filter((p) => branchIssue(p.headRefName) !== undefined);
   if (prs.length === 0) process.stdout.write('No open agent PRs (pi/<n>).\n');
 
   for (const pr of prs) {
     const issue = branchIssue(pr.headRefName) ?? 0;
+    if (pr.isDraft || pr.mergeable !== 'MERGEABLE') {
+      process.stdout.write(
+        `HOLD  PR #${String(pr.number)}: ${pr.isDraft ? 'draft' : pr.mergeable}\n`,
+      );
+      continue;
+    }
     const findings = checkCommit(issue, pr.headRefOid, { preMerge: true });
     const holding =
       findings === undefined
@@ -305,7 +324,7 @@ function main(): number {
   }
 
   // The review cadence. In the container, scripts/drive.sh starts the review itself.
-  run('git', ['fetch', '-q', 'origin']);
+  run('git', ['fetch', '-q', '--no-write-fetch-head', 'origin']);
   const { builds, last } = sinceReview();
   process.stdout.write(
     `\n${String(builds)} build(s) by Pi or the driver on main since the last review${last ? ` (${last.slice(0, 7)})` : ''}.` +

@@ -2,6 +2,9 @@
 description: "Fresh-eyes Pi review of one build before its PR (scripts/pi-runs.ts --fresh-eyes; not a strong-model review)"
 argument-hint: <issue number>
 ---
+
+Follow AGENTS.md for every entry point. Before writing, verify that you own a private isolated worktree detached at the exact reviewed SHA from GitHub. Never use the caller’s checkout or another agent’s tree. Use GitHub exclusively for handoffs and PR integration. Never deploy. A conflict holds only that PR. Leave its branch untouched and continue independent work.
+
 Review the build of issue #$1 on branch `$BRANCH` in worktree `$WORKTREE`, with fresh eyes, before it becomes a PR.
 
 Read `.claude/agents/build-reviewer.md` now, in full, and follow it exactly, with these changes, which win over it:

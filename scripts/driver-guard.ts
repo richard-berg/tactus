@@ -21,6 +21,10 @@ const REPO = 'richard-berg/tactus';
 /** Never allowed for the driver: [pattern, why]. */
 const REFUSED: readonly [RegExp, string][] = [
   [
+    /\bgh\s+pr\s+merge\b(?![^\n;&|]*--match-head-commit\s+[0-9a-f]{40}\b)/,
+    'merge only the verified GitHub head',
+  ],
+  [
     /\bgit\s+push\b[^\n]*(--force|\s-f\b|\s\+\S|--mirror|--delete|\s-d\b)/,
     'force-push and remote deletes rewrite shared history',
   ],

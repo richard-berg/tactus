@@ -2,24 +2,18 @@
 // clone's root, with VS Code attached (git and gh borrow its credentials):
 //   pnpm pi:runs <issue> [<issue> …] [--attempts 2] [--model <id>] [--timeout-min 45] [--no-push] [--dry-run]
 //                [--fresh-eyes]
-//   pnpm pi:runs --clean <issue> [--keep <attempt>]
 // One attempt, then one retry that is told why the first failed (scripts/builder.ts). An attempt is `pi -p` with
-// .pi/prompts/build.md in its own git worktree (~/runs/<issue>-<k>, branch run/<issue>-<k>). The guard refuses every
+// .pi/prompts/build.md in its own git worktree (~/runs/<issue>-<unique>-<k>, branch pi/<issue>-<id>). The guard refuses every
 // protected edit whose text isn't exactly the brief's (TACTUS_BRIEF_FILE). It wins with one commit, a passing
-// `pnpm verify --all`, and no stop, and is pushed as pi/<issue> with a PR (unless --no-push), for `pnpm agent:merge`.
+// `pnpm verify --all`, and no stop, and is pushed as pi/<issue>-<id> with a PR (unless --no-push), for `pnpm agent:merge`.
 // With --fresh-eyes (the Pi driver's default), a second Pi session reviews a passing build before it wins. `REVIEW: fix`,
 // or no verdict in two tries, counts as that attempt failing; an outage doesn't. The reviewer uses PI_REVIEW_MODEL, else PI_MODEL, else
 // deepseek-flash-latest. The build model defaults to PI_BUILD_MODEL, else PI_MODEL, else deepseek-flash-latest.
 // An attempt that stops with a question isn't retried here: a retry can't help until the brief is fixed, so whoever
 // fixes it starts the retry with --attempts 1. Several issues run one after another.
 // Sessions go to ~/.pi/agent/sessions/runs/<issue>/, on the persisted volume, for review-builds.
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SystemClock } from '../packages/clock/src/index.ts';
@@ -63,15 +57,14 @@ export function summary(
       lines.push(
         `Winner: attempt ${String(last.k)} (${last.branch}), session in ${last.sessionDir}`,
         landing ??
-          `Not pushed (--no-push). To open its PR: git push origin ${last.branch}:pi/${n}, then gh pr create --base main --head pi/${n} --fill`,
-        'CI runs on the PR; the operator merges green PRs with `pnpm agent:merge` on the host. Clean up the worktrees with:',
-        `  pnpm pi:runs --clean ${n}`,
+          `Not pushed (--no-push). To open its PR: publish only the verified SHA on a new unique pi/${n}-<id> branch, then open a GitHub PR`,
+        'CI runs on the PR; the operator merges green PRs with `pnpm agent:merge` on the host.',
       );
       break;
     case 'outage':
       lines.push(
         'OUTAGE: the model never got to work, or was cut off (out of OpenRouter credit, or the provider is down). This',
-        `isn't a failed build, and uses up no attempt: once it's back, pnpm pi:runs --clean ${n}, and run it again.`,
+        `isn't a failed build, and uses up no attempt: once it's back, run it again.`,
       );
       break;
     case 'stopped':
@@ -79,7 +72,7 @@ export function summary(
         `STOPPED with a question: read ${String(last.k)}.out beside this file. A SPEC QUESTION goes to /fix-spec; anything`,
         'else is a brief gap.',
         last.k < allowed
-          ? `The retry is still unused: fix the brief, then pnpm pi:runs --clean ${n}, and pnpm pi:runs ${n} --attempts 1.`
+          ? `The retry is still unused: fix the brief, then pnpm pi:runs ${n} --attempts 1.`
           : 'No attempt is left: ESCALATE it (label needs-review).',
       );
       break;
@@ -98,22 +91,6 @@ function option(args: string[], name: string): string | undefined {
   return at >= 0 ? args[at + 1] : undefined;
 }
 
-function clean(issue: number, keep: number | undefined): void {
-  const runs = join(homedir(), 'runs');
-  for (const name of existsSync(runs) ? readdirSync(runs) : []) {
-    const k = Number(new RegExp(`^${String(issue)}-(\\d+)$`).exec(name)?.[1]);
-    if (!Number.isInteger(k) || k === keep) continue;
-    sh('git', ['worktree', 'remove', '--force', join(runs, name)]);
-    try {
-      sh('git', ['branch', '-D', `run/${String(issue)}-${String(k)}`]);
-    } catch {
-      // Already gone.
-    }
-    process.stdout.write(`removed attempt ${String(k)}\n`);
-  }
-  sh('git', ['worktree', 'prune']);
-}
-
 interface Options {
   attempts: number;
   model: string | undefined;
@@ -129,27 +106,55 @@ export function reviewVerdict(text: string): 'pass' | 'fix' | 'none' {
   return /^\W*REVIEW:\W*pass\W*$/im.test(text) ? 'pass' : 'none';
 }
 
-/**
- * Reviews the commit checked out in `dir`: why it's rejected ("" when it passes), and whether the model was out, which
- * says nothing about the build. The reviewer has a shell, and `pnpm verify` ran before it, so whatever it did to the
- * branch is undone: what's pushed is the commit that passed.
- */
+function remoteHead(branch: string, dir: string): string {
+  return (
+    sh(
+      'git',
+      ['ls-remote', '--exit-code', 'origin', 'refs/heads/' + branch],
+      dir,
+    ).split('\t')[0] ?? ''
+  );
+}
+
+/** Review only a verified GitHub head, in a fresh detached worktree for each pass. */
 export async function freshEyesReview(
   dir: string,
   branch: string,
   session: (
     k: number,
+    isolated: string,
   ) => Promise<Pick<Session, 'text' | 'outage' | 'timedOut'>>,
 ): Promise<{ rejected: string; outage: boolean }> {
   const head = sh('git', ['rev-parse', 'HEAD'], dir);
-  let review = await session(1);
+  if (
+    sh('git', ['branch', '--show-current'], dir) !== branch ||
+    sh('git', ['status', '--porcelain'], dir)
+  )
+    throw new Error('Build changed');
+  sh('git', ['push', 'origin', head + ':refs/heads/' + branch], dir);
+  const reviewOnce = async (n: number) => {
+    if (remoteHead(branch, dir) !== head)
+      throw new Error('GitHub head changed');
+    const isolated = dir + '-review-' + randomBytes(8).toString('hex');
+    sh('git', ['worktree', 'add', '--detach', '-q', isolated, head], dir);
+    try {
+      return await session(n, isolated);
+    } finally {
+      sh('git', ['worktree', 'remove', '--force', isolated], dir);
+    }
+  };
+  let review = await reviewOnce(1);
   if (
     !review.outage &&
     !review.timedOut &&
     reviewVerdict(review.text) === 'none'
   )
-    review = await session(2);
-  sh('git', ['checkout', '-q', '-f', '-B', branch, head], dir);
+    review = await reviewOnce(2);
+  if (
+    sh('git', ['rev-parse', 'HEAD'], dir) !== head ||
+    remoteHead(branch, dir) !== head
+  )
+    throw new Error('Reviewed head changed');
   const said = review.text.trim();
   if (review.outage)
     return {
@@ -202,16 +207,24 @@ export function issuesIn(args: readonly string[]): number[] {
   return issues;
 }
 
-/** Pushes the winner as pi/<issue>, opens its PR, and returns the summary's line about it. */
+/** Pushes the winner as pi/<issue>-<id>, opens its PR, and returns the summary's line about it. */
 function land(
   issue: number,
   winner: Attempt,
   runDir: string,
   freshEyes: boolean,
 ): string {
-  const head = `pi/${String(issue)}`;
+  const head = winner.branch;
   try {
-    sh('git', ['push', 'origin', `${winner.branch}:refs/heads/${head}`]);
+    const sha = sh('git', ['rev-parse', 'HEAD'], winner.dir);
+    if (
+      sh('git', ['branch', '--show-current'], winner.dir) !== head ||
+      sh('git', ['status', '--porcelain'], winner.dir)
+    )
+      throw new Error('Build changed');
+    if (!freshEyes) sh('git', ['push', 'origin', sha + ':refs/heads/' + head]);
+    if (remoteHead(head, winner.dir) !== sha)
+      throw new Error('GitHub head changed');
     const title = titleOf(
       sh('git', ['log', '-1', '--format=%B', winner.branch]),
     );
@@ -248,7 +261,7 @@ function land(
     }
     return `Pushed as ${head}: ${url}`;
   } catch (error) {
-    return `Couldn't push or open the PR (${String(error).split('\n')[0] ?? ''}). By hand: git push origin ${winner.branch}:${head}, then gh pr create --base main --head ${head} --fill`;
+    return `Couldn't push or open the PR (${String(error).split('\n')[0] ?? ''}). Inspect the GitHub head before any retry.`;
   }
 }
 
@@ -275,12 +288,13 @@ async function runIssue(
     );
     return 1;
   }
-  sh('git', ['fetch', '-q', 'origin']);
-  const stamp = new SystemClock()
+  sh('git', ['fetch', '-q', '--no-write-fetch-head', 'origin']);
+  const timestamp = new SystemClock()
     .now()
     .toString({ smallestUnit: 'second' })
     .replace(/:/g, '-')
     .slice(0, 19);
+  const stamp = timestamp + '-' + randomBytes(8).toString('hex');
   const runDir = join(
     homedir(),
     '.pi',
@@ -305,6 +319,7 @@ async function runIssue(
   const identity = commitIdentity('pi', model, 'agent');
   const buildEnv: NodeJS.ProcessEnv = {
     ...process.env,
+    TURBO_CACHE_DIR: join(runDir, 'cache'),
     TACTUS_BRIEF_FILE: briefFile,
     GIT_AUTHOR_NAME: identity.name,
     GIT_AUTHOR_EMAIL: identity.email,
@@ -317,24 +332,22 @@ async function runIssue(
     ? readFileSync('.pi/prompts/fresh-eyes.md', 'utf8')
     : '';
 
-  const name = (k: number) => `${String(issue)}-${String(k)}`;
+  const name = (k: number) => `${String(issue)}-${stamp}-${String(k)}`;
   const sessions = join(homedir(), '.pi', 'agent', 'sessions');
   const dirOf = (k: number) => join(homedir(), 'runs', name(k));
-  for (let k = 1; k <= attempts; k++) {
-    if (!existsSync(dirOf(k))) continue;
-    process.stderr.write(
-      `${dirOf(k)} exists from an earlier run: pnpm pi:runs --clean ${String(issue)}\n`,
-    );
-    return 1;
-  }
+  if (freshEyes && !opts.push && !dryRun)
+    throw new Error('Fresh-eyes handoff requires GitHub publication');
   // A retry starts from the same commit as the first attempt, whatever lands on main meanwhile.
   const base = sh('git', ['rev-parse', 'origin/main']);
+  const branchOf = () =>
+    `pi/${String(issue)}-${randomBytes(8).toString('hex')}`;
   if (dryRun) {
+    const preview = branchOf();
     process.stdout.write(
-      `attempt 1: pi in ${dirOf(1)} on run/${name(1)}, from ${base.slice(0, 7)}\n`,
+      `attempt 1: pi in ${dirOf(1)} on ${preview}, from ${base.slice(0, 7)}\n`,
     );
     process.stdout.write(
-      `prompt:\n${promptFor(template, issue, briefFile, `run/${name(1)}`)}\ndry run: nothing ran.\n`,
+      `prompt:\n${promptFor(template, issue, briefFile, preview)}\ndry run: nothing ran.\n`,
     );
     return 0;
   }
@@ -358,7 +371,7 @@ async function runIssue(
   const runs = await build(
     (k, note) => {
       const dir = dirOf(k);
-      const branch = `run/${name(k)}`;
+      const branch = branchOf();
       sh('git', ['worktree', 'add', '-q', '-b', branch, dir, base]);
       sh(
         'pnpm',
@@ -385,13 +398,23 @@ async function runIssue(
           ...(freshEyes
             ? {
                 review: () =>
-                  freshEyesReview(dir, branch, async (n) => {
+                  freshEyesReview(dir, branch, async (n, isolated) => {
+                    sh(
+                      'pnpm',
+                      [
+                        'install',
+                        '--frozen-lockfile',
+                        '--prefer-offline',
+                        '--silent',
+                      ],
+                      isolated,
+                    );
                     const file = `${String(k)}.review${n === 1 ? '' : `-${String(n)}`}`;
                     const review = await runSession(
                       { harness: 'pi', id: reviewModel },
-                      reviewPromptFor(reviewTemplate, issue, branch, dir),
+                      reviewPromptFor(reviewTemplate, issue, branch, isolated),
                       {
-                        cwd: dir,
+                        cwd: isolated,
                         sessionDir: join(
                           sessions,
                           'reviews',
@@ -425,12 +448,10 @@ async function runIssue(
 
 async function main(): Promise<number> {
   const args = process.argv.slice(2);
-  const cleanArg = option(args, '--clean');
-  if (cleanArg !== undefined) {
-    const keep = option(args, '--keep');
-    clean(Number(cleanArg), keep === undefined ? undefined : Number(keep));
-    return 0;
-  }
+  if (args.includes('--clean'))
+    throw new Error(
+      'Issue-wide cleanup is unsafe. Retire only your own inactive worktree.',
+    );
   const issues = issuesIn(args);
   if (issues.length === 0) {
     process.stderr.write(

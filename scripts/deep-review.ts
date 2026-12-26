@@ -151,7 +151,7 @@ const run = (cmd: string, args: string[]) =>
 
 /** Reads the queue, adding the PRs that merged since it was last read. */
 function sync(): Entry[] {
-  run('git', ['fetch', '-q', 'origin']);
+  run('git', ['fetch', '-q', '--no-write-fetch-head', 'origin']);
   // The queue starts after the commit that added this script.
   const start = run('git', [
     'log',

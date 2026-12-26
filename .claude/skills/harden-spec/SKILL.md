@@ -4,6 +4,8 @@ description: 'Turn a Ready Tactus issue into an Agent brief that a cheap model (
 argument-hint: <issue number> [more issue numbers]
 ---
 
+Follow AGENTS.md for every entry point. Before writing, verify that you own a private isolated worktree on a unique topic branch from GitHub. Never use the caller’s checkout or another agent’s tree. Use GitHub exclusively for handoffs and PR integration. Never deploy. A conflict holds only that PR. Leave its branch untouched and continue independent work.
+
 # Harden a spec for a cheap builder
 
 The builder will be a cheap model. Assume it:
@@ -36,7 +38,7 @@ Honest-onions found that a cheap model builds well from a goal, a contract, and 
 ## Run by the driver
 When `/drive` runs this skill, nobody is there to say yes (ADR-020, "The driver"):
 - Skip every "show the operator" and "get a yes". A conflict with an ADR, or a decision that is the operator's, goes to a `needs-operator` label on the issue with your question; then brief something else.
-- Land the specs through a PR from branch `specs/<n>-<m>`, merged when CI is green, before you add the briefs to the issues.
+- Land the specs through a PR from branch `specs/<n>-<m>-<id>`, merged when CI is green, before you add the briefs to the issues.
 - `packages/audience/`, `apps/api/src/auth/`, `infra/`, and the harness are refused to an unattended Pi, whatever the brief says: don't brief those issues.
 
 # The Full tier
@@ -135,10 +137,10 @@ Also give the builder **exact SQL** for every custom migration, and **exact text
 
 ## 7. Land the brief
 - Show the operator the brief and the test list, and get a yes before writing to GitHub.
-- Commit `specs/<n>/` as "Acceptance tests for #<n> (agent brief)", with the Co-Authored-By trailer, on branch `specs/<n>`, and merge it through a PR once CI is green.
+- Commit `specs/<n>/` as "Acceptance tests for #<n> (agent brief)", with the Co-Authored-By trailer, on branch `specs/<n>-<id>`, and merge it through a PR once CI is green.
 - Append the brief: `gh issue view <n> --json body --jq .body > /tmp/body.md`, append the brief file, then `gh issue edit <n> --body-file /tmp/body.md --add-label agent-brief`.
 - Tell the operator what you decided and which traps you think are most likely, in a few lines.
-- If you amend a brief after a builder has started on it, the builder won't re-read the issue. Give the operator the exact change as a message to paste into the builder's session.
+- If you amend a brief after a builder has started on it, the builder won't re-read the issue. Record the update on GitHub and request a fresh build of the new revision.
 
 ## Writing style for briefs
 - Imperative, concrete, one fact per bullet. Name files and symbols in backticks. No "consider", "ideally", "if appropriate", or "as needed".

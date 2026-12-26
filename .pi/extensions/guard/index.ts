@@ -157,6 +157,29 @@ export default function guard(pi: ExtensionAPI) {
   });
 
   pi.on('tool_call', async (event, ctx) => {
+    // A shared devcontainer clone is a launcher, never an editing surface.
+    if (['write', 'edit', 'bash', 'powershell'].includes(event.toolName)) {
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
+      if (
+        git('remote') &&
+        (git('rev-parse', '--absolute-git-dir') ===
+          git('rev-parse', '--path-format=absolute', '--git-common-dir') ||
+          git('branch', '--show-current') === 'main')
+      )
+        return {
+          block: true,
+          reason:
+            'Start Pi in a private linked worktree from scripts/agent-worktree.sh.',
+        };
+      if (
+        (event.toolName === 'write' || event.toolName === 'edit') &&
+        'path' in event.input &&
+        typeof event.input.path === 'string' &&
+        repoPath(event.input.path).startsWith('../')
+      )
+        return { block: true, reason: 'Stay inside the assigned worktree.' };
+    }
     const input = event.input as {
       path?: string;
       command?: string;

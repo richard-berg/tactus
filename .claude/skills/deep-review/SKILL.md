@@ -4,6 +4,8 @@ description: 'Go through the deep-review queue with the operator: merged PRs tha
 argument-hint: "[PR number]"
 ---
 
+Follow AGENTS.md for every entry point. Before writing, verify that you own a private isolated worktree on a unique topic branch from GitHub. Never use the caller’s checkout or another agent’s tree. Use GitHub exclusively for handoffs and PR integration. Never deploy. A conflict holds only that PR. Leave its branch untouched and continue independent work.
+
 # Interview the operator on a sensitive change
 
 The driver merges everything that's green (ADR-020, "Deep reviews"), so this conversation is the operator's review of the changes ADR-021 cares about. Only run it with the operator there: `scripts/driver-guard.ts` refuses its last step to the driver.

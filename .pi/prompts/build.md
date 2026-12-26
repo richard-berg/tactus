@@ -4,6 +4,8 @@ argument-hint: <issue number>
 ---
 Build GitHub issue #$1, **unattended**. You're in a git worktree of your own. If this build fails its checks, at most one retry follows. Nobody is watching this session, and nobody can answer a question until it ends.
 
+Verify the assigned isolated worktree and branch before writing. Stay inside this build. Never deploy or synchronize with another checkout. Leave GitHub handoff and PR integration to the runner.
+
 Read `.pi/prompts/issue.md` now, in full, and follow it exactly, with these changes, which win over it:
 
 1. **Step 1:** skip the queue check and the status change: the runner did both. The brief is the issue body at the end of `$BRIEF_FILE` (from `## Agent brief` on); read it there. Use `gh issue view $1 --comments` only if the brief points to a comment.
