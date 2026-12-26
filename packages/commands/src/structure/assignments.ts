@@ -16,7 +16,7 @@ import {
   type InstantRange,
 } from '@tactus/db';
 import { AssignSectionInput } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
@@ -31,9 +31,9 @@ type Key = { orgId: string; orgPersonId: string; ensembleId: string };
 /**
  * Checks that the OrgPerson and ensemble exist (`CommandNotFound`), and that the section, if any,
  * exists, is in the ensemble (`ensemble_mismatch`), and isn't retired at or before `from`
- * (`section_retired`).
+ * (`section_retired`). Serializes assignments and history inserts for the same timeline.
  */
-async function checkAssignment(
+async function checkAndLockAssignment(
   tx: CommandTx,
   key: Key,
   sectionId: string | null,
@@ -41,6 +41,16 @@ async function checkAssignment(
 ): Promise<void> {
   await requireOrgPerson(tx, key.orgId, key.orgPersonId);
   await findEnsemble(tx, key.orgId, key.ensembleId);
+
+  // Lock before reading, even for a first assignment. The next statement sees the previous
+  // commit without assigning a transaction ID to a no-op (invariant 41). As for roster entries,
+  // limit a single-transaction seed to 256 advisory locks per org.
+  const namespace = `tactus.section_assignment:${key.orgId.toLowerCase()}`;
+  const pair = `${key.orgPersonId}:${key.ensembleId}`.toLowerCase();
+  await tx.execute(sql`
+    select pg_advisory_xact_lock(hashtext(${namespace}::text), hashtext(${pair}::text) & 255)
+  `);
+
   if (sectionId === null) return;
   const target = await findSection(tx, key.orgId, sectionId);
   if (target.ensembleId !== key.ensembleId) {
@@ -74,7 +84,7 @@ async function sectionAt(
   return row?.sectionId ?? null;
 }
 
-/** The key's open assignment, read without locking. */
+/** The key's open assignment, read without a row lock. */
 async function openAssignment(
   tx: CommandTx,
   key: Key,
@@ -101,8 +111,9 @@ async function openAssignment(
  * onward, with `replaceFact()`: it closes the current assignment at `at`, deletes the key's
  * assignments that start after `at` (C6), and opens `[at, )`. `sectionId: null` only closes the
  * current assignment (`closeFact()`). Emits one `section.assigned` with the section before and
- * after. The same section as the current one changes nothing and emits nothing. `at` inside a
- * closed past assignment fails with `fact_overlap` (corrections are a later task).
+ * after. An open assignment to the same section starting at or before `at` changes nothing
+ * and emits nothing. `at` inside a closed past assignment fails with `fact_overlap` (corrections
+ * are a later task).
  */
 export async function assignSection(
   tx: CommandTx,
@@ -117,15 +128,14 @@ export async function assignSection(
   const at = truncateInstant(
     input.at === undefined ? ctx.now : Temporal.Instant.from(input.at),
   );
-  await checkAssignment(tx, key, input.sectionId, at);
-  // The fact helpers lock the key's rows, which assigns a transaction ID, so a no-op is found
-  // first: invariant 41 would refuse a write-free lock without an event.
+  await checkAndLockAssignment(tx, key, input.sectionId, at);
+  // Check for a no-op before the fact helpers take row locks (invariant 41).
   const open = await openAssignment(tx, key);
   const unchanged =
     input.sectionId === null
       ? open === undefined
       : open?.sectionId === input.sectionId &&
-        Temporal.Instant.compare(open.from, at) < 0;
+        Temporal.Instant.compare(open.from, at) <= 0;
   if (unchanged) return { changed: false, sectionAssignmentId: null };
   const fromSectionId = await sectionAt(tx, key, at);
   let sectionAssignmentId: string | null = null;
@@ -143,8 +153,6 @@ export async function assignSection(
     });
     changed = replaced.changed;
   }
-  // Only when a concurrent command made the same change first. The rows are locked by then, so
-  // runCommand() refuses with CommandWithoutEventError and the caller can retry.
   if (!changed) return { changed: false, sectionAssignmentId: null };
   await tx.emit({
     type: 'section.assigned',
@@ -191,7 +199,7 @@ export async function recordSectionHistory(
     ensembleId: input.ensembleId,
   };
   const from = truncateInstant(input.validDuring.from);
-  await checkAssignment(tx, key, input.sectionId, from);
+  await checkAndLockAssignment(tx, key, input.sectionId, from);
   const sectionAssignmentId = uuidv7(ctx.clock);
   await openFact(tx, sectionAssignment, {
     ...key,

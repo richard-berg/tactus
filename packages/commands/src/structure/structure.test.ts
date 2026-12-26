@@ -1,7 +1,11 @@
 // Structure commands (#31), run through runCommand() as tactus_app after seedStructure().
 import { Temporal } from '@tactus/clock';
 import { schema, type Actor } from '@tactus/db';
-import { seasonRange } from '@tactus/domain';
+import {
+  seasonRange,
+  type AssignSectionInput,
+  type DomainEvent,
+} from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
@@ -1026,6 +1030,44 @@ describe('section assignments', () => {
   );
 
   dbTest(
+    'repeating a section at its exact start preserves the row, audit trail and single event',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const input = {
+        orgPersonId: A_TENOR,
+        ensembleId: E.chorus,
+        sectionId: S.t1,
+      };
+      const first = await runCommand(
+        pool,
+        inOrg(),
+        assignSectionCommand,
+        input,
+      );
+      expect(first.changed).toBe(true);
+      const before = await snapshot(migrator);
+      for (const repeat of [input, { ...input, at: NOW.toString() }]) {
+        expect(
+          await runCommand(pool, inOrg(), assignSectionCommand, repeat),
+        ).toEqual({
+          changed: false,
+          sectionAssignmentId: null,
+        });
+      }
+      expect(await snapshot(migrator)).toEqual(before);
+      expect(
+        await rowsOf(
+          migrator,
+          `select id from section_assignment
+           where org_id = $1 and org_person_id = $2 and ensemble_id = $3 and section_id = $4`,
+          [ORG_A, A_TENOR, E.chorus, S.t1],
+        ),
+      ).toEqual([{ id: first.sectionAssignmentId }]);
+      expect(await eventsOf(migrator)).toHaveLength(1);
+    },
+  );
+
+  dbTest(
     'the current section again changes nothing; null only closes the current assignment',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
@@ -1074,6 +1116,30 @@ describe('section assignments', () => {
   );
 
   dbTest(
+    'assigning the same section before its scheduled start still replaces the future row',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const assign = (at: string) =>
+        runCommand(pool, inOrg(), assignSectionCommand, {
+          orgPersonId: A_TENOR,
+          ensembleId: E.chamber,
+          sectionId: S.upper,
+          at,
+        });
+      const scheduled = await assign(NOW.add({ microseconds: 1 }).toString());
+      const earlier = await assign(NOW.toString());
+      expect(earlier.changed).toBe(true);
+      expect(earlier.sectionAssignmentId).not.toBe(
+        scheduled.sectionAssignmentId,
+      );
+      expect(await assignments(migrator, A_TENOR, E.chamber)).toEqual([
+        { sectionId: S.upper, from: NOW.toString(), to: null },
+      ]);
+      expect(await eventsOf(migrator)).toHaveLength(2);
+    },
+  );
+
+  dbTest(
     'section.assign before a future-dated assignment deletes it (C6) and emits one event',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
@@ -1109,6 +1175,128 @@ describe('section assignments', () => {
           .filter((r) => r.xact_id === events[1]?.xact_id)
           .map((r) => r.op),
       ).toEqual(['delete', 'insert']);
+    },
+  );
+});
+
+describe('competing section assignments', () => {
+  const key = { orgPersonId: A_TENOR, ensembleId: E.chamber };
+  const at = NOW.toString();
+  const later = NOW.add({ seconds: 1 }).toString();
+  const first = { ...key, sectionId: S.upper, at };
+  const assigned = { ...key, fromSectionId: null, toSectionId: S.upper, at };
+
+  async function assignWhilePending<I, O>(
+    pool: Pool,
+    command: CommandDefinition<string, I, O, DomainEvent>,
+    input: I,
+    next: AssignSectionInput,
+  ) {
+    const written = Promise.withResolvers<undefined>();
+    const holdFirst = defineCommand({
+      ...command,
+      async handler(tx, ctx, patch) {
+        const result = await command.handler(tx, ctx, patch);
+        written.resolve(undefined);
+        // Keep the first write uncommitted until the other connection waits on it.
+        const waiters = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks
+            where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        return result;
+      },
+    });
+    return Promise.all([
+      runCommand(pool, inOrg(), holdFirst, input),
+      written.promise.then(() =>
+        runCommand(pool, inOrg(), assignSectionCommand, next),
+      ),
+    ]);
+  }
+
+  dbTest(
+    'identical first assignments produce one row and one event',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const before = (await auditOf(migrator, 'section_assignment')).length;
+      const [created, repeat] = await assignWhilePending(
+        pool,
+        assignSectionCommand,
+        first,
+        first,
+      );
+      expect(created.changed).toBe(true);
+      expect(repeat).toEqual({ changed: false, sectionAssignmentId: null });
+      expect(
+        (await auditOf(migrator, 'section_assignment')).slice(before),
+      ).toMatchObject([{ op: 'insert', row_id: created.sectionAssignmentId }]);
+      expect(await assignments(migrator, A_TENOR, E.chamber)).toEqual([
+        { sectionId: S.upper, from: at, to: null },
+      ]);
+      expect(await eventsOf(migrator)).toMatchObject([
+        { type: 'section.assigned', payload: assigned },
+      ]);
+    },
+  );
+
+  dbTest(
+    'a waiting move reports the committed section as its previous section',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      await assignWhilePending(pool, assignSectionCommand, first, {
+        ...key,
+        sectionId: S.lower,
+        at: later,
+      });
+      expect(await assignments(migrator, A_TENOR, E.chamber)).toEqual([
+        { sectionId: S.upper, from: at, to: later },
+        { sectionId: S.lower, from: later, to: null },
+      ]);
+      expect((await eventsOf(migrator)).map((e) => e.payload)).toEqual([
+        assigned,
+        { ...key, fromSectionId: S.upper, toSectionId: S.lower, at: later },
+      ]);
+    },
+  );
+
+  dbTest(
+    'closing an empty timeline waits for a pending history insert',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const history = defineCommand({
+        type: 'synthetic.open_history',
+        scope: 'org',
+        input: z.object({}),
+        authorize: () => Promise.resolve(),
+        handler: (tx, ctx) =>
+          recordSectionHistory(tx, ctx, {
+            ...key,
+            sectionId: S.upper,
+            validDuring: { from: NOW, to: null },
+          }),
+      });
+      const [, closed] = await assignWhilePending(
+        pool,
+        history,
+        {},
+        {
+          ...key,
+          sectionId: null,
+          at: later,
+        },
+      );
+      expect(closed).toEqual({ changed: true, sectionAssignmentId: null });
+      expect(await assignments(migrator, A_TENOR, E.chamber)).toEqual([
+        { sectionId: S.upper, from: at, to: later },
+      ]);
+      expect((await eventsOf(migrator)).map((e) => e.payload)).toEqual([
+        assigned,
+        { ...key, fromSectionId: S.upper, toSectionId: null, at: later },
+      ]);
     },
   );
 });
