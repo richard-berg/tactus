@@ -171,6 +171,27 @@ Roles are cluster-wide, so migrations can't create them. The order is:
 
 On Cloud SQL, users made through the Admin API or `google_sql_user` become members of `cloudsqlsuperuser`, so create these roles with `bootstrapRoles()` over SQL instead.
 
+#### Database bootstrap (#49)
+
+`bootstrapDatabase(admin, { database, passwords: { app, migrator, worker } })` performs steps 1 and 2 on a dedicated admin connection outside a transaction. It rejects names outside `^[a-z_][a-z0-9_]{0,62}$` with `RangeError('invalid database name')` before issuing SQL. Every run calls `bootstrapRoles()`. When the database is missing, bootstrap creates it with owner `tactus_migrator` and returns `{ createdDatabase: true }`. For an existing database, bootstrap repairs ownership in place if needed and returns `{ createdDatabase: false }`. Run `migrate()` separately as the migrator afterward.
+
+On Postgres 16 and later, assigning ownership requires permission to `SET ROLE` to the new owner. A restricted admin needs `LOGIN`, `CREATEROLE`, `CREATEDB` and `ADMIN OPTION` on existing Tactus roles. For ownership repair it also needs the rights of the current owner. When the admin lacks `SET` and ownership needs work, bootstrap selects a direct or inherited source of `ADMIN OPTION` and records its existing grant to the admin. If it cannot identify a grantor, it fails before granting. It grants `tactus_migrator` to the admin with `SET TRUE, INHERIT FALSE`, then uses the same explicit grantor in a `finally` block to remove the new grant or restore prior options, even on a database error. The migrator's own memberships stay unchanged. Run one bootstrap at a time. If the admin connection breaks during the operation, inspect its grants before retrying.
+
+From the built workspace root, run `node apps/api/dist/bin/db-bootstrap.js`. In the image, pass `apps/api/dist/bin/db-bootstrap.js` to the Node entrypoint in `/app`. Supply four connection URLs through the environment.
+
+| Variable | Connection |
+| --- | --- |
+| `DATABASE_URL` | Admin on an existing database, usually `postgres`. A different host and port are allowed if they reach the same cluster. |
+| `TACTUS_APP_DATABASE_URL` | `tactus_app` on the target database |
+| `TACTUS_MIGRATOR_DATABASE_URL` | `tactus_migrator` on the target database |
+| `TACTUS_WORKER_DATABASE_URL` | `tactus_worker` on the target database |
+
+Use `postgres://` or `postgresql://` with a host. The three role URLs must agree on host, port (default `5432`) and database. Put the exact role user and its non-empty printable ASCII password in the authority and the database in the path. Percent-encode reserved characters. The program decodes credentials and database names before bootstrap. Omit fragments and raw whitespace. Transport parameters such as `sslmode` are allowed. Query overrides (`user`, `password`, `host`, `port`, `database`, `dbname`, `connectionString`, `options`) are rejected.
+
+[`runDbBootstrap({ env, logger, connect })`](../../apps/api/src/bin/db-bootstrap.ts) validates the inputs before connecting, bootstraps as admin, then connects as each role for `checkRolePosture()`. It closes each client and returns the CLI exit code. Success logs the database name and creation flag and returns 0. Invalid configuration, connection, provisioning or posture failures return 1. Validation logs name the variable and rule. Driver messages are omitted. The program redacts URL-bearing posture details and fields containing configured passwords, including an overlapping database name.
+
+Tests use synthetic credentials and a restricted admin in the disposable Postgres harness. To exercise the compiled CLI there, run `pnpm --filter '@tactus/api...' build` followed by `TACTUS_TEST_COMPILED_CLI=1 pnpm --filter @tactus/api exec vitest run src/bin/db-bootstrap.test.ts`. Without that test flag the CLI test runs the source entrypoint. The operator still needs to verify Cloud SQL and Neon privileges and endpoint routing separately.
+
 ### How tenant tables are protected
 
 - `tenantTable()` attaches `tenant_isolation`: `AS PERMISSIVE FOR ALL TO public USING (org_id = tactus_org_id()) WITH CHECK (org_id = tactus_org_id())`. Drizzle Kit emits it along with `ENABLE ROW LEVEL SECURITY`.
