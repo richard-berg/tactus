@@ -1446,6 +1446,67 @@ describe('events and time', () => {
       );
     });
   }
+
+  for (const [destination, productionId] of [
+    ['another production', P.gig],
+    ['standalone', null],
+  ] as const) {
+    dbTest(
+      `event.set_status: cancellation reports the production after a concurrent move to ${destination}`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const { holdFirst, written } = holdUntilBlocked(updateEventCommand);
+        const cancel = { eventId, status: 'cancelled' };
+        const results = await Promise.all([
+          run(pool, holdFirst, { eventId, productionId }),
+          written.then(() => run(pool, setEventStatusCommand, cancel)),
+        ]);
+
+        expect(results).toEqual([
+          { changed: ['production_id'], scheduleChanged: false },
+          { changed: true },
+        ]);
+        expect(await eventRow(migrator, eventId)).toMatchObject({
+          productionId,
+          status: 'cancelled',
+        });
+        const events = await eventsOf(migrator);
+        expect(events.map((e) => [e.type, e.payload])).toEqual([
+          [
+            'event.changed',
+            {
+              eventId,
+              changedFields: ['production_id'],
+              scheduleChanged: false,
+            },
+          ],
+          ['event.cancelled', { eventId, productionId, from: 'scheduled' }],
+        ]);
+        expect(
+          (await eventAuditOf(migrator)).filter((r) => r.op === 'update'),
+        ).toEqual([
+          {
+            op: 'update',
+            row_id: eventId,
+            changed_columns: ['production_id'],
+            xact_id: events[0]?.xact_id,
+          },
+          {
+            op: 'update',
+            row_id: eventId,
+            changed_columns: ['status'],
+            xact_id: events[1]?.xact_id,
+          },
+        ]);
+
+        const beforeRepeat = await snapshot(migrator);
+        expect(await run(pool, setEventStatusCommand, cancel)).toEqual({
+          changed: false,
+        });
+        expect(await snapshot(migrator)).toEqual(beforeRepeat);
+      },
+    );
+  }
 });
 
 describe('concurrent event moves and roster overrides', () => {

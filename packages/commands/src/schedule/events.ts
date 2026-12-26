@@ -22,7 +22,7 @@ import {
   validateCustomValues,
 } from '../custom-fields/validate.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
-import { CommandRejected } from '../errors.ts';
+import { CommandNotFound, CommandRejected } from '../errors.ts';
 import { applyApprovedLeaves } from '../leave/leaves.ts';
 import { operatorOnly } from '../people/policies.ts';
 import { tenantOf } from '../people/profile.ts';
@@ -306,15 +306,18 @@ export async function setEventStatus(
   const current = await findEvent(tx, orgId, input.eventId);
   const from = current.status as EventStatus;
   if (from === input.status) return { changed: false };
-  await tx
+  // A production move can commit while this update waits for the event row.
+  const [updated] = await tx
     .update(event)
     .set({ status: input.status })
-    .where(and(eq(event.orgId, orgId), eq(event.id, current.id)));
+    .where(and(eq(event.orgId, orgId), eq(event.id, current.id)))
+    .returning({ productionId: event.productionId });
+  if (!updated) throw new CommandNotFound();
   if (input.status === 'cancelled') {
     await tx.emit({
       type: 'event.cancelled',
       eventId: current.id,
-      productionId: current.productionId,
+      productionId: updated.productionId,
       from,
     });
   } else {
