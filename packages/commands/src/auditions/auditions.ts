@@ -51,7 +51,7 @@ async function checkVoicePart(
   ensembleId: string,
 ): Promise<void> {
   const section = await findSection(tx, orgId, sectionId);
-  if (section.ensembleId !== ensembleId) {
+  if (section.ensembleId !== ensembleId.toLowerCase()) {
     throw new CommandRejected('ensemble_mismatch', { status: 409 });
   }
 }
@@ -145,11 +145,13 @@ export async function updateAudition(
   const current = await findAudition(tx, orgId, input.auditionId);
   const set: PgUpdateSetSource<typeof audition> = {};
   const names = new Set<AuditionField>();
-  if (input.sectionId !== undefined && input.sectionId !== current.sectionId) {
-    if (input.sectionId !== null) {
-      await checkVoicePart(tx, orgId, input.sectionId, current.ensembleId);
+  const sectionId =
+    input.sectionId === null ? null : input.sectionId?.toLowerCase();
+  if (sectionId !== undefined && sectionId !== current.sectionId) {
+    if (sectionId !== null) {
+      await checkVoicePart(tx, orgId, sectionId, current.ensembleId);
     }
-    set.sectionId = input.sectionId;
+    set.sectionId = sectionId;
     names.add('section_id');
   }
   if (input.inquiredAt !== undefined) {

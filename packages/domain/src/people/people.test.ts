@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { z } from 'zod';
 import {
+  displayName,
   IanaTimeZone,
   LocaleTag,
   OrgSlug,
@@ -8,6 +9,38 @@ import {
   ProfileFields,
   ProfileFieldsPatch,
 } from './index.ts';
+
+describe('displayName', () => {
+  test('prefers the chosen name even when a family name is present', () => {
+    expect(
+      displayName({
+        givenName: 'Joanne',
+        preferredName: 'Jo',
+        familyName: 'Lee',
+      }),
+    ).toBe('Jo');
+  });
+
+  test('uses the full name for blank preferences and skips absent fields', () => {
+    expect(
+      displayName(
+        ProfileFields.parse({
+          givenName: 'Joanne',
+          preferredName: ' ',
+          familyName: 'Lee',
+        }),
+      ),
+    ).toBe('Joanne Lee');
+    expect(
+      displayName({
+        givenName: 'Joanne',
+        preferredName: null,
+        familyName: null,
+      }),
+    ).toBe('Joanne');
+    expect(displayName({ givenName: 'Joanne' })).toBe('Joanne');
+  });
+});
 
 const ok = (schema: z.ZodType, value: unknown) => {
   expect(schema.safeParse(value).success, JSON.stringify(value)).toBe(true);

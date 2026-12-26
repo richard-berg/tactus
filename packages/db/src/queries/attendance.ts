@@ -9,6 +9,7 @@ import { attendance, attendanceValueDef } from '../schema/attendance.ts';
 import { orgSettings } from '../schema/people.ts';
 import { event, eventType } from '../schema/schedule.ts';
 import { encodeInstant } from '../temporal.ts';
+import { effectiveWeight } from './schedule.ts';
 
 const roundingOf = (rounding: AbsenceRounding | SQLWrapper) =>
   typeof rounding === 'string' ? sql`${rounding}::text` : rounding;
@@ -52,7 +53,10 @@ export function countedAttendance(
     orgId?: SQL;
   } = {},
 ): SQL {
-  const weight = sql`coalesce(e.weight_override, t.default_weight)`;
+  const weight = effectiveWeight(
+    { weightOverride: sql`e.weight_override` },
+    { defaultWeight: sql`t.default_weight` },
+  );
   const rounding =
     opts.rounding ??
     sql`(select s.absence_rounding from ${orgSettings} s where s.org_id = a.org_id)`;
