@@ -20,6 +20,7 @@ import {
   SYNTHETIC_OPERATOR,
   SYNTHETIC_ROLE_ASSIGNMENTS,
 } from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
@@ -526,6 +527,86 @@ describe('groups', () => {
       ).toEqual([{ from: opened, to: closed }]);
     },
   );
+
+  for (const { label, from, op } of [
+    {
+      label: 'close an active membership',
+      from: '2026-10-01T00:00:00Z',
+      op: 'update',
+    },
+    {
+      label: 'delete a future membership',
+      from: '2027-01-01T00:00:00Z',
+      op: 'delete',
+    },
+  ]) {
+    dbTest(
+      `concurrent remove_member calls ${label} only once`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const key = { groupId: G.socialEmails, orgPersonId: A_LIN };
+        const { groupMembershipId } = await runCommand(
+          pool,
+          inOrg(),
+          addGroupMemberCommand,
+          { ...key, at: from },
+        );
+        const before = (await auditOf(migrator, 'group_membership')).length;
+        const written = Promise.withResolvers<undefined>();
+        const holdFirst = defineCommand({
+          ...removeGroupMemberCommand,
+          async handler(tx, ctx, input) {
+            const result = await removeGroupMemberCommand.handler(
+              tx,
+              ctx,
+              input,
+            );
+            written.resolve(undefined);
+            // Keep the removal uncommitted until Postgres sees the second request waiting on it.
+            const waiters = async () => {
+              const { rows } = await tx.execute(sql`
+                select 1 from pg_locks
+                where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+              `);
+              return rows;
+            };
+            await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+            return result;
+          },
+        });
+        const results = await Promise.all([
+          runCommand(pool, inOrg(), holdFirst, key),
+          written.promise.then(() =>
+            runCommand(pool, inOrg(), removeGroupMemberCommand, {
+              groupId: key.groupId.toUpperCase(),
+              orgPersonId: key.orgPersonId.toUpperCase(),
+            }),
+          ),
+        ]);
+
+        const events = (await eventsOf(migrator)).filter(
+          (event) => event.type === 'group.member_removed',
+        );
+        expect(events.map((e) => [e.command, e.payload])).toEqual([
+          [removeGroupMemberCommand.type, { ...key, at: NOW.toString() }],
+        ]);
+        expect(results).toEqual([{ changed: true }, { changed: false }]);
+        expect(
+          (await auditOf(migrator, 'group_membership')).slice(before),
+        ).toEqual([
+          { op, row_id: groupMembershipId, xact_id: events[0]?.xact_id },
+        ]);
+        expect(
+          await rangesOf(
+            migrator,
+            'group_membership',
+            'group_id = $1 and org_person_id = $2',
+            [key.groupId, key.orgPersonId],
+          ),
+        ).toEqual(op === 'update' ? [{ from, to: NOW.toString() }] : []);
+      },
+    );
+  }
 
   dbTest(
     'add_member before a future-dated membership deletes it (C6)',

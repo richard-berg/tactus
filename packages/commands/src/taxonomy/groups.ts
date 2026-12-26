@@ -19,7 +19,7 @@ import {
   UpdateGroupInput,
   type GroupField,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { checkExpression } from '../audience/expression.ts';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
@@ -201,8 +201,19 @@ export async function removeGroupMember(
   await findGroup(tx, key.orgId, key.groupId);
   await requireOrgPerson(tx, key.orgId, key.orgPersonId);
   const at = atOf(ctx, input.at);
+  // Serialize removals before reading so a waiter sees the previous commit. A row lock
+  // would assign a transaction ID even for a no-op (invariant 41).
+  const lockKey =
+    `tactus.group.remove_member:${key.orgId}:${key.groupId}:${key.orgPersonId}`.toLowerCase();
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}::text, 0))`,
+  );
   if (!openOf(await membershipsOf(tx, key))) return { changed: false };
-  await closeFact(tx, groupMembership, { key, at });
+  const { closedId, deletedIds } = await closeFact(tx, groupMembership, {
+    key,
+    at,
+  });
+  if (closedId === null && deletedIds.length === 0) return { changed: false };
   await tx.emit({
     type: 'group.member_removed',
     groupId: key.groupId,

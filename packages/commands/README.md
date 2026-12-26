@@ -281,7 +281,7 @@ The group, position, and role commands (#35) are in [`src/taxonomy/`](src/taxono
 | `role.revoke`           | `revokeRole()`        | `{ roleAssignmentId, at? }`                              | `closeFact()` at `at`. Ending an org-wide `org_admin` needs another open org-wide `org_admin` in effect by `at`, checked with the admin grants locked; otherwise `last_org_admin`. A closed assignment is a no-op.                                                                | `role_assignment.revoked` (`role`, `at`)                 |
 
 - **`recordGroupMembershipHistory(tx, ctx, { groupId, orgPersonId, validDuring })`** and **`recordPositionHolderHistory(tx, ctx, { positionId, orgPersonId, validDuring })`** are operations with no command, for imported seasons (#56, #121): they insert the given range with `openFact()` (`max_holders` is checked over it), emit the start event, and the end event too if the range is closed. An overlap is `fact_overlap`. They return the new row's ID.
-- **An ID the tenant can't see** is `CommandNotFound`. `invalid_role_scope` is 422; every other rejection is 409. **No change, no write:** no-ops are found before any lock (invariant 41).
+- **An ID the tenant can't see** is `CommandNotFound`. `invalid_role_scope` is 422; every other rejection is 409. **No change, no write.** Commands check for no-ops before taking row locks (invariant 41). `group.remove_member` takes a transaction advisory lock per org, group, and person before checking for an open membership so concurrent removals emit only one event.
 - **Payloads** carry IDs, names as `directoryText()`, roles, field names, and instants; never a group expression.
 
 ## Expression groups
