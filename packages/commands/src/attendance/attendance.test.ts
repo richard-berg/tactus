@@ -1,7 +1,10 @@
 // RSVP and attendance commands (#34), run through runCommand() as tactus_app after seedAttendance().
 import { Temporal } from '@tactus/clock';
 import { countedAttendance, type Actor } from '@tactus/db';
-import { ATTENDANCE_POLICY_PRESETS } from '@tactus/domain';
+import {
+  ATTENDANCE_POLICY_PRESETS,
+  type RecordRsvpInput,
+} from '@tactus/domain';
 import { canary } from '@tactus/observability/testing';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
@@ -567,6 +570,106 @@ describe('last writer wins (invariant 34)', () => {
         source: 'admin',
         recorded_at: iso('2026-01-01T00:00:00Z'),
       });
+    },
+  );
+
+  async function concurrentRsvps(
+    pool: Pool,
+    first: RecordRsvpInput,
+    second: RecordRsvpInput,
+  ) {
+    const written = Promise.withResolvers<undefined>();
+    const holdFirst = defineCommand({
+      ...recordRsvpCommand,
+      async handler(tx, ctx, input) {
+        const result = await recordRsvpCommand.handler(tx, ctx, input);
+        written.resolve(undefined);
+        // Keep the first answer uncommitted until Postgres sees the second writer waiting on it.
+        const waiters = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks
+            where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        return result;
+      },
+    });
+    return Promise.all([
+      outcome(pool, holdFirst, first),
+      written.promise.then(() => outcome(pool, recordRsvpCommand, second)),
+    ]);
+  }
+
+  for (const { label, orgPersonId, from, op } of [
+    {
+      label: 'first submissions',
+      orgPersonId: A_BASS,
+      from: null,
+      op: 'insert',
+    },
+    { label: 'replacements', orgPersonId: A_LIN, from: 'yes', op: 'update' },
+  ] as const) {
+    dbTest(
+      `concurrent identical RSVP ${label} apply, audit and emit only once`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const key = { orgPersonId, eventId: WINTER.rehearsal1 };
+        const recordedAt = '2026-10-25T12:00:00Z';
+        const input = { ...key, value: 'no', recordedAt } as const;
+        const before = (await auditOf(migrator, 'rsvp')).length;
+        expect(await concurrentRsvps(pool, input, input)).toEqual([
+          'applied',
+          'unchanged',
+        ]);
+        expect(await rsvpOf(migrator, orgPersonId, key.eventId)).toEqual({
+          value: 'no',
+          source: 'self',
+          recorded_at: iso(recordedAt),
+        });
+        const events = await eventsOf(migrator);
+        expect(events.map((e) => [e.type, e.payload])).toEqual([
+          [
+            'rsvp.changed',
+            { ...key, from, to: 'no', source: 'self', recordedAt },
+          ],
+        ]);
+        expect((await auditOf(migrator, 'rsvp')).slice(before)).toMatchObject([
+          { op, xact_id: events[0]?.xact_id },
+        ]);
+      },
+    );
+  }
+
+  dbTest(
+    'concurrent different RSVP answers at the same instant apply in arrival order',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const key = { orgPersonId: A_BASS, eventId: WINTER.rehearsal1 };
+      const recordedAt = '2026-10-25T12:00:00Z';
+      expect(
+        await concurrentRsvps(
+          pool,
+          { ...key, value: 'no', recordedAt },
+          { ...key, value: 'maybe', recordedAt },
+        ),
+      ).toEqual(['applied', 'applied']);
+      expect(await rsvpOf(migrator, key.orgPersonId, key.eventId)).toEqual({
+        value: 'maybe',
+        source: 'self',
+        recorded_at: iso(recordedAt),
+      });
+      expect(
+        (await eventsOf(migrator)).map((e) => [
+          e.type,
+          e.payload.from,
+          e.payload.to,
+        ]),
+      ).toEqual([
+        ['rsvp.changed', null, 'no'],
+        ['rsvp.changed', 'no', 'maybe'],
+      ]);
     },
   );
 
