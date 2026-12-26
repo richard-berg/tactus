@@ -98,17 +98,18 @@ export async function updatePosition(
   }
   const changed = POSITION_FIELDS.filter((name) => names.has(name));
   if (changed.length === 0) return { changed };
-  const max = input.maxHolders;
-  const lowered =
-    max != null && (current.maxHolders === null || max < current.maxHolders);
-  if (lowered) {
-    await findPosition(tx, orgId, current.id, { lock: true });
-    const held = await maxConcurrentHolders(tx, orgId, current.id, {
-      from: ctx.now,
-      to: null,
-    });
-    if (held > max) {
-      throw new CommandRejected('max_holders_exceeded', { status: 409 });
+  const max = set.maxHolders;
+  if (max != null) {
+    // An apparent increase can become a decrease while we wait for another writer.
+    const locked = await findPosition(tx, orgId, current.id, { lock: true });
+    if (locked.maxHolders === null || max < locked.maxHolders) {
+      const held = await maxConcurrentHolders(tx, orgId, locked.id, {
+        from: ctx.now,
+        to: null,
+      });
+      if (held > max) {
+        throw new CommandRejected('max_holders_exceeded', { status: 409 });
+      }
     }
   }
   await rejectTakenName('position_name_idx', () =>

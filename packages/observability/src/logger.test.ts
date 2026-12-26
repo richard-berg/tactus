@@ -200,3 +200,15 @@ test('messages are string literals only', () => {
   check('value', 'count: 1');
   expect(capture.records()).toHaveLength(11);
 });
+
+test('conditional log messages require a literal on both branches', () => {
+  const { log } = setup();
+  const check = (cond: boolean, s: string) => {
+    // @ts-expect-error: a literal cannot hide an interpolated branch
+    log.info(cond ? 'saved' : `note: ${s}`);
+    // @ts-expect-error: the same restriction applies after fields
+    log.error({ s }, cond ? 'saved' : `note: ${s}`);
+    log.info(cond ? 'a' : 'b');
+  };
+  expect(check).toBeTypeOf('function');
+});

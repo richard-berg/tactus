@@ -294,6 +294,12 @@ export async function setEventStatus(
   input: SetEventStatusInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
+  // Lock before findEvent so it sees the preceding status change after waiting.
+  // A row lock would assign a transaction ID even on a repeat (invariant 41).
+  const key = `tactus.event.status:${orgId.toLowerCase()}:${input.eventId.toLowerCase()}`;
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
+  );
   const current = await findEvent(tx, orgId, input.eventId);
   const from = current.status as EventStatus;
   if (from === input.status) return { changed: false };

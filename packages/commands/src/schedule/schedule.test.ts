@@ -2,6 +2,7 @@
 import { Temporal } from '@tactus/clock';
 import { schema, type Actor } from '@tactus/db';
 import {
+  EventTiming,
   PRODUCTION_STATES,
   productionTransition,
   type ProductionState,
@@ -36,6 +37,7 @@ import { defineCustomFieldCommand } from '../custom-fields/index.ts';
 import { defineCommand, type CommandDefinition } from '../define.ts';
 import {
   CommandForbidden,
+  CommandInputError,
   CommandNotFound,
   CommandRejected,
 } from '../errors.ts';
@@ -48,7 +50,7 @@ import {
   createSectionCommand,
 } from '../structure/index.ts';
 import { systemActor } from '../system.ts';
-import { context } from '../testing/fixtures.ts';
+import { context, poolDouble } from '../testing/fixtures.ts';
 import {
   createEventCommand,
   createEventTypeCommand,
@@ -62,6 +64,7 @@ import {
   updateEventTypeCommand,
   updateProductionCommand,
 } from './index.ts';
+import { resolveTiming } from './shared.ts';
 
 const OPERATOR: Actor = { kind: 'person', id: SYNTHETIC_OPERATOR };
 const NON_OPERATOR: Actor = { kind: 'person', id: PERSON_LINKED };
@@ -109,6 +112,19 @@ const auditOf = (migrator: Client, table: string) =>
     `select op, row_id, xact_id::text from audit_log
      where table_name = $1 order by audit_log.xact_id, audit_log.xact_seq`,
     [table],
+  );
+
+const eventAuditOf = (migrator: Client) =>
+  rowsOf<{
+    op: string;
+    row_id: string;
+    changed_columns: string[] | null;
+    xact_id: string;
+  }>(
+    migrator,
+    `select op, row_id, changed_columns, xact_id::text from audit_log
+     where table_name = $1 order by audit_log.xact_id, audit_log.xact_seq`,
+    ['event'],
   );
 
 const STATE_TABLES = [
@@ -820,6 +836,30 @@ describe('invariant 7: production.transition', () => {
 });
 
 describe('events and time', () => {
+  test('event.create rejects excessive fractional precision before connecting', async () => {
+    const pool = poolDouble();
+    const result = runCommand(pool, inOrg(), createEventCommand, {
+      eventTypeId: T.rehearsal,
+      title: 'Synthetic rehearsal',
+      timing: { ...timed(1), startsAt: '2027-03-01T00:00:00.1234567890Z' },
+    });
+    await expect(result).rejects.toBeInstanceOf(CommandInputError);
+    await expect(result).rejects.toMatchObject({
+      code: 'invalid_input',
+      issues: [{ path: ['timing', 'startsAt'], code: 'custom' }],
+    });
+    expect(pool.connects).toBe(0);
+  });
+
+  test('timed events truncate nanoseconds to microseconds after applying the offset', async () => {
+    const timing = EventTiming.parse({
+      ...timed(1),
+      startsAt: '2027-03-01T01:00:00.123456789+01:00',
+    });
+    const resolved = await resolveTiming(timing, () => Promise.resolve('UTC'));
+    expect(resolved.startsAt.toString()).toBe('2027-03-01T00:00:00.123456Z');
+  });
+
   dbTest(
     'a timed event in Europe/London round-trips its instants, zone, and call time exactly',
     async ({ freshDb }) => {
@@ -1217,6 +1257,66 @@ describe('events and time', () => {
       }
     },
   );
+
+  const eventId = E.winter.rehearsal2;
+  for (const { name, first, expected } of [
+    {
+      name: 'concurrent cancellations update the status and emit event.cancelled only once',
+      first: 'cancelled',
+      expected: [
+        [
+          'event.cancelled',
+          { eventId, productionId: P.winter, from: 'scheduled' },
+        ],
+      ],
+    },
+    {
+      name: 'a concurrent cancellation reports the tentative status committed first',
+      first: 'tentative',
+      expected: [
+        [
+          'event.changed',
+          { eventId, changedFields: ['status'], scheduleChanged: false },
+        ],
+        [
+          'event.cancelled',
+          { eventId, productionId: P.winter, from: 'tentative' },
+        ],
+      ],
+    },
+  ] as const) {
+    dbTest(`event.set_status: ${name}`, async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const { holdFirst, written } = holdUntilBlocked(setEventStatusCommand);
+      const results = await Promise.all([
+        run(pool, holdFirst, { eventId, status: first }),
+        written.then(() =>
+          run(pool, setEventStatusCommand, {
+            eventId: eventId.toUpperCase(),
+            status: 'cancelled',
+          }),
+        ),
+      ]);
+
+      const events = await eventsOf(migrator);
+      expect(events.map((e) => [e.type, e.payload])).toEqual(expected);
+      expect(results).toEqual([
+        { changed: true },
+        { changed: first === 'tentative' },
+      ]);
+      expect((await eventRow(migrator, eventId))?.status).toBe('cancelled');
+      expect(
+        (await eventAuditOf(migrator)).filter((r) => r.op === 'update'),
+      ).toEqual(
+        events.map((e) => ({
+          op: 'update',
+          row_id: eventId,
+          changed_columns: ['status'],
+          xact_id: e.xact_id,
+        })),
+      );
+    });
+  }
 });
 
 describe('event types and productions', () => {

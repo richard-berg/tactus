@@ -16,7 +16,7 @@ import {
   type InstantRange,
 } from '@tactus/db';
 import { SetRosterStateInput, type RosterCategory } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { operatorOnly } from '../people/policies.ts';
@@ -35,9 +35,18 @@ interface StateRef {
   category: RosterCategory;
 }
 
-async function checkEntryKey(tx: CommandTx, key: Key): Promise<void> {
+async function checkAndLockEntryKey(tx: CommandTx, key: Key): Promise<void> {
   await requireOrgPerson(tx, key.orgId, key.orgPersonId);
   await findProduction(tx, key.orgId, key.productionId);
+
+  // Serialize both writers before reading the timeline, even when no entry exists.
+  // Advisory locks leave no-ops without a transaction ID (invariant 41). As for RSVPs,
+  // use one hash byte so a single-transaction seed holds at most 256 locks per org.
+  const namespace = `tactus.roster_entry:${key.orgId.toLowerCase()}`;
+  const pair = `${key.orgPersonId}:${key.productionId}`.toLowerCase();
+  await tx.execute(sql`
+    select pg_advisory_xact_lock(hashtext(${namespace}::text), hashtext(${pair}::text) & 255)
+  `);
 }
 
 /** A category change can commit while the first entry waits for this lock. */
@@ -85,7 +94,7 @@ async function stateAt(
     : null;
 }
 
-/** The key's open entry, read without locking. */
+/** The key's open entry, read without taking a row lock. */
 async function openEntry(
   tx: CommandTx,
   key: Key,
@@ -128,9 +137,8 @@ export async function setRosterState(
   const at = truncateInstant(
     input.at === undefined ? ctx.now : Temporal.Instant.from(input.at),
   );
-  await checkEntryKey(tx, key);
-  // Locks assign a transaction ID, so a no-op is found before any (invariant 41). An open entry with
-  // the same state that started at or before `at` already says it.
+  await checkAndLockEntryKey(tx, key);
+  // Check for a no-op before taking any row locks (invariant 41).
   const open = await openEntry(tx, key);
   // Match PostgreSQL's lowercase UUIDs both here and in replaceFact().
   const rosterStateDefId = input.rosterStateDefId?.toLowerCase() ?? null;
@@ -160,8 +168,6 @@ export async function setRosterState(
     });
     changed = replaced.changed;
   }
-  // Only when a concurrent command made the same change first. The rows are locked by then, so
-  // runCommand() refuses with CommandWithoutEventError and the caller can retry.
   if (!changed) return { changed: false, rosterEntryId: null };
   await tx.emit({
     type: 'roster_entry.state_changed',
@@ -208,7 +214,7 @@ export async function recordRosterHistory(
     productionId: input.productionId,
   };
   const from = truncateInstant(input.validDuring.from);
-  await checkEntryKey(tx, key);
+  await checkAndLockEntryKey(tx, key);
   const to = await lockRosterState(tx, key.orgId, input.rosterStateDefId);
   const rosterEntryId = uuidv7(ctx.clock);
   await openFact(tx, rosterEntry, {

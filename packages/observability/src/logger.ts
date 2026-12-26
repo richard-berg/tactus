@@ -7,11 +7,15 @@ export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 /**
  * A string literal or a union of them. `string` and the pattern types TS infers for interpolated
  * templates (`note: ${string}`) become `never`, so values can't reach a message: put them in fields.
+ * Check each union member separately so a required literal key cannot hide a pattern.
  * `{ [K in never]: never }` is `{}`, spelled so the empty-object lint rules accept it: only an
  * index signature (from `string` or a pattern) lets an empty object satisfy `Record<M, 1>`.
  */
-export type Message<M extends string> =
-  { [K in never]: never } extends Record<M, 1> ? never : M;
+export type Message<M extends string> = M extends unknown
+  ? { [K in never]: never } extends Record<M, 1>
+    ? never
+    : M
+  : never;
 
 export interface LogFn {
   <M extends string>(msg: Message<M>): void;
