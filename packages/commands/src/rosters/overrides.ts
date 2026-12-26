@@ -48,7 +48,7 @@ export async function setRosterEventOverride(
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
   await lockOverride(tx, orgId, 'event', input.orgPersonId, input.eventId);
-  const target = await findEvent(tx, orgId, input.eventId);
+  const target = await findEvent(tx, orgId, input.eventId, 'shared');
   await requireOrgPerson(tx, orgId, input.orgPersonId);
   const productionId = target.productionId;
   if (productionId === null) {

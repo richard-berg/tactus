@@ -43,7 +43,10 @@ import {
   CommandRejected,
 } from '../errors.ts';
 import { commands } from '../registry.ts';
-import { setRosterSectionOverrideCommand } from '../rosters/index.ts';
+import {
+  setRosterEventOverrideCommand,
+  setRosterSectionOverrideCommand,
+} from '../rosters/index.ts';
 import { runCommand } from '../run.ts';
 import {
   createEnsembleCommand,
@@ -1443,6 +1446,143 @@ describe('events and time', () => {
       );
     });
   }
+});
+
+describe('concurrent event moves and roster overrides', () => {
+  const eventId = E.winter.rehearsal1;
+  const key = { eventId, orgPersonId: ORG_A_PEOPLE[0]?.id };
+  const override = {
+    command: setRosterEventOverrideCommand,
+    input: { ...key, category: 'off_roster' },
+  };
+  const overrides = (migrator: Client) =>
+    rowsOf<{ id: string }>(
+      migrator,
+      `select id, org_person_id, production_id, category from roster_event_override
+       where org_id = $1 and event_id = $2`,
+      [ORG_A, eventId],
+    );
+
+  for (const [first, code] of [
+    ['override', 'event_has_roster_overrides'],
+    ['standalone move', 'event_not_in_production'],
+  ] as const) {
+    dbTest(
+      `returns ${code} when the ${first} commits first and only records the winner`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const before = (await auditOf(migrator, 'event')).length;
+        const move = {
+          command: updateEventCommand,
+          input: { eventId: eventId.toUpperCase(), productionId: null },
+        };
+        const [winner, loser] =
+          first === 'override' ? [override, move] : [move, override];
+        const { holdFirst, written } = holdUntilBlocked(winner.command);
+        const [result, error] = await Promise.all([
+          run(pool, holdFirst, winner.input),
+          rejection(written.then(() => run(pool, loser.command, loser.input))),
+        ]);
+        expect(error).toMatchObject({ code, status: 409 });
+
+        const productionId = (await eventRow(migrator, eventId))?.productionId;
+        const rows = await overrides(migrator);
+        const events = await eventsOf(migrator);
+        const xact_id = events[0]?.xact_id;
+        const updates = (await auditOf(migrator, 'event')).slice(before);
+        const inserts = await auditOf(migrator, 'roster_event_override');
+        if (first === 'override') {
+          expect(result).toEqual({ changed: true });
+          expect(productionId).toBe(P.winter);
+          expect(rows).toMatchObject([
+            {
+              org_person_id: key.orgPersonId,
+              production_id: P.winter,
+              category: 'off_roster',
+            },
+          ]);
+          expect(events).toMatchObject([
+            {
+              command: override.command.type,
+              type: 'roster_event_override.changed',
+              payload: {
+                ...key,
+                productionId: P.winter,
+                from: null,
+                to: 'off_roster',
+              },
+            },
+          ]);
+          expect(updates).toEqual([]);
+          expect(inserts).toEqual([
+            { op: 'insert', row_id: rows[0]?.id, xact_id },
+          ]);
+        } else {
+          expect(result).toEqual({
+            changed: ['production_id'],
+            scheduleChanged: false,
+          });
+          expect(productionId).toBeNull();
+          expect(rows).toEqual([]);
+          expect(events).toMatchObject([
+            {
+              command: move.command.type,
+              type: 'event.changed',
+              payload: {
+                eventId,
+                changedFields: ['production_id'],
+                scheduleChanged: false,
+              },
+            },
+          ]);
+          expect(updates).toEqual([{ op: 'update', row_id: eventId, xact_id }]);
+          expect(inserts).toEqual([]);
+        }
+      },
+    );
+  }
+
+  dbTest(
+    'an override changed during a move between productions reports the new production after the cascade',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      await run(pool, override.command, override.input);
+      const { holdFirst, written } = holdUntilBlocked(updateEventCommand);
+      await Promise.all([
+        run(pool, holdFirst, { eventId, productionId: P.gig }),
+        written.then(() =>
+          run(pool, override.command, { ...key, category: 'on_roster' }),
+        ),
+      ]);
+
+      expect(await overrides(migrator)).toMatchObject([
+        {
+          org_person_id: key.orgPersonId,
+          production_id: P.gig,
+          category: 'on_roster',
+        },
+      ]);
+      expect(await eventsOf(migrator)).toMatchObject([
+        {
+          type: 'roster_event_override.changed',
+          payload: { ...key, productionId: P.winter },
+        },
+        {
+          type: 'event.changed',
+          payload: { eventId, changedFields: ['production_id'] },
+        },
+        {
+          type: 'roster_event_override.changed',
+          payload: {
+            ...key,
+            productionId: P.gig,
+            from: 'off_roster',
+            to: 'on_roster',
+          },
+        },
+      ]);
+    },
+  );
 });
 
 describe('event types and productions', () => {

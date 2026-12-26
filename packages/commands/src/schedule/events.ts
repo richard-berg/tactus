@@ -168,7 +168,12 @@ export async function updateEvent(
       sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
     );
   }
-  const current = await findEvent(tx, orgId, input.eventId);
+  const current = await findEvent(
+    tx,
+    orgId,
+    input.eventId,
+    input.productionId === undefined ? undefined : 'exclusive',
+  );
   const set: PgUpdateSetSource<typeof event> = {};
   const names = new Set<EventField>();
   const change = (name: EventField, values: Partial<typeof set>) => {
