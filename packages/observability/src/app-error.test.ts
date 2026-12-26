@@ -39,6 +39,18 @@ describe('types: messages are string literals', () => {
     expect(check).toBeTypeOf('function');
   });
 
+  test('conditional error messages require a literal on both branches', () => {
+    class G<M extends string> extends AppError<M> {}
+    const check = (cond: boolean, s: string) => {
+      // @ts-expect-error: a literal cannot hide an interpolated branch
+      new AppError(cond ? 'failed' : `row ${s}`);
+      // @ts-expect-error: generic subclasses also infer the mixed union
+      new G(cond ? 'failed' : `row ${s}`);
+      new G(cond ? 'failed' : 'rejected');
+    };
+    expect(check).toBeTypeOf('function');
+  });
+
   test('a subclass without a message union cannot call super() with a message', () => {
     class Undeclared extends AppError {
       constructor() {
