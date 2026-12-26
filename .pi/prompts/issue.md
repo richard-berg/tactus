@@ -4,6 +4,22 @@ argument-hint: <issue number>
 ---
 Build GitHub issue #$1 with me. Follow AGENTS.md exactly. Work in these phases, and **stop where it says STOP**.
 
+Only this explicitly invoked builder workflow uses the brief and branch procedure below. Do not invoke it inside a supervisor job.
+
+Build only authorized code tasks. Never push to `main` or merge. Push only your assigned `pi/<n>` branch and open its PR.
+
+**Environment.** Pi sessions run in a Linux devcontainer, under bash.
+- `pwsh` is there only for `scripts/agent-queue.ps1`.
+- Use `node -e` for JSON. `python3` is unusable.
+- `gh` is logged in, and reading GitHub is normal work: `gh issue view <n>` (the body), `gh issue view <n> --comments` (comments only, and empty output when there are none), `gh run …`.
+- When the guard refuses a command, its message quotes the exact part it refused; nothing else in that command ran. Run the other parts on their own.
+
+When the brief gives exact text for a doc edit, copy its fenced text byte for byte: the guard lets that through to `docs/` and `.agents/skills/` without asking.
+
+You *should* update `docs/domain-model.md` and the package READMEs when the brief says so. In a doc the brief lists, you may also fix nearby lines that your change makes wrong (a table's columns, a list of constraints) without asking; name each one in self-review.
+
+For an unattended build, stop and report any missing authorization. Follow the specific scope and limits of the invocation.
+
 ## 1. Check it's buildable
 Run these three commands:
 - `gh issue view $1`: the title, labels, and body (the brief is at the end of the body).
@@ -32,7 +48,7 @@ Then STOP and wait for my OK.
 3. Follow the brief's **Steps** in order. After each step that compiles, run `pnpm verify` exactly as written, with no pipe and no redirect. Until every export a moved spec imports exists, `verify` fails on that spec's typecheck and lint; if a step's check says "`pnpm verify` passes" before then, check that the only failures are in the moved spec, and say so in your report.
 4. Before each edit to a protected path (AGENTS.md), say in one line which **Files** or **Docs** item of the brief it is. The guard then asks me, and I approve against the brief's text.
 5. STOP and explain what you tried if the same check fails 3 times in a row, or a fix would need anything under **Stop and ask** in the brief or AGENTS.md.
-6. Also STOP before you change a file that isn't in the brief's **Files** list (docs lines that AGENTS.md lets you fix are the exception). If a provided test fails and the fix would be in shared code the brief doesn't name, such as `runCommand`, error mapping, or a test harness, the test may be wrong. Show me the failing assertion and the code it depends on, and let me decide.
+6. Also STOP before you change a file that isn't in the brief's **Files** list (only include nearby corrections authorized under the documentation rule above). If a provided test fails and the fix would be in shared code the brief doesn't name, such as `runCommand`, error mapping, or a test harness, the test may be wrong. Show me the failing assertion and the code it depends on, and let me decide.
 
 ## 5. Self-review, then STOP
 Run `pnpm verify` (it formats what you changed), then `pnpm verify --all`, `git diff origin/main --stat`, and `git diff origin/main`, and check every item:
@@ -40,7 +56,7 @@ Run `pnpm verify` (it formats what you changed), then `pnpm verify --all`, `git 
 - No rule is re-derived inline where `tactus-domain` lists a canonical function.
 - No `Date`, `console`, `any`, non-null `!`, `as` casts to silence errors, `TODO`, or commented-out code.
 - No error message, log line, or event payload contains an input value or personal data.
-- Docs named in the brief's **Docs** list are updated. List any nearby lines you also fixed so they match (AGENTS.md allows this; it doesn't need a question).
+- Docs named in the brief's **Docs** list are updated. List any nearby lines you also fixed so they match (only within the authorized scope).
 - Every comment you wrote says what the code beside it does.
 - Nothing outside the brief's file list changed (explain any exception).
 
