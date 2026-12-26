@@ -17,8 +17,33 @@ export interface ValidationRule {
 
 type Row = Readonly<Record<string, unknown>> & { id: string };
 
+// Only the original check on a row rule opts into sharing. A replacement can
+// legally use a defaulted second parameter for something unrelated.
+const originalCheck = Symbol('originalCheck');
+const sharedRows = Symbol('sharedRows');
+type Scan = { readonly [sharedRows]?: readonly [string, Row][] };
+type RowCheck = (
+  this: ValidationRule,
+  org: SyntheticOrg | SeededOrg,
+  scan?: Scan,
+) => string[];
+
+interface RowRule extends ValidationRule {
+  check: RowCheck;
+  readonly [originalCheck]?: RowCheck;
+}
+
+function rowRule(rule: RowRule): RowRule {
+  return { ...rule, [originalCheck]: rule.check };
+}
+
 /** Every row with its table key, including tables a later stage adds. */
-function allRows(org: SyntheticOrg | SeededOrg): [string, Row][] {
+function allRows(
+  org: SyntheticOrg | SeededOrg,
+  scan?: Scan,
+): readonly [string, Row][] {
+  // Ignore incidental callback arguments such as an array index.
+  if (scan?.[sharedRows]) return scan[sharedRows];
   return Object.entries(org.rows).flatMap(([table, rows]) =>
     (rows as Row[]).map((row): [string, Row] => [table, row]),
   );
@@ -117,10 +142,10 @@ const sensitiveByTable = new Map<string, readonly string[] | undefined>(
 const sensitiveProperties = (key: string) => sensitiveByTable.get(key);
 
 export const VALIDATION_RULES: readonly ValidationRule[] = [
-  {
+  rowRule({
     name: 'orgId',
-    check(org) {
-      const problems = allRows(org)
+    check(org, scan = {}) {
+      const problems = allRows(org, scan)
         .filter(([table, row]) =>
           table === 'org'
             ? row.id !== org.orgId
@@ -132,13 +157,13 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
       }
       return problems;
     },
-  },
-  {
+  }),
+  rowRule({
     name: 'uniqueIds',
-    check(org) {
+    check(org, scan = {}) {
       const seen = new Set<string>();
       const problems: string[] = [];
-      for (const [table, row] of allRows(org)) {
+      for (const [table, row] of allRows(org, scan)) {
         // `org_settings.id` is the org's ID.
         const key = table === 'orgSettings' ? `${table} ${row.id}` : row.id;
         if (seen.has(key)) {
@@ -148,15 +173,16 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
       }
       return problems;
     },
-  },
-  {
+  }),
+  rowRule({
     name: 'references',
-    check(org) {
+    check(org, scan = {}) {
+      const rows = allRows(org, scan);
       const ids = new Map<string, Set<string>>();
-      for (const [table, row] of allRows(org)) {
+      for (const [table, row] of rows) {
         ids.set(table, (ids.get(table) ?? new Set()).add(row.id));
       }
-      return allRows(org)
+      return rows
         .filter(([, row]) =>
           Object.keys(row).some((column) => {
             const target = REFERENCES[column];
@@ -170,14 +196,14 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
         )
         .map(([table, row]) => problem('references', table, row.id));
     },
-  },
-  {
+  }),
+  rowRule({
     // Invariant 3.
     name: 'noOverlap',
-    check(org) {
+    check(org, scan = {}) {
       const facts = new Map<string, InstantRange[]>();
       const problems: string[] = [];
-      for (const [table, row] of allRows(org)) {
+      for (const [table, row] of allRows(org, scan)) {
         const columns = FACT_KEYS[table];
         if (!columns) continue;
         const key = JSON.stringify([table, ...columns.map((c) => row[c])]);
@@ -190,7 +216,7 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
       }
       return problems;
     },
-  },
+  }),
   {
     // Invariant 7: the state fits the production's event dates.
     name: 'productionState',
@@ -235,10 +261,10 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
         .map((s) => problem('seasons', 'season', s.id));
     },
   },
-  {
+  rowRule({
     name: 'notAfterAnchor',
-    check(org) {
-      return allRows(org)
+    check(org, scan = {}) {
+      return allRows(org, scan)
         .filter(([, row]) => {
           const range = row['validDuring'] as InstantRange | undefined;
           const instants = [range?.from, ...RECORDED.map((c) => row[c])];
@@ -248,11 +274,11 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
         })
         .map(([table, row]) => problem('notAfterAnchor', table, row.id));
     },
-  },
-  {
+  }),
+  rowRule({
     name: 'syntheticContact',
-    check(org) {
-      return allRows(org)
+    check(org, scan = {}) {
+      return allRows(org, scan)
         .filter(([, row]) => {
           const { email, phone } = row;
           return (
@@ -263,11 +289,11 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
         })
         .map(([table, row]) => problem('syntheticContact', table, row.id));
     },
-  },
-  {
+  }),
+  rowRule({
     name: 'sensitivePrefix',
-    check(org) {
-      return allRows(org)
+    check(org, scan = {}) {
+      return allRows(org, scan)
         .filter(([key, row]) => {
           const properties = sensitiveProperties(key);
           // Fails closed: a table the schema doesn't export has no classes to check.
@@ -278,7 +304,7 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
         })
         .map(([table, row]) => problem('sensitivePrefix', table, row.id));
     },
-  },
+  }),
   {
     name: 'loginAccess',
     check(org) {
@@ -393,5 +419,13 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
 
 /** Every registered rule's problems; `[]` when the org is valid. */
 export function validateSyntheticOrg(org: SyntheticOrg | SeededOrg): string[] {
-  return VALIDATION_RULES.flatMap((rule) => rule.check(org));
+  const scan = { [sharedRows]: allRows(org) };
+  return VALIDATION_RULES.flatMap((rule: RowRule) => {
+    const check = rule.check;
+    return Reflect.apply(
+      check,
+      rule,
+      check === rule[originalCheck] ? [org, scan] : [org],
+    );
+  });
 }
