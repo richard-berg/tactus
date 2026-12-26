@@ -1,5 +1,6 @@
 // Custom-field commands, validateCustomValues(), and custom values on org_person.create and
 // org_person.update (#116), run through runCommand() as tactus_app after seedCustomFields().
+import { FixedClock } from '@tactus/clock';
 import { schema, setSessionContext, type Actor } from '@tactus/db';
 import { CUSTOM_FIELD_TYPES, type CustomFieldType } from '@tactus/domain';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
@@ -732,6 +733,64 @@ describe('custom_field.retire', () => {
       expect((await definition(migrator, F.retiredFlag))?.retiredAt).toEqual(
         RETIRED_FLAG_RETIRED_AT,
       );
+    },
+  );
+
+  dbTest(
+    'concurrent retirements preserve the first instant with one update and one event',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const field = { fieldId: F.voiceRange };
+      const written = Promise.withResolvers<undefined>();
+      const holdFirst = defineCommand({
+        ...retireCustomFieldCommand,
+        async handler(tx, ctx, input) {
+          const result = await retireCustomFieldCommand.handler(tx, ctx, input);
+          written.resolve(undefined);
+          // Keep the first retirement uncommitted until the second is waiting on it.
+          const waiters = async () => {
+            const { rows } = await tx.execute(sql`
+              select 1 from pg_locks
+              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+            `);
+            return rows;
+          };
+          await expect.poll(waiters, { timeout: 5_000 }).toHaveLength(1);
+          return result;
+        },
+      });
+      const later = {
+        ...inOrg(ORG_A.toUpperCase()),
+        clock: new FixedClock(SYNTHETIC_NOW.add({ minutes: 1 })),
+      };
+      const results = await Promise.all([
+        runCommand(pool, inOrg(), holdFirst, field),
+        written.promise.then(() =>
+          runCommand(pool, later, retireCustomFieldCommand, field),
+        ),
+      ]);
+
+      const retiredAt = (await definition(migrator, field.fieldId))?.retiredAt;
+      const updates = await rowsOf(
+        migrator,
+        `select row_id, changed_columns from audit_log
+         where org_id = $1 and table_name = 'custom_field_def' and op = 'update'`,
+        [ORG_A],
+      );
+      expect({
+        results,
+        retiredAt: retiredAt?.toString(),
+        events: await eventsOf(migrator),
+        updates,
+      }).toEqual({
+        results: [{ changed: true }, { changed: false }],
+        retiredAt: SYNTHETIC_NOW.toString(),
+        events: [['custom_field.retired', field]],
+        updates: [{ row_id: field.fieldId, changed_columns: ['retired_at'] }],
+      });
+      for (const [id, values] of Object.entries(ORG_A_CUSTOM_VALUES)) {
+        expect(await customOf(migrator, id)).toEqual(values);
+      }
     },
   );
 });

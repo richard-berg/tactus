@@ -320,6 +320,13 @@ export async function retireCustomField(
   input: RetireCustomFieldInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
+  // Wait for any earlier retirement to commit before reading. A row lock
+  // would assign a transaction ID even for a no-op (invariant 41).
+  await tx.execute(sql`
+    select pg_advisory_xact_lock(hashtextextended(
+      'tactus.custom_field.retire:' || ${orgId}::uuid::text || ':' || ${input.fieldId}::uuid::text, 0
+    ))
+  `);
   const current = await findDefinition(tx, orgId, input.fieldId);
   if (current.retiredAt !== null) return { changed: false };
   await tx
