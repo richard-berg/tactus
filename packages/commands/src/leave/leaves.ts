@@ -343,7 +343,10 @@ export async function applyApprovedLeaves(
           where c.event_id = ${eventId}::uuid)`,
       ),
     )
-    .orderBy(leave.id);
+    .orderBy(leave.id)
+    // Conflicts with lockLeave() through commit. If a transition got there first,
+    // Postgres rechecks the approved status after waiting for it.
+    .for('share');
   if (covering.length === 0) return 0;
   const valueId = await usableLeaveValue(tx, orgId);
   if (valueId === null) return 0;

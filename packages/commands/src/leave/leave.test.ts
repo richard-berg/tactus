@@ -622,6 +622,130 @@ describe('events created or rescheduled into an approved leave (decision 5)', ()
       expect(await leaveMarksOf(migrator, A_BASS)).toEqual([]);
     },
   );
+
+  async function overlap(
+    gate: Client,
+    observer: Client,
+    order: readonly (() => Promise<unknown>)[],
+  ) {
+    const waiting = async () => {
+      const { rows } = await observer.query<{ n: number }>(
+        `select count(*)::int as n from pg_stat_activity
+         where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0`,
+      );
+      return rows[0]?.n;
+    };
+
+    // Hold both the existing mark (blocks DELETE) and its value (blocks scheduling
+    // after selecting leaves). Start the second command only once the first is
+    // blocked. Without serialization, DELETE's snapshot misses the new mark.
+    const pending: Promise<unknown>[] = [];
+    let results: unknown[];
+    try {
+      await asTenant(gate, ORG_A, async () => {
+        const { rowCount } = await gate.query(
+          `select 1 from attendance a join attendance_value_def v
+             on v.org_id = a.org_id and v.id = a.attendance_value_def_id
+           where a.org_id = $1 and a.leave_id = $2 for update of a, v`,
+          [ORG_A, L.linApproved],
+        );
+        expect(rowCount).toBe(1);
+        for (const start of order) {
+          pending.push(start().catch((error: unknown) => error));
+          await expect.poll(waiting, { timeout: 5000 }).toBe(pending.length);
+        }
+      });
+    } finally {
+      results = await Promise.all(pending);
+    }
+    return results;
+  }
+
+  for (const scheduleFirst of [true, false]) {
+    const end = scheduleFirst ? withdrawLeaveCommand : denyLeaveCommand;
+    const status = scheduleFirst ? 'withdrawn' : 'denied';
+    const marksRemoved = scheduleFirst ? 2 : 1;
+
+    dbTest(
+      `rescheduling ${scheduleFirst ? 'before' : 'during'} ${end.type} leaves no stale mark`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const reschedule = () =>
+          run(pool, updateEventCommand, {
+            eventId: W.rehearsal4,
+            timing: {
+              allDay: false,
+              startsAt: '2026-11-16T00:00:00Z',
+              endsAt: '2026-11-16T02:30:00Z',
+            },
+          });
+        const finish = () => run(pool, end, { leaveId: L.linApproved });
+        const order = scheduleFirst
+          ? [reschedule, finish]
+          : [finish, reschedule];
+        const results = await overlap(await freshDb.app(), migrator, order);
+        const [scheduled, finished] = scheduleFirst
+          ? results
+          : results.toReversed();
+        expect(scheduled).toMatchObject({ scheduleChanged: true });
+        expect(await leaveOf(migrator, L.linApproved)).toMatchObject({
+          status,
+          ended: true,
+        });
+        expect(await leaveMarksOf(migrator, A_LIN)).toEqual([]);
+        expect((await marksOf(migrator, A_LIN))[W.rehearsal1]).toEqual([
+          V.late,
+          'admin',
+          null,
+        ]);
+        expect(finished).toEqual({ marksRemoved });
+        const events = await eventsOf(migrator);
+        const changed = {
+          command: 'event.update',
+          type: 'event.changed',
+          payload: { eventId: W.rehearsal4, scheduleChanged: true },
+        };
+        const recorded = {
+          command: 'event.update',
+          type: 'attendance.recorded',
+          xact_id: events[0]?.xact_id,
+          payload: {
+            eventId: W.rehearsal4,
+            orgPersonId: A_LIN,
+            source: 'leave',
+          },
+        };
+        const ended = {
+          command: end.type,
+          type: `leave.${status}`,
+          payload: {
+            leaveId: L.linApproved,
+            orgPersonId: A_LIN,
+            status,
+            marksRemoved,
+          },
+        };
+        expect(events).toMatchObject(
+          scheduleFirst ? [changed, recorded, ended] : [ended, changed],
+        );
+        const audit = await auditOf(migrator, 'attendance');
+        const writesFor = (command: string) => {
+          const xact = events.find(
+            (event) => event.command === command,
+          )?.xact_id;
+          return audit
+            .filter((row) => row.xact_id === xact)
+            .map((row) => row.op);
+        };
+        expect(writesFor('event.update')).toEqual(
+          scheduleFirst ? ['insert'] : [],
+        );
+        expect(writesFor(end.type)).toEqual(
+          scheduleFirst ? ['delete', 'delete'] : ['delete'],
+        );
+      },
+    );
+  }
 });
 
 describe('the leave value setting', () => {
