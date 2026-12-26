@@ -116,11 +116,20 @@ const sensitiveByTable = new Map<string, readonly string[] | undefined>(
 /** The table's `sensitive` columns, or `undefined` if the schema exports no such table. */
 const sensitiveProperties = (key: string) => sensitiveByTable.get(key);
 
-export const VALIDATION_RULES: readonly ValidationRule[] = [
+/** Rules that can share the same ordered list of rows during one validation. */
+interface RowRule {
+  readonly name: string;
+  checkRows(
+    rows: readonly (readonly [string, Row])[],
+    org: SyntheticOrg | SeededOrg,
+  ): string[];
+}
+
+const rules: readonly (ValidationRule | RowRule)[] = [
   {
     name: 'orgId',
-    check(org) {
-      const problems = allRows(org)
+    checkRows(rows, org) {
+      const problems = rows
         .filter(([table, row]) =>
           table === 'org'
             ? row.id !== org.orgId
@@ -135,10 +144,10 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
   },
   {
     name: 'uniqueIds',
-    check(org) {
+    checkRows(rows) {
       const seen = new Set<string>();
       const problems: string[] = [];
-      for (const [table, row] of allRows(org)) {
+      for (const [table, row] of rows) {
         // `org_settings.id` is the org's ID.
         const key = table === 'orgSettings' ? `${table} ${row.id}` : row.id;
         if (seen.has(key)) {
@@ -151,12 +160,12 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
   },
   {
     name: 'references',
-    check(org) {
+    checkRows(rows) {
       const ids = new Map<string, Set<string>>();
-      for (const [table, row] of allRows(org)) {
+      for (const [table, row] of rows) {
         ids.set(table, (ids.get(table) ?? new Set()).add(row.id));
       }
-      return allRows(org)
+      return rows
         .filter(([, row]) =>
           Object.keys(row).some((column) => {
             const target = REFERENCES[column];
@@ -174,10 +183,10 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
   {
     // Invariant 3.
     name: 'noOverlap',
-    check(org) {
+    checkRows(rows) {
       const facts = new Map<string, InstantRange[]>();
       const problems: string[] = [];
-      for (const [table, row] of allRows(org)) {
+      for (const [table, row] of rows) {
         const columns = FACT_KEYS[table];
         if (!columns) continue;
         const key = JSON.stringify([table, ...columns.map((c) => row[c])]);
@@ -237,8 +246,8 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
   },
   {
     name: 'notAfterAnchor',
-    check(org) {
-      return allRows(org)
+    checkRows(rows, org) {
+      return rows
         .filter(([, row]) => {
           const range = row['validDuring'] as InstantRange | undefined;
           const instants = [range?.from, ...RECORDED.map((c) => row[c])];
@@ -251,8 +260,8 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
   },
   {
     name: 'syntheticContact',
-    check(org) {
-      return allRows(org)
+    checkRows(rows) {
+      return rows
         .filter(([, row]) => {
           const { email, phone } = row;
           return (
@@ -266,8 +275,8 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
   },
   {
     name: 'sensitivePrefix',
-    check(org) {
-      return allRows(org)
+    checkRows(rows) {
+      return rows
         .filter(([key, row]) => {
           const properties = sensitiveProperties(key);
           // Fails closed: a table the schema doesn't export has no classes to check.
@@ -391,7 +400,17 @@ export const VALIDATION_RULES: readonly ValidationRule[] = [
   { name: 'handles', check: checkHandles },
 ];
 
+/** Standalone checks build their own row list only when they need one. */
+export const VALIDATION_RULES: readonly ValidationRule[] = rules.map((rule) =>
+  'checkRows' in rule
+    ? { name: rule.name, check: (org) => rule.checkRows(allRows(org), org) }
+    : rule,
+);
+
 /** Every registered rule's problems; `[]` when the org is valid. */
 export function validateSyntheticOrg(org: SyntheticOrg | SeededOrg): string[] {
-  return VALIDATION_RULES.flatMap((rule) => rule.check(org));
+  const rows = allRows(org);
+  return rules.flatMap((rule) =>
+    'checkRows' in rule ? rule.checkRows(rows, org) : rule.check(org),
+  );
 }
