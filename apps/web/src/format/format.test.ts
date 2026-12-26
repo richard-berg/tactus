@@ -71,3 +71,15 @@ test('formatNumber takes numbers and exact decimal strings', () => {
   expect(formatNumber(1234567.5, { locale: 'de' })).toBe('1.234.567,5');
   expect(formatNumber('0.50', { locale: 'de' })).toBe('0,5');
 });
+
+test.each([
+  ['666.99333', '666.99333', '666,99333'],
+  ['0.0625', '0.0625', '0,0625'],
+  ['0.00001', '0.00001', '0,00001'],
+  ['1234.50000', '1,234.5', '1.234,5'],
+  // Converting to a number would change the final digit to 2.
+  ['80000000000.00001', '80,000,000,000.00001', '80.000.000.000,00001'],
+] as const)('formatNumber preserves the exact decimal %s', (value, en, de) => {
+  expect(formatNumber(value, { locale: 'en' })).toBe(en);
+  expect(formatNumber(value, { locale: 'de' })).toBe(de);
+});

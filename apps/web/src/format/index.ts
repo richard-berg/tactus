@@ -42,5 +42,9 @@ export function formatNumber(
   value: number | `${number}`,
   options: { locale: string },
 ): string {
-  return new Intl.NumberFormat(options.locale).format(value);
+  // Attendance credit (3 decimals) times event weight (2) can need all 5 places.
+  return new Intl.NumberFormat(
+    options.locale,
+    typeof value === 'string' ? { maximumFractionDigits: 5 } : undefined,
+  ).format(value);
 }
