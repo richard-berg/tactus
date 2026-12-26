@@ -11,6 +11,7 @@ import {
   ORG_A_SEASON_STARTS,
   ORG_A_SEASONS,
   ORG_A_SECTIONS,
+  ORG_B,
   ORG_B_ENSEMBLES,
   ORG_B_PEOPLE,
   ORG_B_SEASONS,
@@ -610,6 +611,206 @@ describe('ensembles', () => {
         }),
       ).toEqual({ changed: [] });
       expect(await eventsOf(migrator)).toHaveLength(4);
+    },
+  );
+});
+
+describe('section UUID casing', () => {
+  const treble = { name: 'Treble', color: '#123456' };
+  const child = { name: 'Treble 1', color: '#abcdef' };
+
+  async function withSection(freshDb: FreshDb) {
+    const { migrator, pool } = await seeded(freshDb);
+    const { ensembleId } = await runCommand(
+      pool,
+      inOrg(),
+      createEnsembleCommand,
+      { name: 'Synthetic Youth' },
+    );
+    const { sectionId } = await runCommand(
+      pool,
+      inOrg(),
+      createSectionCommand,
+      {
+        ensembleId,
+        ...treble,
+      },
+    );
+    // The seeded ensemble and section IDs are all digits. UUIDv7s at SYNTHETIC_NOW have letters in the timestamp.
+    expect(ensembleId).toMatch(/[a-f]/);
+    expect(sectionId).toMatch(/[a-f]/);
+    return { migrator, pool, ensembleId, sectionId };
+  }
+
+  function sectionRefs(migrator: Client, sectionId: string) {
+    const { section } = schema;
+    return asTenant(migrator, ORG_A, () =>
+      drizzle({ client: migrator })
+        .select({
+          ensembleId: section.ensembleId,
+          parentSectionId: section.parentSectionId,
+        })
+        .from(section)
+        .where(and(eq(section.orgId, ORG_A), eq(section.id, sectionId))),
+    );
+  }
+
+  dbTest(
+    'section.create accepts mixed-case references and emits lowercase IDs',
+    async ({ freshDb }) => {
+      const {
+        migrator,
+        pool,
+        ensembleId,
+        sectionId: parentSectionId,
+      } = await withSection(freshDb);
+      const { sectionId } = await runCommand(
+        pool,
+        inOrg(),
+        createSectionCommand,
+        {
+          ...child,
+          ensembleId: ensembleId.toUpperCase(),
+          parentSectionId: parentSectionId.replace(/[a-f]/, (c) =>
+            c.toUpperCase(),
+          ),
+        },
+      );
+      expect(await sectionRefs(migrator, sectionId)).toEqual([
+        { ensembleId, parentSectionId },
+      ]);
+      expect((await eventsOf(migrator)).at(-1)).toMatchObject({
+        type: 'section.defined',
+        payload: { sectionId, ensembleId, parentSectionId, name: child.name },
+      });
+    },
+  );
+
+  dbTest(
+    'section.update sets a parent by uppercase ID and emits nothing for the same parent again',
+    async ({ freshDb }) => {
+      const {
+        migrator,
+        pool,
+        ensembleId,
+        sectionId: parentSectionId,
+      } = await withSection(freshDb);
+      const { sectionId } = await runCommand(
+        pool,
+        inOrg(),
+        createSectionCommand,
+        {
+          ...child,
+          ensembleId,
+        },
+      );
+      const input = {
+        sectionId: sectionId.toUpperCase(),
+        parentSectionId: parentSectionId.toUpperCase(),
+      };
+      expect(await run(pool, updateSectionCommand, input)).toEqual({
+        changed: ['parent_section_id'],
+      });
+      expect(await sectionRefs(migrator, sectionId)).toEqual([
+        { ensembleId, parentSectionId },
+      ]);
+      expect((await eventsOf(migrator)).at(-1)).toMatchObject({
+        type: 'section.changed',
+        payload: { sectionId, changedFields: ['parent_section_id'] },
+      });
+      const before = await snapshot(migrator);
+      expect(await run(pool, updateSectionCommand, input)).toEqual({
+        changed: [],
+      });
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
+  dbTest(
+    'section.assign accepts uppercase references and emits lowercase IDs',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const at = ORG_A_SEASON_STARTS['2026-27'].toString();
+      await run(pool, assignSectionCommand, {
+        orgPersonId: A_TENOR.toUpperCase(),
+        ensembleId: ensembleId.toUpperCase(),
+        sectionId: sectionId.toUpperCase(),
+        at,
+      });
+      expect(await assignments(migrator, A_TENOR, ensembleId)).toEqual([
+        { sectionId, from: at, to: null },
+      ]);
+      expect((await eventsOf(migrator)).at(-1)).toMatchObject({
+        type: 'section.assigned',
+        payload: {
+          orgPersonId: A_TENOR,
+          ensembleId,
+          fromSectionId: null,
+          toSectionId: sectionId,
+          at,
+        },
+      });
+    },
+  );
+
+  dbTest(
+    'section.assign leaves the open assignment untouched when only the section UUID case differs',
+    async ({ freshDb }) => {
+      const { migrator, pool, ensembleId, sectionId } =
+        await withSection(freshDb);
+      const at = ORG_A_SEASON_STARTS['2026-27'].toString();
+      const key = { orgPersonId: A_TENOR, ensembleId };
+      await run(pool, assignSectionCommand, { ...key, sectionId, at });
+      const before = await snapshot(migrator);
+      expect(
+        await run(pool, assignSectionCommand, {
+          ...key,
+          sectionId: sectionId.toUpperCase(),
+        }),
+      ).toEqual({ changed: false, sectionAssignmentId: null });
+      expect(await snapshot(migrator)).toEqual(before);
+      expect(await assignments(migrator, A_TENOR, ensembleId)).toEqual([
+        { sectionId, from: at, to: null },
+      ]);
+    },
+  );
+
+  dbTest(
+    'uppercase section IDs retain ensemble_mismatch within the org and not_found across orgs',
+    async ({ freshDb }) => {
+      const { migrator, pool, sectionId } = await withSection(freshDb);
+      const foreign = await runCommand(
+        pool,
+        context({ orgId: ORG_B, actor: OPERATOR }),
+        createSectionCommand,
+        { ...treble, ensembleId: ORG_B_ENSEMBLES.chorus },
+      );
+      const before = await snapshot(migrator);
+      for (const [id, error] of [
+        [sectionId, { code: 'ensemble_mismatch', status: 409 }],
+        [foreign.sectionId, { code: 'not_found', name: 'CommandNotFound' }],
+      ] as const) {
+        const parentSectionId = id.toUpperCase();
+        await expect(
+          run(pool, createSectionCommand, {
+            ...child,
+            ensembleId: E.chorus,
+            parentSectionId,
+          }),
+        ).rejects.toMatchObject(error);
+        await expect(
+          run(pool, updateSectionCommand, { sectionId: S.s1, parentSectionId }),
+        ).rejects.toMatchObject(error);
+        await expect(
+          run(pool, assignSectionCommand, {
+            orgPersonId: A_TENOR,
+            ensembleId: E.chorus,
+            sectionId: parentSectionId,
+          }),
+        ).rejects.toMatchObject(error);
+      }
+      expect(await snapshot(migrator)).toEqual(before);
     },
   );
 });
