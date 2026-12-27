@@ -328,6 +328,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Why the hyperscalers don't match it:** egress is both lock-in and profit for them. Their answers are CloudFront's free 1 TB, negotiated private pricing, and free egress only when migrating out entirely. Oracle Cloud (10 TB/month free) is the outlier.
 - **DNS:** Cloudflare DNS (free). R2 custom domains require the zone to be on Cloudflare.
 - **Access:** the API talks to storage only through the **S3 API** adapter. Copyrighted, member-only files are served via **short-lived presigned URLs**; since egress is free either way, edge caching is only a speed optimization. A Cloudflare Worker that checks a signed token can add caching later.
+- **Object storage (2026-11, #150).** The same adapter uses the AWS SDK for JavaScript (`@aws-sdk/client-s3` and `@aws-sdk/lib-storage`) for R2 and local Garage. Only the operator configures the endpoint (ADR-021, S4). Imports and media use separate buckets. Keys and object contents stay out of logs.
 - **R2 credentials** are static API tokens, kept in Secret Manager and rotated.
   - **Interview (2026-11-01):** the operator mints the app's R2 tokens by hand, following a runbook. A separate R2 admin token is held only by the OpenTofu apply environments (ADR-019).
 - **Edge (interview, 2026-11-01):** a Cloudflare Worker serves the SPA and routes `/api` to Cloud Run (ADR-028).
