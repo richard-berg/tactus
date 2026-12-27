@@ -12,7 +12,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { CommandForbidden, CommandNotFound } from '../errors.ts';
 import {
   logPermissionFailure,
-  resolveMembership,
+  resolveForTenant,
   type AudienceResolver,
 } from './resolvers.ts';
 
@@ -177,7 +177,8 @@ export function createPermissions(
 
         if (scopeGroupId !== null && 'orgPersonId' in visible) {
           if (!memberships.has(scopeGroupId)) {
-            const answer = await resolveMembership(
+            const answer = await resolveForTenant(
+              orgId,
               resolver,
               tx,
               scopeGroupId,

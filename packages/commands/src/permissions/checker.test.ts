@@ -32,6 +32,7 @@ import { expect, test, vi } from 'vitest';
 import { CommandForbidden, CommandNotFound } from '../errors.ts';
 import { withReadTransaction } from '../run.ts';
 import { context } from '../testing/fixtures.ts';
+import { combineResolvers } from './resolvers.ts';
 import { createPermissions, defaultResolver, type Target } from './index.ts';
 
 const clock = new FixedClock(SYNTHETIC_NOW);
@@ -400,5 +401,46 @@ dbTest(
     } finally {
       write.mockRestore();
     }
+  },
+);
+
+dbTest(
+  'invariant 53: a nested tenant switch cannot authorize via a fallback or cache',
+  async ({ freshDb }) => {
+    const { app, tx } = await seeded(freshDb);
+    const switchTenant = (orgId: string) =>
+      setSessionContext(app, {
+        orgId,
+        actor: { kind: 'person', id: SYNTHETIC_ACTOR },
+        now: at,
+      });
+
+    await asTenant(app, ORG_A, async () => {
+      const fallback = vi.fn(() => Promise.resolve(true));
+      const resolver = combineResolvers(
+        {
+          async contains(...args) {
+            await switchTenant(ORG_B);
+            try {
+              const nested = combineResolvers(
+                { contains: () => Promise.resolve(undefined) },
+                { contains: fallback },
+              );
+              return await nested.contains(...args);
+            } finally {
+              await switchTenant(ORG_A);
+            }
+          },
+        },
+        { contains: fallback },
+      );
+      const { logs, logger } = capture();
+      const checker = createPermissions(tx, { ...options, resolver, logger });
+      expect(await checker.can('attendance:write', person)).toBe(false);
+      expect(await checker.can('admin:write', person)).toBe(false);
+      expect(await checker.can('attendance:write', person)).toBe(false);
+      expect(fallback).not.toHaveBeenCalled();
+      expect(logs.records()).toStrictEqual([failure('expression')]);
+    });
   },
 );

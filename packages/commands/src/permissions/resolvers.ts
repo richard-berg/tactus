@@ -42,9 +42,22 @@ export function logPermissionFailure(
 const { personGroup, groupMembership } = schema;
 const currentOrg = sql`public.tactus_org_id()`;
 
+async function tenantMatches(tx: AudienceExecutor, lookup: LookupState) {
+  if (lookup.failed) return false;
+  if (lookup.orgId === undefined) return true;
+  const [tenant] = await tx
+    .select({ orgId: schema.org.id })
+    .from(schema.org)
+    .where(eq(schema.org.id, currentOrg));
+  if (tenant?.orgId !== lookup.orgId) lookup.failed = true;
+  return !lookup.failed;
+}
+
 // A writer may change a group from expression to manual. Both probes must
 // see the same group kind, including when an external resolver is appended.
 async function lockGroup(tx: AudienceExecutor, groupId: string) {
+  const lookup = evaluation.getStore();
+  if (lookup && !(await tenantMatches(tx, lookup))) return undefined;
   const [group] = await tx
     .select({ orgId: personGroup.orgId })
     .from(personGroup)
@@ -85,13 +98,31 @@ type Resolution = boolean | undefined | 'failed';
 
 // A forwarding resolver can copy the executor or bind its methods. Keep
 // failure local to this async call, independent of that object's identity.
-const evaluation = new AsyncLocalStorage<{ failed: boolean }>();
+interface LookupState {
+  failed: boolean;
+  orgId?: string;
+}
+
+const evaluation = new AsyncLocalStorage<LookupState>();
+
+export function resolveForTenant(
+  orgId: string,
+  resolver: AudienceResolver,
+  ...args: Lookup
+): Promise<Resolution> {
+  return evaluation.run({ failed: false, orgId }, () =>
+    resolveMembership(resolver, ...args),
+  );
+}
 
 export async function resolveMembership(
   resolver: AudienceResolver,
   ...[tx, ...args]: Lookup
 ): Promise<Resolution> {
-  const lookup = { failed: false };
+  const lookup = evaluation.getStore() ?? { failed: false };
+  // Bound every nested resolver, including custom fallbacks. A forwarding
+  // resolver might restore the tenant before returning to the checker.
+  if (!(await tenantMatches(tx, lookup))) return 'failed';
   const executor: AudienceExecutor = {
     select: tx.select.bind(tx),
     execute: tx.execute.bind(tx),
@@ -99,7 +130,7 @@ export async function resolveMembership(
   const answer = await evaluation.run(lookup, () =>
     resolver.contains(executor, ...args),
   );
-  return lookup.failed ? 'failed' : answer;
+  return (await tenantMatches(tx, lookup)) ? answer : 'failed';
 }
 
 /** Only the outermost call logs an evaluation error. Standalone callers
