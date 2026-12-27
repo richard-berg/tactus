@@ -41,16 +41,16 @@ Use the same named scenarios for integration tests, local development and previe
 
 | Key | Organization | Singers per season | Scenario to exercise |
 | --- | --- | ---: | --- |
-| `chamber` | Rillglass Vale Chamber Singers | 68 | Four cycles, divided SATB sections, retreats and partial commitments |
-| `children` | Larkfen Children's Chorus | 160 | Afternoon rehearsals, two overlapping treble ensembles, family contacts and admin-recorded RSVPs |
-| `quartet` | Fourfold Ferry Quartet | 4 | One each on tenor, lead, baritone and bass, with fixed cycle rosters |
-| `oratorio` | Bellmere Fen Oratorio Society | 320 | Large attendance grids, two long cycles and multiple performances |
-| `professional` | Twelve at Saltglass | 12 | A separate pool of 24 substitutes. One covers the next rehearsal in a principal's section |
-| `community` | Kettlewick Green Community Choir | 45 | High turnover, low response rates and unmarked attendance |
-| `union` | Morrowquay Choral Union | 110 | A chamber ensemble drawn from the main chorus, with its own productions |
-| `chapel` | Thornwick Quay Chapel Choir | 24 | Thursday rehearsals followed by Sunday services |
-| `festival` | Tideskein Festival Chorus | 180 | A single short cycle, three performances and many new singers each year |
-| `partners` | Bramblequay Singing Partners | 40 | Daytime sessions, a volunteer group and assisted RSVPs |
+| `chamber` | Copper Rail Chamber Singers | 68 | Four cycles, divided SATB sections, retreats and partial commitments |
+| `children` | Papaya Tree Children's Chorus | 160 | Afternoon rehearsals, two overlapping treble ensembles, family contacts and admin-recorded RSVPs |
+| `quartet` | Exit 47 Quartet | 4 | One each on tenor, lead, baritone and bass, with fixed cycle rosters |
+| `oratorio` | Lake Marisol Oratorio Society | 320 | Large attendance grids, two long cycles and multiple performances |
+| `professional` | Twelve in Transit | 12 | A separate pool of 24 substitutes. One covers the next rehearsal in a principal's section |
+| `community` | Monday Potluck Choir | 45 | High turnover, low response rates and unmarked attendance |
+| `union` | Canal District Choral Union | 110 | A chamber ensemble drawn from the main chorus, with its own productions |
+| `chapel` | Santa Luz Chapel Choir | 24 | Thursday rehearsals followed by Sunday services |
+| `festival` | Painted Mesa Festival Chorus | 180 | A single short cycle, three performances and many new singers each year |
+| `partners` | Songbook Neighbors | 40 | Daytime sessions, a volunteer group and assisted RSVPs |
 
 The profiles use existing Tactus records. Family contacts and volunteers are manual groups. They grant no guardian rights and encode no family or medical information. The substitute call uses event roster overrides and a production section override. Services are concert events. Every profile retains the generator's standard handles, including an alum and a cancelled rehearsal.
 

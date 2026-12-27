@@ -57,7 +57,7 @@ interface Profile {
 
 export const PROFILES: Record<ProfileKey, Profile> = {
   chamber: {
-    name: 'Rillglass Vale Chamber Singers',
+    name: 'Copper Rail Chamber Singers',
     shape: {
       ...base,
       activeMembers: 68,
@@ -66,7 +66,7 @@ export const PROFILES: Record<ProfileKey, Profile> = {
     },
   },
   children: {
-    name: "Larkfen Children's Chorus",
+    name: "Papaya Tree Children's Chorus",
     shape: {
       ...base,
       activeMembers: 160,
@@ -80,7 +80,7 @@ export const PROFILES: Record<ProfileKey, Profile> = {
     },
   },
   quartet: {
-    name: 'Fourfold Ferry Quartet',
+    name: 'Exit 47 Quartet',
     shape: {
       ...base,
       ...fixed,
@@ -97,7 +97,7 @@ export const PROFILES: Record<ProfileKey, Profile> = {
     },
   },
   oratorio: {
-    name: 'Bellmere Fen Oratorio Society',
+    name: 'Lake Marisol Oratorio Society',
     shape: {
       ...base,
       activeMembers: 320,
@@ -111,7 +111,7 @@ export const PROFILES: Record<ProfileKey, Profile> = {
     },
   },
   professional: {
-    name: 'Twelve at Saltglass',
+    name: 'Twelve in Transit',
     shape: {
       ...base,
       ...fixed,
@@ -125,7 +125,7 @@ export const PROFILES: Record<ProfileKey, Profile> = {
     },
   },
   community: {
-    name: 'Kettlewick Green Community Choir',
+    name: 'Monday Potluck Choir',
     shape: {
       ...base,
       activeMembers: 45,
@@ -139,7 +139,7 @@ export const PROFILES: Record<ProfileKey, Profile> = {
     },
   },
   union: {
-    name: 'Morrowquay Choral Union',
+    name: 'Canal District Choral Union',
     shape: {
       ...base,
       activeMembers: 110,
@@ -148,7 +148,7 @@ export const PROFILES: Record<ProfileKey, Profile> = {
     },
   },
   chapel: {
-    name: 'Thornwick Quay Chapel Choir',
+    name: 'Santa Luz Chapel Choir',
     shape: {
       ...base,
       activeMembers: 24,
@@ -160,7 +160,7 @@ export const PROFILES: Record<ProfileKey, Profile> = {
     },
   },
   festival: {
-    name: 'Tideskein Festival Chorus',
+    name: 'Painted Mesa Festival Chorus',
     shape: {
       ...base,
       activeMembers: 180,
@@ -174,7 +174,7 @@ export const PROFILES: Record<ProfileKey, Profile> = {
     },
   },
   partners: {
-    name: 'Bramblequay Singing Partners',
+    name: 'Songbook Neighbors',
     shape: {
       ...base,
       activeMembers: 40,
