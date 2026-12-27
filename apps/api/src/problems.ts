@@ -184,6 +184,8 @@ function issueMessage(issue: core.$ZodIssue): string {
     case 'too_big':
       return `Must be ${issue.inclusive === false ? 'less than' : 'at most'} ${String(issue.maximum)}${unit(issue.origin)}`;
     case 'invalid_format':
+      if (issue.format === 'email')
+        return 'Enter a valid email address using ASCII characters only. Internationalized email addresses are not supported.';
       return `Invalid ${issue.format}`;
     case 'not_multiple_of':
       return `Must be a multiple of ${String(issue.divisor)}`;
