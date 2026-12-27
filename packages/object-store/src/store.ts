@@ -1,3 +1,5 @@
+import { isUint8Array } from 'node:util/types';
+
 interface PutOptions {
   contentType?: string;
   contentEncoding?: string;
@@ -87,29 +89,37 @@ export function createStore(
   return {
     async put(key, body, opts = {}) {
       validateKey(key);
-      if (body instanceof Uint8Array && body.byteLength > maxObjectBytes) {
+      if (isUint8Array(body) && body.byteLength > maxObjectBytes) {
         throw new ObjectStoreError('too_large');
       }
       let size = 0;
       function count(chunk: Uint8Array) {
-        size += chunk.byteLength;
+        if (chunk.byteLength > maxObjectBytes - size) {
+          throw new ObjectStoreError('too_large');
+        }
+        const bytes = Buffer.from(chunk);
+        size += bytes.length;
         if (size > maxObjectBytes) throw new ObjectStoreError('too_large');
         // Producers may reuse their buffers as soon as we pull the next chunk.
-        return Buffer.from(chunk);
+        return bytes;
       }
       async function* chunks() {
-        if (body instanceof Uint8Array) {
+        if (isUint8Array(body)) {
           yield count(body);
           return;
         }
         try {
           for await (const chunk of body) {
-            if (chunk.byteLength) yield count(chunk);
+            if (!isUint8Array(chunk)) throw new ObjectStoreError('backend');
+            const bytes = count(chunk);
+            if (bytes.length) yield bytes;
           }
-        } catch {
+        } catch (error) {
           // A producer error can quote the data. Never attach it to the error.
           throw new ObjectStoreError(
-            size > maxObjectBytes ? 'too_large' : 'backend',
+            error instanceof ObjectStoreError && error.code === 'too_large'
+              ? 'too_large'
+              : 'backend',
           );
         }
       }

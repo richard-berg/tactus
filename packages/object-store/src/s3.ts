@@ -214,8 +214,8 @@ export function objectStoreFromEnv(
     TACTUS_S3_REGION: region,
     TACTUS_S3_ACCESS_KEY_ID: accessKeyId,
     TACTUS_S3_SECRET_ACCESS_KEY: secretAccessKey,
-    TACTUS_S3_BUCKET_IMPORTS: imports,
-    TACTUS_S3_BUCKET_MEDIA: media,
+    TACTUS_S3_BUCKET_IMPORTS: imports = env.TACTUS_S3_IMPORTS_BUCKET,
+    TACTUS_S3_BUCKET_MEDIA: media = env.TACTUS_S3_MEDIA_BUCKET,
   } = env;
   if (!endpoint) throw new Error('Missing TACTUS_S3_ENDPOINT');
   if (!region) throw new Error('Missing TACTUS_S3_REGION');

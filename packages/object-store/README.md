@@ -9,8 +9,10 @@ the endpoint (ADR-021, S4). Never use an endpoint supplied by a tenant or import
 - `put(key, body, opts?)` takes a `Uint8Array` or an `AsyncIterable<Uint8Array>`.
   It resolves to `{ size }` in bytes. Optional `contentType` and `contentEncoding`
   set the corresponding S3 metadata. The default write limit is 512 MiB.
-  Pass `maxObjectBytes` to either factory to change it. A failed multipart
-  upload is aborted and a failed overwrite leaves the previous object intact.
+  Pass `maxObjectBytes` to either factory to change it. A size violation
+  aborts the upload before commit and preserves any previous object. A backend
+  error can also mean the server committed the write but the reply was lost.
+  Check the stored object before retrying an ambiguous write.
 - `get(key)` resolves to an async iterable of byte chunks. Consume the stream
   promptly. A missing key rejects with `not_found`.
 - `head(key)` returns the size or `null` if the object is missing.
@@ -66,3 +68,6 @@ a synthetic key and a bucket through the v2 admin API using
 The shared suite runs against this instance and the memory store. A separate
 instance is stopped during the log privacy test. No external bucket or
 environment credentials are needed.
+
+The factory also accepts the Compose names `TACTUS_S3_MEDIA_BUCKET` and
+`TACTUS_S3_IMPORTS_BUCKET` when the corresponding `TACTUS_S3_BUCKET_*` variable is unset.

@@ -23,6 +23,7 @@ test('imports uses its own bucket from the environment', async () => {
       TACTUS_S3_ACCESS_KEY_ID: config.accessKeyId,
       TACTUS_S3_SECRET_ACCESS_KEY: config.secretAccessKey,
       TACTUS_S3_BUCKET_IMPORTS: config.bucket,
+      TACTUS_S3_IMPORTS_BUCKET: 'unprovisioned',
       TACTUS_S3_BUCKET_MEDIA: 'unprovisioned-media',
     },
     'imports',
@@ -32,6 +33,29 @@ test('imports uses its own bucket from the environment', async () => {
     size: 1,
   });
 });
+
+test.each(['imports', 'media'] as const)(
+  'uses the Compose %s bucket',
+  async (bucket) => {
+    const config = inject('garage');
+    const store = objectStoreFromEnv(
+      {
+        TACTUS_S3_ENDPOINT: config.endpoint,
+        TACTUS_S3_REGION: config.region,
+        TACTUS_S3_ACCESS_KEY_ID: config.accessKeyId,
+        TACTUS_S3_SECRET_ACCESS_KEY: config.secretAccessKey,
+        TACTUS_S3_IMPORTS_BUCKET:
+          bucket === 'imports' ? config.bucket : 'unprovisioned',
+        TACTUS_S3_MEDIA_BUCKET:
+          bucket === 'media' ? config.bucket : 'unprovisioned',
+      },
+      bucket,
+    );
+    const key = `env/compose-${bucket}`;
+    await store.put(key, Uint8Array.of(1));
+    expect(await createS3ObjectStore(config).head(key)).toEqual({ size: 1 });
+  },
+);
 
 test('each missing variable names only itself, never a value', () => {
   const env: NodeJS.ProcessEnv = {
@@ -164,3 +188,24 @@ test('Garage outages never log keys, bodies or credentials', async () => {
     config.secretAccessKey,
   ]);
 }, 90_000);
+
+test('a lost reply can report a failure after an overwrite commits', async () => {
+  const config = inject('garage');
+  const { client, store } = createAdapter(config);
+  const reader = createS3ObjectStore(config);
+  const key = 'overwrite/lost-reply';
+  try {
+    await reader.put(key, Uint8Array.of(1));
+    client.middlewareStack.add(
+      (next) => async (args) => {
+        await next(args);
+        throw new Error('Lost reply');
+      },
+      { step: 'initialize' },
+    );
+    await failure(store.put(key, Uint8Array.of(2, 3)));
+    expect(await reader.head(key)).toEqual({ size: 2 });
+  } finally {
+    client.destroy();
+  }
+});

@@ -1,3 +1,6 @@
+import { Readable } from 'node:stream';
+import { isUint8Array } from 'node:util/types';
+import { runInNewContext } from 'node:vm';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { ORG_A, ORG_B } from '@tactus/test-db/fixtures';
 import { describe, expect, inject, test, vi } from 'vitest';
@@ -74,6 +77,19 @@ function contract(
       expect(await store.head(key)).toEqual({ size });
       expect(await read(store, key)).toEqual(Buffer.from(body));
     }
+  });
+
+  test('accepts foreign byte arrays and rejects malformed chunks without overwriting', async () => {
+    const store = make();
+    const key = 'round-trip/foreign';
+    const body: unknown = runInNewContext('Uint8Array.of(1, 2, 3)');
+    if (!isUint8Array(body)) throw new Error('expected byte array');
+    expect(await store.put(key, body)).toEqual({ size: 3 });
+    const malformed = Readable.from([bytes, 'not bytes']);
+    await expect(store.put(key, malformed)).rejects.toMatchObject({
+      code: 'backend',
+    });
+    expect(await read(store, key)).toEqual(Buffer.from([1, 2, 3]));
   });
 
   test('20 MiB in 1 MiB chunks round-trips in order', async () => {
