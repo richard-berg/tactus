@@ -7,10 +7,12 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   mkdtempSync,
   openSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -50,6 +52,18 @@ function readRegular(path: string): string {
   }
 }
 
+// Formatting walks recursively. Reject links and special files, including
+// ancestors of the individual inputs, before invoking even the formatter.
+function checkTree(dir: string) {
+  if (!lstatSync(dir).isDirectory())
+    throw new Error('Expected an infrastructure directory.');
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) checkTree(join(dir, entry.name));
+    else if (!entry.isFile())
+      throw new Error('Expected a regular infrastructure file.');
+  }
+}
+
 function components() {
   const found: string[] = [];
   for (const kind of ['roots', 'modules']) {
@@ -82,6 +96,9 @@ function check() {
     if (mirror) {
       if (!isAbsolute(mirror) || /["$%\\\r\n]/.test(mirror))
         throw new Error('Expected an absolute provider mirror path.');
+      if (realpathSync(mirror) !== mirror)
+        throw new Error('Expected a canonical provider mirror path.');
+      checkTree(mirror);
       env.TF_CLI_CONFIG_FILE = join(home, 'tofu.rc');
       writeFileSync(
         env.TF_CLI_CONFIG_FILE,
@@ -103,28 +120,39 @@ function check() {
         throw new Error('OpenTofu check failed.');
     }
 
-    tofu('infra', 'fmt', '-check', '-recursive');
-    for (const key of components()) {
+    checkTree('infra');
+    const keys = components();
+    const suites = new Set<string>();
+    for (const key of keys) {
       const dir = join('infra', key);
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (
           entry.isSymbolicLink() ||
-          /\.(?:tftest|tofutest)\.|\.(?:tf\.json|tofu(?:\.json)?)$/i.test(
-            entry.name,
-          )
+          /\.(?:tftest|tofutest)\./i.test(entry.name) ||
+          /\.(?:tf\.json|tofu(?:\.json)?)$/i.test(entry.name)
         ) {
           throw new Error(
             'Only native configuration files and tests under tests/ are supported.',
           );
         }
       }
+      // The checked roots and modules use default providers only. A provider
+      // alias or module override would escape the single default mock.
+      for (const file of readdirSync(dir).filter((name) =>
+        /\.tf$/i.test(name),
+      )) {
+        const config = readRegular(join(dir, file));
+        if (
+          /\b(?:configuration_aliases|alias|providers)\b|\bprovider\s*=/.test(
+            config,
+          )
+        )
+          throw new Error('Only default provider bindings are supported.');
+      }
       const lock = readRegular(join(dir, '.terraform.lock.hcl'));
       if (createHash('sha256').update(lock).digest('hex') !== locks.get(key)) {
         throw new Error('Expected a reviewed multi-platform provider lock.');
       }
-      env.TF_DATA_DIR = join(home, key);
-      tofu(dir, 'init', '-backend=false', '-lockfile=readonly', '-input=false');
-      tofu(dir, 'validate');
       const tests = readdirSync(dir, { withFileTypes: true }).find(
         (file) => file.name === 'tests',
       );
@@ -144,8 +172,11 @@ function check() {
             throw new Error('Unexpected mock test file.');
           const test = readRegular(join(dir, 'tests', file));
           const runs = test.match(/\brun\b(?!\.)/g) ?? [];
-          const plans =
-            test.match(/^run "[a-z0-9_]+" \{\s*command\s*=\s*plan\b/gm) ?? [];
+          const plan = /^run "[a-z0-9_]+" \{\s*command\s*=\s*plan\b/gm;
+          const plans = test.match(plan) ?? [];
+          // Require a plan before any block comment or heredoc could supply a
+          // run-shaped line. Later runs can include literal HCL fixture text.
+          const prefix = test.split(/\/\*|<</, 1)[0] ?? '';
           // These suites use a single default mock, never provider aliases,
           // real provider blocks, alternate modules or per-run overrides.
           const provider =
@@ -155,14 +186,23 @@ function check() {
             !test.startsWith('mock_provider "' + provider + '" {') ||
             (test.match(/\bmock_provider\b/g) ?? []).length !== 1 ||
             /\b(?:alias|providers?)\b|(?<!\.)\bmodule\b(?![\\.])/.test(test) ||
-            !runs.length ||
+            /[\r\u2028\u2029]/.test(test) ||
+            !plan.test(prefix) ||
             runs.length !== plans.length
           ) {
             throw new Error('Use explicit mock providers and plan-only runs.');
           }
         }
-        tofu(dir, 'test');
+        suites.add(key);
       }
+    }
+    tofu('infra', 'fmt', '-check', '-recursive');
+    for (const key of keys) {
+      const dir = join('infra', key);
+      env.TF_DATA_DIR = join(home, key);
+      tofu(dir, 'init', '-backend=false', '-lockfile=readonly', '-input=false');
+      tofu(dir, 'validate');
+      if (suites.has(key)) tofu(dir, 'test');
     }
   } finally {
     rmSync(home, { recursive: true, force: true });

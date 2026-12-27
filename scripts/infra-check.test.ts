@@ -5,7 +5,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,6 +18,7 @@ import { expect, onTestFinished, test } from 'vitest';
 const script = fileURLToPath(new URL('./infra-check.ts', import.meta.url));
 const fakeTofu = `#!/bin/sh
 set -eu
+echo invoked >&2
 case "$*" in
   "fmt -check -recursive") [ ! -f unformatted.tf ] ;;
   "init -backend=false -lockfile=readonly -input=false") [ -f .terraform.lock.hcl ] ;;
@@ -65,11 +68,11 @@ function fixture() {
   const install = () => {
     writeFileSync(join(bin, 'tofu'), fakeTofu, { mode: 0o755 });
   };
-  const run = () =>
+  const run = (mirror?: string) =>
     spawnSync(process.execPath, [script], {
       cwd,
       encoding: 'utf8',
-      env: { PATH: bin, TMPDIR: cwd },
+      env: { PATH: bin, TMPDIR: cwd, INFRA_PROVIDER_MIRROR: mirror },
     });
   return { install, infra, run };
 }
@@ -126,6 +129,84 @@ test('a single missing platform hash fails even if many remain', () => {
   expect(result.stderr).toContain('reviewed multi-platform provider lock');
 });
 
+test.each([
+  '',
+  'modules',
+  'roots',
+  'modules/gcp-bootstrap/tests',
+  'roots/staging/.terraform.lock.hcl',
+  'roots/bootstrap-staging/tests/check.tftest.hcl',
+])(
+  'rejects linked infrastructure paths before any CLI invocation (%s)',
+  (path) => {
+    const { infra, install, run } = fixture();
+    install();
+    const original = join(infra, path);
+    renameSync(original, original + '-real');
+    symlinkSync(original + '-real', original);
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Expected');
+    expect(result.stderr).not.toContain('invoked');
+  },
+);
+
+test.each([
+  '#\u2028run "fake" { command = plan }',
+  '/*\nrun "fake" {\n  command = plan\n}\n*/',
+  'variables {\n  x = <<-HCL\nrun "fake" {\n  command = plan\n}\nHCL\n}',
+])(
+  'requires a real plan before comments or embedded examples (%s)',
+  (example) => {
+    const { infra, install, run } = fixture();
+    install();
+    writeFileSync(
+      join(infra, 'modules/gcp-bootstrap/tests/check.tftest.hcl'),
+      'mock_provider "google" {}\n' + example + '\n',
+    );
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('plan-only runs');
+    expect(result.stderr).not.toContain('invoked');
+  },
+);
+
+test.each([
+  'alias = "secondary"',
+  'provider = google.secondary',
+  'providers = {}',
+  'configuration_aliases = [google.secondary]',
+])('rejects non-default bindings before initialization (%s)', (binding) => {
+  const { infra, install, run } = fixture();
+  install();
+  writeFileSync(join(infra, 'modules/gcp-bootstrap/extra.tf'), binding);
+  const result = run();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('default provider bindings');
+  expect(result.stderr).not.toContain('invoked');
+});
+
+test.each(['ancestor', 'directory', 'file'])(
+  'checks linked mirror paths before formatting (%s)',
+  (part) => {
+    const { infra, install, run } = fixture();
+    install();
+    const root = join(infra, '..', 'providers');
+    const mirror = join(root, 'mirror');
+    mkdirSync(mirror, { recursive: true });
+    const file = join(mirror, 'plugin');
+    writeFileSync(file, 'fixture');
+    const path =
+      part === 'ancestor' ? root : part === 'directory' ? mirror : file;
+    renameSync(path, path + '-real');
+    symlinkSync(path + '-real', path);
+    const result = run(mirror);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Expected');
+    expect(result.stderr).not.toContain('invoked');
+  },
+);
+
 test('refuses a test that defaults to apply before invoking it', () => {
   const { infra, install, run } = fixture();
   install();
@@ -143,8 +224,12 @@ test.each([
   'extra.tofutest.hcl',
   'extra.tftest.json',
   'extra.tofutest.json',
+  'extra.TFTEST.hcl.backup',
+  'extra.tf.json',
+  'extra.tofu',
+  'extra.TOFU.JSON',
 ])(
-  'rejects a test discovered outside tests/ before running it (%s)',
+  'rejects misplaced tests and unsupported configuration before running them (%s)',
   (name) => {
     const { infra, install, run } = fixture();
     install();
