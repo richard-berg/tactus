@@ -146,6 +146,13 @@ export async function revokeRole(
   input: RevokeRoleInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
+  // Read the committed range after a competing revocation finishes. A row lock
+  // would assign a transaction ID even to a no-op (invariant 41).
+  const lockKey =
+    `tactus.role.revoke:${orgId}:${input.roleAssignmentId}`.toLowerCase();
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}::text, 0))`,
+  );
   const [current] = await tx
     .select()
     .from(roleAssignment)
@@ -165,10 +172,11 @@ export async function revokeRole(
   ) {
     throw new CommandRejected('last_org_admin', { status: 409 });
   }
-  await closeFact(tx, roleAssignment, {
+  const { closedId, deletedIds } = await closeFact(tx, roleAssignment, {
     key: { orgId, id: current.id },
     at,
   });
+  if (closedId === null && deletedIds.length === 0) return { changed: false };
   await tx.emit({
     type: 'role_assignment.revoked',
     roleAssignmentId: current.id,
