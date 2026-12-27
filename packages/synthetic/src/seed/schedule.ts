@@ -28,6 +28,7 @@ export async function scheduleOrgs<T extends Pick<SeededOrg, 'planToActual'>>(
   }
 
   const owners = new Map<string, number>();
+  const borrowed = new Set<string>();
   const sharable = new Set<number>();
   const results: T[] = [];
   const waiting: Pending[] = [];
@@ -126,9 +127,10 @@ export async function scheduleOrgs<T extends Pick<SeededOrg, 'planToActual'>>(
           owner === undefined ||
           !sharable.has(owner) ||
           !sharable.has(index) ||
-          dependencies.has(id)
+          borrowed.has(id)
         )
           invalidPlan();
+        borrowed.add(id);
         dependencies.set(id, owner);
       }
 

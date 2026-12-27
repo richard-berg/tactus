@@ -70,23 +70,14 @@ export async function main(
         await archive(
           options,
           orgs.map((org) => org.orgId),
-          new Set(
-            orgs.flatMap((org) =>
-              org.rows.orgPerson.flatMap((row) =>
-                row.personId === null ? [] : [row.personId],
-              ),
-            ),
-          ),
+          new Set(orgs.flatMap((org) => [...org.planToActual.values()])),
           writers,
         );
       log.info(
         {
           orgsWritten: orgs.length,
-          members: orgs.reduce(
-            (sum, org) => sum + org.rows.orgPerson.length,
-            0,
-          ),
-          events: orgs.reduce((sum, org) => sum + org.rows.event.length, 0),
+          members: orgs.reduce((sum, org) => sum + org.members, 0),
+          events: orgs.reduce((sum, org) => sum + org.events, 0),
           elapsedMs: clock.now().epochMilliseconds - start.epochMilliseconds,
         },
         'Synthetic seeding completed',

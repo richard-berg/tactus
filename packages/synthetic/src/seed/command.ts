@@ -152,8 +152,26 @@ export async function seedGuarded(
   orgs: Iterable<SyntheticOrg>,
   concurrency: number,
   writers?: Set<string>,
-): Promise<SeededOrg[]> {
-  return scheduleOrgs(orgs, concurrency, (plan, external) =>
-    seedOne(pool, plan, commandFor(external, true, writers)),
-  );
+) {
+  // A load set has thousands of rows per tenant. Keep only the person
+  // translations needed by later borrowers, summary counts and dump IDs.
+  return scheduleOrgs(orgs, concurrency, async (plan, external) => {
+    const seeded = await seedOne(
+      pool,
+      plan,
+      commandFor(external, true, writers),
+    );
+    const planToActual = new Map<string, string>();
+    for (const { id } of plan.rows.person) {
+      const actual = seeded.planToActual.get(id);
+      if (actual === undefined) throw new Error('Missing synthetic person');
+      planToActual.set(id, actual);
+    }
+    return {
+      orgId: seeded.orgId,
+      planToActual,
+      members: seeded.rows.orgPerson.length,
+      events: seeded.rows.event.length,
+    };
+  });
 }

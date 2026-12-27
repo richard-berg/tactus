@@ -8,9 +8,11 @@ import {
 } from './index.ts';
 import { scheduleOrgs } from './seed/schedule.ts';
 
-function sharedPlans(): [SyntheticOrg, SyntheticOrg, string] {
+function sharedPlans(
+  guestSeed = 'shared-guest',
+): [SyntheticOrg, SyntheticOrg, string] {
   const owner = generateOrg({ seed: 'shared-owner' });
-  const guest = generateOrg({ seed: 'shared-guest' });
+  const guest = generateOrg({ seed: guestSeed });
   const member = (plan: SyntheticOrg) =>
     plan.rows.orgPerson.find((row) => row.personId !== null);
 
@@ -237,4 +239,17 @@ test('an array cannot stand in for an external person identifier', () => {
   if (!row) throw new Error('missing fixture');
   Object.assign(row, { personId: [id] });
   expect(validateSyntheticOrg(guest)).not.toEqual([]);
+});
+
+test('does not let a second borrower reuse a shared person', async () => {
+  const [owner, first, id] = sharedPlans();
+  const [, second] = sharedPlans('other-guest');
+  const started: string[] = [];
+  await expect(
+    scheduleOrgs([owner, first, second], 1, (plan) => {
+      started.push(plan.orgId);
+      return Promise.resolve({ planToActual: new Map([[id, 'actual']]) });
+    }),
+  ).rejects.toMatchObject({ code: 'invalid_plan' });
+  expect(started).toEqual([owner.orgId, first.orgId]);
 });

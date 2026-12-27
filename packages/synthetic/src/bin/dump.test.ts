@@ -82,6 +82,14 @@ dbTest(
         anchor: '2027-01-20T00:00:00Z',
         migrationHead: head.rows[0]?.hash,
       });
+      const memberships = async (client: Client) =>
+        (
+          await client.query<{ person_id: string; linked_org_id: string }>(
+            'select person_id,linked_org_id from person_org_link order by person_id,linked_org_id',
+          )
+        ).rows;
+      const before = await memberships(source);
+      expect(before.length).toBeGreaterThan(0);
       const expected = await counts(source);
       expect(expected.get('org')).toBe('2');
       expect(
@@ -109,6 +117,7 @@ dbTest(
               id,
               'pg_restore',
               '--exit-on-error',
+              '--single-transaction',
               '--data-only',
               '--disable-triggers',
               '-U',
@@ -126,6 +135,7 @@ dbTest(
         });
         await target.connect();
         expect(await counts(target)).toEqual(expected);
+        expect(await memberships(target)).toEqual(before);
         expect(await checkAuditCoverage(target)).toEqual([]);
       } finally {
         await target.end();

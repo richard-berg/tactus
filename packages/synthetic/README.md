@@ -147,6 +147,7 @@ pnpm --filter @tactus/synthetic seed -- --seed rehearsal --orgs 3 --preset tiny 
 The image entry point is `node packages/synthetic/dist/bin/seed.js` with the same options.
 The default preset is `tiny`. Use `reference` for a larger org.
 The default anchor is 2027-01-20 at midnight UTC. Pass an ISO instant with `--anchor` or use `--anchor now` for the start of the current UTC day.
+Reserve the disposable database exclusively for this invocation. Do not run other writers or seed processes alongside it.
 The CLI plans shared people across orgs. The library's `generateOrgs` defaults to no sharing.
 Concurrent commands wait for earlier orgs that supply shared people.
 Each org commits separately. A failure can leave completed orgs. A repeat with the same seed refuses duplicates.
@@ -172,7 +173,7 @@ To restore, migrate a fresh disposable database to that head. Set the PostgreSQL
 Restore only a trusted synthetic archive. The restore disables triggers while it loads the data, including the existing audit records.
 
 ```sh
-pg_restore --exit-on-error --data-only --disable-triggers --dbname="$PGDATABASE" load.dump
+pg_restore --exit-on-error --single-transaction --data-only --disable-triggers --dbname="$PGDATABASE" load.dump
 ```
 
 `seedOrgCommand` (`synthetic.seed_org`) is a platform command outside the product registry, so no route or job can reach it. Only the `system` actor with purpose `seed.synthetic` may run it. It refuses an existing org ID or slug (`org_exists`), so it can't overwrite an org, and a plan that fails validation (`invalid_plan`, with rule names and IDs only). Each org is one transaction. The operations emit their own events; the command adds none.
