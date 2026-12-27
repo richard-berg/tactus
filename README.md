@@ -26,6 +26,7 @@ Commands, run from the repo root:
 | `pnpm typecheck`    | Type-check every package (Turborepo, cached)        |
 | `pnpm lint`         | ESLint with typescript-eslint `strict-type-checked` |
 | `pnpm lint:hard-rules` | The hard rules alone, ignoring disable comments (part of `pnpm lint`) |
+| `pnpm infra:check`  | Validate [OpenTofu configuration](infra/README.md) and run mock plans with the pinned CLI |
 | `pnpm check:migrations` | Fails if a landed migration changed (part of `pnpm verify`) |
 | `pnpm test`         | Vitest in every package                             |
 | `pnpm build`        | Compile every package to `dist/`                    |

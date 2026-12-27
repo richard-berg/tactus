@@ -1,0 +1,18 @@
+{
+  "github": {
+    "repository": "richard-berg/tactus",
+    "repositoryId": "1413816771",
+    "ownerId": "23229242"
+  },
+  "cloudflare": {
+    "zone": "jointactus.com"
+  },
+  "staging": {
+    "projectId": "tactus-staging-518404",
+    "region": "us-east1"
+  },
+  "production": {
+    "projectId": "tactus-518404",
+    "region": "us-east1"
+  }
+}
