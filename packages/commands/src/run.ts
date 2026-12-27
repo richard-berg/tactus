@@ -14,6 +14,7 @@ import type { CommandContext, HandlerContext } from './context.ts';
 import type { CommandDefinition, CommandTx, Schema } from './define.ts';
 import {
   CommandConflictError,
+  CommandError,
   CommandForbidden,
   CommandInputError,
   CommandMisuseError,
@@ -46,6 +47,8 @@ const setTenant = (client: ClientBase, orgId: string) =>
   client.query('select set_config($1, $2, true)', ['tactus.org_id', orgId]);
 
 function mapError(error: unknown): unknown {
+  // A diagnostic cause cannot change an already classified command error.
+  if (error instanceof CommandError) return error;
   const pg = postgresError(error);
   if (pg?.code === UNIQUE_VIOLATION)
     return new CommandConflictError(pg.constraint);

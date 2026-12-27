@@ -435,6 +435,39 @@ describe('running a command', () => {
   });
 
   dbTest(
+    'diagnostic database causes cannot replace a command rejection',
+    async ({ freshDb }) => {
+      const { pool } = await seeded(freshDb);
+      for (const code of ['23505', '23P01']) {
+        const cause = Object.assign(new Error('Synthetic database failure'), {
+          code,
+          constraint: canary('internal constraint'),
+        });
+        const rejection = new CommandRejected('invalid_selection', {
+          status: 422,
+          problemDetails: { field: 'selection' },
+          cause,
+        });
+        const command = defineCommand<
+          'synthetic.reject',
+          object,
+          never,
+          SyntheticEvent
+        >({
+          type: 'synthetic.reject',
+          scope: 'org',
+          input: z.object({}),
+          authorize: allow,
+          handler: () => Promise.reject(rejection),
+        });
+        await expect(runCommand(pool, orgA, command, {}, events)).rejects.toBe(
+          rejection,
+        );
+      }
+    },
+  );
+
+  dbTest(
     'a unique violation becomes CommandConflictError, naming only the constraint',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
