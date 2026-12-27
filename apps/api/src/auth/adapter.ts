@@ -939,7 +939,7 @@ export function createAuthAdapter<A extends AuthInstance>(
     request: { kind: 'issue' } | { kind: 'verify'; code: string },
     finish: (result: SignInResult, sessionId: string) => Promise<T>,
   ): Promise<T | null> {
-    const email = z.email().max(254).parse(address.trim().toLowerCase());
+    const email = z.email().max(254).parse(address.trim()).toLowerCase();
     if (request.kind === 'verify') {
       check(/^[0-9]{6}$/.test(request.code));
     }

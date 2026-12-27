@@ -180,12 +180,14 @@ jobs:
       - name: Runs locked down
         id: smoke
         run: |
-          docker network create smoke-test
+          network=$(docker network create "smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+          echo "SMOKE_NETWORK=$network" >> "$GITHUB_ENV"
           export POSTGRES_PASSWORD
           POSTGRES_PASSWORD=$(openssl rand -hex 24)
-          docker run -d --name smoke-db --network smoke-test --tmpfs /var/lib/postgresql/data -e POSTGRES_PASSWORD postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+          database=$(docker run -d --network-alias smoke-db --network "$network" --tmpfs /var/lib/postgresql/data -e POSTGRES_PASSWORD postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73)
+          echo "SMOKE_DB=$database" >> "$GITHUB_ENV"
           deadline=$((SECONDS + 60))
-          until docker exec smoke-db pg_isready -h 127.0.0.1 -U postgres; do
+          until docker exec "$database" pg_isready -h 127.0.0.1 -U postgres; do
             if ((SECONDS >= deadline)); then exit 1; fi
             sleep 1
           done
@@ -194,33 +196,35 @@ jobs:
           TACTUS_APP_DATABASE_URL="postgresql://tactus_app:$(openssl rand -hex 24)@smoke-db/smoke"
           TACTUS_WORKER_DATABASE_URL="postgresql://tactus_worker:$(openssl rand -hex 24)@smoke-db/smoke"
           TACTUS_MIGRATOR_DATABASE_URL="postgresql://tactus_migrator:$(openssl rand -hex 24)@smoke-db/smoke"
-          docker run --rm --network smoke-test -e DATABASE_URL -e TACTUS_APP_DATABASE_URL -e TACTUS_WORKER_DATABASE_URL -e TACTUS_MIGRATOR_DATABASE_URL tactus-app:ci apps/api/dist/bin/db-bootstrap.js
-          DATABASE_URL="$TACTUS_MIGRATOR_DATABASE_URL" docker run --rm --network smoke-test -e DATABASE_URL tactus-app:ci packages/db/dist/bin/migrate.js
+          docker run --rm --network "$network" -e DATABASE_URL -e TACTUS_APP_DATABASE_URL -e TACTUS_WORKER_DATABASE_URL -e TACTUS_MIGRATOR_DATABASE_URL tactus-app:ci apps/api/dist/bin/db-bootstrap.js
+          DATABASE_URL="$TACTUS_MIGRATOR_DATABASE_URL" docker run --rm --network "$network" -e DATABASE_URL tactus-app:ci packages/db/dist/bin/migrate.js
           export TACTUS_AUTH_SECRET
           TACTUS_AUTH_SECRET=$(openssl rand -hex 32)
-          DATABASE_URL="$TACTUS_APP_DATABASE_URL" docker run -d --name app-smoke --network smoke-test --read-only --cap-drop ALL --security-opt no-new-privileges \
+          api=$(DATABASE_URL="$TACTUS_APP_DATABASE_URL" docker run -d --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges \
             -e DATABASE_URL -e PORT=8080 -e TACTUS_AUTH_SECRET -e TACTUS_APP_ORIGIN=https://app.example.test \
             -e 'TACTUS_AUTH_MAIL_FROM=Tactus <login@mail.example.test>' -e TACTUS_MAIL_PROVIDER=smtp -e TACTUS_MAIL_FROM_DOMAINS=mail.example.test \
             -e TACTUS_SMTP_HOST=localhost -e TACTUS_SMTP_PORT=1025 -e TACTUS_SMTP_SECURITY=none -e TACTUS_SMTP_ALLOW_INSECURE=true \
-            -p 127.0.0.1:8080:8080 tactus-app:ci
+            -p 127.0.0.1::8080 tactus-app:ci)
+          echo "SMOKE_API=$api" >> "$GITHUB_ENV"
+          address=$(docker port "$api" 8080/tcp)
           deadline=$((SECONDS + 30))
-          until response=$(curl -sS --max-time 2 -w ' %{http_code}' http://127.0.0.1:8080/api/v1/health); do
-            if ((SECONDS >= deadline)); then docker logs app-smoke; exit 1; fi
+          until response=$(curl -sS --max-time 2 -w ' %{http_code}' "http://$address/api/v1/health"); do
+            if ((SECONDS >= deadline)); then docker logs "$api"; exit 1; fi
             sleep 1
           done
           echo "$response"
           test "$response" = '{"status":"ok"} 200'
       - name: Graceful stop
         run: |
-          docker stop -t 10 app-smoke
-          test "$(docker inspect -f '{{.State.ExitCode}}' app-smoke)" = 0
+          docker stop -t 10 "$SMOKE_API"
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$SMOKE_API")" = 0
       - name: Remove disposable smoke resources
         if: always() && steps.smoke.outcome != 'skipped'
         run: |
-          for container in app-smoke smoke-db; do
-            if docker container inspect "$container" >/dev/null 2>&1; then docker rm -fv "$container"; fi
+          for container in "${SMOKE_API:-}" "${SMOKE_DB:-}"; do
+            if [[ "$container" =~ ^[0-9a-f]{64}$ ]]; then docker rm -fv "$container"; fi
           done
-          if docker network inspect smoke-test >/dev/null 2>&1; then docker network rm smoke-test; fi
+          if [[ "${SMOKE_NETWORK:-}" =~ ^[0-9a-f]{64}$ ]]; then docker network rm "$SMOKE_NETWORK"; fi
       - name: Non-root by default
         run: |
           test "$(docker inspect -f '{{.Config.User}}' tactus-app:ci)" = 65532:65532

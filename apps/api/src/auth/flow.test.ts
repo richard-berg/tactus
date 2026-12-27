@@ -895,3 +895,19 @@ dbTest(
     await problem(await f.session(cookie), 'unauthenticated');
   },
 );
+
+dbTest(
+  'rejects non-ASCII login addresses before folding case on both routes',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const address = 'Kelvin@example.test';
+    for (const response of [
+      await f.requestCode(address),
+      await f.verify('123456', address),
+    ]) {
+      expect(response.status).toBe(422);
+      expect(await response.text()).not.toContain(address);
+    }
+    expect(f.mail.sent).toHaveLength(0);
+  },
+);

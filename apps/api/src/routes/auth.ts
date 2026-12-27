@@ -4,7 +4,7 @@ import { requirePerson, sessionHeaders } from '../auth/middleware.ts';
 import type { AppEnv } from '../context.ts';
 import { problem, problemResponses } from '../problems.ts';
 
-const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
+const email = z.string().trim().max(254).pipe(z.email().toLowerCase());
 const requestBody = z.object({ email });
 const verifyBody = requestBody.extend({
   code: z.string().regex(/^[0-9]{6}$/),
@@ -92,11 +92,13 @@ export function registerAuth(app: OpenAPIHono<AppEnv>, auth: Auth): void {
       });
     }
 
+    c.header('Cache-Control', 'private, no-store');
     c.header('Set-Cookie', result.cookie, { append: true });
     return c.json(result.info, 200);
   });
 
   app.openapi(getSession, (c) => {
+    c.header('Cache-Control', 'private, no-store');
     const denied = requirePerson(c);
     if (denied) return denied;
 
