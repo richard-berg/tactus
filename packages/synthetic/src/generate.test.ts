@@ -152,8 +152,15 @@ test('the source uses no ambient randomness, clock, locale, or platform math', a
   const found: string[] = [];
   for (const file of files) {
     const text = await readFile(join(dir, file), 'utf8');
-    for (const pattern of banned)
+    for (const pattern of banned) {
+      // The executable supplies an explicit clock. The generator remains deterministic.
+      if (
+        file === join('bin', 'seed.ts') &&
+        pattern.source === /\bSystemClock\b/.source
+      )
+        continue;
       if (pattern.test(text)) found.push(`${file}: ${pattern.source}`);
+    }
   }
   expect(found).toEqual([]);
 });

@@ -135,6 +135,46 @@ Use the `SeededOrg` against the database. Render import sources from the plan.
 
 ## Seeding
 
+For a disposable database that has the current migrations, set `DATABASE_URL` to the PostgreSQL URL for `tactus_app`.
+Use a dedicated database for synthetic records. Never use a production connection.
+The CLI rejects a different login, a database with a non-`synthetic-` org slug, or any live org.
+Exit code 2 means the guard refused the operation. Exit code 1 means an argument or operation failed.
+
+```sh
+pnpm --filter @tactus/synthetic seed -- --seed rehearsal --orgs 3 --preset tiny --concurrency 2
+```
+
+The image entry point is `node packages/synthetic/dist/bin/seed.js` with the same options.
+The default preset is `tiny`. Use `reference` for a larger org.
+The default anchor is 2027-01-20 at midnight UTC. Pass an ISO instant with `--anchor` or use `--anchor now` for the start of the current UTC day.
+The CLI plans shared people across orgs. The library's `generateOrgs` defaults to no sharing.
+Concurrent commands wait for earlier orgs that supply shared people.
+Each org commits separately. A failure can leave completed orgs. A repeat with the same seed refuses duplicates.
+Start with a fresh database for a repeatable run.
+
+### Reusable load set
+
+`LOAD_SET` uses the reference shape and two past seasons. The active member counts are 30, 60, 100, 200, and 400.
+Their respective shares are 30%, 30%, 20%, 15%, and 5%. The sharing rate is 5%.
+Complete [the homelab measurements](https://github.com/richard-berg/tactus/issues/272) before running k6.
+
+Only the optional dump and restore flow needs PostgreSQL 17 client tools and a superuser.
+Use it only on the homelab or in Testcontainers. For a dump, start with an empty migrated database reserved for this run. Set `ADMIN_DATABASE_URL` to the same database as `DATABASE_URL`.
+Use direct connection URLs with no query parameters. Keep credentials out of the command line.
+
+```sh
+pnpm --filter @tactus/synthetic seed -- --orgs 1000 --seed load --preset load-set --dump load.dump
+```
+
+The guard runs again on the snapshot before export. The archive includes data in the public schema.
+Keep `load.dump.json` with the archive. It records the plan version, seed, preset, count, anchor and migration head.
+To restore, migrate a fresh disposable database to that head. Set the PostgreSQL client environment to that database and its superuser.
+Restore only a trusted synthetic archive. The restore disables triggers while it loads the data, including the existing audit records.
+
+```sh
+pg_restore --exit-on-error --data-only --disable-triggers --dbname="$PGDATABASE" load.dump
+```
+
 `seedOrgCommand` (`synthetic.seed_org`) is a platform command outside the product registry, so no route or job can reach it. Only the `system` actor with purpose `seed.synthetic` may run it. It refuses an existing org ID or slug (`org_exists`), so it can't overwrite an org, and a plan that fails validation (`invalid_plan`, with rule names and IDs only). Each org is one transaction. The operations emit their own events; the command adds none.
 
 `org.create` and the other operations run exactly as in production, so events and audit rows match. All of them carry the anchor. An operation that stamps "now" for a fact in the past (production transitions, leave requests and decisions, and audition stage changes) gets `deriveContext(ctx, instant)`: a handler context whose `now` and `clock` are that notional instant, never after the anchor.
@@ -150,7 +190,7 @@ Both are ordered lists (`src/pipeline.ts`).
 
 ## Determinism
 
-The plan is a pure function of the options. Randomness comes from the package's `sfc32` PRNG, seeded by `cyrb128`. A test scans the source for `Math.random`, `crypto`, `Date`, `Intl`, `toLocale*`, platform-dependent `Math` functions, `SystemClock`, `Temporal.Now`, and `sort()` with no comparator.
+The plan is a pure function of the options. Randomness comes from the package's `sfc32` PRNG, seeded by `cyrb128`. A test scans the source for `Math.random`, `crypto`, `Date`, `Intl`, `toLocale*`, platform-dependent `Math` functions, `SystemClock` (except at the CLI entry point), `Temporal.Now`, and `sort()` with no comparator.
 
 **Two golden hashes** pin `generateOrg({ seed: 'golden' })`: one in `src/generate.test.ts` over the skeleton's rows (without the applicants), and one in `src/participation.test.ts` over the whole plan. If a change is meant to alter the rows, replace the hash with the one the failing test reports, and give the reason in the PR.
 

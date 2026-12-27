@@ -3,7 +3,7 @@
 # It runs the API by default; other programs run by passing their path as args (apps/api/README.md).
 
 # The workspace packages whose programs the image ships, with their runtime dependencies.
-ARG IMAGE_ROOTS="@tactus/api"
+ARG IMAGE_ROOTS="@tactus/api @tactus/synthetic"
 
 FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 # The exact version in package.json's packageManager. Node no longer bundles Corepack. Skipping install scripts

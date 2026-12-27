@@ -197,6 +197,9 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   3. Profiling shows hot aggregates that are worth caching.
 
 ## ADR-007 Capacity model and tactics
+
+**2026-12.** Build the synthetic `LOAD_SET` once and restore its data-only dump for each k6 run. See [Seeding](../packages/synthetic/README.md#seeding).
+
 - **Load estimate:**
 
   | Assumption | Value |

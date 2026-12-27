@@ -6,7 +6,7 @@ import {
 } from '@tactus/commands';
 import { schema } from '@tactus/db';
 import { Temporal } from '@tactus/clock';
-import { eq, or } from 'drizzle-orm';
+import { eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { SEED_STEPS } from '../pipeline.ts';
 import { SYNTHETIC_TABLE_KEYS, type SyntheticOrg } from '../types.ts';
@@ -16,6 +16,7 @@ import type { Pool } from 'pg';
 import type { SeededOrg } from '../types.ts';
 import { seedOne } from './seed.ts';
 import { scheduleOrgs } from './schedule.ts';
+import { checkDatabase, SeedRefused } from '../bin/guard.ts';
 
 /** The last order that runs before the org exists. */
 const LAST_PLATFORM_ORDER = 20;
@@ -49,7 +50,11 @@ type SeedCommand = CommandDefinition<
   { planToActual: Record<string, string> }
 >;
 
-function commandFor(external: ReadonlyMap<string, string>): SeedCommand {
+function commandFor(
+  external: ReadonlyMap<string, string>,
+  guarded = false,
+  writers?: Set<string>,
+): SeedCommand {
   return defineCommand({
     type: 'synthetic.seed_org',
     scope: 'platform',
@@ -58,6 +63,23 @@ function commandFor(external: ReadonlyMap<string, string>): SeedCommand {
     authorize: () => Promise.reject(new CommandForbidden()),
     async handler(tx, ctx, plan) {
       const slug = plan.rows.org[0]?.slug;
+      if (guarded) {
+        if (
+          !slug?.startsWith('synthetic-') ||
+          plan.status === 'live' ||
+          plan.rows.org[0]?.status !== 'evaluation'
+        )
+          throw new SeedRefused();
+        await checkDatabase(tx, true);
+        if (writers) {
+          const row = (
+            await tx.execute(sql`select pg_current_xact_id()::xid::text as id`)
+          ).rows[0];
+          writers.add(
+            z.object({ id: z.string().regex(/^\d+$/) }).parse(row).id,
+          );
+        }
+      }
       const [existing] = await tx
         .select({ id: schema.org.id })
         .from(schema.org)
@@ -103,6 +125,8 @@ function commandFor(external: ReadonlyMap<string, string>): SeedCommand {
           await step.run(inOrg, orgCtx, plan, ids);
         }
       });
+      // Recheck for newly committed orgs before completing this transaction.
+      if (guarded) await checkDatabase(tx);
       return { planToActual: Object.fromEntries(ids.entries()) };
     },
   });
@@ -119,5 +143,17 @@ export async function seedSyntheticOrgs(
 ): Promise<SeededOrg[]> {
   return scheduleOrgs(orgs, options.concurrency ?? 1, (plan, external) =>
     seedOne(pool, plan, commandFor(external)),
+  );
+}
+
+/** Internal CLI path. The guard and the writes share a command transaction. */
+export async function seedGuarded(
+  pool: Pool,
+  orgs: Iterable<SyntheticOrg>,
+  concurrency: number,
+  writers?: Set<string>,
+): Promise<SeededOrg[]> {
+  return scheduleOrgs(orgs, concurrency, (plan, external) =>
+    seedOne(pool, plan, commandFor(external, true, writers)),
   );
 }

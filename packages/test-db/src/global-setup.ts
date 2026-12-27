@@ -57,6 +57,7 @@ async function bootstrap(
   container: StartedPostgreSqlContainer,
 ): Promise<TestDbConfig> {
   const config: TestDbConfig = {
+    containerId: container.getId(),
     host: container.getHost(),
     port: container.getPort(),
     superuser: {
