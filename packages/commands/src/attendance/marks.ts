@@ -13,7 +13,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
-import { CommandRejected } from '../errors.ts';
+import { CommandNotFound, CommandRejected } from '../errors.ts';
 import { operatorOnly } from '../people/policies.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findEvent, findEventType } from '../schedule/shared.ts';
@@ -21,7 +21,7 @@ import { requireOrgPerson } from '../structure/shared.ts';
 import { clampRecordedAt, type WriteOutcome } from './rsvps.ts';
 import { asCategory, findAttendanceValueDef } from './values.ts';
 
-const { attendance } = schema;
+const { attendance, event, leave } = schema;
 
 /**
  * The tenant's event, checked for marking: its type must track attendance
@@ -113,7 +113,39 @@ async function writeMark(
   const [existing] = await tx.select().from(attendance).where(where);
   if (existing && same(existing)) return 'unchanged';
   if (existing && !mayReplace(existing)) return superseded();
-  if (!existing) {
+  // Rescheduling holds the event before touching marks. Take the guard's event
+  // lock in the same order. A first real insert already does so in its BEFORE trigger.
+  if (existing || write.leaveId !== null) {
+    await tx
+      .select({ id: event.id })
+      .from(event)
+      .where(and(eq(event.orgId, write.orgId), eq(event.id, write.eventId)))
+      .for('share');
+  }
+  // Even a direct writeLeaveMark call must serialize with withdrawal or denial.
+  // Hold approval through any retries, before taking a mark lock, as end() does.
+  if (write.leaveId !== null) {
+    const [parent] = await tx
+      .select({ status: leave.status })
+      .from(leave)
+      .where(
+        and(
+          eq(leave.orgId, write.orgId),
+          eq(leave.id, write.leaveId),
+          eq(leave.orgPersonId, write.orgPersonId),
+        ),
+      )
+      .for('share');
+    if (!parent) throw new CommandNotFound();
+    if (parent.status !== 'approved') return superseded();
+  }
+
+  const lockMark = () =>
+    tx.select().from(attendance).where(where).for('update');
+  let [current] = existing ? await lockMark() : [];
+  // Withdrawal or denial can delete a leave mark before we lock it, even
+  // after an insert conflict. Insert or lock the replacement before resolving.
+  while (!current) {
     const inserted = await tx
       .insert(attendance)
       .values({
@@ -129,14 +161,8 @@ async function writeMark(
       .onConflictDoNothing()
       .returning({ id: attendance.id });
     if (inserted.length > 0) return recorded(null);
+    [current] = await lockMark();
   }
-  const [current] = await tx
-    .select()
-    .from(attendance)
-    .where(where)
-    .for('update');
-  if (!current)
-    throw new Error('attendance: the row vanished while locking it');
   if (!mayReplace(current)) return superseded();
   if (resolveWrite(current, write) === 'superseded') return superseded();
   await tx
@@ -232,7 +258,8 @@ export interface WriteLeaveMarkInput {
 /**
  * Writes a leave mark (`source = 'leave'`, `leave_id = leaveId`) at the command's instant. A real mark
  * always wins, so with a non-leave mark present it's a no-op (`unchanged`, no event). Another leave's
- * mark is replaced and becomes this leave's. Checks as `attendance.record`.
+ * mark is replaced and becomes this leave's. A write for a leave that is no longer approved is
+ * superseded. Checks as `attendance.record`.
  */
 export async function writeLeaveMark(
   tx: CommandTx,
