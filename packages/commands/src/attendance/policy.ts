@@ -61,10 +61,10 @@ export type ConfigureAttendancePolicyInput = z.infer<
   typeof ConfigureAttendancePolicyInput
 >;
 
-function refuse(code: string, details?: { stepIndex: number }): never {
+function refuse(code: string, problemDetails?: { stepIndex: number }): never {
   throw new CommandRejected(code, {
     status: 422,
-    ...(details ? { details } : {}),
+    ...(problemDetails ? { problemDetails } : {}),
   });
 }
 

@@ -844,7 +844,7 @@ describe('attendance_policy.configure', () => {
     const error: unknown = await promise.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CommandRejected);
     const rejected = error as CommandRejected;
-    return [rejected.code, rejected.status, rejected.details];
+    return [rejected.code, rejected.status, rejected.problemDetails];
   };
 
   dbTest('each rejection', async ({ freshDb }) => {

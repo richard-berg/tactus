@@ -109,7 +109,7 @@ export const COMMAND_ERRORS = {
   'not-found': () => new CommandNotFound(),
   rejected: () =>
     new CommandRejected('group_cycle', {
-      details: { groupId: '0192f3a1-0000-7000-8000-0000000000aa' },
+      problemDetails: { groupId: '0192f3a1-0000-7000-8000-0000000000aa' },
     }),
   'rejected-422': () =>
     new CommandRejected('invalid_initial_state', { status: 422 }),

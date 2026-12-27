@@ -126,7 +126,7 @@ describe('go-live gates (R8, NEW-58-2)', () => {
       ).rejects.toMatchObject({
         code: 'go_live_gated',
         status: 409,
-        details: {
+        problemDetails: {
           gates: [
             'notification_preferences',
             'one_click_unsubscribe',
@@ -152,7 +152,7 @@ describe('go-live gates (R8, NEW-58-2)', () => {
       }),
     ).rejects.toMatchObject({
       code: 'go_live_gated',
-      details: { gates: ['gate_b', 'gate_c'] },
+      problemDetails: { gates: ['gate_b', 'gate_c'] },
     });
   });
 });
