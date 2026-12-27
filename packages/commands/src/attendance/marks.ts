@@ -10,7 +10,7 @@ import {
   resolveWrite,
   type AttendanceSource,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
@@ -109,6 +109,19 @@ async function writeMark(
     });
     return 'applied';
   };
+  // Replays of a real mark can arrive while its first write is replacing a
+  // deleted leave mark. Serialize those writers before the unlocked read so
+  // an exact duplicate takes no transaction ID (invariant 41). Leave writers
+  // already hold the event during rescheduling and must not wait on this lock.
+  if (write.leaveId === null) {
+    const scope =
+      `tactus.attendance:${write.orgId}:${write.source}`.toLowerCase();
+    const pair = `${write.orgPersonId}:${write.eventId}`.toLowerCase();
+    // As for RSVPs, bound advisory locks during a single-transaction seed.
+    await tx.execute(sql`
+      select pg_advisory_xact_lock(hashtext(${scope}::text), hashtext(${pair}::text) & 255)
+    `);
+  }
   // Read without a lock first: an exact repeat must not take one (invariant 41).
   const [existing] = await tx.select().from(attendance).where(where);
   if (existing && same(existing)) return 'unchanged';
@@ -163,6 +176,7 @@ async function writeMark(
     if (inserted.length > 0) return recorded(null);
     [current] = await lockMark();
   }
+  if (same(current)) return 'unchanged';
   if (!mayReplace(current)) return superseded();
   if (resolveWrite(current, write) === 'superseded') return superseded();
   await tx

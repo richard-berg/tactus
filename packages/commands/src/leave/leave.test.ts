@@ -623,6 +623,49 @@ describe('approval and invariant 6', () => {
   );
 
   dbTest(
+    'an identical replacement during withdrawal emits and audits only one real mark',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const before = (await auditOf(migrator, 'attendance')).length;
+      const replaced = Promise.withResolvers<undefined>();
+      const withdrawal: typeof withdrawLeaveCommand = {
+        ...withdrawLeaveCommand,
+        async handler(tx, ctx, input) {
+          const result = await withdrawLeaveCommand.handler(tx, ctx, input);
+          await recordAttendance(tx, ctx, realMark);
+          replaced.resolve(undefined);
+          await expect
+            .poll(
+              async () =>
+                (
+                  await tx.execute(sql`select pid from pg_locks where not granted
+                  and locktype = 'advisory' and pg_backend_pid() = any(pg_blocking_pids(pid))`)
+                ).rows,
+              { timeout: 5000 },
+            )
+            .toHaveLength(1);
+          return result;
+        },
+      };
+      const [removed, result] = await Promise.all([
+        run(pool, withdrawal, { leaveId: L.linApproved }),
+        replaced.promise.then(() =>
+          run(pool, recordAttendanceCommand, realMark),
+        ),
+      ]);
+      expect(removed).toEqual({ marksRemoved: 1 });
+      expect(result).toEqual({ outcome: 'unchanged' });
+      expect(await eventsOf(migrator)).toMatchObject([
+        { type: 'leave.withdrawn' },
+        { type: 'attendance.recorded', payload: { source: 'kiosk' } },
+      ]);
+      expect(
+        (await auditOf(migrator, 'attendance')).slice(before),
+      ).toMatchObject([{ op: 'delete' }, { op: 'insert' }]);
+    },
+  );
+
+  dbTest(
     'an older real mark loses when a newer real mark has replaced the deleted row',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
