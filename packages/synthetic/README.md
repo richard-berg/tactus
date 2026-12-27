@@ -58,7 +58,7 @@ Aggregate numbers only. The preset values are generic placeholders, not taken fr
 | `auditions` | `acceptRate` (accepted out of all of a season's auditions, at least .01); `outcomeMix` over the rest (waitlisted / declined / withdrawn) | .4; .25/.5/.25 | same |
 | `rosterMix`, `rosterChangeRate` | A singer's first state in a cycle (yes / partial / maybe / no); the share that changes once | .80/.07/.05/.08, .10 | same, .25 |
 | `partialOffEvents` | Mean off-roster event overrides per Partial singer and cycle | 2 | 1 |
-| `rsvp` | `responseRate` (future events get half); `valueMix` (yes / partial / no); `noteRate`; `adminShare` (`source` `admin`) | .70; .86/.04/.10; .05; .1 | same; .25; .25 |
+| `rsvp` | `responseRate` (future events get half); `valueMix` (yes / partial / no); `noteRate`; `adminShare` (probability of an admin reply among people with a linked account, always admin for unlinked people) | .70; .86/.04/.10; .05; .1 | same; .25; .25 |
 | `reliabilityTiers` | `{ share, presentRate }`; each singer is in one | .6@.95, .3@.85, .1@.60 | same |
 | `notPresentMix`, `absentGivenNoRsvp`, `unmarkedRate` | Late / absent / excused; after an RSVP `no`, Absent (else Excused); expected cells left unmarked (R3) | .35/.45/.20, .9, .02 | same, .9, .05 |
 | `attendanceNoteRate` | Share of non-present marks with an `attendance_note` | .1 | .5 |
@@ -119,6 +119,7 @@ Every plan and seeded org has these IDs; the `handles` validation rule checks ea
 | `attendanceEligible` | A mark at an untracked or cancelled event, or a non-leave mark at one not yet ended (invariants 5 and 19) |
 | `leaveCovered` | A non-leave mark where an approved leave covers an on-roster person (invariant 6) |
 | `sectionOverride` | A section override outside the production's ensemble (invariant 11) |
+| `rsvpSelfLinked` | A self reply by someone without a linked account |
 | `rsvpBeforeStart` | An RSVP recorded after its event starts |
 | `rsvpValueEnabled` | A `partial` or `virtual` RSVP while the org has it disabled |
 
