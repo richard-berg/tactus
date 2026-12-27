@@ -175,9 +175,15 @@ importers:
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.13.0(jiti@2.7.0)(supports-color@10.2.2))
+      '@tactus/commands':
+        specifier: workspace:*
+        version: link:packages/commands
       '@tactus/eslint-plugin':
         specifier: workspace:*
         version: link:tooling/eslint-plugin-tactus
+      '@tactus/synthetic':
+        specifier: workspace:*
+        version: link:packages/synthetic
       '@types/node':
         specifier: ^26.6.5
         version: 26.6.5
@@ -385,6 +391,9 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.0
 
   packages/clock:
     dependencies:

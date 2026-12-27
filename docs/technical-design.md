@@ -517,6 +517,8 @@ Likely attack vectors for this project, most likely first:
   - The breach runbook from ADR-017.
 - **Timing:** supply-chain, pipeline, least-privilege, and cross-tenant-test controls must be in place **before Phase 0 imports real Cantori data**.
 
+**Audience compiler checks (2026-12-27, #39).** The audience tests use fast-check with seed `394121`. Each run checks 2,000 literal variants, 2,000 parameter lists and 5,000 parser inputs. A fresh database covers 300 comparisons per synthetic organization against an independent reference, 300 read-only evaluations of hostile values, 200 tenant checks and 200 complements. Set `AUDIENCE_FUZZ_SEED` to replay a seed and `AUDIENCE_FUZZ_RUNS` to run more examples for each property. See [the audience test guide](../packages/audience/README.md#replaying-the-audience-tests).
+
 ## ADR-018 Observability
 - OpenTelemetry; structured JSON logs to stdout.
   - **Redaction (2026-10-23, #23):** the API and the worker log through `createLogger()` in [`@tactus/observability`](../packages/observability/README.md), a pino logger that writes one JSON line per record, `{ level, time, msg, ...bindings, ...fields }`, with `time` from the injected `Clock`.

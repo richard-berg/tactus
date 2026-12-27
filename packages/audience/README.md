@@ -187,4 +187,12 @@ empty strings, and empty arrays; `neq` also requires a set value.
 New operands take an `OperandScope` (`person` SQL and optional correlated fact
 anchor/production/ensemble SQL), use `timePredicate()` and existing database
 builders, and add exact SQL snapshots, literal-invariance tests, tenant checks,
-and complement tests before joining the later independent evaluator/fuzz suite.
+and complement tests.
+
+## Replaying the audience tests
+
+Run `pnpm --filter @tactus/audience exec vitest run src/compiler-fuzz.test.ts src/equivalence.test.ts` in the normal test environment with the disposable PostgreSQL test service available. The first file can run without Postgres. The second builds two synthetic organizations in a fresh database.
+
+The default seed is `394121`. To reproduce a failure, set `AUDIENCE_FUZZ_SEED` to the seed in the fast-check report and rerun the command. Keep the same run count for replay. To explore more cases, set `AUDIENCE_FUZZ_RUNS` to a larger positive integer such as `10000`. It applies to every property. The failure report includes the shrunk arguments. Save each confirmed counterexample as a named regression.
+
+An operand is complete only when both the generator and the independent reference cover it. Add its valid forms and shape-preserving literal substitutions in `src/testing/arbitraries.ts`. Add its semantics directly from the domain model in `src/testing/reference.ts`, extending `world.ts`, `overlay.ts` and `instants.ts` for any extra facts or boundaries. Keep compiler code out of the reference. Include the operand in the coverage assertions in `src/equivalence.test.ts`.

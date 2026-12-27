@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@tactus/test-db": "workspace:*",
-    "@types/pg": "^8.23.1"
+    "@types/pg": "^8.23.1",
+    "fast-check": "^4.11.0"
   }
 }
