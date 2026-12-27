@@ -11,6 +11,7 @@ import {
   type Logger,
 } from '@tactus/observability';
 import { and, eq, sql } from 'drizzle-orm';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export interface AudienceResolver {
   /** A negative answer is final. Unknown groups defer to the next resolver. */
@@ -41,8 +42,21 @@ export function logPermissionFailure(
 const { personGroup, groupMembership } = schema;
 const currentOrg = sql`public.tactus_org_id()`;
 
+// A writer may change a group from expression to manual. Both probes must
+// see the same group kind, including when an external resolver is appended.
+async function lockGroup(tx: AudienceExecutor, groupId: string) {
+  const [group] = await tx
+    .select({ orgId: personGroup.orgId })
+    .from(personGroup)
+    .where(and(eq(personGroup.orgId, currentOrg), eq(personGroup.id, groupId)));
+  if (!group) return undefined;
+  await lockAudiences(tx, group.orgId);
+  return group.orgId;
+}
+
 export const manualGroupResolver: AudienceResolver = {
   async contains(tx, groupId, orgPersonId, at) {
+    if (!(await lockGroup(tx, groupId))) return undefined;
     const [group] = await tx
       .select({ memberId: groupMembership.id })
       .from(personGroup)
@@ -69,25 +83,22 @@ export const manualGroupResolver: AudienceResolver = {
 type Lookup = Parameters<AudienceResolver['contains']>;
 type Resolution = boolean | undefined | 'failed';
 
-/** A forwarding resolver can pass only the four required arguments. Carry
- * failure on this lookup's executor, never on the shared transaction. */
-class LookupExecutor implements AudienceExecutor {
-  readonly select: AudienceExecutor['select'];
-  readonly execute: AudienceExecutor['execute'];
-  failed = false;
-
-  constructor(tx: AudienceExecutor) {
-    this.select = tx.select.bind(tx);
-    this.execute = tx.execute.bind(tx);
-  }
-}
+// A forwarding resolver can copy the executor or bind its methods. Keep
+// failure local to this async call, independent of that object's identity.
+const evaluation = new AsyncLocalStorage<{ failed: boolean }>();
 
 export async function resolveMembership(
   resolver: AudienceResolver,
   ...[tx, ...args]: Lookup
 ): Promise<Resolution> {
-  const lookup = new LookupExecutor(tx);
-  const answer = await resolver.contains(lookup, ...args);
+  const lookup = { failed: false };
+  const executor: AudienceExecutor = {
+    select: tx.select.bind(tx),
+    execute: tx.execute.bind(tx),
+  };
+  const answer = await evaluation.run(lookup, () =>
+    resolver.contains(executor, ...args),
+  );
   return lookup.failed ? 'failed' : answer;
 }
 
@@ -100,8 +111,9 @@ function liveResolver(
     async contains(...args) {
       const answer = await resolve(...args);
       if (answer !== 'failed') return answer;
-      const [tx, , , at, logger] = args;
-      if (tx instanceof LookupExecutor) tx.failed = true;
+      const [, , , at, logger] = args;
+      const lookup = evaluation.getStore();
+      if (lookup) lookup.failed = true;
       else logPermissionFailure(at, 'expression', logger);
       return undefined;
     },
@@ -111,6 +123,7 @@ function liveResolver(
 export const expressionGroupResolver = liveResolver(
   async (tx, groupId, orgPersonId, at) => {
     try {
+      if (!(await lockGroup(tx, groupId))) return undefined;
       // The live helper also returns false for non-expression groups. Defer those instead.
       const [group] = await tx
         .select({ orgId: personGroup.orgId })
@@ -123,9 +136,6 @@ export const expressionGroupResolver = liveResolver(
           ),
         );
       if (!group) return undefined;
-      // Editors hold this lock through commit. Take it before the helper
-      // reads the root and follows references in separate statements.
-      await lockAudiences(tx, group.orgId);
       return await isInExpressionGroup(tx, {
         orgId: group.orgId,
         groupId,

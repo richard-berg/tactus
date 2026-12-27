@@ -275,6 +275,62 @@ dbTest(
 );
 
 dbTest(
+  'invariant 52: changing a group to manual cannot make both resolvers defer',
+  async ({ freshDb }) => {
+    const reader = await scopedLeader(freshDb, manual);
+    const writer = await freshDb.app();
+    const db = drizzle({ client: writer });
+    const yes = { contains: vi.fn(() => Promise.resolve(true)) };
+    const resolver = combineResolvers(defaultResolver, yes);
+    const check = () =>
+      asTenant(reader, ORG_A, () =>
+        resolver.contains(drizzle({ client: reader }), expression, outside, at),
+      );
+    expect(await check()).toBe(false);
+
+    let pending: Promise<boolean | undefined> | undefined;
+    try {
+      await asTenant(writer, ORG_A, async () => {
+        await lockAudiences(db, ORG_A);
+        const { audienceMember, personGroup } = schema;
+        await db
+          .delete(audienceMember)
+          .where(
+            and(
+              eq(audienceMember.orgId, ORG_A),
+              eq(audienceMember.groupId, expression),
+            ),
+          );
+        await db
+          .update(personGroup)
+          .set({ kind: 'manual', expression: null })
+          .where(
+            and(eq(personGroup.orgId, ORG_A), eq(personGroup.id, expression)),
+          );
+        pending = check();
+        await expect
+          .poll(
+            async () => {
+              const { rows } = await db.execute(sql`
+            select 1 from pg_locks
+            where locktype = 'advisory' and not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+              return rows;
+            },
+            { timeout: 5000 },
+          )
+          .toHaveLength(1);
+      });
+    } finally {
+      await pending;
+    }
+    expect(await pending).toBe(false);
+    expect(yes.contains).not.toHaveBeenCalled();
+  },
+);
+
+dbTest(
   'invariant 52: forwarding resolvers preserve failure and allow genuine deferral',
   async ({ freshDb }) => {
     const app = await scopedLeader(freshDb, missing);
@@ -292,6 +348,16 @@ dbTest(
     await asTenant(app, ORG_A, async () => {
       const tx = drizzle({ client: app });
       const yes = { contains: vi.fn(() => Promise.resolve(true)) };
+      const copied: AudienceResolver = {
+        contains(innerTx, group, personId, instant) {
+          return expressionGroupResolver.contains(
+            { ...innerTx },
+            group,
+            personId,
+            instant,
+          );
+        },
+      };
       const wrapped = forward(expressionGroupResolver);
       const chain = combineResolvers(forward(combineResolvers(wrapped)), yes);
       expect(
@@ -305,6 +371,7 @@ dbTest(
       };
       for (const resolver of [
         wrapped,
+        combineResolvers(copied, yes),
         forward(defaultResolver),
         chain,
         permissive,
@@ -323,7 +390,7 @@ dbTest(
       expect(await chain.contains(tx, manual, inside, at, logger)).toBe(true);
       expect(yes.contains).toHaveBeenCalledTimes(1);
     });
-    expect(logs.records()).toHaveLength(5);
+    expect(logs.records()).toHaveLength(6);
     expectNoCanaries(logs.text(), [
       ORG_A,
       expression,
