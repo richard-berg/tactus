@@ -29,6 +29,11 @@ const INFRASTRUCTURE_MODULES = [
     ],
     modules: ['@sentry/node'],
   },
+  {
+    // #150 limits both S3 clients to the adapter for operator-configured R2 and Garage.
+    files: ['packages/object-store/src/s3.ts'],
+    modules: ['@aws-sdk/client-s3', '@aws-sdk/lib-storage'],
+  },
 ];
 
 const TESTING_ENTRY_POINT =

@@ -1,0 +1,36 @@
+{
+  "name": "@tactus/object-store",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@tactus/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "@tactus/source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@tactus/clock": "workspace:*",
+    "@tactus/http-guard": "workspace:*",
+    "@tactus/observability": "workspace:*",
+    "@tactus/test-db": "workspace:*",
+    "testcontainers": "^12.2.0",
+    "zod": "^4.6.7"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1194.0",
+    "@aws-sdk/lib-storage": "^3.1194.0"
+  }
+}
