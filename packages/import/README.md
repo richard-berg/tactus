@@ -28,3 +28,17 @@ Define a writer with `defineWriter`, an operation name, entity type, input schem
 `commitPlan` rejects pending items. Each batch of up to 500 writes runs as `import.commit` with event source `import`. The command checks evaluation status, locks the run and checks the review revision. It resolves references in order. A primary key and its aliases must converge on the same entity. Missing references or conflicting identities roll back the batch. Successful batches retain their audit rows, product events and one `import.batch_committed` event.
 
 After a failure, remap if inputs changed and retry from the beginning. Existing external refs and natural upserts prevent duplicate entities. The synthetic fixtures exported by `@tactus/import/testing` exercise the pipeline with an in-memory store and disposable PostgreSQL.
+
+## ChoirGenius accounts
+
+The connector reads every visible account, including blocked accounts, through the guarded HTTP client. It uses a host-only session and serial requests. It restarts a changing account scan once before writing records. Tests use an in-memory Hono site with synthetic accounts, contacts and taxonomies.
+
+| Record kind | External type | Source key | Data classes |
+| --- | --- | --- | --- |
+| `choirgenius.account` | `cg.account` | `accountId` (uid) | Directory names, nickname, pronouns, voice part, roles, labels, subgroups and status. Personal emails, phones, address and complete birthday. |
+| `choirgenius.label` | `cg.label` | `externalId` (term ID) | Directory name and account count |
+| `choirgenius.subgroup` | `cg.subgroup` | `externalId` (term ID) | Directory name and account count |
+| `choirgenius.role` | `cg.role` | `externalId` (role value) | Directory name and account count |
+| `choirgenius.voice_part` | `cg.voice_part` | `externalId` (term ID) | Directory name and account count |
+
+Only allowlisted fields enter the snapshot. Sensitive profile extras and photos stay out. Equal catalog names remain distinct. Ambiguous voices and missing or inconsistent assignments contribute to the `cg.catalog.issues` progress count. Month/day birthdays are omitted and counted in `cg.birthday.incomplete`. No submitted credential, profile value or source URL is needed for progress reporting.
