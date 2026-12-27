@@ -19,11 +19,25 @@ type Row = Readonly<Record<string, unknown>> & { id: string };
 type Org = SyntheticOrg | SeededOrg;
 type RowList = readonly [string, Row][];
 
-/** Every row with its table key, including tables a later stage adds. */
-function allRows(org: Org): RowList {
-  return Object.entries(org.rows).flatMap(([table, rows]) =>
-    (rows as Row[]).map((row): [string, Row] => [table, row]),
-  );
+/** Refill the same list for each check. Earlier reads may have changed the plan.
+ * Reuse the tuples as well as the array, without holding references across calls.
+ */
+function allRows(org: Org, entries: [string, Row][] = []): RowList {
+  let index = 0;
+  for (const [table, rows] of Object.entries(org.rows)) {
+    (rows as Row[]).forEach((row) => {
+      const entry = entries[index];
+      if (entry) {
+        entry[0] = table;
+        entry[1] = row;
+      } else {
+        entries.push([table, row]);
+      }
+      index++;
+    });
+  }
+  entries.length = index;
+  return entries;
 }
 
 const problem = (rule: string, table: string, id: string) =>
@@ -184,7 +198,7 @@ export const VALIDATION_RULES: readonly ValidationRule[] = registerRules([
       for (const [table, row] of entries) {
         ids.set(table, (ids.get(table) ?? new Set()).add(row.id));
       }
-      return entries
+      return rows()
         .filter(([, row]) =>
           Object.keys(row).some((column) => {
             const target = REFERENCES[column];
@@ -421,17 +435,12 @@ export const VALIDATION_RULES: readonly ValidationRule[] = registerRules([
 
 /** Every registered rule's problems; `[]` when the org is valid. */
 export function validateSyntheticOrg(org: SyntheticOrg | SeededOrg): string[] {
-  let entries: RowList | undefined;
-  const rows = () => (entries ??= allRows(org));
-  let shareRows = true;
+  const entries: [string, Row][] = [];
+  const rows = () => allRows(org, entries);
   return VALIDATION_RULES.flatMap((rule: RegisteredRule) => {
     const check = rule.check;
     const builtIn = builtIns.get(rule);
-    if (shareRows && builtIn?.standalone === check) {
-      return builtIn.check(org, rows);
-    }
-    // A replacement can change the plan. Subsequent checks must read it afresh.
-    shareRows = false;
+    if (builtIn?.standalone === check) return builtIn.check(org, rows);
     return Reflect.apply(check, rule, [org]);
   });
 }

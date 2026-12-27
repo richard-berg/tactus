@@ -131,18 +131,74 @@ test.each(['uniqueIds', 'seasons'])(
   },
 );
 
-test('the built-in rules enumerate the tables once per validation', () => {
-  const org = generateOrg({ seed: 'enumeration', shape: 'tiny' });
-  let scans = 0;
-  org.rows = new Proxy(org.rows, {
-    ownKeys(rows) {
-      scans++;
-      return Reflect.ownKeys(rows);
+test('a built-in rule can observe a row replacement made by an earlier read', () => {
+  const org = generateOrg({ seed: 'replaced', shape: 'tiny' });
+  const person = at(org.rows.orgPerson);
+  const replacement = { ...person, phone: 'invalid-phone' };
+  const orgId = person.orgId;
+  Object.defineProperty(person, 'orgId', {
+    get() {
+      org.rows.orgPerson[0] = replacement;
+      return orgId;
     },
   });
+  expect(validateSyntheticOrg(org)).toEqual([
+    `syntheticContact: orgPerson ${person.id}`,
+  ]);
+});
 
-  expect(validateSyntheticOrg(org)).toEqual([]);
-  expect(scans).toBe(1);
-  expect(validateSyntheticOrg(org)).toEqual([]);
-  expect(scans).toBe(2);
+test('a check getter can replace a row before returning the original function', () => {
+  const org = generateOrg({ seed: 'getter', shape: 'tiny' });
+  const rule: { check: (org: ReturnType<typeof generateOrg>) => string[] } =
+    ruleNamed('uniqueIds');
+  const original = Object.getOwnPropertyDescriptor(rule, 'check');
+  if (!original) throw new Error('missing check');
+  const person = at(org.rows.orgPerson);
+  let reads = 0;
+  try {
+    Object.defineProperty(rule, 'check', {
+      configurable: true,
+      get() {
+        reads++;
+        org.rows.orgPerson[0] = { ...person, phone: 'invalid-phone' };
+        Object.defineProperty(rule, 'check', original);
+        return rule.check;
+      },
+    });
+    expect(validateSyntheticOrg(org)).toEqual([
+      `syntheticContact: orgPerson ${person.id}`,
+    ]);
+    expect(reads).toBe(1);
+  } finally {
+    Object.defineProperty(rule, 'check', original);
+  }
+});
+
+test('row enumeration ignores holes and additions past the initial length', () => {
+  const org = generateOrg({ seed: 'sparse', shape: 'tiny' });
+  const rows = org.rows.orgPerson;
+  const person = at(rows);
+  rows.length++;
+  Object.defineProperty(rows, 0, {
+    get() {
+      rows.push(person);
+      return person;
+    },
+  });
+  expect(ruleNamed('uniqueIds').check(org)).toEqual([]);
+});
+
+test('references refreshes rows after collecting IDs', () => {
+  const org = generateOrg({ seed: 'references', shape: 'tiny' });
+  const person = at(org.rows.orgPerson);
+  const replacement = { ...person, personId: OTHER };
+  Object.defineProperty(person, 'id', {
+    get() {
+      org.rows.orgPerson[0] = replacement;
+      return replacement.id;
+    },
+  });
+  expect(ruleNamed('references').check(org)).toEqual([
+    `references: orgPerson ${replacement.id}`,
+  ]);
 });
