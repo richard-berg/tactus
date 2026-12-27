@@ -21,6 +21,9 @@ export const rsvpsStage: GenerationStage = {
     const { shape, rows, rng, orgId, anchor, handles } = ctx;
     const { responseRate, valueMix, noteRate, adminShare } = shape.rsvp;
     const roster = rosterRules(rows, shape.timeZone);
+    const linked = new Set(
+      rows.orgPerson.filter((p) => p.personId !== null).map((p) => p.id),
+    );
     for (const event of rows.event) {
       const expected = roster.expected(event);
       const future = isAfter(event.startsAt, anchor);
@@ -45,7 +48,11 @@ export const rsvpsStage: GenerationStage = {
             ['no', valueMix.no],
           ]),
           note: rng.chance(noteRate) ? rng.pick(NOTES) : null,
-          source: rng.chance(adminShare) ? 'admin' : 'self',
+          // Draw once per answer so linking a person cannot shift later draws.
+          source:
+            rng.chance(adminShare) || !linked.has(orgPersonId)
+              ? 'admin'
+              : 'self',
           recordedAt: truncateInstant(
             (future ? anchor : event.startsAt).subtract({ hours }),
           ),
