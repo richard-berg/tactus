@@ -17,7 +17,26 @@ type Frame = NonNullable<
 >[number];
 
 /** Keys in breadcrumb, span, and trace data that hold a URL. */
-const URL_KEYS = new Set(['url', 'http.url', 'url.full', 'http.target']);
+const URL_KEYS = new Set([
+  'url',
+  'http.url',
+  'http.target',
+  'http.route',
+  'http.request.url',
+  'url.full',
+  'url.original',
+  'url.path',
+  'path',
+  'http.path',
+  'request_uri',
+  'path_info',
+  'original_url',
+  'http.request.path',
+  'http.request.uri',
+  'http.request.target',
+  'http.request.full_url',
+  'sentry.transaction',
+]);
 /**
  * Keys that hold only a query string, a fragment, a body, or cookies. The SDK records each cookie
  * under its own name, which redaction by key can't match.
@@ -28,18 +47,56 @@ const DROPPED_KEYS =
 const HEADER_ATTRIBUTE = /^http\.(?:request|response)\.header\.(.+)$/;
 /** Headers whose value is a URL. */
 const URL_HEADERS =
-  /^(referer|location|x-original-ur[il]|x-forwarded-uri|x-rewrite-url)$/i;
+  /^(referer|(?:content[-_])?location|link|refresh|x[-_](?:original|forwarded|rewrite)[-_]ur[il])$/i;
 /** Header names that say they hold a credential: `redact()` knows only the exact ones. */
 const CREDENTIAL_HEADERS =
   /auth(?!ority)|token|secret|session|passw|key|jwt|assertion|cookie|signature|credential|[cx]srf/i;
 const MAX_ERRORS = 100;
 
-/** Drops a URL's query, fragment, and userinfo. */
-export function stripUrl(url: string): string {
-  const cut = url.search(/[?#]/);
-  return (cut < 0 ? url : url.slice(0, cut)).replace(/(:\/\/)[^/\s@]*@/, '$1');
+const HTTP_METHOD =
+  /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)\s+/i;
+const HTTP_ORIGIN = /^https?:\/\/[^/?#\\\s]+/i;
+
+/**
+ * Only emit reviewed route patterns and fixed fallback text.
+ * Personal feed URLs contain credentials, even when they omit the .ics extension.
+ * Unknown paths, including future credential-bearing routes, fail closed.
+ * Never derive a safe segment from its length, encoding or apparent contents.
+ */
+function routePattern(path: string): string {
+  if (path === '/' || path === '/healthz' || path === '/readyz') return path;
+  if (/^\/feeds\/[^/\\\s]+$/.test(path)) return '/feeds/:token';
+  return '/[redacted]';
 }
 
+/**
+ * Scrub absolute URLs, request targets and HTTP transaction names.
+ * Discard the authority too, so malformed userinfo cannot survive.
+ * Applying this twice gives the same result.
+ */
+export function stripUrl(url: string): string {
+  const cut = url.search(/[?#]/);
+  const target = (cut < 0 ? url : url.slice(0, cut)).trim();
+  const method = HTTP_METHOD.exec(target)?.[1];
+  const path = target.replace(HTTP_METHOD, '').replace(HTTP_ORIGIN, '');
+  const pattern = routePattern(path);
+
+  return method === undefined ? pattern : `${method.toUpperCase()} ${pattern}`;
+}
+
+/** Preserve ordinary operation names while scrubbing path-bearing names. */
+function scrubName(value: string, policy: RedactionPolicy): string {
+  if (HTTP_METHOD.test(value) || /[/\\]|%2f|%5c|\.ics(?:$|[?#])/i.test(value)) {
+    return safe(stripUrl(value), policy);
+  }
+  const cut = value.search(/[?#]/);
+  return safe(cut < 0 ? value : value.slice(0, cut), policy);
+}
+
+/** Unexpected URL attribute shapes must never pass through unchanged. */
+function scrubUrlValue(value: unknown): string {
+  return typeof value === 'string' ? stripUrl(value) : REDACTED;
+}
 function isBag(value: unknown): value is Bag {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -73,12 +130,14 @@ function scrubData<T>(data: T, policy: RedactionPolicy): T {
   if (!isBag(redacted)) return redacted as T;
   const entries: [string, unknown][] = [];
   for (const [key, value] of Object.entries(redacted)) {
-    if (DROPPED_KEYS.test(key)) continue;
-    const header = HEADER_ATTRIBUTE.exec(key)?.[1];
+    const normalized = key.toLowerCase();
+    if (DROPPED_KEYS.test(normalized)) continue;
+
+    const header = HEADER_ATTRIBUTE.exec(normalized)?.[1];
     if (header !== undefined) {
       entries.push([key, scrubHeaders({ [header]: value }, policy)[header]]);
-    } else if (URL_KEYS.has(key) && typeof value === 'string') {
-      entries.push([key, stripUrl(value)]);
+    } else if (URL_KEYS.has(normalized)) {
+      entries.push([key, scrubUrlValue(value)]);
     } else {
       entries.push([key, value]);
     }
@@ -86,22 +145,30 @@ function scrubData<T>(data: T, policy: RedactionPolicy): T {
   return Object.fromEntries(entries) as T;
 }
 
-/** Headers redacted by key, with the URLs among them stripped. */
+/** Preserve a few fixed negotiation values. Raw headers (even User-Agent)
+ * can contain absolute URLs, proxy paths or escaped transaction names. */
 function scrubHeaders(headers: unknown, policy: RedactionPolicy): Bag {
   const redacted = safe(headers, policy);
   if (!isBag(redacted)) return {};
   return Object.fromEntries(
-    Object.entries(redacted).map(([key, value]) => [
-      key,
-      CREDENTIAL_HEADERS.test(key)
-        ? REDACTED
-        : URL_HEADERS.test(key) && typeof value === 'string'
-          ? stripUrl(value)
-          : value,
-    ]),
+    Object.entries(redacted).map(([key, value]) => {
+      if (CREDENTIAL_HEADERS.test(key)) return [key, REDACTED];
+      if (URL_HEADERS.test(key)) return [key, scrubUrlValue(value)];
+      if (typeof value === 'string') {
+        if (
+          /^(?:accept|content[-_]type)$/i.test(key) &&
+          /^(?:text\/(?:html|plain)|application\/json|\*\/\*)$/i.test(value)
+        )
+          return [key, value];
+        if (/^user[-_]agent$/i.test(key) && /^[a-z0-9_-]+$/i.test(value))
+          return [key, value];
+        if (/^content[-_]length$/i.test(key) && /^\d+$/.test(value))
+          return [key, value];
+      }
+      return [key, REDACTED];
+    }),
   );
 }
-
 /** Drops `console` breadcrumbs, which hold whatever was printed. */
 export function scrubBreadcrumb(
   breadcrumb: Breadcrumb,
@@ -109,15 +176,36 @@ export function scrubBreadcrumb(
 ): Breadcrumb | null {
   try {
     if (breadcrumb.category === 'console') return null;
-    const { message, data } = breadcrumb;
+
+    const { message, data, category } = breadcrumb;
+    const http =
+      breadcrumb.type === 'http' ||
+      category === 'xhr' ||
+      category === 'http' ||
+      category === 'fetch';
+
     return {
       ...breadcrumb,
-      ...(message === undefined ? {} : { message: safe(message, policy) }),
+      ...(message === undefined
+        ? {}
+        : {
+            message: http ? stripUrl(message) : safe(message, policy),
+          }),
       ...(data === undefined ? {} : { data: scrubData(data, policy) }),
     };
   } catch {
     return { message: REDACTED };
   }
+}
+
+function hasHttpData(data: unknown): boolean {
+  return (
+    isBag(data) &&
+    Object.keys(data).some(
+      (key) =>
+        URL_KEYS.has(key.toLowerCase()) || /^(?:http|url)(?:\.|$)/i.test(key),
+    )
+  );
 }
 
 export function scrubSpan(span: SpanJSON, policy: RedactionPolicy): SpanJSON {
@@ -127,9 +215,24 @@ export function scrubSpan(span: SpanJSON, policy: RedactionPolicy): SpanJSON {
       ...span,
       ...(description === undefined
         ? {}
-        : { description: safe(stripUrl(description), policy) }),
+        : {
+            description:
+              /^http(?:\.|$)/i.test(span.op ?? '') ||
+              (!span.op && hasHttpData(data))
+                ? stripUrl(description)
+                : scrubName(description, policy),
+          }),
       data: scrubData(data, policy),
-      ...(links === undefined ? {} : { links: safe(links, policy) }),
+      ...(links === undefined
+        ? {}
+        : {
+            links: safe(links, policy).map((link) => ({
+              ...link,
+              ...(link.attributes === undefined
+                ? {}
+                : { attributes: scrubData(link.attributes, policy) }),
+            })),
+          }),
     };
   } catch {
     const { span_id, trace_id, start_timestamp, timestamp } = span;
@@ -322,14 +425,15 @@ function scrubRequest(
   delete out.data;
   delete out.cookies;
   delete out.query_string;
-  const { url, headers, env } = out;
+  // CGI environments duplicate request URIs and arbitrary inbound headers.
+  delete out.env;
+  const { url, headers } = out;
   return {
     ...out,
     ...(url === undefined ? {} : { url: stripUrl(url) }),
     ...(headers === undefined
       ? {}
       : { headers: scrubHeaders(headers, policy) as typeof headers }),
-    ...(env === undefined ? {} : { env: safe(env, policy) }),
   };
 }
 
@@ -340,6 +444,7 @@ function scrubRequest(
 function scrubMetadata(
   metadata: NonNullable<Event['sdkProcessingMetadata']>,
   policy: RedactionPolicy,
+  http: boolean,
 ): NonNullable<Event['sdkProcessingMetadata']> {
   const context = metadata.dynamicSamplingContext;
   if (context?.transaction === undefined) return metadata;
@@ -347,7 +452,9 @@ function scrubMetadata(
     ...metadata,
     dynamicSamplingContext: {
       ...context,
-      transaction: safe(stripUrl(context.transaction), policy),
+      transaction: http
+        ? stripUrl(context.transaction)
+        : scrubName(context.transaction, policy),
     },
   };
 }
@@ -373,14 +480,25 @@ function scrub<E extends Event>(
   if (out.threads !== undefined) out.threads = { values: [] };
   if (out.message !== undefined) out.message = safe(out.message, policy);
   if (out.logentry !== undefined) out.logentry = safe(out.logentry, policy);
+  // A relative URL can consist of a single credential, with no slash or method.
+  const op = out.contexts?.trace?.op;
+  const http =
+    out.transaction_info?.source === 'url' ||
+    out.transaction_info?.source === 'route' ||
+    out.request?.method !== undefined ||
+    out.request?.url !== undefined ||
+    hasHttpData(out.contexts?.trace?.data) ||
+    (typeof op === 'string' && /^http(?:\.|$)/i.test(op));
   if (out.transaction !== undefined) {
-    out.transaction = safe(stripUrl(out.transaction), policy);
+    out.transaction = http
+      ? stripUrl(out.transaction)
+      : scrubName(out.transaction, policy);
   }
   if (out.fingerprint !== undefined) {
     out.fingerprint = safe(out.fingerprint, policy);
   }
   if (out.extra !== undefined) out.extra = safe(out.extra, policy);
-  if (out.tags !== undefined) out.tags = safe(out.tags, policy);
+  if (out.tags !== undefined) out.tags = scrubData(out.tags, policy);
   if (out.user !== undefined) out.user = safe(out.user, policy);
   if (out.contexts !== undefined) {
     out.contexts = scrubContexts(out.contexts, hint, policy);
@@ -392,6 +510,7 @@ function scrub<E extends Event>(
     out.sdkProcessingMetadata = scrubMetadata(
       out.sdkProcessingMetadata,
       policy,
+      http,
     );
   }
   if (out.breadcrumbs !== undefined) {

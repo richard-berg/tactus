@@ -34,7 +34,7 @@ function startSentry(tracesSampleRate: number): string[] {
  * Sends one request to a Node HTTP server over an in-memory connection: the server parses it and
  * the SDK instruments it as it would one from a socket, and nothing touches the network.
  */
-async function request(headers: string[]): Promise<void> {
+async function request(headers: string[], path = '/traced'): Promise<void> {
   const server = createServer((_, res) => res.end('ok'));
   let response = '';
   const connection = new Duplex({
@@ -46,7 +46,7 @@ async function request(headers: string[]): Promise<void> {
   });
   server.emit('connection', connection);
   connection.push(
-    ['GET /traced HTTP/1.1', 'Host: app.invalid', ...headers, '', ''].join(
+    [`GET ${path} HTTP/1.1`, 'Host: app.invalid', ...headers, '', ''].join(
       '\r\n',
     ),
   );
@@ -89,4 +89,26 @@ test('at sample rate 1, the same request is traced', async () => {
       return transactions(envelopes).length;
     })
     .toBe(1);
+});
+
+test('a personal feed token never reaches an error or sampled transaction envelope', async () => {
+  const envelopes = startSentry(1);
+  const token = 'synthetic-feed-canary';
+  const path = '/feeds/' + token + '.ics';
+  Sentry.captureEvent({
+    message: 'feed error',
+    request: { url: 'https://app.invalid' + path },
+    transaction: 'GET ' + path,
+  });
+  await request([], path);
+  await expect
+    .poll(async () => {
+      await Sentry.flush(1000);
+      return transactions(envelopes).length;
+    })
+    .toBe(1);
+  const events = envelopes.filter((item) => item.includes('feed error'));
+  expect(events).toHaveLength(1);
+  expect(events[0]).toContain('/feeds/:token');
+  expect(envelopes.join('')).not.toContain(token);
 });

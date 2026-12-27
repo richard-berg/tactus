@@ -21,7 +21,7 @@ const urlData = (value: string) =>
     URL_KEYS.map((key) => [key, `https://app.invalid/a?q=${value}#${value}`]),
   );
 const strippedUrls = Object.fromEntries(
-  URL_KEYS.map((key) => [key, 'https://app.invalid/a']),
+  URL_KEYS.map((key) => [key, '/[redacted]']),
 );
 
 const span = (value: string): SpanJSON => ({
@@ -33,12 +33,30 @@ const span = (value: string): SpanJSON => ({
 });
 
 test.each([
-  ['https://app.invalid/a?q=1#f', 'https://app.invalid/a'],
-  ['/a#f?q', '/a'],
-  ['https://user:secret@app.invalid/a', 'https://app.invalid/a'],
-  ['/a', '/a'],
+  ['https://app.invalid/a?q=1#f', '/[redacted]'],
+  ['/a#f?q', '/[redacted]'],
+  ['https://user:secret@app.invalid/a', '/[redacted]'],
+  ['/a', '/[redacted]'],
 ])('stripUrl(%s)', (url, stripped) => {
   expect(stripUrl(url)).toBe(stripped);
+});
+
+test('relative URL transactions are removed from events and envelope metadata', () => {
+  const transaction = 'relative-canary';
+  const out = scrubEvent<Event>(
+    {
+      transaction,
+      transaction_info: { source: 'url' },
+      sdkProcessingMetadata: { dynamicSamplingContext: { transaction } },
+    },
+    undefined,
+    policy,
+  );
+  expect(out.transaction).toBe('/[redacted]');
+  expect(out.sdkProcessingMetadata?.dynamicSamplingContext?.transaction).toBe(
+    '/[redacted]',
+  );
+  expect(JSON.stringify(out)).not.toContain(transaction);
 });
 
 describe('each field gets its treatment', () => {
@@ -139,7 +157,7 @@ describe('each field gets its treatment', () => {
     expectNoCanaries(out, [value]);
     expect(out.request.headers).toEqual({
       ...Object.fromEntries(credentials.map((k) => [k, REDACTED])),
-      'x-original-url': '/a',
+      'x-original-url': '/[redacted]',
       'user-agent': 'kept',
     });
   });
@@ -273,11 +291,11 @@ describe('each field gets its treatment', () => {
     );
     expect(out.request).toEqual({
       method: 'GET',
-      url: 'https://app.invalid/a',
+      url: '/[redacted]',
       headers: {
         authorization: REDACTED,
         cookie: REDACTED,
-        referer: 'https://app.invalid/b',
+        referer: '/[redacted]',
         accept: 'text/html',
       },
     });
@@ -322,12 +340,12 @@ describe('each field gets its treatment', () => {
       policy,
     );
     expectNoCanaries(out, [value]);
-    expect(out.transaction).toBe('GET /a');
+    expect(out.transaction).toBe('GET /[redacted]');
     expect(out.breadcrumbs).toEqual([{ category: 'http', data: strippedUrls }]);
     expect(out.contexts.trace.data).toEqual({
       ...strippedUrls,
       'http.request.header.authorization': REDACTED,
-      'http.request.header.referer': 'https://app.invalid/a',
+      'http.request.header.referer': '/[redacted]',
     });
   });
 
@@ -349,7 +367,7 @@ describe('each field gets its treatment', () => {
     const value = canary('private_note');
     expect(scrubSpan(span(value), policy)).toEqual({
       ...span(value),
-      description: 'GET https://app.invalid/a',
+      description: 'GET /[redacted]',
       data: { ...strippedUrls, privateNote: REDACTED },
     });
   });
@@ -429,4 +447,221 @@ test('sentry-scrub imports nothing at runtime from @sentry/node', () => {
   visit(resolve(import.meta.dirname, 'sentry-scrub.ts'));
   expect(seen.size).toBeGreaterThan(1);
   expect(external).toEqual([]);
+});
+
+test.each([
+  '/feeds/synthetic-feed-canary.ics',
+  '/unknown/synthetic-feed-canary',
+  '/feeds/synthetic-feed-canary%2Fsecret',
+])('scrubs the path in every HTTP field for %s', (path) => {
+  const target = 'https://app.invalid' + path + '?q=synthetic-feed-canary';
+  const pattern = path.startsWith('/feeds/') ? '/feeds/:token' : '/[redacted]';
+  const data = {
+    'url.path': path,
+    'http.target': path,
+    'http.route': path,
+    'http.request.header.x_original_url': target,
+    'url.full': target,
+    URL: target,
+  };
+  const event: Event = {
+    request: { url: target, headers: { referer: target } },
+    transaction: 'GET ' + path,
+    sdkProcessingMetadata: {
+      dynamicSamplingContext: { transaction: 'GET ' + target },
+    },
+    breadcrumbs: [{ category: 'http', message: 'GET ' + target, data }],
+    spans: [
+      { ...span('synthetic-feed-canary'), description: 'GET ' + target, data },
+    ],
+    contexts: {
+      trace: {
+        trace_id: '4bf92f3577b34da6a3ce929d0e0e4736',
+        span_id: '00f067aa0ba902b7',
+        data,
+      },
+    },
+  };
+  const out = scrubEvent(event, undefined, policy);
+  expect(out.request?.url).toBe(pattern);
+  expect(out.transaction).toBe('GET ' + pattern);
+  expect(out.sdkProcessingMetadata?.dynamicSamplingContext?.transaction).toBe(
+    'GET ' + pattern,
+  );
+  expect(out.spans?.[0]?.description).toBe('GET ' + pattern);
+  expect(JSON.stringify(out)).not.toContain('synthetic-feed-canary');
+  expect(stripUrl(pattern)).toBe(pattern);
+});
+
+test('HTTP header variants, link attributes and xhr messages cannot expose a private path', () => {
+  const path = '/private/synthetic-path-canary';
+  const headers = {
+    'content-location': path,
+    'x-forwarded-url': 'https://app.invalid' + path,
+    link: '<' + path + '>; rel="alternate"',
+  };
+  const out = scrubEvent<Event>(
+    {
+      request: { headers },
+      breadcrumbs: [{ type: 'http', category: 'xhr', message: 'GET ' + path }],
+      spans: [
+        {
+          ...span('synthetic-path-canary'),
+          data: {
+            'http.request.header.content_location': path,
+            'http.response.header.link': headers.link,
+          },
+          links: [
+            {
+              trace_id: '4bf92f3577b34da6a3ce929d0e0e4736',
+              span_id: '00f067aa0ba902b7',
+              attributes: { 'url.path': path },
+            },
+          ],
+        },
+      ],
+    },
+    undefined,
+    policy,
+  );
+  expect(out.breadcrumbs?.[0]?.message).toBe('GET /[redacted]');
+  expect(out.request?.headers?.['content-location']).toBe('/[redacted]');
+  expect(out.spans?.[0]?.links?.[0]?.attributes?.['url.path']).toBe(
+    '/[redacted]',
+  );
+  expect(JSON.stringify(out)).not.toContain('synthetic-path-canary');
+});
+
+test('redacts proxy paths and propagation baggage even in span headers', () => {
+  const token = 'private-path-canary';
+  const baggage = 'sentry-transaction=GET%20%2Ffeeds%2F' + token + '.ics';
+  const path = '/feeds/' + token + '.ics';
+  const out = scrubEvent<Event>(
+    {
+      request: {
+        headers: {
+          baggage,
+          'x-envoy-original-path': path,
+          'x-forwarded-prefix': path,
+          'custom-forward': path,
+        },
+      },
+      spans: [
+        {
+          ...span(token),
+          data: {
+            'http.request.header.baggage': baggage,
+            'http.request.header.x_envoy_original_path': path,
+          },
+        },
+      ],
+      sdkProcessingMetadata: {
+        dynamicSamplingContext: { transaction: 'GET ' + path },
+      },
+    },
+    undefined,
+    policy,
+  );
+  expect(out.request?.headers?.['baggage']).toBe(REDACTED);
+  expect(
+    out.spans?.[0]?.data['http.request.header.x_envoy_original_path'],
+  ).toBe(REDACTED);
+  expect(out.sdkProcessingMetadata?.dynamicSamplingContext?.transaction).toBe(
+    'GET /feeds/:token',
+  );
+  expect(JSON.stringify(out)).not.toContain(token);
+});
+
+test('drops raw environment variables, URLs embedded in metadata and relative HTTP breadcrumbs', () => {
+  const token = 'metadata-path-canary';
+  const url = 'https://app.invalid/feeds/' + token + '.ics';
+  const out = scrubEvent<Event>(
+    {
+      request: {
+        env: { RAW_URI: url, HTTP_REFERER: url, HTTP_X_ORIGINAL_URL: url },
+        headers: { 'user-agent': 'Bot/1.0 (+' + url + ')', accept: url },
+      },
+      breadcrumbs: [{ category: 'fetch', message: token + '.ics' }],
+      spans: [
+        { ...span(token), data: { 'http.request.header.user_agent': url } },
+      ],
+    },
+    undefined,
+    policy,
+  );
+  expect(out.request?.env).toBeUndefined();
+  expect(out.breadcrumbs?.[0]?.message).toBe('/[redacted]');
+  expect(JSON.stringify(out)).not.toContain(token);
+});
+
+test('scrubs relative HTTP span targets while preserving non-HTTP operations', () => {
+  const token = 'relative-credential-canary';
+  const out = scrubEvent<Event>(
+    {
+      spans: [
+        { ...span(token), op: 'http.client', description: token },
+        {
+          ...span(token),
+          data: { 'http.request.method': 'GET' },
+          description: token,
+        },
+        { ...span(token), data: { 'url.full': token }, description: token },
+        { ...span(token), op: 'job', description: 'generate report' },
+      ],
+    },
+    undefined,
+    policy,
+  );
+  expect(out.spans?.map((s) => s.description)).toEqual([
+    '/[redacted]',
+    '/[redacted]',
+    '/[redacted]',
+    'generate report',
+  ]);
+  expect(JSON.stringify(out)).not.toContain(token);
+});
+
+test('the request URL alone identifies an HTTP transaction and its envelope header', () => {
+  const transaction = 'single-segment-canary';
+  const out = scrubEvent<Event>(
+    {
+      request: { url: 'https://app.invalid/' + transaction },
+      transaction,
+      sdkProcessingMetadata: { dynamicSamplingContext: { transaction } },
+    },
+    undefined,
+    policy,
+  );
+  expect(out.transaction).toBe('/[redacted]');
+  expect(out.sdkProcessingMetadata?.dynamicSamplingContext?.transaction).toBe(
+    '/[redacted]',
+  );
+  expect(JSON.stringify(out)).not.toContain(transaction);
+});
+
+test('URL scheme metadata identifies HTTP spans and trace names without an operation', () => {
+  const transaction = 'relative-path-canary';
+  const data = { 'url.scheme': 'https', 'url.query': 'x=1' };
+  const out = scrubEvent<Event>(
+    {
+      transaction,
+      contexts: {
+        trace: {
+          trace_id: '4bf92f3577b34da6a3ce929d0e0e4736',
+          span_id: '00f067aa0ba902b7',
+          data,
+        },
+      },
+      spans: [{ ...span(transaction), description: transaction, data }],
+      sdkProcessingMetadata: { dynamicSamplingContext: { transaction } },
+    },
+    undefined,
+    policy,
+  );
+  expect(out.transaction).toBe('/[redacted]');
+  expect(out.spans?.[0]?.description).toBe('/[redacted]');
+  expect(out.sdkProcessingMetadata?.dynamicSamplingContext?.transaction).toBe(
+    '/[redacted]',
+  );
+  expect(JSON.stringify(out)).not.toContain(transaction);
 });
