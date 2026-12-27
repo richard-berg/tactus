@@ -21,7 +21,6 @@ import {
 } from '@tactus/domain';
 import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pg-proxy';
-import { PgDialect } from 'drizzle-orm/pg-core';
 import type { ClientBase } from 'pg';
 import { compileAudience } from './compile.ts';
 import { resolveAudience } from './resolve.ts';
@@ -55,25 +54,18 @@ export async function assertTenant(
   client: ClientBase | AudienceCatalogReader,
   orgId: string,
 ): Promise<void> {
-  if ('select' in client) {
-    const [row] = await client
-      .select({
-        orgId: sql<
-          string | null
-        >`current_setting(${SESSION_SETTINGS.orgId}::text, true)`,
-      })
-      .from(sql`(select 1) audience_context`);
-    if (row?.orgId !== orgId) throw new AudienceError('tenantMismatch');
-    return;
-  }
-  const query = new PgDialect().sqlToQuery(
-    sql`select current_setting(${SESSION_SETTINGS.orgId}::text, true) as org_id`,
-  );
-  const result = await client.query<{ org_id: string | null }>(
-    query.sql,
-    query.params,
-  );
-  if (result.rows[0]?.org_id !== orgId)
+  const db: AudienceCatalogReader =
+    'select' in client ? client : database(client);
+  const [row] = await db
+    .select({
+      orgId: sql<
+        string | null
+      >`current_setting(${SESSION_SETTINGS.orgId}::text, true)`,
+    })
+    .from(sql`(select 1) audience_context`);
+  // The session setting preserves the caller's spelling. PostgreSQL
+  // returns UUID columns in lower case. An absent or cleared tenant fails.
+  if (!row?.orgId || row.orgId.toLowerCase() !== orgId.toLowerCase())
     throw new AudienceError('tenantMismatch');
 }
 
@@ -371,7 +363,7 @@ export function evaluateAudience(
 }
 
 export async function isAudienceMember(
-  client: ClientBase,
+  client: ClientBase | AudienceExecutor,
   expr: AudienceExpression,
   ctx: EvaluationContext & { orgPersonId: string },
 ): Promise<boolean> {
@@ -379,7 +371,7 @@ export async function isAudienceMember(
 }
 
 export async function isInExpressionGroup(
-  client: ClientBase,
+  client: ClientBase | AudienceExecutor,
   args: {
     orgId: string;
     groupId: string;
@@ -388,7 +380,9 @@ export async function isInExpressionGroup(
   },
 ): Promise<boolean> {
   await assertTenant(client, args.orgId);
-  const [group] = await database(client)
+  const db: AudienceCatalogReader =
+    'select' in client ? client : database(client);
+  const [group] = await db
     .select({
       kind: schema.personGroup.kind,
       expression: schema.personGroup.expression,
