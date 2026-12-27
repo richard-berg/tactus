@@ -17,6 +17,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "verify": "node scripts/verify.ts",
+    "infra:check": "node scripts/infra-check.ts",
     "check:migrations": "node scripts/check-migrations.ts",
     "pi:usage": "node scripts/pi-usage.ts",
     "claude:usage": "node scripts/claude-usage.ts",

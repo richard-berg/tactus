@@ -1,0 +1,41 @@
+output "state_bucket" {
+  description = "GCS bucket for backend migration."
+  value       = google_storage_bucket.state.name
+}
+
+output "wif_provider" {
+  description = "Full GitHub workload identity provider name."
+  value       = google_iam_workload_identity_pool_provider.github.name
+}
+
+output "tofu_service_account" {
+  description = "Apply service account email."
+  value       = google_service_account.tofu["tactus-tofu"].email
+}
+
+output "tofu_plan_service_account" {
+  description = "Plan service account email."
+  value       = google_service_account.tofu["tactus-tofu-plan"].email
+}
+
+output "apply_principal" {
+  description = "Environment-bound principal allowed to impersonate Apply."
+  value       = google_service_account_iam_member.github["tactus-tofu"].member
+}
+
+output "plan_access" {
+  description = "Plan object grants for operator comparison with effective bucket IAM."
+  value = {
+    for name, grant in google_storage_bucket_iam_member.plan : name => {
+      principal   = grant.member
+      bucket      = grant.bucket
+      condition   = one(grant.condition[*].expression)
+      permissions = google_project_iam_custom_role.plan[name].permissions
+    }
+  }
+}
+
+output "trust_condition" {
+  description = "Planned WIF condition for comparison with the immutable repository IDs."
+  value       = google_iam_workload_identity_pool_provider.github.attribute_condition
+}

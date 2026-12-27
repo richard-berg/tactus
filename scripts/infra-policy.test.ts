@@ -117,12 +117,16 @@ function violations(path: string, hcl: string) {
   return findings;
 }
 
-function validBackend(root: string, files: string[]) {
-  const declarations = files.flatMap((file) => [
+function backendBlocks(file: string) {
+  return [
     ...source(file).matchAll(
       /(?:^|[\n{])\s*backend\b\s*("[^"]*"|[\w-]+)\s*\{([^{}]*)/g,
     ),
-  ]);
+  ];
+}
+
+function validBackend(root: string, files: string[]) {
+  const declarations = files.flatMap(backendBlocks);
   if (bootstrap.has(root)) return declarations.length === 0;
   const [backend] = declarations;
   return (
@@ -168,7 +172,7 @@ function scan(dir: string, roots: Map<string, string[]>) {
     expect(violations(path, file), path).toEqual([]);
     const root = /^infra\/roots\/([^/]+)\/[^/]+\.tf$/.exec(path)?.[1];
     if (root && activeSource(entry.name)) roots.get(root)?.push(file);
-    else expect(source(file), path).not.toMatch(/\bbackend\b\s*(?:"|[\w-])/);
+    else expect(backendBlocks(file), path).toHaveLength(0);
   }
 }
 
@@ -243,4 +247,14 @@ test('nested template strings cannot hide resources or turn comments into state 
   const file = fixture('template');
   expect(violations('infra/example.tf', file)).toEqual(['service account key']);
   expect(validBackend('production', [file])).toBe(false);
+});
+
+test('the module guard distinguishes declarations from names and descriptions', () => {
+  expect(backendBlocks('variable "backend" { type = string }')).toHaveLength(0);
+  expect(
+    backendBlocks('description = "GCS bucket for backend migration."'),
+  ).toHaveLength(0);
+  for (const name of ['gcs', 'local', 'compact', 'wrong-bucket']) {
+    expect(backendBlocks(fixture(name)), name).toHaveLength(1);
+  }
 });
