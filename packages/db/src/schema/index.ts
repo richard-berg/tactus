@@ -6,6 +6,7 @@ export { attendance, attendanceValueDef, leave, rsvp } from './attendance.ts';
 export { audition, auditionStageDef } from './auditions.ts';
 export { audienceMember, audienceRefresh } from './audience.ts';
 export { auditLog, globalAuditLog } from './audit.ts';
+export { authAccount, authSession, authVerification } from './auth.ts';
 export { customFieldDef } from './custom-fields.ts';
 export { domainEvent } from './domain-event.ts';
 export {

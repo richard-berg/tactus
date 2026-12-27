@@ -526,6 +526,34 @@
       "when": 1798388259407,
       "tag": "0074_external_ref_rls_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798392318567,
+      "tag": "0075_login_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798392322273,
+      "tag": "0076_auth_session_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1798392326375,
+      "tag": "0077_auth_account_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798392330305,
+      "tag": "0078_auth_verification_audit",
+      "breakpoints": true
     }
   ]
 }

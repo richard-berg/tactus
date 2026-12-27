@@ -5,13 +5,14 @@ import type { ErrorReporter } from '@tactus/observability/sentry';
 import { canary, captureLogs } from '@tactus/observability/testing';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.ts';
-import { jsonPost, mountFixtures } from './fixtures/app.ts';
+import { setup as baseSetup, jsonPost, mountFixtures } from './fixtures/app.ts';
 
 function setup(capture?: ErrorReporter['capture']) {
   const captured: Parameters<ErrorReporter['capture']>[] = [];
   const logs = captureLogs();
   const clock = new FixedClock(Temporal.Instant.from('2026-11-01T12:00:00Z'));
   const app = createApp({
+    ...baseSetup().deps,
     clock,
     logger: createLogger({
       clock,

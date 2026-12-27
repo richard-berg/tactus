@@ -9,6 +9,10 @@ import type { Logger } from '@tactus/observability';
 import { run, runOnce, type WorkerEvents } from 'graphile-worker';
 import { Pool } from 'pg';
 import { z } from 'zod';
+import {
+  authBootstrapCron,
+  parseBootstrapEmails,
+} from './jobs/auth-bootstrap.ts';
 
 const DatabaseUrl = z.string().regex(/^postgres(ql)?:\/\/./);
 const Concurrency = z
@@ -53,7 +57,13 @@ function parseSettings({ env, args }: WorkerOptions) {
       problem: 'TACTUS_WORKER_CONCURRENCY must be an integer from 1 to 32',
     } as const;
   }
+  const emails = parseBootstrapEmails(env['TACTUS_BOOTSTRAP_EMAILS']);
+  if (!emails)
+    return {
+      problem: 'TACTUS_BOOTSTRAP_EMAILS contains an invalid entry',
+    } as const;
   return {
+    emails,
     once: args.length === 1,
     queueUrl: queueUrl.data,
     appUrl: appUrl.data,
@@ -139,7 +149,9 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
       clock,
       log,
       taskHandlers,
-      cronHandlers,
+      cronHandlers: settings.emails.length
+        ? [...cronHandlers, authBootstrapCron(settings.emails, app)]
+        : cronHandlers,
     });
     const shared = {
       ...jobs.options,

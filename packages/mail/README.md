@@ -34,7 +34,7 @@ The guarded client needs a timeout, which is the only one SES sends have.
 
 `MailProvider.send(mail: OutboundMail): Promise<SendResult>`. `origin` is `{ kind: 'org', orgId }` or `{ kind: 'platform', purpose: 'auth' }`. `OutboundMailSchema` checks every message before any I/O; a failure is `invalid_message`:
 
-- Each address is an email address of at most 254 characters.
+- Each address must use ASCII characters and contain at most 254 characters. Internationalized email addresses are unsupported. Display names can use Unicode. Supply plain text for names and subjects. The transport encodes it for delivery.
 - `to` has at least one address, `to`, `cc`, and `bcc` together at most 50, and `replyTo` at most 5.
 - No CR, LF, or NUL in a name, the subject, a header value, or a tag.
 - `from` is in an allowed domain or a subdomain of one, ignoring case.
@@ -77,7 +77,7 @@ The self-host default. `security` is `tls`, `starttls` (which requires STARTTLS)
 | --- | --- | --- |
 | 421, 450, 451, 452 | `throttled` | yes |
 | Other 4xx | `unavailable` | yes |
-| 535 | `auth_failed` | no |
+| 530, 534, 535, 538 | `auth_failed` | no |
 | Other 5xx, or a message nodemailer refuses to send | `rejected` | no |
 | Connection error, TLS failure, timeout, or a closed provider | `unavailable` | yes |
 

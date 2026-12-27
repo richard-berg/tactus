@@ -20,7 +20,7 @@ export interface SmtpMailProvider extends MailProvider {
 function replyCode(status: number): MailErrorCode {
   if ([421, 450, 451, 452].includes(status)) return 'throttled';
   if (status < 500) return 'unavailable';
-  return status === 535 ? 'auth_failed' : 'rejected';
+  return [530, 534, 535, 538].includes(status) ? 'auth_failed' : 'rejected';
 }
 
 /** From nodemailer's error code and the reply code only: its text quotes the server's reply. */

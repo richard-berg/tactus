@@ -29,28 +29,53 @@ import { instant, plainDate } from '../temporal.ts';
 import { attendanceValueDef } from './attendance.ts';
 import { position } from './taxonomy.ts';
 
-/** The login identity's profile (global). #71 adds the login columns. */
-export const person = globalTable('person', {
-  givenName: dataClass('directory', text('given_name').notNull()),
-  familyName: dataClass('directory', text('family_name')),
-  preferredName: dataClass('directory', text('preferred_name')),
-  pronouns: dataClass('directory', text('pronouns')),
-  bio: dataClass('directory', text('bio')),
-  /** The profile email. The login identity is #71's. */
-  email: dataClass('personal', text('email')),
-  phone: dataClass('personal', text('phone')),
-  address: dataClass('personal', jsonb('address').$type<PostalAddress>()),
-  birthday: dataClass('personal', plainDate('birthday')),
-  /** IANA; NULL means the device's zone. */
-  timeZone: dataClass('personal', text('time_zone')),
-  /** BCP 47; NULL means the org's. */
-  locale: dataClass('personal', text('locale')),
-  /** The calendar preference "hide events I declined" (ADR-025). */
-  hideDeclinedEvents: dataClass(
-    'personal',
-    boolean('hide_declined_events').notNull(),
-  ),
-});
+/** Global profile and independently provisioned login identity. */
+export const person = globalTable(
+  'person',
+  {
+    givenName: dataClass('directory', text('given_name').notNull()),
+    familyName: dataClass('directory', text('family_name')),
+    preferredName: dataClass('directory', text('preferred_name')),
+    pronouns: dataClass('directory', text('pronouns')),
+    bio: dataClass('directory', text('bio')),
+    /** Provisioned separately and excluded from profile sharing. */
+    loginEmail: dataClass('personal', text('login_email')),
+    emailVerified: dataClass(
+      'personal',
+      boolean('email_verified').notNull().default(false),
+    ),
+    /** Editable contact address. */
+    email: dataClass('personal', text('email')),
+    phone: dataClass('personal', text('phone')),
+    address: dataClass('personal', jsonb('address').$type<PostalAddress>()),
+    birthday: dataClass('personal', plainDate('birthday')),
+    /** IANA; NULL means the device's zone. */
+    timeZone: dataClass('personal', text('time_zone')),
+    /** BCP 47; NULL means the org's. */
+    locale: dataClass('personal', text('locale')),
+    /** The calendar preference "hide events I declined" (ADR-025). */
+    hideDeclinedEvents: dataClass(
+      'personal',
+      boolean('hide_declined_events').notNull(),
+    ),
+  },
+  (t) => [
+    // Preserve person.create's existing constraint-name contract.
+    uniqueIndex('person_email_key').on(t.loginEmail),
+    check(
+      'person_login_email_normalized_check',
+      sql`${t.loginEmail} is null or (
+        ${t.loginEmail} <> ''
+        and ${t.loginEmail} = lower(${t.loginEmail})
+        and ${t.loginEmail} !~ '[[:space:]]'
+      )`,
+    ),
+    check(
+      'person_email_verified_check',
+      sql`not ${t.emailVerified} or ${t.loginEmail} is not null`,
+    ),
+  ],
+);
 
 /** The tenant root (global, C7): platform metadata, routing, and lifecycle. Its `id` is the org ID. */
 export const org = globalTable(

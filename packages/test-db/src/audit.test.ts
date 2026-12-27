@@ -205,6 +205,9 @@ describe('schema and coverage', () => {
       { table: 'audit_log', key: 'newRow', name: 'new_row' },
       { table: 'global_audit_log', key: 'oldRow', name: 'old_row' },
       { table: 'global_audit_log', key: 'newRow', name: 'new_row' },
+      // Both the session credential and the stored email-code hash need redaction.
+      { table: 'auth_session', key: 'token', name: 'token' },
+      { table: 'auth_verification', key: 'value', name: 'value' },
       // customColumn() (#116), on productions and events since #32.
       { table: 'org_person', key: 'custom', name: 'custom' },
       { table: 'event', key: 'custom', name: 'custom' },

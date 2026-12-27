@@ -1,3 +1,4 @@
+import { types } from 'pg';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { addAbortListener } from 'node:events';
 import { setSessionContext } from '@tactus/db';
@@ -17,12 +18,30 @@ interface AuthClient {
     text: string,
     values?: unknown[],
   ) => Promise<QueryResult<Row>>;
+  readonly rows: (text: string, values: unknown[]) => Promise<unknown[][]>;
 }
 
 interface Scope {
   client: PoolClient | undefined;
   readonly signal: AbortSignal | undefined;
   readonly adapter: AuthClient;
+  readonly actor: AuthActor;
+  failed: boolean;
+}
+
+export function authActor(): AuthActor {
+  authClient();
+  const scope = scopes.getStore();
+  if (!scope) throw outsideScope();
+  return scope.actor;
+}
+
+/** A caught adapter failure must still prevent the enclosing commit. */
+export function failAuthScope(): void {
+  authClient();
+  const scope = scopes.getStore();
+  if (!scope) throw outsideScope();
+  scope.failed = true;
 }
 
 const scopes = new AsyncLocalStorage<Scope>();
@@ -64,21 +83,51 @@ async function runScoped<T>(
   client: PoolClient,
   signal: AbortSignal | undefined,
   fn: () => Promise<T>,
+  actor: AuthActor,
 ): Promise<T> {
   const pending = new Set<Promise<unknown>>();
+
+  function track<R>(work: Promise<R>): Promise<R> {
+    pending.add(work);
+    const done = () => pending.delete(work);
+    void work.then(done, done);
+    return work;
+  }
+
+  function current(): PoolClient {
+    if (!scope.client || authClient() !== scope.adapter || scope.failed)
+      throw outsideScope();
+    return scope.client;
+  }
+
   const scope: Scope = {
     client,
     signal,
+    actor,
+    failed: false,
     adapter: {
       query<Row extends QueryResultRow>(text: string, values?: unknown[]) {
-        // Even a saved query must belong to this exact async context.
-        if (!scope.client || authClient() !== scope.adapter)
-          throw outsideScope();
-        const query = scope.client.query<Row>(text, values);
-        pending.add(query);
-        const done = () => pending.delete(query);
-        void query.then(done, done);
-        return query;
+        return track(current().query<Row>(text, values));
+      },
+
+      rows(text, values) {
+        // pg-proxy consumes positional rows. Preserve the original PostgreSQL
+        // timestamptz text for @tactus/db's custom instant decoder.
+        const work = current().query<unknown[]>({
+          text,
+          values,
+          rowMode: 'array',
+          types: {
+            getTypeParser(oid): (value: string) => unknown {
+              // The auth projection contains only text, UUIDs, timestamps
+              // and booleans. Drizzle parses instants from PostgreSQL text.
+              return oid === types.builtins.BOOL
+                ? (raw) => raw === 't'
+                : (raw) => raw;
+            },
+          },
+        });
+        return track(work).then((result) => result.rows);
       },
     },
   };
@@ -88,19 +137,19 @@ async function runScoped<T>(
   try {
     result = await waitFor(scopes.run(scope, fn), signal);
   } finally {
-    // Work the callback left running can still send a query after the callback settles and before
-    // this line runs. pg needs a network round trip to answer, so that query is still pending here.
     scope.client = undefined;
     unfinished = pending.size;
-    // Never race rollback or pool reuse against a query already submitted to pg.
     await Promise.allSettled(pending);
   }
+
   if (unfinished !== 0) throw new Error('unfinished auth database query');
+  if (scope.failed) throw new Error('auth transaction failed');
   return result;
 }
 
 /**
- * ADR-022: only Better Auth sessions, verification and person.email_verified.
+ * ADR-022: Better Auth sessions, verification, person.email_verified and the
+ * scoped removal of unproven links at first verification.
  * The adapter enforces those write limits. Creation and domain writes require commands.
  * Use anonymous for code requests, verification and lookup, and the person for sign-out.
  *
@@ -135,7 +184,7 @@ export async function withAuthScope<T>(
           : { ...audit, actor: { kind: 'anonymous' } },
       );
       signal?.throwIfAborted();
-      const result = await runScoped(client, signal, fn);
+      const result = await runScoped(client, signal, fn, actor);
       signal?.throwIfAborted();
       // PostgreSQL reports ROLLBACK on COMMIT if a query error was swallowed.
       const committed = await client.query('commit');

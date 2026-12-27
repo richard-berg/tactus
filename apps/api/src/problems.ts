@@ -8,6 +8,8 @@ import type { AppEnv } from './context.ts';
  * English. Clients localize from `type` and `errors[].code`, never from `title` or `detail` (ADR-032).
  */
 export const problemTypes = {
+  unauthenticated: { status: 401, title: 'Unauthenticated' },
+  'invalid-code': { status: 400, title: 'Invalid code' },
   'malformed-request': { status: 400, title: 'Malformed request' },
   forbidden: { status: 403, title: 'Forbidden' },
   'not-found': { status: 404, title: 'Not found' },
@@ -102,7 +104,7 @@ export function problem(
     code?: string;
     details?: Readonly<Record<string, unknown>>;
   } = {},
-): Response {
+) {
   const { title } = problemTypes[slug];
   const status = extra.status ?? problemTypes[slug].status;
   const body: Problem = {
@@ -115,7 +117,7 @@ export function problem(
     ...(extra.code === undefined ? {} : { code: extra.code }),
     ...(extra.details === undefined ? {} : { details: { ...extra.details } }),
   };
-  return c.body(JSON.stringify(body), status, {
+  return c.json(body, status, {
     'Content-Type': PROBLEM_CONTENT_TYPE,
   });
 }
@@ -184,6 +186,8 @@ function issueMessage(issue: core.$ZodIssue): string {
     case 'too_big':
       return `Must be ${issue.inclusive === false ? 'less than' : 'at most'} ${String(issue.maximum)}${unit(issue.origin)}`;
     case 'invalid_format':
+      if (issue.format === 'email')
+        return 'Enter a valid email address using ASCII characters only. Internationalized email addresses are not supported.';
       return `Invalid ${issue.format}`;
     case 'not_multiple_of':
       return `Must be a multiple of ${String(issue.divisor)}`;

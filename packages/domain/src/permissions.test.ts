@@ -47,6 +47,8 @@ test('sensitive access is per area and all three custom columns require people a
     'audit_log.new_row': 'admin',
     'global_audit_log.old_row': 'admin',
     'global_audit_log.new_row': 'admin',
+    'auth_session.token': 'admin',
+    'auth_verification.value': 'admin',
   });
   const holders = (access: 'admin:read' | 'people:read_sensitive') =>
     ORG_ROLES.filter((role) => ROLE_CAPABILITIES[role].includes(access));
