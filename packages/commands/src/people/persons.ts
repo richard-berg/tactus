@@ -9,24 +9,32 @@ import { isUniqueViolation } from '../pg-error.ts';
 import { operatorOnly } from './policies.ts';
 import { profileColumns } from './profile.ts';
 
-/** #71's unique index on the login email. */
+import type { z } from 'zod';
+
+export const CreatePersonInput = ProfileFields.extend({
+  loginEmail: ProfileFields.shape.email,
+});
+export type CreatePersonInput = z.infer<typeof CreatePersonInput>;
+
+/** Unique index on person.login_email. */
 const PERSON_EMAIL_KEY = 'person_email_key';
 
-/**
- * Inserts a global `person` with the given profile (the email trimmed and lower-cased by
- * `ProfileFields`), no time zone or locale, and declined events shown. Emits nothing: `person` is
- * global. Throws `CommandRejected('email_taken')` once #71's `person_email_key` exists.
- */
+/** Creates a global person, optionally provisioning an unverified login. */
 export async function createPerson(
   tx: CommandTx,
   ctx: HandlerContext,
-  input: ProfileFields,
+  input: CreatePersonInput,
 ): Promise<{ personId: string }> {
   const personId = uuidv7(ctx.clock);
+  // Transaction-level callers can invoke this handler directly.
+  const loginEmail =
+    CreatePersonInput.shape.loginEmail.parse(input.loginEmail) ?? null;
+
   try {
     await tx.insert(schema.person).values({
       id: personId,
       ...profileColumns(input),
+      loginEmail,
       timeZone: null,
       locale: null,
       hideDeclinedEvents: false,
@@ -43,7 +51,7 @@ export async function createPerson(
 export const createPersonCommand = defineCommand({
   type: 'person.create',
   scope: 'platform',
-  input: ProfileFields,
+  input: CreatePersonInput,
   system: ['seed.synthetic', 'job.auth.bootstrap_people'],
   authorize: (tx, ctx) => operatorOnly(tx, ctx),
   handler: createPerson,

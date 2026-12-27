@@ -6,6 +6,7 @@ import { FixedClock, Temporal } from '@tactus/clock';
 import { createLogger, redactionPolicy } from '@tactus/observability';
 import openapiTS, { astToString } from 'openapi-typescript';
 import { format, resolveConfig } from 'prettier';
+import { setup } from '../fixtures/app.ts';
 import { createApp } from '../app.ts';
 import { openApiDocument } from '../openapi.ts';
 
@@ -29,7 +30,7 @@ export function productionSpec(): ReturnType<typeof openApiDocument> {
     policy: redactionPolicy([]),
     destination: { write: () => undefined },
   });
-  return openApiDocument(createApp({ clock, logger }));
+  return openApiDocument(createApp({ ...setup().deps, clock, logger }));
 }
 
 /** `openapi.json` and `schema.ts` exactly as committed: Prettier-formatted with the repo's config. */

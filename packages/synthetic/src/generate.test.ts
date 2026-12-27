@@ -75,7 +75,7 @@ describe('determinism', () => {
       .digest('hex');
     // Updating this needs a reason in the PR (README, "Determinism").
     expect(hash).toBe(
-      'c1e19c35fd686ad35f9b7b8b03917bb6090614d074d54a9e8e2836cd1c50e976',
+      '6f97e999aacb774d271cf5d9c6977fc1a35f5ae19be6137fd4c85931835ea29b',
     );
   });
 

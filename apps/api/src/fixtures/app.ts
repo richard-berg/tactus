@@ -24,22 +24,67 @@ export const ODD_KEY = 'odd/key~name';
 export const SCRIPT_BREAKOUT = '</script><script>alert(1)</script>';
 export const ORIGIN = 'http://tactus.test';
 
-export function setup() {
-  const clock = new FixedClock(Temporal.Instant.from(FIXED_INSTANT));
+import { randomBytes } from 'node:crypto';
+import { createRecordingMailProvider } from '@tactus/mail/testing';
+import { SYNTHETIC_NOW } from '@tactus/test-db/fixtures';
+import type { Pool } from 'pg';
+import type { AppDeps } from '../context.ts';
+import { registerAuthFixture } from './auth.ts';
+
+function buildFixture(
+  pool: AppDeps['pool'],
+  clock: FixedClock,
+  mail = createRecordingMailProvider(),
+) {
   const logs = captureLogs();
   const logger = createLogger({
     clock,
     policy: redactionPolicy([]),
-    // Leaves out the access log's `request` records (#50), so tests can assert on the others.
-    // observability.test.ts covers them.
     destination: {
       write(line) {
         if (!line.includes('"msg":"request"')) logs.destination.write(line);
       },
     },
   });
-  const app = createApp({ clock, logger });
-  return { app, clock, logs };
+
+  const deps = {
+    clock,
+    logger,
+    pool,
+    mail,
+    appOrigin: 'https://tactus.test',
+    auth: {
+      secret: randomBytes(32).toString('hex'),
+      mailFrom: {
+        name: 'Tactus',
+        address: 'login@mail.example.test',
+      },
+    },
+  } satisfies AppDeps;
+
+  const app = createApp(deps);
+  return { app, clock, logger, logs, mail, pool, deps };
+}
+
+export function setup() {
+  return buildFixture(
+    {
+      connect() {
+        return Promise.reject(new Error('unexpected database connection'));
+      },
+    },
+    new FixedClock(Temporal.Instant.from(FIXED_INSTANT)),
+  );
+}
+
+export function setupWithDb(
+  freshDb: { appPool(): Pool },
+  mail = createRecordingMailProvider(),
+) {
+  const pool = freshDb.appPool();
+  const fixture = buildFixture(pool, new FixedClock(SYNTHETIC_NOW), mail);
+  registerAuthFixture(fixture.app, fixture.deps);
+  return { ...fixture, pool };
 }
 
 const nested = createRoute({

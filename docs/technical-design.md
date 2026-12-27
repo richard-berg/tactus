@@ -252,7 +252,8 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - Login codes are sent inline, in the request. The response-timing difference between known and unknown addresses is an accepted Phase 0 gap (ADR-029).
   - HumanCheck (ADR-028) on login waits for Phase 1.
   - **Org access needs the `login_access` PolicyBinding from Phase 0 on**, evaluated live for the one person through the audience compiler (domain model §1).
-- **Operator decision (2026-12-24, #71 W4, OQ-71-7).** Option A limits the command exception to Better Auth's own writes to `auth_session` and `auth_verification` and its updates to `person.email_verified`. [ADR-022](#adr-022-time-axis-and-change-history-accepted-2026-10-10) defines the required audit scope.
+- **Email codes.** Only a provisioned `person.login_email` can receive a sign-in code. The nullable profile field `person.email` is for contact and can be shared. Neither its value nor a match on it grants access. The worker provisions missing logins with `person.create`. A request never provisions one.
+- **First verification.** On proof of mailbox control, remove the person's unproven account links and revoke earlier sessions in the same transaction as verification and session creation. [ADR-022](#adr-022-time-axis-and-change-history-accepted-2026-10-10) defines the exception. Later sign-ins preserve existing links and sessions.
 
 ## ADR-010 Web: React + Vite SPA
 - TanStack Router and TanStack Query; Tailwind + shadcn/ui.
@@ -423,6 +424,8 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Ships at cutover:** all three data classes, including medical notes and emergency contacts. The tour-scoped ID form ships with the forms feature.
 
 ## ADR-021 Security: prevent app-server compromise
+
+Before the API listens, it opens a connection from its application pool and calls `checkRolePosture(client, 'app')`. Any finding stops startup. The worker checks both of its roles separately.
 The app server, and the credentials it holds, can read every tenant. It is the crown jewel.
 
 Likely attack vectors for this project, most likely first:
@@ -697,12 +700,13 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
     - **Every org command that writes emits** (invariant 41), unless it sets `allowNoEvent` for derived or bookkeeping writes.
     - **Platform commands** (scope `platform`) run with no tenant, write global rows, and use `tx.forOrg(orgId, fn)` to write and emit in one org at a time, all in one transaction.
     - The `source` and `actor_kind` check constraints are in a migration rather than the Drizzle schema, because Drizzle Kit can't inline values from a list into a CHECK. `checkCommandLayer()` reports drift from `EVENT_SOURCES` and `ACTOR_KINDS`.
-- **Better Auth writes (#71 W4, OQ-71-7).** The operator chose **Option A** on 2026-12-24. The exception covers only Better Auth's own writes to `auth_session` and `auth_verification` and its updates to `person.email_verified`. These writes, including session refresh during lookup, must use `withAuthScope()`. They skip `runCommand()` and its `authorize` step and emit no domain event. The usual triggers record each change in `global_audit_log`.
+- **Better Auth writes.** Inside `withAuthScope()`, Better Auth can write `auth_session` and `auth_verification` and set `person.email_verified` to true. It can delete `auth_account` rows only for the person proving control of their unverified login address and only during that first verification. It cannot create or edit account links. A failed code, a repeat login or another person's ID never authorizes deletion. A contact edit cannot change the login address or reset verification.
+  - **Atomicity.** Lock the login row and commit link cleanup, prior session revocation, verification and the new session together. These writes and session refresh skip `runCommand()` and emit no domain event. Triggers record every change in `global_audit_log`. A failure rolls back cleanup and its audit rows too.
   - **Write limits.** The adapter must reject unmapped models, person creation or deletion, and any update that touches another `person` column, including email or name changes. All other domain writes still require commands. The bootstrap worker runs `person.create` as the `system` actor with purpose `job.auth.bootstrap_people`.
   - **Transaction.** `withAuthScope()` checks out one pool client, begins a transaction and calls `setSessionContext()` on that client before any adapter access. It sets `orgId: null`, the request actor, `requestId: ctx.requestId` and `now: wallClock.now()` from the injected wall clock. Code requests, code verification and session lookup (including refresh) use `anonymous`. Sign-out uses the signed-in person.
   - **Lifetime.** Every adapter call must use the transaction client bound to the active request by `AsyncLocalStorage`. Calls outside that scope or after it ends must throw, with no fallback to the pool. Commit on success. On failure, roll back both the data and the audit rows and rethrow. In `finally`, invalidate the scope and release the client on both paths.
   - **Tests required for #71** (with `freshDb` and a `FixedClock`)
-    - Cover all three tables with `checkAuditCoverage()`. For sign-in, refresh and sign-out, check the audit actor, person ID when signed in, `request_id` against `X-Request-Id` and `recorded_at` against the injected clock. Assert a null org, no `runCommand()` call and no `domain_event` row.
+    - Cover all four tables with `checkAuditCoverage()`. For sign-in, refresh and sign-out, check the audit actor, person ID when signed in, `request_id` against `X-Request-Id` and `recorded_at` against the injected clock. Assert a null org, no `runCommand()` call and no `domain_event` row.
     - Test adapter calls outside the scope and each forbidden write directly, including an update mixing `email_verified` with another field. Check that an unmapped model also throws.
     - Force a failure after a write. Verify that the error propagates and neither the change nor its audit row survives. After both commit and rollback, check client release, rejection of calls using the expired scope and isolation between requests.
     - Verify that bootstrap uses `person.create` and records `job.auth.bootstrap_people` as the audit purpose.

@@ -56,6 +56,8 @@ export function addPerson(
     personId = ctx.newId();
     ctx.rows.person.push({
       id: personId,
+      loginEmail: null,
+      emailVerified: false,
       ...profile,
       timeZone: null,
       locale: null,

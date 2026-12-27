@@ -2,8 +2,18 @@ import type { Clock } from '@tactus/clock';
 import type { Logger } from '@tactus/observability';
 import type { ErrorReporter } from '@tactus/observability/sentry';
 
-/** Who is making the request. #71 adds signed-in people and credentials. */
-export type Actor = { readonly kind: 'anonymous' };
+import type { MailAddress, MailProvider } from '@tactus/mail';
+import type { PoolClient } from 'pg';
+
+import type { SessionInfo } from './auth/auth.ts';
+
+export type Actor =
+  | { readonly kind: 'anonymous' }
+  | {
+      readonly kind: 'person';
+      readonly personId: string;
+      readonly sessionId: string;
+    };
 
 /**
  * Everything a handler needs about the current request, built fresh for each one before any other
@@ -21,13 +31,21 @@ export interface RequestContext {
 }
 
 export interface AppDeps {
-  clock: Clock;
-  logger: Logger;
-  /** Where unhandled errors go. Defaults to nowhere. */
-  errorReporter?: ErrorReporter;
+  readonly clock: Clock;
+  readonly logger: Logger;
+  readonly pool: { connect(): Promise<PoolClient> };
+  readonly mail: MailProvider;
+  readonly appOrigin: string;
+  readonly auth: {
+    readonly secret: string;
+    readonly mailFrom: MailAddress;
+  };
+  readonly errorReporter?: ErrorReporter;
 }
 
-/** The Hono environment: handlers read the context as `c.var.ctx`. */
 export interface AppEnv {
-  Variables: { ctx: RequestContext };
+  Variables: {
+    ctx: RequestContext;
+    sessionInfo?: SessionInfo;
+  };
 }
