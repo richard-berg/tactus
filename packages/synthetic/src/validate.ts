@@ -449,6 +449,17 @@ export const VALIDATION_RULES: readonly ValidationRule[] = registerRules([
     },
   },
   {
+    name: 'rsvpSelfLinked',
+    check(org) {
+      const linked = new Set(
+        org.rows.orgPerson.filter((p) => p.personId !== null).map((p) => p.id),
+      );
+      return org.rows.rsvp
+        .filter((r) => r.source === 'self' && !linked.has(r.orgPersonId))
+        .map((r) => problem('rsvpSelfLinked', 'rsvp', r.id));
+    },
+  },
+  {
     name: 'rsvpBeforeStart',
     check(org) {
       const events = new Map(org.rows.event.map((e) => [e.id, e]));

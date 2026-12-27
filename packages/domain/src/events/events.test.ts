@@ -351,6 +351,19 @@ describe('the product event union', () => {
         from: { auditionStageDefId: ID, category: 'inquiry' },
         to: { auditionStageDefId: ID, category: 'scheduled' },
       },
+      'import.batch_committed': {
+        runId: ID,
+        stage: 'people',
+        created: 2,
+        updated: 1,
+        unchanged: 3,
+      },
+      'import.mapping_recorded': {
+        runId: ID,
+        pending: 1,
+        decided: 2,
+        defaulted: 3,
+      },
       'leave.requested': { leaveId: ID, orgPersonId: ID, status: 'requested' },
       'leave.approved': {
         leaveId: ID,
