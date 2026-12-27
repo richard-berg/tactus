@@ -65,7 +65,7 @@ export const orgShapeSchema = z
     /** At least 3, so a cycle in progress has a past and a next rehearsal. */
     rehearsalsPerCycle: range(3, 51),
     concertsPerCycle: range(1, 3),
-    /** In wall-clock time; `weekday` is ISO (1 = Monday). */
+    /** In wall-clock time; `weekday` uses ISO numbering. */
     rehearsal: z.strictObject({
       weekday: count(1, 7),
       start: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),

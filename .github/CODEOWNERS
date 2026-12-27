@@ -8,6 +8,7 @@
 /packages/db/migrations/ @richard-berg
 /apps/api/src/auth/ @richard-berg
 /packages/audience/ @richard-berg
+/packages/synthetic/calibration/ @richard-berg
 
 # Hard-rule enforcement: exceptions live only here (AGENTS.md).
 /eslint.config.js @richard-berg

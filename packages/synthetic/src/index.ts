@@ -26,3 +26,16 @@ export type {
 } from './types.ts';
 export { VALIDATION_RULES, validateSyntheticOrg } from './validate.ts';
 export type { ValidationRule } from './validate.ts';
+export {
+  calibrationSheetSchema,
+  compareToSheet,
+  renderCalibrationReport,
+  STAT_DEFINITIONS,
+} from './calibration.ts';
+export type {
+  CalibrationSheet,
+  CalibrationRow,
+  ShapeStats,
+  StatKey,
+} from './calibration.ts';
+export { measureShape } from './measure.ts';

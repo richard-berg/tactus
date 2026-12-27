@@ -50,7 +50,7 @@ Aggregate numbers only. The preset values are generic placeholders, not taken fr
 | `nonSingers`, `linkedRate` | Staff and board; the share of OrgPersons with an account | 6, .85 | 2, .75 |
 | `concertCycles`, `gigs` | Per season | 4, 2 | 1, 1 |
 | `rehearsalsPerCycle`, `concertsPerCycle` | `[min, max]`; at least 3 rehearsals, at most 3 concerts | [6, 10], [1, 2] | [3, 3], [1, 1] |
-| `rehearsal` | ISO weekday, start, and minutes, in wall-clock time | Monday, 19:00, 180 | same |
+| `rehearsal` | ISO weekday, start, and minutes, in wall-clock time | ISO weekday 1, 19:00, 180 | same |
 | `retreatsPerSeason` | A Saturday 10:00–17:00 rehearsal of weight 2; at most one per cycle | 1 | 1 |
 | `standaloneEventsPerSeason` | Untracked events with no production | 4 | 1 |
 | `cancelledEventRate` | Of past rehearsals; at least one is always cancelled | .02 | 0 |
@@ -158,3 +158,54 @@ The plan is a pure function of the options. Randomness comes from the package's 
 ## Scale tests
 
 Seeding a `reference` org takes over a minute, so the tests that do it are named `*.scale.test.ts`, and `test` leaves them out. `pnpm --filter @tactus/synthetic test:scale` runs them. Run it after changing seeding or a command that seeding calls. CI runs them nightly. When [#45](https://github.com/richard-berg/tactus/issues/45) adds a release or deployment workflow, it must call [scale.yml](../../.github/workflows/scale.yml) and wait for the tests to pass.
+
+## Calibration
+
+The reference preset is calibrated against an **aggregate sheet**, never against
+member records. Use [the example](calibration/example.json) for the closed keys
+and units. Its numbers illustrate a two-season extension of `tiny`. The normal
+`tiny` preset has one complete season and cannot measure returns on its own.
+
+### Preparing a sheet
+
+Only the operator prepares `calibration/reference-choir.json`. Use two to five
+complete seasons. Read totals by hand in the existing cloud systems. Compute any
+per-person arithmetic in the cloud where those records already live. Never export
+individual records to a workstation, test fixture, or agent. Set `method` to
+`by-hand` and record the preparation month only. Keep the notes to at most 280
+characters, free of names, places, dates of events, and links.
+
+Use integers for counts, one decimal at most for means and two for fractions.
+Mix components must add to one within 0.02. Set a statistic to `null` if fewer
+than five people contribute. If a required statistic is too small, stop and
+choose a wider window. Never guess a value. Attest to suppression using
+`smallCellsSuppressed` and explain any absolute tolerance overrides in the notes.
+
+### Measurement
+
+Each complete season contributes equally. A singer has a voice part in that season.
+Use final non-blank cycle roster statuses for the mix. Use the expected roster at
+event start for rehearsal grids, including retreats and excluding dress rehearsals,
+cancellations, untracked events and future events. Full, half and zero correspond
+to Present, Late or Partial, and Absent. Leave, Excused and missing marks are blank.
+Unmarked expected cells count as absences for points and unannounced absences.
+Only a decline recorded before the start announces an absence. Apply floor rounding
+per event, including double-weight retreats. Compute points per singer per cycle.
+Count every leave by its start date, including denied and withdrawn requests. Only
+approved leave changes attendance. Omit a rate or mix with a zero
+denominator from the average. A season with eligible cells and no replies
+contributes a zero response rate and no reply mix. Combined organizations
+must use the same leaf abbreviations.
+
+### Recalibrating
+
+1. Have the operator commit the aggregate sheet on the calibration branch.
+2. Run `pnpm --filter @tactus/synthetic calibration:report`. It compares seeds
+   0 through 19 with the sheet and writes `calibration/reference-choir-report.md`.
+   A failing comparison returns a nonzero exit code. A suppressed stat is omitted
+   from pass/fail decisions.
+3. Tune `PRESETS.reference` and rerun until the means meet their tolerances
+   and every seed stays within three times each tolerance. Add a knob only when
+   existing knobs cannot express the target. Explain it in the PR and retain
+   the existing `tiny` output byte for byte.
+4. Commit the report and ask the operator to review it before merge.

@@ -11,6 +11,7 @@
     }
   },
   "scripts": {
+    "calibration:report": "node --conditions=@tactus/source src/bin/calibration-report.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 .",

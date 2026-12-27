@@ -14,7 +14,7 @@ export function wallClock(
 export const isAfter = (a: Temporal.Instant, b: Temporal.Instant): boolean =>
   Temporal.Instant.compare(a, b) > 0;
 
-/** The first `weekday` (ISO, 1 = Monday) on or after `date`. */
+/** The first `weekday` (ISO numbering) on or after `date`. */
 export function firstWeekday(
   date: Temporal.PlainDate,
   weekday: number,

@@ -34,6 +34,7 @@ export const SENSITIVE_PATHS = [
   'infra/',
   'apps/api/src/auth/',
   'packages/audience/',
+  'packages/synthetic/calibration/',
   'packages/commands/src/people/go-live-gates.ts',
 ] as const;
 

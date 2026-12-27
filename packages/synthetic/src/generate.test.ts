@@ -252,7 +252,7 @@ test('options set the org, its ID, slug, name, and status', () => {
 });
 
 // Anchors: the default (January), July, the first days of a season, its last days, and
-// during a Monday rehearsal (19:30 in New York).
+// during a rehearsal on ISO weekday 1 (19:30 in New York).
 const ANCHORS = [
   SYNTHETIC_ANCHOR,
   JULY,
@@ -378,7 +378,7 @@ describe.each(['tiny', 'reference'] as const)('%s, over 10 seeds', (preset) => {
           expect(concerts.length).toBeLessThanOrEqual(
             shape.concertsPerCycle[1],
           );
-          // Mondays at 19:00 wall clock, on both sides of every DST change.
+          // ISO weekday 1 at 19:00 wall clock, on both sides of every DST change.
           for (const r of rehearsals) {
             const start = local(r.startsAt);
             expect([start.dayOfWeek, start.hour, start.minute]).toEqual([

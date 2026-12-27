@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "preparedOn": "2026-12",
+  "method": "by-hand",
+  "seasonCount": 2,
+  "smallCellsSuppressed": true,
+  "notes": "Synthetic example using the small preset over two complete seasons. Whole singers are allocated by largest remainder.",
+  "stats": {
+    "activeMembersPerSeason": 12,
+    "sectionShares": {
+      "S1": 0.17,
+      "S2": 0.17,
+      "A1": 0.17,
+      "A2": 0.17,
+      "T1": 0.08,
+      "T2": 0.08,
+      "B1": 0.08,
+      "B2": 0.08
+    },
+    "returnRate": 0.75,
+    "auditionsPerSeason": 7,
+    "auditionAcceptRate": 0.43,
+    "concertCyclesPerSeason": 1,
+    "gigsPerSeason": 1,
+    "rehearsalsPerCycle": 4,
+    "retreatsPerSeason": 1,
+    "rosterMix": {
+      "yes": 0.8,
+      "partial": 0.07,
+      "maybe": 0.05,
+      "no": 0.08
+    },
+    "rsvpResponseRate": 0.7,
+    "rsvpMix": {
+      "yes": 0.86,
+      "partial": 0.04,
+      "no": 0.1
+    },
+    "attendanceMix": {
+      "full": 0.73,
+      "half": 0.04,
+      "zero": 0.1,
+      "blank": 0.13
+    },
+    "absentGivenNoRsvp": 0.9,
+    "awolShare": null,
+    "absencePoints": null,
+    "leavesPerSeason": 2,
+    "chorusEmailsShare": 0.92,
+    "socialEmailsShare": 0.5,
+    "sectionLeadersPerSeason": 4,
+    "sectionCoordinatorsPerSeason": 4,
+    "nonSingers": 2
+  },
+  "tolerances": {}
+}
