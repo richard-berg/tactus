@@ -26,6 +26,7 @@ COPY packages/commands/package.json /repo/packages/commands/
 COPY packages/db/package.json /repo/packages/db/
 COPY packages/domain/package.json /repo/packages/domain/
 COPY packages/http-guard/package.json /repo/packages/http-guard/
+COPY packages/import/package.json /repo/packages/import/
 COPY packages/mail/package.json /repo/packages/mail/
 COPY packages/object-store/package.json /repo/packages/object-store/
 COPY packages/observability/package.json /repo/packages/observability/
@@ -55,6 +56,7 @@ COPY packages/commands/package.json /repo/packages/commands/
 COPY packages/db/package.json /repo/packages/db/
 COPY packages/domain/package.json /repo/packages/domain/
 COPY packages/http-guard/package.json /repo/packages/http-guard/
+COPY packages/import/package.json /repo/packages/import/
 COPY packages/mail/package.json /repo/packages/mail/
 COPY packages/object-store/package.json /repo/packages/object-store/
 COPY packages/observability/package.json /repo/packages/observability/

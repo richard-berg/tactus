@@ -521,7 +521,9 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 |---|---|
 | **ImportSource** | connector (`choirgenius` / `monday`), `secret_ref` (a SecretStore reference, never the secret itself), last fetched |
 | **ImportProfile** | sources, saved decisions: identity matches, taxonomy mapping, production boundaries, value mappings |
-| **ImportRun** | profile, status (`fetching` / `awaiting_review` / `committed` / `failed`), started/finished, counts, fetched source data and preview (object storage keys) |
+| **ImportRun** | profile, initiating actor, mode, progress, counts, start and finish times, error code and status (`queued`, `fetching`, `mapping`, `awaiting_review`, `committing`, `committed`, `failed`, `cancelled`). Source snapshots stay in private object storage. The preview combines run counts and review items. |
+| **ImportDecision** | profile, review kind, subject key, subject fingerprint and validated choice. Replay requires the same fingerprint. |
+| **ImportReviewItem** | one `import_review_item` per run, kind and subject key, with fingerprint, proposal, default, blocking flag, sort key and status (`pending`, `decided`, `defaulted`). Proposals exclude sensitive fields. |
 | **ExternalRef** | source, external type, external ID, Tactus entity type + id |
 | **ReportSchedule** | report kind (`rehearsal_debrief` / `pre_rehearsal` / `pipeline` / …), schedule, recipients (audience or position), send conditions, parameters (overrides of the ladder's at-risk threshold and whether projected absences count) |
 | **CapturedMail** | origin (report / reminder / list / notification), intended recipients, subject, body, `captured_at` |

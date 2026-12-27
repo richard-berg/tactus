@@ -74,6 +74,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `packages/db`: Drizzle schema and migrations.
   - `packages/test-db`: the Postgres test harness (ADR-020). Packages use it only as a devDependency.
   - `packages/audience`: the audience-expression engine.
+  - `packages/import`: the worker import engine, snapshots, mapping stages and commit orchestration (ADR-024).
   - `packages/synthetic`: the synthetic data generator (ADR-024) (interview, 2026-11-01).
   - `packages/http-guard`: the guarded outbound HTTP client (ADR-021), server-only.
   - `packages/mail`: the `MailProvider` transports, SES and SMTP (ADR-012), server-only.
