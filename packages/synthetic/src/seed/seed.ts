@@ -10,13 +10,8 @@ import { eq, inArray } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Pool } from 'pg';
 import { createRng, seededUuidv7 } from '../random.ts';
-import type {
-  SeededOrg,
-  SyntheticHandles,
-  SyntheticOrg,
-  SyntheticRows,
-} from '../types.ts';
-import { seedOrgCommand } from './command.ts';
+import type { SeededOrg, SyntheticOrg, SyntheticRows } from '../types.ts';
+import type { CommandDefinition } from '@tactus/commands';
 
 /** The org's rows of this package's tables, under its tenant. */
 async function readRows(
@@ -181,7 +176,26 @@ function inPlanOrder(rows: SyntheticRows, order: readonly string[]) {
   }
 }
 
-async function seedOne(pool: Pool, plan: SyntheticOrg): Promise<SeededOrg> {
+function translateHandles<K extends string>(
+  handles: Record<K, string>,
+  actual: (id: string) => string,
+): Record<K, string> {
+  const translated = { ...handles };
+  for (const key in translated) {
+    translated[key] = actual(handles[key]);
+  }
+  return translated;
+}
+
+export async function seedOne(
+  pool: Pool,
+  plan: SyntheticOrg,
+  command: CommandDefinition<
+    'synthetic.seed_org',
+    SyntheticOrg,
+    { planToActual: Record<string, string> }
+  >,
+): Promise<SeededOrg> {
   const ctx: CommandContext = {
     clock: new FixedClock(plan.anchor),
     timeTravel: null,
@@ -193,36 +207,20 @@ async function seedOne(pool: Pool, plan: SyntheticOrg): Promise<SeededOrg> {
     source: 'system',
     orgId: null,
   };
-  const result = await runCommand(pool, ctx, seedOrgCommand, plan);
+
+  const result = await runCommand(pool, ctx, command, plan);
   const planToActual = new Map(Object.entries(result.planToActual));
   const actual = (planId: string) => {
     const id = planToActual.get(planId);
     if (id === undefined) throw new Error('a handle names a row not seeded');
     return id;
   };
+
   const orgId = actual(plan.orgId);
   const rows = await withReadTransaction(pool, { ...ctx, orgId }, (db) =>
     readRows(db, orgId),
   );
   inPlanOrder(rows, [...planToActual.values()]);
-  const handles = Object.fromEntries(
-    Object.entries<string>({ ...plan.handles }).map(([name, id]) => [
-      name,
-      actual(id),
-    ]),
-  ) as unknown as SyntheticHandles;
+  const handles = translateHandles(plan.handles, actual);
   return { orgId, anchor: plan.anchor, rows, handles, planToActual };
-}
-
-/**
- * Seeds each plan into a migrated database, one command and so one transaction per org, on a
- * `tactus_app` pool, and returns each org as it was stored.
- */
-export async function seedSyntheticOrgs(
-  pool: Pool,
-  orgs: Iterable<SyntheticOrg>,
-): Promise<SeededOrg[]> {
-  const seeded: SeededOrg[] = [];
-  for (const plan of orgs) seeded.push(await seedOne(pool, plan));
-  return seeded;
 }

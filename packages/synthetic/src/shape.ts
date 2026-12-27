@@ -10,7 +10,7 @@ const range = (min: number, max: number) =>
     .tuple([count(min, max), count(min, max)])
     .refine(([from, to]) => from <= to, { error: 'min is above max' });
 /** Aggregate shares must sum to 1 within an inclusive tolerance of 0.001. */
-const sumsToOne = (shares: readonly number[]) => {
+export const sumsToOne = (shares: readonly number[]) => {
   // Sum the shortest decimal forms as integers so splitting a share cannot
   // round a boundary total out of range. Start in thousandths and scale up as needed.
   let places = 3;
