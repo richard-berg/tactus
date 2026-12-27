@@ -269,6 +269,8 @@ export const scheduleStage: GenerationStage = {
           `${season.name} Concert ${String(k + 1)}`,
           upcoming ? 'proposed' : 'confirmed',
         );
+        const second = rows.ensemble[1];
+        if (second && k % 2 === 1) production.ensembleId = second.id;
         const events: EventRow[] = [];
         for (let i = 0; i < cycle.rehearsals; i++) {
           events.push(
@@ -281,6 +283,22 @@ export const scheduleStage: GenerationStage = {
               location: 'Synthetic Rehearsal Hall',
             }),
           );
+        }
+        if (ctx.profile === 'chapel') {
+          // This profile rehearses on Thursday for the following Sunday.
+          for (let i = 0; i < cycle.rehearsals; i++) {
+            events.push(
+              build.event({
+                productionId: production.id,
+                type: 'Concert',
+                title: 'Sunday service',
+                date: week(cycle.first, i).add({ days: 3 }),
+                start: '10:00',
+                minutes: 75,
+                location: 'Chapel',
+              }),
+            );
+          }
         }
         const last = week(cycle.first, cycle.rehearsals - 1);
         for (const days of CONCERT_DAYS.slice(0, cycle.concerts)) {

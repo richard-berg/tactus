@@ -2,6 +2,7 @@ import { Temporal, type Clock } from '@tactus/clock';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { SYNTHETIC_ANCHOR } from '../constants.ts';
+import { PROFILE_KEYS } from '../profiles.ts';
 import { LOAD_SET, type GenerateOrgsOptions } from '../generate-orgs.ts';
 
 const positiveInteger = z
@@ -13,7 +14,9 @@ const positiveInteger = z
 const argumentsSchema = z.strictObject({
   orgs: positiveInteger,
   seed: z.string().min(1),
-  preset: z.enum(['tiny', 'reference', 'load-set']).default('tiny'),
+  preset: z
+    .enum(['tiny', 'reference', 'load-set', 'catalog', ...PROFILE_KEYS])
+    .default('tiny'),
   anchor: z.string().min(1).optional(),
   concurrency: positiveInteger.prefault('1'),
   dump: z.string().min(1).optional(),
@@ -22,7 +25,7 @@ const argumentsSchema = z.strictObject({
 export interface SeedOptions {
   seed: string;
   count: number;
-  preset: 'tiny' | 'reference' | 'load-set';
+  preset: z.infer<typeof argumentsSchema>['preset'];
   anchor: Temporal.Instant;
   concurrency: number;
   dump?: string;
@@ -88,6 +91,10 @@ export function generationOptions(options: SeedOptions): GenerateOrgsOptions {
 
   if (options.preset === 'load-set') {
     return { ...common, ...LOAD_SET };
+  }
+
+  if (options.preset !== 'tiny' && options.preset !== 'reference') {
+    return { ...common, shape: options.preset };
   }
 
   // The CLI models shared accounts even for small orgs. Library defaults stay independent.

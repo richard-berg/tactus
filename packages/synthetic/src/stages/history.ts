@@ -50,6 +50,24 @@ export const historyStage: GenerationStage = {
       role(orgPersonId, 'member', validDuring);
     }
 
+    const second = rows.ensemble[1];
+    if (second) {
+      const section = required(
+        rows.section.find((s) => s.ensembleId === second.id),
+      );
+      for (const [i, m] of ctx.memberships.entries()) {
+        if (i % 4 !== 0 && m.orgPersonId !== ctx.handles.member) continue;
+        rows.sectionAssignment.push({
+          orgId,
+          id: ctx.newId(),
+          orgPersonId: m.orgPersonId,
+          ensembleId: second.id,
+          sectionId: section.id,
+          validDuring: required(ranges.get(m.seasonId)),
+        });
+      }
+    }
+
     const start = seasonRange(required(rows.season[0]), shape.timeZone).from;
     const singers = new Set(ctx.memberships.map((m) => m.orgPersonId));
     const nonSingers = rows.orgPerson.filter((p) => !singers.has(p.id));

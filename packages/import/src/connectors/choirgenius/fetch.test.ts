@@ -237,6 +237,15 @@ test('tiny synthetic org round-trips every linked person and catalog term', asyn
   ]);
 });
 
+test('a professional choir exports its cover list separately from the regular voices', async () => {
+  const org = generateOrg({ seed: 'cover-list', shape: 'professional' });
+  const { accounts } = await runFetch(org);
+  const covers = accounts.filter((a) => a.labels.includes('Substitutes'));
+  expect(covers).toHaveLength(24);
+  expect(covers.every((a) => a.voicePart === undefined)).toBe(true);
+  expect(accounts.filter((a) => a.voicePart !== undefined)).toHaveLength(12);
+});
+
 function scaledOrg(): SyntheticOrg {
   const seed = 'cg-accounts-1234';
   const tiny = generateOrg({ seed, shape: 'tiny' }).shape;

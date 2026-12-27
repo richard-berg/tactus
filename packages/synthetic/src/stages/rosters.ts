@@ -6,13 +6,12 @@ import { pickShare, required, type GenerationStage } from './context.ts';
 const DAY = 86_400_000;
 
 /**
- * A roster entry per singer per concert cycle of their season (a production with rehearsals), open
- * from the season's start; some change state once. Partial singers miss some events by override,
- * and one singer per cycle sings another section in it.
+ * Roster each ensemble's singers for its rehearsed productions. Some change state once.
+ * Event overrides handle partial commitments and cover calls. Movable parts can change by cycle.
  */
 export const rostersStage: GenerationStage = {
   name: 'rosters',
-  after: ['schedule', 'definitions', 'people'],
+  after: ['schedule', 'definitions', 'people', 'history', 'groupsPositions'],
   generate(ctx) {
     const { shape, rows, rng, orgId, anchor, handles } = ctx;
     const state = (name: string) =>
@@ -36,18 +35,23 @@ export const rostersStage: GenerationStage = {
     for (const production of rows.production) {
       const events = rows.event.filter((e) => e.productionId === production.id);
       if (!events.some((e) => e.eventTypeId === rehearsal)) continue;
-      const singers = ctx.memberships.filter(
-        (m) => m.seasonId === production.seasonId,
-      );
-      if (singers.length === 0) continue;
       const season = required(
         rows.season.find((s) => s.id === production.seasonId),
       );
+      const opening = seasonRange(season, shape.timeZone).from;
+      const primary = production.ensembleId === rows.ensemble[0]?.id;
+      const singers = primary
+        ? ctx.memberships.filter((m) => m.seasonId === season.id)
+        : rows.sectionAssignment.filter(
+            (a) =>
+              a.ensembleId === production.ensembleId &&
+              a.validDuring.from.equals(opening),
+          );
+      if (singers.length === 0) continue;
       const starts = events
         .map((e) => e.startsAt.epochMilliseconds)
         .sort((a, b) => a - b);
       // An event can fall just before the season, when the anchor is early in it.
-      const opening = seasonRange(season, shape.timeZone).from;
       const early = required(
         events.find((e) => e.startsAt.epochMilliseconds === starts[0]),
       ).startsAt.subtract({ hours: 24 });
@@ -118,6 +122,52 @@ export const rostersStage: GenerationStage = {
         }
       }
 
+      if (
+        ctx.profile === 'professional' &&
+        production.id === handles.currentProduction
+      ) {
+        // A single engagement changes hands without replacing a season member.
+        const subGroup = required(
+          rows.personGroup.find((g) => g.name === 'Substitutes'),
+        );
+        const sub = required(
+          rows.groupMembership.find((g) => g.groupId === subGroup.id),
+        ).orgPersonId;
+        const principal = required(
+          singers.find((m) => m.orgPersonId !== handles.member),
+        );
+        const event = required(
+          events.find((e) => e.id === handles.nextRehearsal),
+        );
+        entry(sub, required(no));
+        for (const [orgPersonId, category] of [
+          [principal.orgPersonId, 'off_roster'],
+          [sub, 'on_roster'],
+        ] as const) {
+          rows.rosterEventOverride.push({
+            orgId,
+            id: ctx.newId(),
+            orgPersonId,
+            eventId: event.id,
+            productionId: production.id,
+            category,
+          });
+        }
+        rows.productionSectionOverride.push({
+          orgId,
+          id: ctx.newId(),
+          orgPersonId: sub,
+          productionId: production.id,
+          ensembleId: production.ensembleId,
+          sectionId: principal.sectionId,
+        });
+      }
+      if (
+        !primary ||
+        ctx.profile === 'quartet' ||
+        ctx.profile === 'professional'
+      )
+        continue;
       const roster = rosterRules(rows, shape.timeZone);
       const expected = new Set(events.flatMap((e) => roster.expected(e)));
       const movers = singers.filter((m) => expected.has(m.orgPersonId));

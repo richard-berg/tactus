@@ -105,7 +105,7 @@ export const groupsPositionsStage: GenerationStage = {
     }
 
     const sang = new Set(memberships.map((m) => m.orgPersonId));
-    // Staff: they have a `member` role and never sing.
+    // Members outside the regular voice sections, including staff and any cover pool.
     const staff = [
       ...new Set(
         rows.roleAssignment
@@ -123,6 +123,20 @@ export const groupsPositionsStage: GenerationStage = {
       from: seasonRange(current, shape.timeZone).from,
       to: null,
     };
+    if (
+      ctx.profile === 'professional' ||
+      ctx.profile === 'partners' ||
+      ctx.profile === 'children'
+    ) {
+      const id = group(
+        ctx.profile === 'professional'
+          ? 'Substitutes'
+          : ctx.profile === 'partners'
+            ? 'Session Volunteers'
+            : 'Family Contacts',
+      );
+      for (const person of staff.slice(shape.admins)) member(id, person, since);
+    }
     const seats = rng.sample([...staff, ...singers], shape.groups.boardSize);
     for (const orgPersonId of seats) member(board, orgPersonId, since);
 

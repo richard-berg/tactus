@@ -31,6 +31,9 @@ The operator settled these while rewriting the Phase 0 "Needs spec" issues into 
 - Audit `audience_member` (diff-based refresh). Refresh on save, plus a debounced ~10 s per-org job, plus an hourly cron.
 
 ## Fixtures
+
+> **Superseded in part on 2026-12-27 (#42, ADR-024).** Named fictional organizations replace the calibration sheet, manual measurements and proposed cloud measurement job. F6 below is historical. Command-layer seeding and synthetic connector fixtures still apply.
+
 - #41 seeds THROUGH THE COMMAND LAYER (no direct-write exception). Domain events are emitted. Performance for the 1,000-org load set must be addressed (e.g., batching inside commands, or the load set built once and dumped).
 - Generator lives in a new package `packages/synthetic`.
 - Each connector task (#53, #54, #56) renders its own source format from the generated org (round-trip test); #41 blocks them.

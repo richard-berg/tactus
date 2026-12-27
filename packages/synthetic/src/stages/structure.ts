@@ -45,6 +45,27 @@ export const structureStage: GenerationStage = {
       );
     });
 
+    if (ctx.profile === 'union' || ctx.profile === 'children') {
+      const id = ctx.newId();
+      rows.ensemble.push({
+        orgId,
+        id,
+        name: ctx.profile === 'union' ? 'Chamber Ensemble' : 'Treble Ensemble',
+        isDefault: false,
+      });
+      rows.section.push({
+        orgId,
+        id: ctx.newId(),
+        ensembleId: id,
+        name: 'Combined voices',
+        abbreviation: 'CV',
+        color: '#287375',
+        sortOrder: 1,
+        parentSectionId: null,
+        retiredAt: null,
+      });
+    }
+
     const today = localToday(ctx);
     const month = shape.seasonStartMonth;
     const currentYear = today.month >= month ? today.year : today.year - 1;
