@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 // Same pin and single-node configuration as deploy/compose/compose.yaml.
 const IMAGE =
-  'dxflrs/garage:v2.1.0@sha256:4c9b34c113e61358466e83fd6e7d66e6d18657ede14b776eb78a93ee8da7cf6a';
+  'dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013';
 const CONFIG = fileURLToPath(
   new URL('../../../../deploy/compose/garage.toml', import.meta.url),
 );

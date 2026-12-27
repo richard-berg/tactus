@@ -556,8 +556,8 @@ importers:
         specifier: ~4.2.1
         version: 4.2.1
       smtp-server:
-        specifier: ~3.21.12
-        version: 3.21.12
+        specifier: ~3.22.0
+        version: 3.22.1
 
   packages/object-store:
     dependencies:
@@ -3325,10 +3325,6 @@ packages:
     resolution: {integrity: sha512-y/7KPRPlbPTIQqq+nXYiP3FPcnKP/9jGrMDENgjy72T2S6XhtnSjry0wbQhi7h/CR5BuR5Q4gN7zURnq9BEWIA==}
     engines: {node: '>=18'}
 
-  nodemailer@10.6.7:
-    resolution: {integrity: sha512-oM3qCUHeOdWD7Y88IymeI/zl33dbg585hKl49e1inGhb5Z9fSOGSdrXXTCkbw6389t6Dhwf369nyF1z2tGnvLQ==}
-    engines: {node: '>=20.0.0'}
-
   nodemailer@10.6.8:
     resolution: {integrity: sha512-Z4WeCSM29G73P3h4ootS2M78AmFIqj5Th4mPT4oiJCZQr+UARQjS41qrqVGvdnt6roD341TXliqT0tuqD1Gg1A==}
     engines: {node: '>=20.0.0'}
@@ -3638,8 +3634,8 @@ packages:
   signal-exit@3.0.7:
     resolution: {integrity: sha512-wnD2ZE+l+SPC/uoS0vXeE9L1+0wuaMqKlfz9AMUo38JsyLSBWSFcHR1Rri62LZc12vLr1gb3jl7iwQhgwpAbGQ==}
 
-  smtp-server@3.21.12:
-    resolution: {integrity: sha512-jgPDCxmdjJoXVpzCbbbWTgd4cwIY1MR72xvPJAdzD8caItQG5JJPJTOIgUrdORoRJy4QDn9KALflEkxKmd81Dw==}
+  smtp-server@3.22.1:
+    resolution: {integrity: sha512-XvQOPQUqwRO7ASBNrNe59mkZMBI5FWmtYSQI0gfixihn8xcIUflAETjWYt4lRFnOR6yS3+64Yuf28BUuS388Ug==}
     engines: {node: '>=20.0.0'}
 
   sonic-boom@4.2.1:
@@ -6280,8 +6276,6 @@ snapshots:
 
   node-releases@2.0.70: {}
 
-  nodemailer@10.6.7: {}
-
   nodemailer@10.6.8: {}
 
   object-keys@1.1.1: {}
@@ -6594,9 +6588,9 @@ snapshots:
 
   signal-exit@3.0.7: {}
 
-  smtp-server@3.21.12:
+  smtp-server@3.22.1:
     dependencies:
-      nodemailer: 10.6.7
+      nodemailer: 10.6.8
       punycode.js: 2.3.1
 
   sonic-boom@4.2.1:
