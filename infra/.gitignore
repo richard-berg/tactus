@@ -1,0 +1,11 @@
+# Local OpenTofu artifacts. Commit each provider .terraform.lock.hcl.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+override.tf
+*_override.tf
+crash.log
+crash.*.log

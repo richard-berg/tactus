@@ -38,6 +38,12 @@
   ],
   "packageRules": [
     {
+      "description": "OpenTofu dependency updates follow ADR-021",
+      "matchManagers": ["terraform"],
+      "matchFileNames": ["infra/**"],
+      "enabled": true
+    },
+    {
       "description": "TypeScript stays on 6 until typescript-eslint supports 7.1 (ADR-002; typescript-eslint/typescript-eslint#10940)",
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7"

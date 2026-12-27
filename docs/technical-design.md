@@ -315,6 +315,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **Self-hosted MTA:** rejected.
 
 ## ADR-013 Object storage, CDN, DNS: Cloudflare (R2 + CDN + DNS)
+- **Zone management (2026-11, #43, #151).** Store `CLOUDFLARE_API_TOKEN` as a GitHub environment secret scoped to `jointactus.com`. Plan (`infra-plan`) reads the zone, DNS, and settings. Apply (`infra-production`) reads the zone and edits DNS, settings, and DNSSEC. Neither token grants account access. Keep R2 and Workers permissions separate. The apex mail policy is null MX, SPF `-all`, and strict DMARC rejection. #155 owns later changes for SES.
 - **Why R2: zero egress fees.**
 
   | Assumption | Value |
@@ -536,6 +537,8 @@ Likely attack vectors for this project, most likely first:
     - The SDK is `@sentry/node` 10: 11 depends on a package under the FSL, which ADR-021's license list doesn't allow.
 
 ## ADR-019 Infrastructure as code and CI/CD
+- **Infrastructure layout (2026-11, #43).** Keep reusable components under `infra/modules` and independent configurations under `infra/roots`. The operator bootstraps each project's GCS state bucket and GitHub trust, then migrates local bootstrap state. Staging and production use separate buckets, with Cloudflare in its own prefix in production. Plan can read deployment state and lock the matching default workspaces. It cannot write state or read bootstrap state. Bucket-wide listing exposes object metadata.
+- **GitHub trust and testing (#43).** WIF checks the numeric repository and owner IDs and `refs/heads/main`. Mapping the required environment claim scopes impersonation to the intended GitHub environment. PR checks use no cloud credentials. They check source policy, validate with the backend disabled and exercise plans with mocked providers.
 - **OpenTofu** manages GCP, Cloudflare (zone, R2, tunnels), and AWS SES (tenants and the DNS records they need).
 - **GitHub Actions** deploys using **Workload Identity Federation**, so there are no long-lived GCP keys.
 - All environments are created and deployed through automation; nothing is configured by hand, with two documented exceptions (interview, 2026-11-01):
