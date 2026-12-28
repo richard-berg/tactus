@@ -11,14 +11,22 @@ test('the checked-in non-secret inventory matches the approved projects, region,
 });
 
 // Synthetic test inputs only. No environment IDs are inferred from these.
-const staging = {
-  projectId: 'tactus-staging-518404',
-  region: 'us-east1',
-};
-const production = {
-  projectId: 'tactus-518404',
-  region: 'us-east1',
-};
+function environment(projectId: string) {
+  const suffix = '@' + projectId + '.iam.gserviceaccount.com';
+  return {
+    projectId,
+    region: 'us-east1',
+    artifactRepository: 'us-east1-docker.pkg.dev/' + projectId + '/tactus',
+    deployerServiceAccount: 'tactus-deployer' + suffix,
+    apiServiceAccount: 'tactus-api' + suffix,
+    workerServiceAccount: 'tactus-worker' + suffix,
+    migratorServiceAccount: 'tactus-migrator' + suffix,
+    dbAdminServiceAccount: 'tactus-db-admin' + suffix,
+    mediaServiceAccount: 'tactus-media' + suffix,
+  };
+}
+const staging = environment('tactus-staging-518404');
+const production = environment('tactus-518404');
 function bootstrapped(p: typeof staging, projectNumber: string) {
   return {
     ...p,
@@ -85,6 +93,34 @@ test.each([
     { github: { ...before.github, repositoryId: 1413816771 } },
   ],
   ['wrong region', { staging: { ...staging, region: 'us-east2' } }],
+  [
+    'a foreign registry',
+    {
+      staging: {
+        ...staging,
+        artifactRepository: production.artifactRepository,
+      },
+    },
+  ],
+  [
+    'a foreign deployer',
+    {
+      production: {
+        ...production,
+        deployerServiceAccount: staging.deployerServiceAccount,
+      },
+    },
+  ],
+  [
+    'a missing media account',
+    { staging: { ...staging, mediaServiceAccount: undefined } },
+  ],
+  [
+    'an API running as admin',
+    {
+      staging: { ...staging, apiServiceAccount: staging.dbAdminServiceAccount },
+    },
+  ],
   ['swapped project IDs', { staging: production, production: staging }],
   [
     'mock number',

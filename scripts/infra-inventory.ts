@@ -10,9 +10,22 @@ const cloudflareId = z
 // The operator can record a project number before bootstrap. Once the
 // outputs arrive, review the complete set against that project's identity.
 function project(projectId: string) {
+  const account = (purpose: string) =>
+    z.literal(
+      'tactus-' + purpose + '@' + projectId + '.iam.gserviceaccount.com',
+    );
   const base = z.strictObject({
     projectId: z.literal(projectId),
     region: z.literal('us-east1'),
+    artifactRepository: z.literal(
+      'us-east1-docker.pkg.dev/' + projectId + '/tactus',
+    ),
+    deployerServiceAccount: account('deployer'),
+    apiServiceAccount: account('api'),
+    workerServiceAccount: account('worker'),
+    migratorServiceAccount: account('migrator'),
+    dbAdminServiceAccount: account('db-admin'),
+    mediaServiceAccount: account('media'),
   });
   const projectNumber = decimal.refine((number) => number !== '123456789012');
   return z.union([
@@ -21,12 +34,8 @@ function project(projectId: string) {
       .extend({
         projectNumber,
         wifProvider: z.string(),
-        tofuServiceAccount: z.literal(
-          'tactus-tofu@' + projectId + '.iam.gserviceaccount.com',
-        ),
-        tofuPlanServiceAccount: z.literal(
-          'tactus-tofu-plan@' + projectId + '.iam.gserviceaccount.com',
-        ),
+        tofuServiceAccount: account('tofu'),
+        tofuPlanServiceAccount: account('tofu-plan'),
       })
       .refine(
         (p) =>

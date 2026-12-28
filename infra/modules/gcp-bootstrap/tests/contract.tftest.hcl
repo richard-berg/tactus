@@ -310,9 +310,14 @@ run "only_reviewed_iam_and_api_resources_are_declared" {
           "modules/gcp-bootstrap/main.tf google_project_iam_member",
           "modules/gcp-bootstrap/main.tf google_service_account_iam_member",
           "modules/gcp-bootstrap/main.tf google_storage_bucket_iam_member",
+          "modules/gcp-env/main.tf google_project_service",
+          "modules/gcp-env/main.tf google_secret_manager_secret_iam_member",
+          "modules/gcp-env/main.tf google_artifact_registry_repository_iam_member",
+          "modules/gcp-env/main.tf google_service_account_iam_member",
+          "modules/gcp-env/main.tf google_service_account_iam_member",
       ])) == (addition == "")
     ])
-    error_message = "Include every grant in both golden comparisons and every API in the bootstrap allowlist."
+    error_message = "Include every grant in both golden comparisons and every API in the corresponding allowlist."
   }
 }
 
