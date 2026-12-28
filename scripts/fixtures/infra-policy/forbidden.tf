@@ -23,3 +23,7 @@ variable "NEON_DATABASE_OWNER_URL" {} # Neon management secret
 variable "NEON_API_KEY" {} # Neon management secret
 resource "google_project_iam_audit_config" "example" {} # authoritative IAM
 locals { basic = "roles/\u006fwner" } # basic role
+resource "google_secret_manager_secret_version" "example" {} # secret version
+data "google_secret_manager_secret_version_access" "example" {} # secret version
+resource "random_password" "example" {} # credential value
+locals { secret_data = "example" } # credential value

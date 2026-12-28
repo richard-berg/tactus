@@ -1,6 +1,6 @@
 # Tactus infrastructure
 
-This increment of [#43](https://github.com/tactus-project/tactus/issues/43) supports offline review only. No deployment workflow is enabled here. The operator still needs to supply the GCP project numbers, Cloudflare identifiers and bootstrap outputs, verify effective IAM, and authorize rollout. Never `tofu apply` from a laptop except bootstrap.
+The [bootstrap](https://github.com/tactus-project/tactus/issues/43) and [environment](https://github.com/tactus-project/tactus/issues/44) configurations support offline review only. No deployment workflow is enabled here. The operator still needs to supply the GCP project numbers, Cloudflare identifiers and bootstrap outputs, verify effective IAM, and authorize rollout. Never `tofu apply` from a laptop except bootstrap.
 
 ## Layout and non-secret inventory
 
@@ -17,6 +17,44 @@ Reusable components live in `modules/`. Each directory in `roots/` is an indepen
 Each project uses a private `<projectId>-tfstate` GCS bucket in `us-east1` with versioning and a 90-day noncurrent lifecycle. `environments.json` contains the repository name, immutable numeric repository and owner IDs, zone name, project IDs from #76 and region. Keep IDs as strings. Before enabling deployment, the operator must add `cloudflare.accountId`, `cloudflare.zoneId`, and each project's `projectNumber`, `wifProvider`, `tofuServiceAccount` and `tofuPlanServiceAccount`. The mock numbers in tests must never be used as inventory. No personal email, credential, Neon owner URL or management token belongs in configuration, state or plans.
 
 The Zod contract in `scripts/infra-inventory.ts` checks this file in the root test suite. The deployment check, `node scripts/infra-inventory.ts`, also rejects incomplete inventory. The current pre-bootstrap inventory deliberately fails that check. Record each project number as a positive decimal string before or alongside all three bootstrap outputs. The provider name must identify that project's `github-actions` pool and `github` provider. The Plan and Apply emails must match their respective service accounts in that project. Record the two Cloudflare IDs together. New inventory keys require a schema change. These offline comparisons cannot confirm live ownership or effective permissions.
+
+## Service accounts and secrets
+
+The staging and production roots each call `modules/gcp-env` with their own project and region. The inventory records **expected** account emails and the Docker repository prefix before deployment. Compare them with the root outputs during rollout. Append `/app@sha256:<digest>` to `artifactRepository` for the image. The regional `tactus` repository has immutable tags. Cleanup preserves the 20 newest versions and deletes untagged versions older than 30 days.
+
+| Account | Intended use | Database secret access |
+| --- | --- | --- |
+| `tactus-api` | API service | `db-app-url` |
+| `tactus-worker` | Worker pool | `db-worker-url`, `db-app-url` |
+| `tactus-migrator` | Deploy-time migration job | `db-migrator-url` |
+| `tactus-db-admin` | Manually triggered bootstrap and verification jobs | All four URLs |
+| `tactus-media` | Future media processor, no grants | None |
+| `tactus-deployer` | Application deployment | No direct access |
+
+| Secret container | Future value source | Accounts with access |
+| --- | --- | --- |
+| `db-admin-url` | Operator, direct Neon owner URL (#123) | `tactus-db-admin` |
+| `db-migrator-url` | Migration URL (#123) | `tactus-migrator`, `tactus-db-admin` |
+| `db-app-url` | Application URL (#123) | `tactus-api`, `tactus-worker`, `tactus-db-admin` |
+| `db-worker-url` | Worker URL (#123) | `tactus-worker`, `tactus-db-admin` |
+| `auth-secret` | Runtime setup (#123) | `tactus-api` |
+| `sentry-dsn` | Operator (#82) | `tactus-api`, `tactus-worker` |
+| `ses-access-key-id` | Operator after send-only IAM setup (#155) | `tactus-api`, `tactus-worker` |
+| `ses-secret-access-key` | Operator after send-only IAM setup (#155) | `tactus-api`, `tactus-worker` |
+
+Each container has a single `us-east1` replica. Its labels identify the environment and purpose. Database values are full connection URLs for separate Neon projects. The worker uses `DATABASE_URL_WORKER` for its pool and `DATABASE_URL` for application commands. No hosted database, secret version or Neon management token is needed here.
+
+Only after operator approval, verify the target project, secret ID and input source. To add a version, pipe the exact bytes from a secure source to the following command on standard input. Disable shell tracing and avoid trailing newlines. Never put a value in a command argument, log, Git, OpenTofu configuration, plan or state.
+
+```sh
+gcloud secrets versions add "$secret_id" --project="$project_id" --data-file=-
+```
+
+The deployer can write only to this repository and act as the first four service accounts above. Treat that capability as database-equivalent. Its WIF principal uses the project's own numeric ID and the matching GitHub Environment on `main`. Production requires approval. Cloud Run resources and their deployment grants belong to #123.
+
+Every grant must appear in the [golden list](modules/gcp-env/tests/iam.tftest.hcl) and its declaration must appear in the [source check](modules/gcp-bootstrap/tests/contract.tftest.hcl). Keep both environments covered. The negative control adds an API project-wide accessor to the comparison only. The two bootstrap accounts retain #43's project roles for Secret Manager administration (Apply) and metadata viewing (Plan). All runtime access is per secret. The policy fixture for #47 reserves the exact worker import prefix without granting access.
+
+After authorized rollout, link the successful staging and production deployment runs and a second no-change plan in the PR. Review effective IAM for basic roles and verify `gcloud iam service-accounts keys list --managed-by=user --iam-account="$email" --project="$project_id"` is empty for each Tactus identity. Use an operator-approved temporary manual job on `main` to confirm staging can impersonate only its own deployer, production impersonation returns `PERMISSION_DENIED`, and a job without an environment cannot exchange its token. Keep tokens and credentials out of the record.
 
 ## Offline checks
 
