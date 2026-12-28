@@ -9,7 +9,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { rejectTakenName } from '../structure/shared.ts';
 import { findEventType } from './shared.ts';
@@ -44,7 +44,7 @@ export const createEventTypeCommand = defineCommand({
   scope: 'org',
   input: CreateEventTypeInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: createEventType,
 });
 
@@ -99,6 +99,6 @@ export const updateEventTypeCommand = defineCommand({
   type: 'event_type.update',
   scope: 'org',
   input: UpdateEventTypeInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: updateEventType,
 });

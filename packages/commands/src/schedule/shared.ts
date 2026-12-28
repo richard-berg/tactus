@@ -70,21 +70,28 @@ export async function findProduction(
   return row;
 }
 
-/** The tenant's event, or `CommandNotFound`. Roster overrides share the production lock. */
+/** A manager's authority follows the event's production. Keep it stable from
+ * authorization through the write, using the same lock as moves and overrides. */
+export function lockEventProduction(
+  tx: CommandTx,
+  orgId: string,
+  eventId: string,
+  mode: OverrideLock,
+) {
+  return lockOverrideTarget(
+    tx,
+    `tactus.event.production:${orgId}`,
+    eventId,
+    mode,
+  );
+}
+
+/** The tenant's event, or `CommandNotFound`. */
 export async function findEvent(
   tx: CommandTx,
   orgId: string,
   eventId: string,
-  productionLock?: OverrideLock,
 ): Promise<typeof event.$inferSelect> {
-  if (productionLock !== undefined) {
-    await lockOverrideTarget(
-      tx,
-      `tactus.event.production:${orgId}`,
-      eventId,
-      productionLock,
-    );
-  }
   const [row] = await tx
     .select()
     .from(event)

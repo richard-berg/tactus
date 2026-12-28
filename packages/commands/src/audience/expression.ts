@@ -22,7 +22,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { manageDirectory } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findGroup } from '../taxonomy/shared.ts';
 
@@ -153,6 +153,6 @@ export const setGroupExpressionCommand = defineCommand({
   type: 'group.set_expression',
   scope: 'org',
   input: SetGroupExpressionInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageDirectory,
   handler: setGroupExpression,
 });

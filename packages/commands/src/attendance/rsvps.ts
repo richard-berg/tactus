@@ -13,7 +13,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { manageRsvp } from '../permissions/participation.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findEvent } from '../schedule/shared.ts';
 import { requireOrgPerson } from '../structure/shared.ts';
@@ -188,7 +188,7 @@ export const recordRsvpCommand = defineCommand({
   scope: 'org',
   input: RecordRsvpInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageRsvp,
   handler: recordRsvp,
 });
 

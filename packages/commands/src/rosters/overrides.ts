@@ -12,9 +12,16 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import {
+  manageEventOverride,
+  manageSectionOverride,
+} from '../permissions/schedule.ts';
 import { tenantOf } from '../people/profile.ts';
-import { findEvent, findProduction } from '../schedule/shared.ts';
+import {
+  findEvent,
+  findProduction,
+  lockEventProduction,
+} from '../schedule/shared.ts';
 import { findSection, requireOrgPerson } from '../structure/shared.ts';
 
 const { productionSectionOverride, rosterEventOverride } = schema;
@@ -47,8 +54,9 @@ export async function setRosterEventOverride(
   input: SetRosterEventOverrideInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
+  await lockEventProduction(tx, orgId, input.eventId, 'shared');
   await lockOverride(tx, orgId, 'event', input.orgPersonId, input.eventId);
-  const target = await findEvent(tx, orgId, input.eventId, 'shared');
+  const target = await findEvent(tx, orgId, input.eventId);
   await requireOrgPerson(tx, orgId, input.orgPersonId);
   const productionId = target.productionId;
   if (productionId === null) {
@@ -101,7 +109,7 @@ export const setRosterEventOverrideCommand = defineCommand({
   scope: 'org',
   input: SetRosterEventOverrideInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageEventOverride,
   handler: setRosterEventOverride,
 });
 
@@ -177,6 +185,6 @@ export const setRosterSectionOverrideCommand = defineCommand({
   scope: 'org',
   input: SetRosterSectionOverrideInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageSectionOverride,
   handler: setRosterSectionOverride,
 });
