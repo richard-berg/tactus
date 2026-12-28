@@ -152,6 +152,7 @@ export async function validateCustomValues(
       and(
         eq(customFieldDef.orgId, sql`tactus_org_id()`),
         eq(customFieldDef.entity, entity),
+        inArray(customFieldDef.key, keys),
       ),
     );
   const definitions = new Map<string, Definition>(

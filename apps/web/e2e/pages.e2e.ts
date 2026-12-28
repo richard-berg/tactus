@@ -1,3 +1,4 @@
+import { SPA_HEADERS } from '../security-headers.ts';
 import type { Page } from '@playwright/test';
 import {
   appUrl,
@@ -64,7 +65,10 @@ for (const { name, path, prepare, settled } of PAGES) {
   test.describe(name, () => {
     test('has no axe violations', async ({ page, problems }) => {
       await prepare(page, problems);
-      await page.goto(appUrl(path));
+      const response = await page.goto(appUrl(path));
+      for (const [header, value] of Object.entries(SPA_HEADERS)) {
+        expect(response?.headers()[header.toLowerCase()], header).toBe(value);
+      }
       await settled(page);
       await expectAccessible(page, name);
     });
@@ -186,5 +190,53 @@ test('the policy is enforced, and a violation is caught', async ({
   });
   await expect
     .poll(() => problems.found.some((text) => text.startsWith('CSP style-src')))
+    .toBe(true);
+});
+
+test('inline script and eval are blocked under Trusted Types', async ({
+  page,
+  problems,
+}) => {
+  await page.goto(appUrl());
+  await expect(page.getByRole('status')).toHaveText(REACHABLE);
+  expect(problems.found).toEqual([]);
+  problems.expected.push(
+    /CSP|Content Security Policy|TrustedScript|Trusted Types/,
+  );
+  // Run the probe on a page task, outside DevTools' temporary eval permission.
+  const executed = await page.evaluate(
+    () =>
+      new Promise<boolean>((resolve, reject) =>
+        setTimeout(() => {
+          try {
+            const script = document.createElement('script');
+            script.append('window.__csp_probe = true');
+            try {
+              document.head.append(script);
+            } catch (error) {
+              if (!(error instanceof TypeError)) throw error;
+            }
+            try {
+              eval('1');
+              resolve(true);
+              return;
+            } catch (error) {
+              if (!(error instanceof EvalError || error instanceof TypeError))
+                throw error;
+            }
+            resolve(Reflect.has(window, '__csp_probe'));
+          } catch (error) {
+            reject(
+              error instanceof Error
+                ? error
+                : new Error('unexpected CSP probe failure'),
+            );
+          }
+        }, 0),
+      ),
+  );
+  expect(executed).toBe(false);
+  await expect
+    .poll(() => problems.found.some((text) => text.startsWith('CSP ')))
     .toBe(true);
 });

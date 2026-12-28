@@ -10,7 +10,7 @@ import { and, eq } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { rejectTakenName } from './shared.ts';
 
@@ -74,7 +74,7 @@ export const createEnsembleCommand = defineCommand({
   scope: 'org',
   input: CreateEnsembleInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: createEnsemble,
 });
 
@@ -131,6 +131,6 @@ export const updateEnsembleCommand = defineCommand({
   type: 'ensemble.update',
   scope: 'org',
   input: UpdateEnsembleInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: updateEnsemble,
 });

@@ -24,6 +24,7 @@ import {
 } from '../errors.ts';
 import { isUniqueViolation } from '../pg-error.ts';
 import { operatorOnly } from './policies.ts';
+import { managePerson } from '../permissions/directory.ts';
 import {
   changedColumns,
   differingColumns,
@@ -172,6 +173,7 @@ export const linkOrgPersonCommand = defineCommand({
   scope: 'org',
   input: LinkOrgPersonInput,
   system: ['seed.synthetic'],
+  // This operation can copy profile fields before the account holder has confirmed sharing.
   authorize: (tx, ctx) => operatorOnly(tx, ctx),
   handler: (tx, ctx, input) => linkPerson(tx, ctx, input),
 });
@@ -287,7 +289,7 @@ export const clearOverrideCommand = defineCommand({
   type: 'org_person.clear_override',
   scope: 'org',
   input: ClearOverrideInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: managePerson,
   handler: clearOverride,
 });
 

@@ -7,7 +7,7 @@ import {
   ORG_A,
   ORG_A_GROUPS,
   ORG_B_GROUPS,
-  PERSON_LINKED,
+  PERSON_UNLINKED,
   seedTaxonomy,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
@@ -229,7 +229,7 @@ dbTest(
     const { migrator, pool } = await seeded(freshDb);
     const nonOperator = context({
       orgId: ORG_A,
-      actor: { kind: 'person', id: PERSON_LINKED },
+      actor: { kind: 'person', id: PERSON_UNLINKED },
     });
     await expect(
       runCommand(pool, nonOperator, setPolicyBindingCommand, {

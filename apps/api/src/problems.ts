@@ -11,6 +11,7 @@ export const problemTypes = {
   unauthenticated: { status: 401, title: 'Unauthenticated' },
   'invalid-code': { status: 400, title: 'Invalid code' },
   'malformed-request': { status: 400, title: 'Malformed request' },
+  'cross-site-request': { status: 403, title: 'Cross-site request rejected' },
   forbidden: { status: 403, title: 'Forbidden' },
   'not-found': { status: 404, title: 'Not found' },
   'payload-too-large': { status: 413, title: 'Payload too large' },

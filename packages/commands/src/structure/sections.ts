@@ -11,7 +11,7 @@ import { and, eq, isNull, max, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import {
   findEnsemble,
@@ -87,7 +87,7 @@ export const createSectionCommand = defineCommand({
   scope: 'org',
   input: CreateSectionInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: createSection,
 });
 
@@ -190,6 +190,6 @@ export const updateSectionCommand = defineCommand({
   type: 'section.update',
   scope: 'org',
   input: UpdateSectionInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: updateSection,
 });

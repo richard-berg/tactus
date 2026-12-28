@@ -58,15 +58,23 @@ function jobPermissions(body: string): [string, string][] {
   return permissions;
 }
 
-test('code-scanning has exactly the PR, main push, and weekly triggers, never unsafe triggers', () => {
+test('code-scanning has only PR, merge group, main push, and weekly triggers', () => {
   const on = blockAfter(workflow, 'on:');
   const keys = on
     .split(/\r?\n/)
     .map((line) => /^ {2}([a-z_]+):/.exec(line)?.[1])
     .filter((key) => key !== undefined);
-  expect(keys).toEqual(['pull_request', 'push', 'schedule']);
+  expect(keys).toEqual(['pull_request', 'merge_group', 'push', 'schedule']);
   expect(on).toMatch(/push:\s*\n\s+branches:\s*\[main\]/);
   expect(on).toMatch(/schedule:\s*\n\s+- cron:\s*'0 10 \* \* 1'/);
+  for (const yaml of [ci, workflow]) {
+    expect(blockAfter(yaml, 'on:')).toMatch(
+      /^ {2}merge_group:\n {4}types: \[checks_requested\]$/m,
+    );
+  }
+  expect(ci).toContain(
+    'MIGRATIONS_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}',
+  );
   expect(workflow).not.toContain('pull_request_target');
   expect(workflow).not.toContain('workflow_run');
   expect(workflow).toMatch(/^permissions: \{\}$/m);
@@ -112,7 +120,13 @@ test('the jobs and matrix produce the three check names to require, and Semgrep 
   const dependency = jobs.get('dependency-review') ?? '';
   expect(dependency).not.toMatch(/^ {4}name:/m);
   expect(dependency).toMatch(
-    /^ {4}if:\s*github\.event_name == 'pull_request'$/m,
+    /^ {4}if: github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'$/m,
+  );
+  expect(dependency).toContain(
+    'base-ref: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}',
+  );
+  expect(dependency).toContain(
+    'head-ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}',
   );
 });
 

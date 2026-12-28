@@ -22,7 +22,7 @@ import { and, eq } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { manageDirectory } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { rejectTakenName, requireOrgPerson } from '../structure/shared.ts';
 import {
@@ -62,7 +62,7 @@ export const createPositionCommand = defineCommand({
   scope: 'org',
   input: CreatePositionInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageDirectory,
   handler: createPosition,
 });
 
@@ -130,7 +130,7 @@ export const updatePositionCommand = defineCommand({
   type: 'position.update',
   scope: 'org',
   input: UpdatePositionInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageDirectory,
   handler: updatePosition,
 });
 
@@ -206,7 +206,7 @@ export const addPositionHolderCommand = defineCommand({
   scope: 'org',
   input: PositionHolderInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageDirectory,
   handler: addPositionHolder,
 });
 
@@ -242,7 +242,7 @@ export const endPositionHolderCommand = defineCommand({
   type: 'position.end_holder',
   scope: 'org',
   input: PositionHolderInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageDirectory,
   handler: endPositionHolder,
 });
 

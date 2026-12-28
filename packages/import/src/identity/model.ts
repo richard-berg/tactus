@@ -1,0 +1,103 @@
+import { ExternalKey } from '@tactus/domain';
+import { z } from 'zod';
+import { subjectKey } from '../framework/canonical.ts';
+
+export const PersonCandidate = z.strictObject({
+  key: ExternalKey,
+  exclusiveGroup: z.string().optional(),
+  continuityGroup: z.string().optional(),
+  displayName: z.string().min(1),
+  givenName: z.string().optional(),
+  familyName: z.string().optional(),
+  emails: z.array(z.string()),
+  context: z.string().max(200),
+  precedence: z.number().int(),
+});
+export type PersonCandidate = z.infer<typeof PersonCandidate>;
+
+export interface IdentityCluster {
+  clusterId: string;
+  primaryKey: ExternalKey;
+  keys: ExternalKey[];
+  displayName: string;
+  emails: string[];
+  existingEntityId?: string;
+  skipped: boolean;
+}
+
+export interface IdentityResult {
+  clusters: IdentityCluster[];
+  clusterOf(key: ExternalKey): IdentityCluster | undefined;
+}
+
+export function identityKey(key: ExternalKey): string {
+  return subjectKey(key.sourceId.toLowerCase(), key.type, key.id);
+}
+
+export function normalizeEmail(raw: string): string | null {
+  const address = raw.normalize('NFKC').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u.test(address) ? address : null;
+}
+
+export function normalizeName(
+  raw: string,
+): { full: string; partial: string } | null {
+  const tokens = raw
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  while (/^(?:mr|mrs|ms|mx|dr|rev)$/u.test(tokens[0] ?? '')) tokens.shift();
+  while (/^(?:jr|sr|ii|iii|iv)$/u.test(tokens.at(-1) ?? '')) tokens.pop();
+  if (!tokens.length) return null;
+  const full = tokens.join(' ');
+  return {
+    full,
+    partial: tokens.length > 2 ? [tokens[0], tokens.at(-1)].join(' ') : full,
+  };
+}
+
+// Keep connector records, names used only for sorting, and other fields
+// out of the preview. Context is the provider's short source label.
+const side = PersonCandidate.pick({
+  displayName: true,
+  emails: true,
+  context: true,
+});
+const pair = z.strictObject({ left: side, right: side });
+const choice = z.enum(['same', 'different']);
+
+export const emailMatch = {
+  kind: 'identity.email_match',
+  proposal: pair,
+  value: choice,
+};
+export const sharedEmail = {
+  kind: 'identity.shared_email',
+  proposal: pair,
+  value: choice,
+};
+export const link = {
+  kind: 'identity.link',
+  proposal: pair.extend({
+    reason: z.enum([
+      'name',
+      'partial_name',
+      'name_email_mismatch',
+      'existing_entities',
+    ]),
+  }),
+  value: choice,
+};
+export const partition = {
+  kind: 'identity.partition',
+  proposal: z.strictObject({ members: z.array(side) }),
+  value: z.array(z.array(ExternalKey).min(1)).min(1),
+};
+export const unmatched = {
+  kind: 'identity.unmatched',
+  proposal: side,
+  value: z.enum(['create', 'skip']),
+};
+export const kinds = [emailMatch, sharedEmail, link, partition, unmatched];

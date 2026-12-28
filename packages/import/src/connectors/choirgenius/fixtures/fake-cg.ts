@@ -33,6 +33,13 @@ export interface Exchange {
 }
 
 interface Options {
+  schedule?: {
+    respond: (
+      request: Exchange,
+      response: Response,
+      sessionNumber: number,
+    ) => Response;
+  };
   username?: string;
   password?: string;
   override?(
@@ -176,7 +183,7 @@ export function fakeCg(options: Options = {}) {
 
       try {
         // No listening server, DNS resolution, dispatcher or socket.
-        const response = await app.request(url.href, {
+        const baseResponse = await app.request(url.href, {
           method: request.method,
           headers: request.headers,
           signal,
@@ -184,6 +191,9 @@ export function fakeCg(options: Options = {}) {
           ...(request.method === 'POST' ? { body } : {}),
         });
 
+        const response =
+          options.schedule?.respond(request, baseResponse, loginAttempts) ??
+          baseResponse;
         if (options.override !== undefined) {
           return await options.override(request, response);
         }

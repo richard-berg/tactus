@@ -1,6 +1,6 @@
 import { Temporal } from '@tactus/clock';
 import type { SyntheticOrg } from '@tactus/synthetic';
-import type { Vocabulary } from '../parser.ts';
+import type { Report, Vocabulary } from '../parser.ts';
 import { ACCOUNTS, type Exchange } from './fake-cg.ts';
 
 interface Term {
@@ -114,7 +114,10 @@ function vocabularyIndex(): string {
     </table>`;
 }
 
-function catalog(vocabulary: Vocabulary, terms: readonly Term[]): string {
+function catalog(
+  vocabulary: Vocabulary | 'event_type',
+  terms: readonly Term[],
+): string {
   const rows = terms.map(({ value, label }) => {
     const id = String(value);
 
@@ -341,6 +344,245 @@ export function renderChoirGeniusAccounts(org: SyntheticOrg): FakeCgAccounts {
       return body === undefined
         ? new Response(null, { status: 404 })
         : html(body);
+    },
+  };
+}
+
+interface ScheduleEvent {
+  id: string;
+  type: string;
+  title: string;
+  start: string;
+  end: string;
+  listingOnly?: boolean;
+}
+
+export interface FakeCgSchedule {
+  accounts: FakeCgAccounts;
+  types: Term[];
+  events: ScheduleEvent[];
+  grids: Record<Report, Map<string, Map<string, string>>>;
+  mode: 'closed' | 'half-open';
+  respond(
+    request: Exchange,
+    response: Response,
+    sessionNumber: number,
+  ): Response;
+}
+
+function fromWire(value: string | null) {
+  if (value === null || !/^\d\d-\d\d-\d{4}$/u.test(value))
+    throw new Error('Missing filter date');
+  return value.slice(6) + '-' + value.slice(0, 5);
+}
+
+function displayDate(event: ScheduleEvent) {
+  return event.start.slice(5, 10) + '-' + event.start.slice(0, 4);
+}
+
+function csv(
+  schedule: FakeCgSchedule,
+  report: Report,
+  fields: URLSearchParams,
+) {
+  const start = fromWire(fields.get('range_start[date]'));
+  const end = fromWire(fields.get('range_end[date]'));
+  const events = schedule.events.filter((event) => {
+    const d = event.start.slice(0, 10);
+    return (
+      !event.listingOnly &&
+      event.type === fields.get('event_type[]') &&
+      d >= start &&
+      (schedule.mode === 'closed' ? d <= end : d < end)
+    );
+  });
+  const lines = [
+    ['whole_name', ...events.map((e) => e.id)],
+    ['', ...events.map((e) => e.title)],
+    ['', ...events.map(displayDate)],
+  ];
+  for (const [name, cells] of schedule.grids[report]) {
+    lines.push([name, ...events.map((e) => cells.get(e.id) ?? '')]);
+  }
+  function quote(s: string) {
+    return /[,"\n\r]/u.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
+  }
+  return new Response(
+    '\n' + lines.map((line) => line.map(quote).join(',')).join('\r') + '\r',
+    {
+      headers: { 'content-type': 'application/csv' },
+    },
+  );
+}
+
+function serveSchedule(
+  schedule: FakeCgSchedule,
+  request: Exchange,
+  response: Response,
+  sessionNumber: number,
+) {
+  if (!response.ok && response.status !== 404) return response;
+  const path = request.url.pathname;
+  const fields = new URLSearchParams(request.body);
+  if (path === ACCOUNTS && fields.get('class') === 'ManageEventsTable') {
+    const from = fromWire(fields.get('search[value]')?.slice(6) ?? null);
+    const items = schedule.events.filter((e) => e.start.slice(0, 10) > from);
+    const start = Number(fields.get('start'));
+    const data = items
+      .slice(start, start + Number(fields.get('length')))
+      .map((e) => ({
+        event_id: e.id,
+        DT_RowId: e.id,
+        label: e.title,
+        event_type: e.type,
+        start: e.start,
+        end: e.end,
+        date:
+          displayDate(e) +
+          (e.start.endsWith('00:00:00') ? '' : ' 9:00am to 10:00am'),
+      }));
+    return Response.json({
+      draw: Number(fields.get('draw')),
+      recordsFiltered: String(items.length),
+      recordsTotal: String(schedule.events.length),
+      data,
+    });
+  }
+  if (path === '/settings/vocabs/event_type')
+    return html(catalog('event_type', schedule.types));
+  const report =
+    path === '/report/attendance_grid_report'
+      ? 'attendance'
+      : path === '/report/attendance_grid_forecast_report'
+        ? 'forecast'
+        : undefined;
+  if (report === undefined)
+    return schedule.accounts.override(request, response);
+  const formId =
+    report === 'attendance'
+      ? 'g4event_attendance_grid_report_filter'
+      : 'g4event_attendance_grid_forecast_report_filter';
+  const hidden = {
+    form_id: formId,
+    form_build_id: report + '-build',
+    form_token: report + '-token-' + String(sessionNumber),
+  };
+  if (request.method === 'GET') {
+    return html(
+      '<form id="' +
+        formId.replaceAll('_', '-') +
+        '" method="post">' +
+        '<select name="sets[]"><option value="g4account::public::public">All accounts</option></select>' +
+        '<select name="event_type[]">' +
+        schedule.types
+          .map(
+            (t) =>
+              '<option value="' +
+              String(t.value) +
+              '">' +
+              escapeHtml(t.label) +
+              '</option>',
+          )
+          .join('') +
+        '</select>' +
+        Object.entries(hidden)
+          .map(
+            ([k, v]) =>
+              '<input type="hidden" name="' + k + '" value="' + v + '">',
+          )
+          .join('') +
+        '</form>',
+    );
+  }
+  if (
+    Object.entries(hidden).some(([k, v]) => fields.get(k) !== v) ||
+    fields.get('export') !== 'Export' ||
+    fields.get('show_all_events') !== '1' ||
+    fields.get('sets[]') !== 'g4account::public::public' ||
+    fields.getAll('event_type[]').length !== 1
+  ) {
+    return new Response(null, { status: 400 });
+  }
+  return csv(schedule, report, fields);
+}
+
+export function renderChoirGeniusSchedule(org: SyntheticOrg): FakeCgSchedule {
+  const accounts = renderChoirGeniusAccounts(org);
+  const types = terms(org.rows.eventType, 950001);
+  const eventIds = new Map<string, string>();
+  const events = org.rows.event.map((event, i) => {
+    const id = String(960001 + i);
+    eventIds.set(event.id, id);
+    const local = (instant: Temporal.Instant) =>
+      instant
+        .toZonedDateTimeISO(event.timeZone)
+        .toPlainDateTime()
+        .toString({ smallestUnit: 'second' })
+        .replace('T', ' ');
+    return {
+      id,
+      title: event.title,
+      type: String(required(types.get(event.eventTypeId)).value),
+      start: local(event.startsAt),
+      end: local(event.endsAt),
+    };
+  });
+  const people = new Map(
+    org.rows.orgPerson.map((p) => [
+      p.id,
+      [p.givenName, p.familyName].filter(Boolean).join(' '),
+    ]),
+  );
+  function grid() {
+    return new Map(
+      [...people.values()].map((name) => [name, new Map<string, string>()]),
+    );
+  }
+  const grids = { attendance: grid(), forecast: grid() };
+  const marks = new Map(
+    org.rows.attendanceValueDef.map((d) => [d.id, d.category]),
+  );
+  const attendanceCodes = new Map([
+    ['present', '1'],
+    ['partial', '0.5'],
+    ['absent', '0'],
+  ]);
+  const forecastCodes = new Map([
+    ['yes', '1'],
+    ['maybe', '0.5'],
+    ['no', '0'],
+    ['virtual', 'v'],
+  ]);
+  for (const mark of org.rows.attendance) {
+    const category = required(marks.get(mark.attendanceValueDefId));
+    if (category === 'excused') continue;
+    const cells = required(
+      grids.attendance.get(required(people.get(mark.orgPersonId))),
+    );
+    cells.set(
+      required(eventIds.get(mark.eventId)),
+      required(attendanceCodes.get(category)),
+    );
+  }
+  for (const answer of org.rows.rsvp) {
+    // CG has no partial RSVP. Never recast one as a maybe.
+    if (answer.value === 'partial') continue;
+    const cells = required(
+      grids.forecast.get(required(people.get(answer.orgPersonId))),
+    );
+    cells.set(
+      required(eventIds.get(answer.eventId)),
+      required(forecastCodes.get(answer.value)),
+    );
+  }
+  return {
+    accounts,
+    types: [...types.values()],
+    events,
+    grids,
+    mode: 'half-open',
+    respond(request, response, sessionNumber) {
+      return serveSchedule(this, request, response, sessionNumber);
     },
   };
 }

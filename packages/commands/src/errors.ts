@@ -110,6 +110,9 @@ export type MisuseReason =
   | 'nested_for_org'
   | 'invalid_job_payload'
   | 'invalid_enqueue_options'
+  | 'wipe_requires_snapshot'
+  | 'wipe_after_emit'
+  | 'wipe_org_mismatch'
   | 'job_org_mismatch';
 
 /** The command layer was used incorrectly (a bug). */

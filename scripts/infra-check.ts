@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import {
   closeSync,
   constants,
+  cpSync,
   fstatSync,
   lstatSync,
   mkdtempSync,
@@ -79,6 +80,44 @@ function components() {
     throw new Error('Review the expected roots, modules and provider locks.');
   }
   return found;
+}
+
+// Mock resource defaults must be constants. Keep the fallback input, pool
+// name and expected Apply principal in step with each recorded project
+// number in a private test copy. Never rewrite the checked-in inventory,
+// change live input precedence or pass arbitrary JSON strings into HCL.
+function prepareBootstrapMocks(home: string) {
+  const inventory: unknown = JSON.parse(readRegular('infra/environments.json'));
+  if (
+    !inventory ||
+    typeof inventory !== 'object' ||
+    !('staging' in inventory) ||
+    !('production' in inventory)
+  ) {
+    throw new Error('Expected both inventory projects.');
+  }
+  const root = join(home, 'infra');
+  cpSync('infra', root, { recursive: true });
+  for (const name of ['staging', 'production'] as const) {
+    const project = inventory[name];
+    if (!project || typeof project !== 'object')
+      throw new Error('Expected a project inventory.');
+    if (!('projectNumber' in project)) continue;
+    const number = project.projectNumber;
+    if (typeof number !== 'string' || !/^[1-9][0-9]*$/.test(number)) {
+      throw new Error('Expected a positive decimal project number.');
+    }
+    const path = join(
+      root,
+      'roots',
+      'bootstrap-' + name,
+      'tests',
+      'grants.tftest.hcl',
+    );
+    const suite = readRegular(path);
+    writeFileSync(path, suite.replaceAll('123456789012', number));
+  }
+  return root;
 }
 
 function check() {
@@ -197,8 +236,9 @@ function check() {
       }
     }
     tofu('infra', 'fmt', '-check', '-recursive');
+    const testRoot = prepareBootstrapMocks(home);
     for (const key of keys) {
-      const dir = join('infra', key);
+      const dir = join(testRoot, key);
       env.TF_DATA_DIR = join(home, key);
       tofu(dir, 'init', '-backend=false', '-lockfile=readonly', '-input=false');
       tofu(dir, 'validate');

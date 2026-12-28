@@ -69,4 +69,6 @@ CI's `e2e` job uploads `test-results/` as an artifact.
 
 ## Content security policy
 
-The preview server sends the provisional strict policy in `e2e/csp.ts`, including `style-src 'self'` and enforced Trusted Types. A dependency that injects `<style>` elements or needs `eval` fails the tests. The production policy and headers are #25's, which replaces that file.
+[security-headers.ts](security-headers.ts) defines the production policy. Vite emits `dist/_headers` for static delivery. End-to-end tests run the production build through `vite preview` with the same headers. Trusted Types and `style-src 'self'` are enforced there. The development server omits the policy because hot reload injects inline scripts.
+
+To add an origin, edit only the directive that needs it in `SPA_CSP`, update the directive contract test and explain the change in the PR. CODEOWNERS requires operator review.

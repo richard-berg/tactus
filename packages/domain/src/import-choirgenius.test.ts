@@ -128,13 +128,18 @@ test('record schemas normalize text and reject blank required values', () => {
   ).toBe(false);
 });
 
-test('all five snapshot kinds have strict schemas', () => {
+test('all ten snapshot kinds have strict schemas', () => {
   expect(Object.keys(ChoirGeniusRecords)).toEqual([
     'choirgenius.account',
     'choirgenius.label',
     'choirgenius.subgroup',
     'choirgenius.role',
     'choirgenius.voice_part',
+    'choirgenius.event_type',
+    'choirgenius.event',
+    'choirgenius.grid_row',
+    'choirgenius.attendance',
+    'choirgenius.forecast',
   ]);
 
   expect(

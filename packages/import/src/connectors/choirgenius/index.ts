@@ -18,6 +18,7 @@ import {
   type ChoirGeniusSessionContext,
 } from './session.ts';
 
+import { fetchSchedule } from './schedule.ts';
 import { defineConnector } from '../../framework/registry.ts';
 import {
   parseVocabularyIndex,
@@ -148,9 +149,21 @@ async function check(ctx: ChoirGeniusSessionContext): Promise<void> {
   await withChoirGeniusSession(ctx, () => Promise.resolve());
 }
 
-export async function fetchAccounts(
+export function fetchAccounts(ctx: AccountContext, out: Writer): Promise<void> {
+  return fetchSource(ctx, out, false);
+}
+
+export function fetchChoirGenius(
   ctx: AccountContext,
   out: Writer,
+): Promise<void> {
+  return fetchSource(ctx, out, true);
+}
+
+async function fetchSource(
+  ctx: AccountContext,
+  out: Writer,
+  includeSchedule: boolean,
 ): Promise<void> {
   const failure = await withChoirGeniusSession(
     ctx,
@@ -207,6 +220,14 @@ export async function fetchAccounts(
 
       if (incomplete)
         ctx.progress({ phase: 'cg.birthday.incomplete', done: incomplete });
+      if (includeSchedule) {
+        return fetchSchedule(
+          ctx,
+          session,
+          accounts.map(({ record }) => record),
+          out,
+        );
+      }
       return undefined;
     },
   );
@@ -220,7 +241,7 @@ export const choirGeniusConnector = defineConnector({
   credentialsSchema: ChoirGeniusCredentials,
   records,
   check,
-  fetch: fetchAccounts,
+  fetch: fetchChoirGenius,
 } satisfies Connector<
   ChoirGeniusConfig,
   ChoirGeniusCredentials,

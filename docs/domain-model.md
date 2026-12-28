@@ -86,7 +86,7 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 **Rules:**
 - There is at most one OrgPerson per `(org, person)` (invariant 44).
 - **Org access (interview, 2026-11-01):** a person can use an org only if the org's `login_access` PolicyBinding includes their OrgPerson. This applies from Phase 0, and it's evaluated live for that one person through the audience compiler.
-  - **Built (2026-11, #154):** `policy_binding` is an audited, forced-RLS tenant table, unique on `(org_id, policy)`, whose versioned `audience` AST is classed `directory` (F2). Phase 0 policies are `login_access` (required), `directory_listing`, and `attendance_tracked`; `dues_payable` waits for the ledger. Org creation, the preserving backfill, and `seedOrgs()` install the shared `DEFAULT_POLICY_BINDINGS`: login/directory are `Or(HasRole(org_admin), HasRole(member))`, attendance is `HasRole(member)`, with omitted times defaulting to now. `policy_binding.set` / `clear` validate structure and tenant references, reject sensitive fields, and initially require the operator (C12). Clear refuses `login_access`; identical sets and absent optional clears are no-ops. Events carry only the policy. `getPolicyAudience()` returns the parsed audience or null, never another tenant's binding. Missing access grants nobody; live wall-clock checks follow in #144.
+  - **Built (2026-11, #154):** `policy_binding` is an audited, forced-RLS tenant table, unique on `(org_id, policy)`, whose versioned `audience` AST is classed `directory` (F2). Phase 0 policies are `login_access` (required), `directory_listing`, and `attendance_tracked`; `dues_payable` waits for the ledger. Org creation, the preserving backfill, and `seedOrgs()` install the shared `DEFAULT_POLICY_BINDINGS`: login/directory are `Or(HasRole(org_admin), HasRole(member))`, attendance is `HasRole(member)`, with omitted times defaulting to now. `policy_binding.set` / `clear` validate structure and tenant references, reject sensitive fields, and require the operator or org-wide `admin:write` for person actors (C12, #160). Clear refuses `login_access`; identical sets and absent optional clears are no-ops. Events carry only the policy. `getPolicyAudience()` returns the parsed audience or null, never another tenant's binding. Missing access grants nobody; live wall-clock checks follow in #144.
 - **Syncing the shared profile:**
   - **Linking (interview, 2026-11-01):** when an account is linked to an OrgPerson, the person's values replace the org's copy, except for fields an admin has overridden.
   - While an OrgPerson is linked, the person's edits to shared fields propagate to that org's copy, but only for fields marked `shared`. The sync runs in the same transaction as the edit, org by org (interview, 2026-11-01).
@@ -105,7 +105,7 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 - **PlatformOperator** is `platform_operator` (`person_id`, `granted_at`). The app can only read it; the migrator writes it with `db:grant-operator`.
 
 **Built (2026-11, #115): linking, sync, and account deletion.** See "People and orgs" in [`packages/commands/README.md`](../packages/commands/README.md#people-and-orgs).
-- **Linking** (`org_person.link`, and the operation `linkPerson()` for #41 and Phase 1's invite and claim flows) sets `person_id` and `shared_fields` and copies the person's current value of each shared field the org hasn't overridden. An OrgPerson with an account, or a person already linked in that org, is `already_linked`.
+- **Linking** (`org_person.link`, and the operation `linkPerson()` for #41 and Phase 1's invite and claim flows) sets `person_id` and `shared_fields` and copies the person's current value of each shared field the org hasn't overridden. An OrgPerson with an account, or a person already linked in that org, is `already_linked`. Until the account holder can confirm linking and sharing, the command requires a platform operator or `seed.synthetic` (#160).
 - **Sync** (`person.update_profile`, self only): the person's edit reaches each linked org's copy, org by org through `forOrg()`, **in the same transaction**, for each field the person shares there and the org hasn't overridden (invariant 47); a failure in any org rolls back the whole edit. Each org that changed gets `org_person.profile_synced`. Time zone, locale, and the calendar preference stay on the person.
 - **Sharing** (`org_person.set_sharing`, self only): newly shared fields are copied from the person unless overridden; **unshared fields keep the org's last copy**, because the org keeps what it was given.
 - **Clearing an override** (`org_person.clear_override`) removes fields from `overridden_fields` and re-copies the person's values for those the person shares.
@@ -660,7 +660,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 13. Seasons don't overlap within an org.
     - The tests (2026-11, #31) are "invariant 13: seasons" in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts) (the `season_no_overlap` exclusion constraint) and the `season_overlap` rejections in [`packages/commands/src/structure/structure.test.ts`](../packages/commands/src/structure/structure.test.ts).
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
-15. Wipe-and-reimport is rejected for a `live` org. The guard #128 uses is `requireEvaluation()` (#58).
+15. Wipe-and-reimport is rejected for a `live` org. Both `requireEvaluation()` (#58) and the database function `tactus_purge_org_history()` check and lock the evaluation org (#128).
 16. Every command fails while a time-travel instant is set.
     - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock. The end-to-end tests are #59's.
 17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule). Better Auth's internal reads are a documented library exception (ADR-009).
@@ -686,7 +686,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 37. LedgerEntries are never updated or deleted, except by tenant purge or person purge. An entry can be reversed at most once.
 38. With a tenant set, the app role can't read or write another org's rows, even with a query that omits `org_id` (forced RLS).
     - The test (2026-10, #21) is the isolation suite in [`packages/test-db/src/rls.test.ts`](../packages/test-db/src/rls.test.ts), which runs as `tactus_app` against synthetic tables created with the generated DDL plus FORCE.
-39. Every insert, update, or delete of a row in a `public` table writes exactly one audit row in the same transaction. Audit rows are never updated or deleted except by purge.
+39. Every insert, update, or delete of a row in a `public` table writes exactly one audit row in the same transaction. Audit rows are never updated or deleted except by purge (the wipe of an evaluation org, #128, is a purge).
+    - A [wipe](../packages/commands/src/wipe.test.ts) deletes an evaluation org's purge-table rows, domain events and their audit history in one transaction, without changing any other org (NEW-52a-1 in #128).
     - The tests (2026-11, #27) are the capture and append-only suites in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts), plus `checkAuditCoverage()` on the migrated template.
 40. A write without `tactus.now`, or an app-role write without an actor, fails.
     - The test (2026-11, #27) is the fail-closed suite in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts).
@@ -713,6 +714,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 51. Every sensitive SQL column maps to one permission area. [Coverage tests](../packages/commands/src/permissions/sensitive-columns.test.ts) include a synthetic unmapped column.
 52. Permission grants follow §5 at the supplied wall-clock instant on tenant-visible targets. The [role matrix](../packages/commands/src/permissions/matrix.test.ts), [checker](../packages/commands/src/permissions/checker.test.ts) and [live scope tests](../packages/commands/src/permissions/resolvers.test.ts) cover scope, time and failure cases.
 53. Permission assignments and answers are cached only inside one checker instance bound to one org. [Checker tests](../packages/commands/src/permissions/checker.test.ts) verify isolation across tenant switches, grants and revocations.
+54. Two records from the same exclusive group never become one OrgPerson without an administrator decision. [Identity tests](../packages/import/src/identity/match.test.ts) cover shared addresses and indirect links (NEW-55-1 in #55).
 
 ## Open questions
 None. New ones get added here as they come up.

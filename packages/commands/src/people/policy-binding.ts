@@ -18,7 +18,7 @@ import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
-import { operatorOnly } from './policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from './profile.ts';
 
 function invalidAudience(
@@ -114,7 +114,7 @@ export const setPolicyBindingCommand = defineCommand({
   type: 'policy_binding.set',
   scope: 'org',
   input: SetPolicyBindingInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   system: ['seed.synthetic', 'import.commit'],
   handler: setPolicyBinding,
 });
@@ -148,7 +148,7 @@ export const clearPolicyBindingCommand = defineCommand({
   type: 'policy_binding.clear',
   scope: 'org',
   input: ClearPolicyBindingInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   system: ['seed.synthetic'],
   handler: clearPolicyBinding,
 });

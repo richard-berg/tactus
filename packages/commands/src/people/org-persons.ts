@@ -21,7 +21,7 @@ import {
 } from '../custom-fields/validate.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound } from '../errors.ts';
-import { operatorOnly } from './policies.ts';
+import { addPerson, editPerson } from '../permissions/directory.ts';
 import { changedColumns, profileColumns, tenantOf } from './profile.ts';
 
 const { orgPerson } = schema;
@@ -66,7 +66,7 @@ export const createOrgPersonCommand = defineCommand({
   scope: 'org',
   input: CreateOrgPersonInput,
   system: ['seed.synthetic', 'import.commit'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: addPerson,
   handler: createOrgPerson,
 });
 
@@ -156,6 +156,6 @@ export const updateOrgPersonCommand = defineCommand({
   scope: 'org',
   input: UpdateOrgPersonInput,
   system: ['seed.synthetic', 'import.commit'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: editPerson,
   handler: updateOrgPerson,
 });

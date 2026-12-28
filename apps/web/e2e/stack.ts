@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 import { startMailpit, startTestStack } from '@tactus/test-db/stack';
 import { seed } from './seed.ts';
 import { preview } from 'vite';
-import { E2E_CSP } from './csp.ts';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 /** A second build with en-XA, so every other test exercises the bundle production gets. */
@@ -49,7 +48,6 @@ async function serve(outDir: string, port: number) {
       host: '127.0.0.1',
       port,
       strictPort: true,
-      headers: { 'Content-Security-Policy': E2E_CSP },
     },
   });
   return { server, url: `http://127.0.0.1:${String(port)}` };

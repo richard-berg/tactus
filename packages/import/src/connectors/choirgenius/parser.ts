@@ -14,7 +14,11 @@ type Parent = DefaultTreeAdapterMap['parentNode'];
 type Child = DefaultTreeAdapterMap['childNode'];
 
 export type Vocabulary = 'label' | 'subgroup' | 'voice_part';
-type CatalogKind = Exclude<ChoirGeniusRecordKind, 'choirgenius.account'>;
+type CatalogKind =
+  | 'choirgenius.label'
+  | 'choirgenius.subgroup'
+  | 'choirgenius.voice_part'
+  | 'choirgenius.role';
 
 const ACCOUNT = 'choirgenius.account';
 
@@ -537,6 +541,70 @@ export function withProfile(
   );
 }
 
+export type Report = 'attendance' | 'forecast';
+
+export function parseReportForm(body: string, report: Report) {
+  const kind = 'choirgenius.event_type';
+  const formId =
+    report === 'attendance'
+      ? 'g4event_attendance_grid_report_filter'
+      : 'g4event_attendance_grid_forecast_report_filter';
+  const form = single(
+    elements(
+      html(body, kind),
+      (node) =>
+        node.tagName === 'form' &&
+        attr(node, 'id') === formId.replaceAll('_', '-'),
+    ),
+    kind,
+    'filter',
+  );
+  const hidden = new URLSearchParams();
+  for (const key of ['form_build_id', 'form_token', 'form_id']) {
+    const input = single(
+      elements(
+        form,
+        (node) =>
+          node.tagName === 'input' &&
+          attr(node, 'type') === 'hidden' &&
+          attr(node, 'name') === key,
+      ),
+      kind,
+      key,
+    );
+    const value = attr(input, 'value');
+    if (!value || (key === 'form_id' && value !== formId)) invalid(kind, key);
+    hidden.set(key, value);
+  }
+  function options(name: string) {
+    const select = single(
+      elements(
+        form,
+        (node) => node.tagName === 'select' && attr(node, 'name') === name,
+      ),
+      kind,
+      name,
+    );
+    return elements(select, (node) => node.tagName === 'option');
+  }
+  if (
+    !options('sets[]').some(
+      (node) => attr(node, 'value') === 'g4account::public::public',
+    )
+  )
+    invalid(kind, 'sets');
+  const types = new Map<string, string>();
+  for (const option of options('event_type[]')) {
+    const id = attr(option, 'value');
+    const name = text(option);
+    if (!id || !/^\d{1,512}$/u.test(id) || !name || types.has(id))
+      invalid(kind, 'options');
+    types.set(id, name);
+  }
+  if (!types.size) invalid(kind, 'options');
+  return { hidden, types };
+}
+
 export interface CatalogTerm {
   id: string;
   name: string;
@@ -689,10 +757,13 @@ function inputValue(
 }
 
 export function parseCatalog(
-  vocabulary: Vocabulary,
+  vocabulary: Vocabulary | 'event_type',
   body: string,
 ): CatalogTerm[] {
-  const kind = catalogKinds[vocabulary];
+  const kind =
+    vocabulary === 'event_type'
+      ? 'choirgenius.event_type'
+      : catalogKinds[vocabulary];
   const { headers, rows } = table(body, kind, ['Name', 'Operations']);
 
   const firstCell = rows[0]?.[0];

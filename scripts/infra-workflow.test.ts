@@ -14,10 +14,11 @@ function matches(pattern: RegExp): unknown {
 
 const infra = mapping('jobs', 'infra');
 
-test('infra runs for every PR and push to main without cloud credentials', () => {
+test('infra runs for every PR, merge group, and push to main without cloud credentials', () => {
   expect(ci.errors).toEqual([]);
   expect(mapping('on')).toEqual({
     pull_request: null,
+    merge_group: { types: ['checks_requested'] },
     push: { branches: ['main'] },
   });
   expect(mapping('permissions')).toEqual({ contents: 'read' });
