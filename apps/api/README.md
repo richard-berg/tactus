@@ -93,7 +93,7 @@ interface RequestContext {
 
 It doesn't depend on Hono. #144 adds organization context, and #59 with time travel.
 
-For #144, build one [`createPermissions` checker](../../packages/commands/src/permissions/checker.ts) in the request's tenant transaction. Supply the result of `actorOrgPersonId`, a wall-clock instant, `defaultResolver` and the redacting logger. Reserve the time-travel clock for domain reads. Keep the checker local to this actor and transaction. #159 supplies the checker only. Routes and `RequestContext` wiring follow separately.
+For #144, build one [`createPermissions` checker](../../packages/commands/src/permissions/checker.ts) in the request's tenant transaction. Supply the result of `actorOrgPersonId`, a wall-clock instant, `defaultResolver` and the redacting logger. Reserve the time-travel clock for domain reads. Keep the checker local to this actor and transaction. #144 puts `Permissions` on `RequestContext` for route checks. Writes go through `runCommand`, which checks authorization again inside the write transaction at `HandlerContext.now` (#160, #161). Never reuse a request's cached answers for a command.
 
 Use the target rules in [domain model §5](../../docs/domain-model.md#5-groups-positions-roles-audiences). A scoped section leader can read event attendance across the choir. Check the affected person before allowing edits or revealing notes or leave reasons. Personal profile fields still require `admin:read` (W6), and sensitive custom fields remain admin-only (C11).
 

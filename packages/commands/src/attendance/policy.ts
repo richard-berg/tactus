@@ -42,7 +42,7 @@ import {
   CommandNotFound,
   CommandRejected,
 } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 
 const {
@@ -189,7 +189,7 @@ export const configureAttendancePolicyCommand = defineCommand({
   type: 'attendance_policy.configure',
   scope: 'org',
   input: ConfigureAttendancePolicyInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: configureAttendancePolicy,
 });
 

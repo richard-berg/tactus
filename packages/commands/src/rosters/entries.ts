@@ -19,7 +19,7 @@ import { SetRosterStateInput, type RosterCategory } from '@tactus/domain';
 import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { changeRosterState } from '../permissions/schedule.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findProduction } from '../schedule/shared.ts';
 import { requireOrgPerson } from '../structure/shared.ts';
@@ -185,7 +185,7 @@ export const setRosterStateCommand = defineCommand({
   scope: 'org',
   input: SetRosterStateInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: changeRosterState,
   handler: setRosterState,
 });
 

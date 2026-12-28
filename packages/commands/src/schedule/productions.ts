@@ -24,7 +24,11 @@ import {
 } from '../custom-fields/validate.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import {
+  addProduction,
+  editProduction,
+  changeProductionState,
+} from '../permissions/schedule.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findEnsemble } from '../structure/shared.ts';
 import { findProduction, requireSeason } from './shared.ts';
@@ -84,7 +88,7 @@ export const createProductionCommand = defineCommand({
   scope: 'org',
   input: CreateProductionInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: addProduction,
   handler: createProduction,
 });
 
@@ -186,7 +190,7 @@ export const updateProductionCommand = defineCommand({
   type: 'production.update',
   scope: 'org',
   input: UpdateProductionInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: editProduction,
   handler: updateProduction,
 });
 
@@ -241,6 +245,6 @@ export const transitionProductionCommand = defineCommand({
   scope: 'org',
   input: TransitionProductionInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: changeProductionState,
   handler: transitionProduction,
 });

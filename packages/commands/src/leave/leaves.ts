@@ -25,7 +25,11 @@ import { writeLeaveMark } from '../attendance/marks.ts';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import {
+  decideLeave,
+  requestOwnOrManageLeave,
+  withdrawOwnOrManageLeave,
+} from '../permissions/participation.ts';
 import { tenantOf } from '../people/profile.ts';
 import { postgresError } from '../pg-error.ts';
 import { requireOrgPerson } from '../structure/shared.ts';
@@ -212,7 +216,7 @@ export const requestLeaveCommand = defineCommand({
   scope: 'org',
   input: RequestLeaveInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: requestOwnOrManageLeave,
   handler: requestLeave,
 });
 
@@ -237,7 +241,7 @@ export const approveLeaveCommand = defineCommand({
   scope: 'org',
   input: LeaveIdInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: decideLeave,
   handler: approveLeave,
 });
 
@@ -290,7 +294,7 @@ export const denyLeaveCommand = defineCommand({
   type: 'leave.deny',
   scope: 'org',
   input: LeaveIdInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: decideLeave,
   handler: denyLeave,
 });
 
@@ -315,7 +319,7 @@ export const withdrawLeaveCommand = defineCommand({
   type: 'leave.withdraw',
   scope: 'org',
   input: LeaveIdInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: withdrawOwnOrManageLeave,
   handler: withdrawLeave,
 });
 

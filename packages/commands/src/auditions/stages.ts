@@ -13,7 +13,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { rejectTakenName } from '../structure/shared.ts';
 
@@ -89,7 +89,7 @@ export const createAuditionStageDefCommand = defineCommand({
   scope: 'org',
   input: CreateAuditionStageDefInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: createAuditionStageDef,
 });
 
@@ -170,6 +170,6 @@ export const updateAuditionStageDefCommand = defineCommand({
   type: 'audition_stage_def.update',
   scope: 'org',
   input: UpdateAuditionStageDefInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: updateAuditionStageDef,
 });
