@@ -35,6 +35,7 @@ function buildFixture(
   pool: AppDeps['pool'],
   clock: FixedClock,
   mail = createRecordingMailProvider(),
+  appOrigin = 'https://tactus.test',
 ) {
   const logs = captureLogs();
   const logger = createLogger({
@@ -52,7 +53,7 @@ function buildFixture(
     logger,
     pool,
     mail,
-    appOrigin: 'https://tactus.test',
+    appOrigin,
     auth: {
       secret: randomBytes(32).toString('hex'),
       mailFrom: {
@@ -66,7 +67,7 @@ function buildFixture(
   return { app, clock, logger, logs, mail, pool, deps };
 }
 
-export function setup() {
+export function setup(appOrigin = 'https://tactus.test') {
   return buildFixture(
     {
       connect() {
@@ -74,15 +75,23 @@ export function setup() {
       },
     },
     new FixedClock(Temporal.Instant.from(FIXED_INSTANT)),
+    undefined,
+    appOrigin,
   );
 }
 
 export function setupWithDb(
   freshDb: { appPool(): Pool },
   mail = createRecordingMailProvider(),
+  appOrigin = 'https://tactus.test',
 ) {
   const pool = freshDb.appPool();
-  const fixture = buildFixture(pool, new FixedClock(SYNTHETIC_NOW), mail);
+  const fixture = buildFixture(
+    pool,
+    new FixedClock(SYNTHETIC_NOW),
+    mail,
+    appOrigin,
+  );
   registerAuthFixture(fixture.app, fixture.deps);
   return { ...fixture, pool };
 }
@@ -168,6 +177,13 @@ export function mountFixtures(
   app: OpenAPIHono<AppEnv>,
   hooks: { onContext?: (ctx: RequestContext) => void } = {},
 ): void {
+  app.get('/api/v1/fixtures/cache', (c) =>
+    c.text('fixture', 200, {
+      'Content-Security-Policy': "default-src 'self'",
+      'Cache-Control': 'public, max-age=60',
+      'X-Powered-By': 'fixture',
+    }),
+  );
   app.openapi(nested, (c) => c.json({ ok: true }, 200));
   app.openapi(thing, (c) => c.json({ id: c.req.valid('param').id }, 200));
   app.get('/api/v1/fixtures/throw', () => {
@@ -198,7 +214,12 @@ export function request(path: string, init?: RequestInit): Request {
 export function jsonPost(path: string, body: unknown): Request {
   return request(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(path.startsWith('/api/v1/auth/')
+        ? { 'Sec-Fetch-Site': 'same-origin' }
+        : {}),
+    },
     body: JSON.stringify(body),
   });
 }

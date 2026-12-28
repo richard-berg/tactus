@@ -13,6 +13,11 @@
       "@tactus/source": "./src/fixtures/index.ts",
       "types": "./dist/fixtures/index.d.ts",
       "default": "./dist/fixtures/index.js"
+    },
+    "./stack": {
+      "@tactus/source": "./src/stack.ts",
+      "types": "./dist/stack.d.ts",
+      "default": "./dist/stack.js"
     }
   },
   "scripts": {

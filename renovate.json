@@ -17,10 +17,12 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Postgres image for database tests (packages/test-db)",
-      "managerFilePatterns": ["/^packages/test-db/src/global-setup\\.ts$/"],
+      "description": "Postgres and Mailpit images for tests (packages/test-db)",
+      "managerFilePatterns": [
+        "/^packages/test-db/src/(global-setup|stack)\\.ts$/"
+      ],
       "matchStrings": [
-        "'(?<depName>postgres):(?<currentValue>[^@']+)@(?<currentDigest>sha256:[a-f0-9]{64})'"
+        "'(?<depName>postgres|axllent/mailpit):(?<currentValue>[^@']+)@(?<currentDigest>sha256:[a-f0-9]{64})'"
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"

@@ -22,7 +22,7 @@ Every write goes through a command; there are no exceptions (imports, seeds, and
    - Domain codes for constraints: catch with `isUniqueViolation()` from `src/pg-error.ts`.
    - **No-op**: if nothing changes, write nothing, emit nothing, and return (for example `{ changed: false }`).
    - Emit an event for every real write: `await tx.emit({ type: 'thing.created', thingId: id })`.
-4. **Definition:** `export const doThingCommand = defineCommand({ type: 'thing.do', scope: 'org', input: DoThingInput, authorize: …, handler: doThing })`. Use the `authorize` the spec names; until #118 lands, product commands use `operatorOnly`. Add `system: [...]` only if the spec lists system purposes.
+4. **Definition:** `export const doThingCommand = defineCommand({ type: 'thing.do', scope: 'org', input: DoThingInput, authorize: …, handler: doThing })`. Use the settled authorization policy, including any org and group scope. Reserve `operatorOnly` for operator commands. Allow system purposes only when explicitly authorized.
 5. **Register:** export from `src/<area>/index.ts` and add it to that area's `…Commands` list, which `src/registry.ts` spreads. The structure test fails if you forget.
 6. **Tests** in `src/<area>/<thing>.test.ts`: see skill `tactus-tests`. At minimum:
    - The happy path (state plus exactly the expected events).

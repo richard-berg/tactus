@@ -25,4 +25,4 @@ A local binding named `Date` (an import, a parameter, a class) is not the global
 
 ## Exceptions
 
-Some libraries hand you a `Date` (database drivers, for example). Convert at that boundary in a small adapter, and add the adapter's path to `DATE_ADAPTERS` in the root [`eslint.config.js`](../../../../eslint.config.js). The list starts empty, and each addition needs the operator's review. The adapter still may not read the clock: `tactus/no-system-clock` stays on.
+Some libraries hand you a `Date` (database drivers, for example). Convert at that boundary in a small adapter, and add the adapter's path to `DATE_ADAPTERS` in the root [`eslint.config.js`](../../../../eslint.config.js). Review each addition for the minimum necessary scope. The adapter still may not read the clock: `tactus/no-system-clock` stays on.

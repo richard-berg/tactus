@@ -18,13 +18,7 @@
     "format:check": "prettier --check .",
     "verify": "node scripts/verify.ts",
     "infra:check": "node scripts/infra-check.ts",
-    "check:migrations": "node scripts/check-migrations.ts",
-    "pi:usage": "node scripts/pi-usage.ts",
-    "claude:usage": "node scripts/claude-usage.ts",
-    "pi:runs": "node scripts/pi-runs.ts",
-    "agent:merge": "node scripts/agent-merge.ts",
-    "deep-review": "node scripts/deep-review.ts",
-    "drive": "bash scripts/drive.sh"
+    "check:migrations": "node scripts/check-migrations.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

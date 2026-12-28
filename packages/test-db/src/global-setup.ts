@@ -106,17 +106,30 @@ async function bootstrap(
   return config;
 }
 
-export default async function setup(
-  project: TestProject,
-): Promise<() => Promise<void>> {
+export async function startCluster() {
   const container = await startPostgres();
   try {
-    project.provide('tactusTestDb', await bootstrap(container));
+    return {
+      config: await bootstrap(container),
+      stop: async () => {
+        await container.stop();
+      },
+    };
   } catch (error) {
     await container.stop();
     throw error;
   }
-  return async () => {
-    await container.stop();
-  };
+}
+
+export default async function setup(
+  project: TestProject,
+): Promise<() => Promise<void>> {
+  const { config, stop } = await startCluster();
+  try {
+    project.provide('tactusTestDb', config);
+    return stop;
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }

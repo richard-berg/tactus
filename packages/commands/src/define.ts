@@ -47,6 +47,7 @@ export interface CommandDefinition<
   readonly [COMMAND]: true;
   readonly type: T;
   readonly scope: CommandScope;
+  readonly wipeIsolation?: true;
   readonly input: z.ZodType<I>;
   /** Runs inside the transaction, after the session context is set. Throw `CommandForbidden` to refuse. */
   authorize(tx: CommandTx<E>, ctx: HandlerContext, input: I): Promise<void>;
@@ -65,6 +66,8 @@ export interface CommandSpec<
 > {
   type: T;
   scope: CommandScope;
+  /** Org wipes need a single snapshot from the start of the transaction. */
+  wipeIsolation?: true;
   input: z.ZodType<I>;
   authorize(tx: CommandTx<E>, ctx: HandlerContext, input: I): Promise<void>;
   handler(tx: CommandTx<E>, ctx: HandlerContext, input: I): Promise<O>;
@@ -92,6 +95,9 @@ export function defineCommand<
     throw new TypeError(
       'command type must be <area>.<verb> in lower snake case',
     );
+  }
+  if (spec.wipeIsolation && spec.scope !== 'org') {
+    throw new TypeError('wipe isolation requires an org command');
   }
   const system = Object.freeze([...(spec.system ?? [])]);
   if (!system.every(isSystemPurpose)) {

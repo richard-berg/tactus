@@ -157,7 +157,7 @@ async function fixture(
   const session = (cookie?: string, method = 'GET') =>
     app.request(SESSION, {
       method,
-      headers: cookie ? { cookie } : {},
+      headers: cookie ? { cookie, 'Sec-Fetch-Site': 'same-origin' } : {},
     });
 
   async function issue(email = LOGIN) {

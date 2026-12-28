@@ -4,6 +4,7 @@ import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import type { z } from 'zod';
 import type { ConnectorContext } from '../../framework/connector.ts';
 import { ImportError } from '../../framework/import-error.ts';
+import { parseReportForm, type Report } from './parser.ts';
 
 type Context = ConnectorContext<
   z.output<typeof ChoirGeniusConfig>,
@@ -24,10 +25,23 @@ export type ChoirGeniusSessionContext = Pick<
  */
 export interface ChoirGeniusSession {
   accounts(fields: URLSearchParams): Promise<string>;
-  vocabulary(name?: 'label' | 'subgroup' | 'voice_part'): Promise<string>;
+  vocabulary(
+    name?: 'label' | 'subgroup' | 'voice_part' | 'event_type',
+  ): Promise<string>;
+  reportTypes(report: Report): Promise<ReadonlyMap<string, string>>;
+  exportGrid(
+    report: Report,
+    typeId: string,
+    start: string,
+    end: string,
+  ): Promise<string>;
   profile(uid: string): Promise<string>;
 }
 
+const REPORTS = {
+  attendance: '/report/attendance_grid_report',
+  forecast: '/report/attendance_grid_forecast_report',
+};
 const LOGIN = '/user/login';
 const LOGOUT = '/user/logout';
 const ACCOUNTS = '/g4datatables_ajax_data_router';
@@ -356,8 +370,9 @@ async function discard(response: Response): Promise<void> {
 async function readBody(
   response: Response,
   signal: AbortSignal,
+  limit: number,
 ): Promise<string> {
-  if (Number(response.headers.get('content-length')) > MAX_BYTES) {
+  if (Number(response.headers.get('content-length')) > limit) {
     await discard(response);
     throw new ImportError('too_large');
   }
@@ -384,7 +399,7 @@ async function readBody(
       }
 
       bytes += chunk.value.byteLength;
-      if (bytes > MAX_BYTES) throw new ImportError('too_large');
+      if (bytes > limit) throw new ImportError('too_large');
 
       try {
         parts.push(decoder.decode(chunk.value, { stream: true }));
@@ -439,6 +454,10 @@ async function wait(ctx: ChoirGeniusSessionContext, ms: number): Promise<void> {
 }
 
 class Session {
+  private readonly forms = new Map<
+    Report,
+    ReturnType<typeof parseReportForm>
+  >();
   private readonly jar: CookieJar;
   private readonly origin: string;
   private lastStart: number | undefined;
@@ -539,7 +558,13 @@ class Session {
         consumed = true;
 
         try {
-          text = await readBody(response, this.ctx.signal);
+          const grid =
+            body !== undefined && Object.values(REPORTS).includes(path);
+          text = await readBody(
+            response,
+            this.ctx.signal,
+            grid ? 32 * 1024 * 1024 : MAX_BYTES,
+          );
         } catch (error) {
           checkSignal(this.ctx.signal);
           throw transportError(error);
@@ -655,13 +680,28 @@ class Session {
     this.authenticated = true;
   }
 
-  private async data(path: string, body?: string): Promise<string> {
+  private async form(report: Report) {
+    const current = this.forms.get(report);
+    if (current) return current;
+    const parsed = parseReportForm(await this.data(REPORTS[report]), report);
+    this.forms.set(report, parsed);
+    return parsed;
+  }
+
+  private async data(
+    path: string,
+    body?: string | (() => Promise<string>),
+  ): Promise<string> {
     for (;;) {
       checkSignal(this.ctx.signal);
 
       if (!this.authenticated) throw new ImportError('auth_failed');
 
-      const reply = await this.request('data', path, body);
+      const reply = await this.request(
+        'data',
+        path,
+        typeof body === 'function' ? await body() : body,
+      );
 
       const expired =
         (reply.location !== undefined && isLoginUrl(reply.location)) ||
@@ -674,6 +714,7 @@ class Session {
 
         this.renewed = true;
         this.jar.clear();
+        this.forms.clear();
         await this.login();
         continue;
       }
@@ -689,7 +730,7 @@ class Session {
    * Serialize complete logical operations, including body consumption,
    * backoff and renewal. Concurrent callers cannot race a re-login.
    */
-  private enqueue(work: () => Promise<string>): Promise<string> {
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
     if (this.closed) return Promise.reject(unexpected());
 
     const result = this.tail.then(work).catch((error: unknown) => {
@@ -707,6 +748,24 @@ class Session {
 
   api(): ChoirGeniusSession {
     return {
+      reportTypes: (report) =>
+        this.enqueue(async () => (await this.form(report)).types),
+      exportGrid: (report, typeId, start, end) =>
+        this.enqueue(() =>
+          // Rebuild the POST after reauthentication with fresh hidden fields.
+          this.data(REPORTS[report], async () => {
+            const { hidden, types } = await this.form(report);
+            if (!types.has(typeId)) throw unexpected();
+            const fields = new URLSearchParams(hidden);
+            fields.set('sets[]', 'g4account::public::public');
+            fields.set('show_all_events', '1');
+            fields.set('event_type[]', typeId);
+            fields.set('range_start[date]', start);
+            fields.set('range_end[date]', end);
+            fields.set('export', 'Export');
+            return fields.toString();
+          }),
+        ),
       vocabulary: (name) =>
         this.enqueue(() =>
           this.data(
@@ -757,7 +816,7 @@ class Session {
  *     // Caller owns paging, profile parsing and snapshot writes.
  *   })
  *
- * The guarded client should also enforce an 8 MiB decoded-body limit.
+ * The guarded client should also enforce decoded-body limits of 32 MiB for CSV and 8 MiB otherwise.
  * This adapter independently enforces it for injected implementations.
  */
 export async function withChoirGeniusSession<T>(

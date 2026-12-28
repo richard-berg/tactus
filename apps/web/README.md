@@ -19,6 +19,12 @@ Only `VITE_TACTUS_*` variables reach the bundle, and none of them may be secret.
 
 `src/main.tsx` is the only place that creates the `SystemClock`, the `QueryClient`, the API client, and the router; `src/structure.test.ts` enforces it. Components get them from `AppProviders`: `useClock()` for the time, `useApi()` for the API.
 
+## Sign-in
+
+The email form at `/sign-in` always advances to the same code step for known and unknown accounts. Only the router's in-memory sign-in state holds the typed address. Reloading `/sign-in/code` starts over with the same return path. The API owns the HttpOnly cookie.
+
+Give every protected route `beforeLoad: requireSession`. The guard uses `sessionQuery(api)`, treating 401 as a missing session. It redirects to sign-in with the current path and search in `next`. Pass any return destination through `safeNext()` to reject external URLs, controls, malformed escapes and ambiguous slashes. The shared client's middleware clears the query cache and returns to sign-in on a later 401. Sign-out and successful sign-in also clear the cache before navigation.
+
 ## Adding a route
 
 1. Write the page in `src/routes/`.
@@ -51,6 +57,8 @@ A build with `VITE_TACTUS_PSEUDO_LOCALE=true` also supports `en-XA`, an accented
 
 `e2e/stack.ts` starts the real API (`apps/api/src/main.ts`), with its log in `test-results/api.log`, and `vite preview` in front of it. Chromium runs at 1280×800 and 390×844, each light and dark.
 
+The stack uses a fresh migrated Postgres database and Mailpit. The API gets only the app URL, and `e2e/seed.ts` uses `seed(migratorUrl)` to create a synthetic operator. Workers do not run. Use `messagesTo(address)` before sending and pass its count as `latestCode(address, {after})` to wait for the next captured code. The projects run one at a time because only the newest code for an account works.
+
 Import `test` from `e2e/fixtures.ts`:
 
 - Every test fails on a CSP violation, console error, or uncaught exception. A test that causes one on purpose adds a pattern to `problems.expected`.
@@ -61,4 +69,6 @@ CI's `e2e` job uploads `test-results/` as an artifact.
 
 ## Content security policy
 
-The preview server sends the provisional strict policy in `e2e/csp.ts`, including `style-src 'self'` and enforced Trusted Types. A dependency that injects `<style>` elements or needs `eval` fails the tests. The production policy and headers are #25's, which replaces that file.
+[security-headers.ts](security-headers.ts) defines the production policy. Vite emits `dist/_headers` for static delivery. End-to-end tests run the production build through `vite preview` with the same headers. Trusted Types and `style-src 'self'` are enforced there. The development server omits the policy because hot reload injects inline scripts.
+
+To add an origin, edit only the directive that needs it in `SPA_CSP`, update the directive contract test and explain the change in the PR. Relaxing browser trust boundaries requires operator review (ADR-020).

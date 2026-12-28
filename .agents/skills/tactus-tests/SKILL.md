@@ -9,8 +9,8 @@ Reference: `packages/test-db/README.md`. Canonical example: `packages/commands/s
 
 ## Rules
 
-- **One test per acceptance criterion**, named after it, so a reader can match the spec line to the test.
-- **If the spec ships failing tests** (a hardened spec), they are the contract. Make them pass. **Never weaken, skip, or delete a provided test.** If one seems wrong, stop and ask.
+- Cover every applicable acceptance criterion. Give tests names that identify the behavior.
+- Preserve the intended contract. Update existing tests where useful, explain expectation changes and have them reviewed independently. Never weaken or skip checks to obtain a pass.
 - Database tests never skip. If Docker isn't available, report that; don't mock the database.
 - Use the **synthetic fixtures** from `@tactus/test-db/fixtures` (`ORG_A`, `ORG_B`, `seedOrgs`, `seedStructure`, `seedSchedule`, `seedRosters`, `seedAttendance`, …). Never real names, emails, or Cantori data.
 - Fixed IDs are literal UUIDv7 strings such as `'01920000-0000-7000-8000-000000007f02'`; fixed times come from a `FixedClock`.

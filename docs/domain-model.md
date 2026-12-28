@@ -660,7 +660,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 13. Seasons don't overlap within an org.
     - The tests (2026-11, #31) are "invariant 13: seasons" in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts) (the `season_no_overlap` exclusion constraint) and the `season_overlap` rejections in [`packages/commands/src/structure/structure.test.ts`](../packages/commands/src/structure/structure.test.ts).
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
-15. Wipe-and-reimport is rejected for a `live` org. The guard #128 uses is `requireEvaluation()` (#58).
+15. Wipe-and-reimport is rejected for a `live` org. Both `requireEvaluation()` (#58) and the database function `tactus_purge_org_history()` check and lock the evaluation org (#128).
 16. Every command fails while a time-travel instant is set.
     - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock. The end-to-end tests are #59's.
 17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule). Better Auth's internal reads are a documented library exception (ADR-009).
@@ -686,7 +686,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 37. LedgerEntries are never updated or deleted, except by tenant purge or person purge. An entry can be reversed at most once.
 38. With a tenant set, the app role can't read or write another org's rows, even with a query that omits `org_id` (forced RLS).
     - The test (2026-10, #21) is the isolation suite in [`packages/test-db/src/rls.test.ts`](../packages/test-db/src/rls.test.ts), which runs as `tactus_app` against synthetic tables created with the generated DDL plus FORCE.
-39. Every insert, update, or delete of a row in a `public` table writes exactly one audit row in the same transaction. Audit rows are never updated or deleted except by purge.
+39. Every insert, update, or delete of a row in a `public` table writes exactly one audit row in the same transaction. Audit rows are never updated or deleted except by purge (the wipe of an evaluation org, #128, is a purge).
+    - A [wipe](../packages/commands/src/wipe.test.ts) deletes an evaluation org's purge-table rows, domain events and their audit history in one transaction, without changing any other org (NEW-52a-1 in #128).
     - The tests (2026-11, #27) are the capture and append-only suites in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts), plus `checkAuditCoverage()` on the migrated template.
 40. A write without `tactus.now`, or an app-role write without an actor, fails.
     - The test (2026-11, #27) is the fail-closed suite in [`packages/test-db/src/audit.test.ts`](../packages/test-db/src/audit.test.ts).

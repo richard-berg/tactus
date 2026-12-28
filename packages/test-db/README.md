@@ -6,6 +6,10 @@ Docker must be running. Without it, setup fails with a hint; database tests neve
 
 For a whole org's worth of data, written through the command layer, use the synthetic org generator, [`@tactus/synthetic`](../synthetic/README.md).
 
+## Non-Vitest harnesses
+
+Import `startTestStack()` from `@tactus/test-db/stack` for a new migrated cluster with `appUrl`, `migratorUrl`, and an async `stop()` to await in a finally block. Use `withTestMigrator(migratorUrl, async (db, schema) => …)` for synthetic fixtures. It sets `tactus.now` and closes the connection after the transaction.
+
 ## Opt in
 
 Add it as a devDependency (`"@tactus/test-db": "workspace:*"`), then give the package its own `vitest.config.ts` and drop `--config ../../vitest.config.ts` from its `test` script:

@@ -14,7 +14,7 @@ export class HealthError extends Error {
 }
 
 /** A proxy or the edge can answer with anything, so check before trusting the type. */
-function isProblem(body: unknown): body is Problem {
+export function isProblem(body: unknown): body is Problem {
   return (
     typeof body === 'object' &&
     body !== null &&

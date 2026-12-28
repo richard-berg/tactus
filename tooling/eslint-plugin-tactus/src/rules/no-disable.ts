@@ -15,7 +15,7 @@ export default createRule({
     schema: [],
     messages: {
       disable:
-        "Don't turn off tactus/* rules inline. If this code is a legitimate exception, add its path to the overrides in eslint.config.js, where the operator reviews it.",
+        "Don't turn off tactus/* rules inline. If this code is a legitimate exception, add its path to the overrides in eslint.config.js and justify its scope during independent review.",
       disableAll:
         'A blanket eslint-disable also turns off the tactus/* rules. Name the rules you mean to disable.',
     },

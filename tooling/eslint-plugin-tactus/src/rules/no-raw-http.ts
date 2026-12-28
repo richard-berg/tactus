@@ -73,7 +73,7 @@ export default createRule<MessageIds, Options>({
     defaultOptions: [{ infrastructureModules: [] }],
     messages: {
       infrastructureSdk:
-        "'{{module}}' opens its own connections, past the guarded HTTP client. It's allowed only for an operator-configured infrastructure endpoint, by adding it to infrastructureModules in eslint.config.js, where the operator reviews it (ADR-021).",
+        "'{{module}}' opens its own connections, past the guarded HTTP client. It's allowed only for an operator-configured infrastructure endpoint, by adding it to infrastructureModules in eslint.config.js after reviewing the trust boundary (ADR-021).",
       rawHttp:
         '{{api}} makes network requests directly. Use the guarded HTTP client (packages/http-guard), which blocks private, link-local, and metadata-server addresses (ADR-021).',
       untracked:

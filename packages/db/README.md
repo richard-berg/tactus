@@ -16,7 +16,7 @@ Run these from the repo root.
 
 In code, `migrate(client, clock)` applies pending migrations through the given `pg` client and rejects if one fails. Applied migrations are recorded in `drizzle.__drizzle_migrations`, so running it again does nothing. For the run it sets the session's `tactus.now` to `clock.now()`, so any row a migration writes is audited at that one instant, and clears it afterward (see [Audit trail](#audit-trail)). `db:migrate` passes the `SystemClock`. The test harness ([`@tactus/test-db`](../test-db)) uses it, with a `FixedClock`, to build its template database.
 
-`migrations/` needs the operator's review (CODEOWNERS). Don't edit a migration once it's merged; add a new one. [`src/schema.test.ts`](src/schema.test.ts) fails when the schema has changes that no migration covers.
+Review compatibility, lock duration and data integrity for each migration. Don't edit a migration once it's merged; add a new one. [`src/schema.test.ts`](src/schema.test.ts) fails when the schema has changes that no migration covers.
 
 ## Declaring tables
 
@@ -204,7 +204,7 @@ Tests use synthetic credentials and a restricted admin in the disposable Postgre
 
 ### Adding a table
 
-1. Declare it with `tenantTable()` or `globalTable()` in [`src/schema`](src/schema).
+1. Declare it with `tenantTable()` or `globalTable()` in [`src/schema`](src/schema). For each tenant table, add its `WIPE_POLICY` entry in [src/purge.ts](src/purge.ts).
 2. Run `pnpm --filter @tactus/db db:generate`. For a tenant table, the migration enables RLS and creates `tenant_isolation`.
 3. Run `pnpm --filter @tactus/db db:generate --custom --name <table>_rls_audit` for a tenant table, or `--name <table>_audit` for a global one (2026-11, #27; this replaces #21's `<table>_force_rls`). Put the audit triggers in it, and for a tenant table, FORCE:
 
@@ -249,6 +249,16 @@ All five return one message per problem; an empty array means all is well.
 - `checkAuditCoverage(client)` checks the audit trail; see [Audit trail](#audit-trail).
 - `checkCommandLayer(client)` checks the command layer's catalog; see [Domain events](#domain-events).
 - `checkTimeRangeCoverage(client)` checks every time-ranged fact table; see [Time-ranged facts](#time-ranged-facts).
+
+## Wiping an org's data
+
+A command that orchestrates a re-import opts into `wipeIsolation: true` and calls `wipeOrgData(tx, orgId, { keepRows })` from `@tactus/commands`, then emits its event in the same transaction. Calling the operation after emitting an event for this tenant is a command misuse, since purging that event would leave its post-handler hooks queued. The operation verifies the current tenant and calls `requireEvaluation()`, holding the org row `FOR SHARE` through commit. The command begins at `REPEATABLE READ`. This keeps the state and history deletes on one snapshot, so rows inserted concurrently keep their events and audit records. Concurrent changes may raise a serialization failure. Retry the whole command in a new transaction after rechecking its prerequisites. Keep the linked admins and their required references by supplying their IDs under the SQL table names in `keepRows`. The caller must select those IDs.
+
+Every new tenant table needs an entry in [WIPE_POLICY](src/purge.ts). Use `'purge'` for rows to delete and `'keep'` for rows and history to preserve. The import profile, sources, decisions and runs survive, along with policy bindings. The form `{ keep: true, clear: ['help_position_id', 'leave_attendance_value_id'] }` clears nullable references in org settings before deleting parents. The schema check rejects missing policies, uncleared references, non-null clear columns and cycles between purge tables.
+
+The app role locks retained rows with cascading references and rejects a wipe that would delete them. It deletes children before parents under forced RLS. A retained row with an ordinary reference to a deleted parent fails with `23503`. Any error rolls back the whole transaction. A row kept by ID in a purge table retains its state only. History retention follows the table's policy.
+
+Only the history step needs owner privileges. The app can execute `tactus_purge_org_history(uuid, text[])` directly, so the function independently checks the tenant and locks the evaluation org. It deletes domain events first, then audit history for tables outside the keep list, including the audit of its own event deletion. The guard allows only a migrator row delete on `audit_log` matching both the tenant and the transaction-local `tactus.purge_org` marker, which the function clears before returning. A migrator login can also set the marker directly. This role already owns the tables and can disable triggers. Keep migrator credentials out of the app.
 
 ## Audit trail
 
@@ -304,12 +314,12 @@ Both privileges and triggers enforce it, so either one alone is enough:
 
 - `tactus_app` has only `SELECT` on `audit_log`, and nothing on `global_audit_log`. Audit rows come only from the trigger.
 - `tactus_audit()` is `SECURITY DEFINER`, owned by `tactus_migrator`, with `search_path = ''` and every name schema-qualified. `EXECUTE` is revoked from `PUBLIC`; firing a trigger doesn't check it.
-- The migrator owns the audit tables but has revoked its own `UPDATE`, `DELETE`, and `TRUNCATE`. If it grants them back, the `audit_immutable` (row) and `audit_immutable_truncate` (statement) triggers still raise `P0001`.
+- The migrator revoked its own `UPDATE` and `TRUNCATE` on both audit tables and `DELETE` on `global_audit_log`. Its `DELETE` on `audit_log` is subject to the wipe guard above. If it grants them back, the `audit_immutable` (row) and `audit_immutable_truncate` (statement) triggers still raise `P0001`.
 - `TRUNCATE` skips row triggers, so every audited table's `audit_no_truncate` trigger blocks it. The app never has `TRUNCATE` anyway.
 - `tactus_app` owns nothing, so it can't disable or drop the triggers.
 - **Limit:** like RLS, this guards against buggy code, not a compromised app, which could set a false actor, request ID, or `tactus.now`. The trail is complete and append-only, not authenticated.
 
-The purge paths, history reads, and per-table exemptions are later tasks.
+The remaining purge paths, history reads, and per-table exemptions are later tasks.
 
 ### `checkAuditCoverage()`
 
@@ -318,7 +328,7 @@ The purge paths, history reads, and per-table exemptions are later tasks.
 - A table in `public` (ordinary or partitioned), other than the audit tables, without an enabled `audit` trigger that is exactly `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW EXECUTE FUNCTION public.tactus_audit()`, with no arguments, `WHEN` clause, or `UPDATE OF` columns.
 - Such a table without an enabled `audit_no_truncate` trigger.
 - An audit table missing either enabled guard.
-- Any privilege `tactus_app` holds on the audit tables beyond `SELECT` on `audit_log`, including column privileges, and `UPDATE`, `DELETE`, or `TRUNCATE` held by `tactus_migrator`.
+- Any privilege `tactus_app` holds on the audit tables beyond `SELECT` on `audit_log`, including column privileges, and any deviation from the migrator grants above. The purge function must run as the migrator with an empty search path and execution restricted to its owner and the app.
 - A `tactus_audit()` that isn't `SECURITY DEFINER`, isn't owned by `tactus_migrator`, doesn't pin `search_path` to `''`, or is executable by `PUBLIC` or `tactus_app`.
 
 ## Domain events

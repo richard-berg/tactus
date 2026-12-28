@@ -12,7 +12,7 @@ Reference: `packages/db/README.md`, sections "Declaring tables", "Adding a table
 1. **Value lists first.** If a column holds an enum, add the list to `@tactus/domain` as `export const THINGS = ['a', 'b'] as const;` with `export type Thing = (typeof THINGS)[number];`, next to its area's code.
 2. **Declare the table** in `packages/db/src/schema/<area>.ts` with `tenantTable(name, columns, extra)` (org-scoped: almost always) or `globalTable()` (only for things outside any org). Export it from `src/schema/index.ts`.
    - Don't declare `org_id` or `id`; the helper adds them.
-   - Wrap **every** column: `dataClass('directory' | 'personal' | 'sensitive', text('x').notNull())`. Pick the class the spec names. If the spec doesn't name one, stop and ask.
+   - Wrap **every** column: `dataClass('directory' | 'personal' | 'sensitive', text('x').notNull())`. Use the established classification from the spec or ADR-017. Escalate any unsettled data exposure decision.
    - Times: use the Temporal column builders from the README ("Dates and times"), never Drizzle's `timestamp()`/`date()`.
    - References to tenant tables: `tenantForeignKey(t, { columns: [t.fooId], foreignTable: foo })` in `extra`. Never a plain `.references()`.
    - Indexes and uniques: `tenantIndex(t, name).on(…)`, `tenantUniqueIndex(t, name).on(…)`, or `tenantUnique(t, name).on(…)` (when it's the target of a composite FK).
@@ -36,9 +36,9 @@ Reference: `packages/db/README.md`, sections "Declaring tables", "Adding a table
 8. **Docs:** add the table under its area in `packages/db/README.md`, and add a "Built (date, #issue)" note in the matching section of `docs/domain-model.md`.
 9. `pnpm verify`. The schema test (`checkSchema`), `checkRlsCoverage`, and `checkAuditCoverage` run automatically and tell you what's missing.
 
-## Never
+## Migration safety
 
 - Never edit a landed migration or snapshot. To fix one, add a new migration.
-- Never read `packages/db/migrations/meta/*_snapshot.json`. It's thousands of generated lines; regenerate instead.
+- Regenerate snapshots with Drizzle. Inspect only relevant sections of the generated JSON.
 - Never add a permissive RLS policy, disable FORCE, or grant extra privileges.
-- If a rebase conflicts in migrations: delete *your* new migration files and journal entries, rebase, and run `db:generate` again.
+- When integrating a newer base conflicts with generated migrations, preserve landed history and regenerate only your unpublished migrations with `db:generate`.

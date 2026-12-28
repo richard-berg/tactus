@@ -1,16 +1,7 @@
-// Agent prompts and skills carry YAML frontmatter that Pi, Claude Code, and Copilot parse. An unquoted
-// value containing ": " or " #" is a YAML error (Pi: "Nested mappings are not allowed in compact
-// mappings") that silently drops the prompt or skill, so quote such values.
+// Unquoted YAML values containing a colon or hash can hide a domain guide.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-
-const DIRS = [
-  '.pi/prompts',
-  '.agents/skills',
-  '.claude/skills',
-  '.claude/agents',
-];
 
 function markdownFiles(dir: string): string[] {
   return readdirSync(dir, { recursive: true, encoding: 'utf8' })
@@ -38,7 +29,7 @@ test('flags unquoted values with ": " or " #", and allows quoted ones', () => {
   expect(unsafeLines('---\nname: a #b\n---\n')).toEqual(['name: a #b']);
 });
 
-test.each(DIRS.flatMap(markdownFiles))(
+test.each(markdownFiles('.agents/skills'))(
   '%s has parseable frontmatter',
   (file) => {
     expect(unsafeLines(readFileSync(file, 'utf8'))).toEqual([]);

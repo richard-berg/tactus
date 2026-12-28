@@ -8,7 +8,7 @@ export interface GoLiveGate {
 
 /**
  * Features that must ship before any org goes live (R8). The task that ships each one flips
- * `satisfied` in the same commit. This file is under CODEOWNERS review for that reason.
+ * `satisfied` in the same commit. Review each gate against the shipped feature before merge.
  */
 export const GO_LIVE_GATES: readonly GoLiveGate[] = [
   { id: 'notification_preferences', owner: '#88', satisfied: false },

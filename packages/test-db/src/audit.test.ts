@@ -879,7 +879,12 @@ describe('append-only (invariant 39)', () => {
         await expect(
           asTenant(migrator, ORG_A, () => migrator.query(statement)),
           statement,
-        ).rejects.toMatchObject({ code: INSUFFICIENT_PRIVILEGE });
+        ).rejects.toMatchObject({
+          code:
+            statement === 'delete from audit_log'
+              ? RAISE_EXCEPTION
+              : INSUFFICIENT_PRIVILEGE,
+        });
       }
     },
   );
@@ -1283,9 +1288,64 @@ describe('checkAuditCoverage() reports', () => {
       expected: [`global_audit_log: ${ROLES.app} has SELECT`],
     },
     {
-      name: 'tactus_migrator re-granting itself DELETE',
-      ddl: [`grant delete on audit_log to ${ROLES.migrator}`],
-      expected: [`audit_log: ${ROLES.migrator} has DELETE`],
+      name: 'the migrator lost the narrow wipe grant',
+      ddl: [`revoke delete on audit_log from ${ROLES.migrator}`],
+      expected: [`audit_log: ${ROLES.migrator} needs DELETE`],
+    },
+    {
+      name: 'migrator cannot hold update on audit_log',
+      ddl: ['grant update on audit_log to tactus_migrator'],
+      expected: ['audit_log: tactus_migrator has UPDATE'],
+    },
+    {
+      name: 'migrator cannot hold truncate on audit_log',
+      ddl: ['grant truncate on audit_log to tactus_migrator'],
+      expected: ['audit_log: tactus_migrator has TRUNCATE'],
+    },
+    {
+      name: 'the history purge must run with the owner privileges',
+      ddl: [
+        'alter function public.tactus_purge_org_history(uuid,text[]) security invoker',
+      ],
+      expected: [
+        'public.tactus_purge_org_history(uuid,text[]) must be SECURITY DEFINER',
+      ],
+    },
+    {
+      name: 'the history purge must pin its path',
+      ddl: [
+        'alter function public.tactus_purge_org_history(uuid,text[]) reset search_path',
+      ],
+      expected: [
+        "public.tactus_purge_org_history(uuid,text[]) must pin search_path = ''",
+      ],
+    },
+    {
+      name: 'the history purge cannot be public',
+      ddl: [
+        'grant execute on function public.tactus_purge_org_history(uuid,text[]) to public',
+      ],
+      expected: [
+        'public.tactus_purge_org_history(uuid,text[]): unexpected EXECUTE grant to PUBLIC',
+      ],
+    },
+    {
+      name: 'the history purge cannot be shared with workers',
+      ddl: [
+        'grant execute on function public.tactus_purge_org_history(uuid,text[]) to tactus_worker',
+      ],
+      expected: [
+        'public.tactus_purge_org_history(uuid,text[]): unexpected EXECUTE grant to tactus_worker',
+      ],
+    },
+    {
+      name: 'the history purge must be executable by the app',
+      ddl: [
+        'revoke execute on function public.tactus_purge_org_history(uuid,text[]) from tactus_app',
+      ],
+      expected: [
+        'public.tactus_purge_org_history(uuid,text[]): tactus_app needs EXECUTE',
+      ],
     },
     {
       name: 'tactus_audit() recreated without SECURITY DEFINER',

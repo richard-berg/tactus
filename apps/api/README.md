@@ -70,6 +70,12 @@ Our code reads time only from the injected clock. These reads happen inside a li
 
 - **graphile-worker** schedules cron items and retry backoff on its own timer, and compares a job's `run_at` with the database clock.
 
+## Security headers and CSRF
+
+`GET`, `HEAD` and `OPTIONS` must never change state. For other methods, a Cookie header or an `/api/v1/auth/` path requires an exact match on `Origin` against `TACTUS_APP_ORIGIN` or `Sec-Fetch-Site: same-origin`. At least one signal must be present and every supplied signal must match. The guard rejects failures before session lookup, logging or body parsing. Outside login, requests without cookies (including bearer-only requests) are exempt.
+
+All responses, including problems, carry the [security headers](src/security-headers.ts) in ADR-021. The default CSP denies all sources and the default cache policy is `no-store`. A route can supply its own CSP or cache policy. The docs page retains its sandbox. Login uses a host-only HttpOnly session cookie with `SameSite=Lax` and `Path=/`. HTTPS adds Secure and the `__Host-` prefix.
+
 ## `RequestContext`
 
 The first middleware builds one per request, so every response has a request ID, including 404s and 413s. Handlers read it as `c.var.ctx`:
@@ -136,6 +142,7 @@ Every error is an RFC 9457 `application/problem+json` body matching the `Problem
 |---|---|---|
 | `invalid-code` | 400 | The code is wrong, expired, exhausted, unknown or already used |
 | `unauthenticated` | 401 | The request needs a valid session |
+| `cross-site-request` | 403 | An unsafe request with cookies or to a login endpoint lacks a valid same-origin signal or supplies a conflicting one |
 | `malformed-request` | 400 | The body can't be parsed as JSON |
 | `not-found` | 404 | No matching route, for any method |
 | `payload-too-large` | 413 | The body is over 1 MiB (1,048,576 bytes), checked before parsing |

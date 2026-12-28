@@ -29,6 +29,22 @@ Define a writer with `defineWriter`, an operation name, entity type, input schem
 
 After a failure, remap if inputs changed and retry from the beginning. Existing external refs and natural upserts prevent duplicate entities. The synthetic fixtures exported by `@tactus/import/testing` exercise the pipeline with an in-memory store and disposable PostgreSQL.
 
+## ChoirGenius events and grids
+
+| Record kind | External type | Source key | Data classes |
+| --- | --- | --- | --- |
+| `choirgenius.event_type` | `cg.event_type` | `typeId` | Directory name |
+| `choirgenius.event` | `cg.event` | `eventKey` (listing ID) | Directory title, type and local schedule |
+| `choirgenius.grid_row` | — | `rowKey` (display name fingerprint) | Personal row name, optional account ID and resolution |
+| `choirgenius.attendance` | — | Row and event keys | Directory value |
+| `choirgenius.forecast` | — | Row and event keys | Directory value |
+
+Both report filters supply event types. The connector compares them to the catalog and counts discrepancies in `cg.events.issues`. The administrator's event listing supplies stable IDs, including events missing from both grids. Times remain local wall times. Cancellation stays unknown. A date-only display and matching midnight to 23:59 times indicate an all-day event.
+
+Each report requests all accounts and all events for each supported type in contiguous inclusive windows of up to 366 days from `historyFrom` through one year after today (UTC). ChoirGenius has used both inclusive and exclusive end dates. Each POST requests one extra day, then the connector clips columns to the window and joins by event ID, checking the date and type. CSV exports are limited to 32 MiB each. The synchronous `csv-parse` tokenizer handles quoted fields, bare CR separators and the empty records in zero-event exports.
+
+Rows resolve independently by exact trimmed, NFC-normalized display name. Missing and ambiguous matches retain the row and its cells without an account ID. Blank cells produce no record. Attendance keeps `1`, `0.5` and `0`. Forecast also keeps `v`, `LR`, `LA`, `LD`, `I`, `A`, `AA` and `AD` for later mapping. Both normalize `.5` to `0.5`. In synthetic exports, partial RSVPs have no corresponding code and render as blanks.
+
 ## ChoirGenius accounts
 
 The connector reads every visible account, including blocked accounts, through the guarded HTTP client. It uses a host-only session and serial requests. It restarts a changing account scan once before writing records. Tests use an in-memory Hono site with synthetic accounts, contacts and taxonomies.

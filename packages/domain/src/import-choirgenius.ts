@@ -64,12 +64,62 @@ export const ChoirGeniusCatalogRecord = z.strictObject({
 });
 export type ChoirGeniusCatalogRecord = z.infer<typeof ChoirGeniusCatalogRecord>;
 
+export const ChoirGeniusEventType = z.strictObject({
+  typeId: sourceId,
+  name: text,
+});
+export type ChoirGeniusEventType = z.infer<typeof ChoirGeniusEventType>;
+
+const wallTime = z.iso
+  .datetime({ local: true })
+  .refine((value) => !value.endsWith('Z'));
+export const ChoirGeniusEvent = z.strictObject({
+  eventKey: sourceId,
+  eventId: sourceId.optional(),
+  typeId: sourceId,
+  title: text,
+  date: IsoDate,
+  startsAt: wallTime.optional(),
+  endsAt: wallTime.optional(),
+  allDay: z.boolean().optional(),
+  cancelled: z.boolean().optional(),
+  derived: z.boolean(),
+});
+export type ChoirGeniusEvent = z.infer<typeof ChoirGeniusEvent>;
+
+const rowIdentity = {
+  rowKey: z.string().regex(/^[0-9a-f]{64}$/u),
+  accountId: sourceId.optional(),
+};
+export const ChoirGeniusGridRow = z.strictObject({
+  ...rowIdentity,
+  rowName: text,
+  resolution: z.enum(['resolved', 'no_account', 'ambiguous']),
+});
+export type ChoirGeniusGridRow = z.infer<typeof ChoirGeniusGridRow>;
+
+const cell = { ...rowIdentity, eventKey: sourceId };
+const attendance = ['1', '0.5', '0'] as const;
+export const ChoirGeniusAttendance = z.strictObject({
+  ...cell,
+  value: z.enum(attendance),
+});
+export const ChoirGeniusForecast = z.strictObject({
+  ...cell,
+  value: z.enum([...attendance, 'v', 'LR', 'LA', 'LD', 'I', 'A', 'AA', 'AD']),
+});
+
 export const ChoirGeniusRecords = {
   'choirgenius.account': ChoirGeniusAccount,
   'choirgenius.label': ChoirGeniusCatalogRecord,
   'choirgenius.subgroup': ChoirGeniusCatalogRecord,
   'choirgenius.role': ChoirGeniusCatalogRecord,
   'choirgenius.voice_part': ChoirGeniusCatalogRecord,
+  'choirgenius.event_type': ChoirGeniusEventType,
+  'choirgenius.event': ChoirGeniusEvent,
+  'choirgenius.grid_row': ChoirGeniusGridRow,
+  'choirgenius.attendance': ChoirGeniusAttendance,
+  'choirgenius.forecast': ChoirGeniusForecast,
 };
 
 export type ChoirGeniusRecordKind = keyof typeof ChoirGeniusRecords;

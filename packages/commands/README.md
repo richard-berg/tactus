@@ -39,7 +39,7 @@ export const createThing = defineCommand({
 2. It checks the scope against `ctx.orgId` (`CommandMisuseError`), then runs the pre-connect checks: a `system` actor whose purpose the command doesn't list gets `CommandForbidden`.
 3. It parses the input. On failure it throws `CommandInputError` with Zod's paths and codes, never its messages, which can quote the input.
 4. It reads `ctx.clock` exactly once.
-5. It takes a connection, begins a transaction, and calls `setSessionContext()` with the tenant, actor, request ID, and that instant.
+5. It takes a connection and begins a transaction. Only org commands declaring `wipeIsolation: true` start at `REPEATABLE READ`, so the data and history deletes share a snapshot. Other commands retain the database default. It calls `setSessionContext()` with the tenant, actor, request ID, and that instant.
 6. It runs `authorize` (skipped for a `system` actor whose purpose the command lists), then `handler`.
 7. If an `org` command wrote anything but emitted nothing, and doesn't set `allowNoEvent`, it throws `CommandWithoutEventError`.
 8. It commits and returns the handler's result.
@@ -164,7 +164,7 @@ The people-and-orgs commands (#30) are in [`src/people/`](src/people). Each comm
 - **Custom values.** For each key in a create or update, including a null removal, consult the tenant's OrgPerson field definition. Sensitive fields additionally require `admin:write` and `people:read_sensitive` (currently only org admins, with operator bypass). Untouched values do not affect authorization. Personal profile reads still require `admin:read` pending per-field visibility.
 - **No change, no write.** The update commands read the row first and, if nothing differs, write nothing and emit nothing, so invariant 41 holds without `allowNoEvent`. They return `{ changed }`.
 - **Payloads** carry IDs and field names only, never profile values.
-- **Go-live gates (R8, #58).** [`src/people/go-live-gates.ts`](src/people/go-live-gates.ts) lists `GO_LIVE_GATES`, the three #88 features that must ship before any org goes live; the registered `org.go_live` refuses while any is unmet. The file is under CODEOWNERS review, and #88 flips each entry in the commit that ships it. `goLive(tx, ctx, input, { gates })` is the operation: only #41's `packages/synthetic` seeding may call it with an empty gate list, and a structure test enforces that.
+- **Go-live gates (R8, #58).** [`src/people/go-live-gates.ts`](src/people/go-live-gates.ts) lists `GO_LIVE_GATES`, the three #88 features that must ship before any org goes live; the registered `org.go_live` refuses while any is unmet. #88 flips each entry in the commit that ships it. Review the evidence for each satisfied gate before merge. `goLive(tx, ctx, input, { gates })` is the operation: only #41's `packages/synthetic` seeding may call it with an empty gate list, and a structure test enforces that.
 - **Status guard (#58).** `requireEvaluation(tx)` in [`src/people/lifecycle.ts`](src/people/lifecycle.ts) locks the org row `FOR SHARE` and throws `CommandRejected('org_not_in_evaluation', 409)` for a live org; the wipe (#128, #52) and #126 use it. Taking the lock assigns a transaction ID, so a command that calls it without writing needs `allowNoEvent: true`.
 
 ### Linking, sync, and account deletion (#115)

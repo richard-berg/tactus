@@ -117,7 +117,12 @@ export async function runCommand<I, O, E extends { type: string }>(
   const client = await pool.connect();
   let destroy = false;
   try {
-    await client.query('begin');
+    // The state and history deletes in a wipe must see the same committed rows.
+    await client.query(
+      command.scope === 'org' && command.wipeIsolation
+        ? 'begin isolation level repeatable read'
+        : 'begin',
+    );
     try {
       await setSessionContext(client, sessionContext(ctx, now));
       const tx = commandTx(client, command, handlerCtx, eventSchema);

@@ -40,3 +40,4 @@ export * from './taxonomy/index.ts';
 export { runCommand, withReadTransaction } from './run.ts';
 
 export * from './import/index.ts';
+export { wipeOrgData } from './wipe.ts';
