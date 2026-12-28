@@ -7,6 +7,9 @@
 /scripts/ @richard-berg
 /packages/db/migrations/ @richard-berg
 /apps/api/src/auth/ @richard-berg
+/apps/api/src/security-headers.ts @richard-berg
+/apps/api/src/csrf.ts @richard-berg
+/apps/web/security-headers.ts @richard-berg
 /packages/audience/ @richard-berg
 
 # Hard-rule enforcement: exceptions live only here (AGENTS.md).

@@ -16,6 +16,8 @@ import type { Context, Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { matchedRoutes } from 'hono/route';
+import { csrf } from './csrf.ts';
+import { securityHeaders } from './security-headers.ts';
 import { createAuth } from './auth/auth.ts';
 import { sessionMiddleware } from './auth/middleware.ts';
 import { registerAuth } from './routes/auth.ts';
@@ -74,13 +76,19 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
       log: deps.logger.child({ requestId }),
     };
     c.set('ctx', ctx);
+    await next();
+    c.res.headers.set(REQUEST_ID_HEADER, requestId);
+  });
+
+  app.use(securityHeaders);
+  app.use(csrf(deps.appOrigin));
+  app.use(async (c, next) => {
     try {
       await next();
     } catch (thrown) {
       // Hono hands only Error instances to onError; anything else ends up here.
       c.res = internalError(c, thrown, reporter);
     }
-    c.res.headers.set(REQUEST_ID_HEADER, requestId);
   });
 
   app.use(accessLog);
@@ -189,7 +197,7 @@ function commandProblem(c: Context<AppEnv>, err: Error): Response | undefined {
  */
 async function accessLog(c: Context<AppEnv>, next: Next): Promise<void> {
   const start = performance.now();
-  // A thrown non-Error passes through here to the context middleware, which answers 500.
+  // A thrown non-Error passes through here to the error boundary, which answers 500.
   let status: number = problemTypes['internal-error'].status;
   try {
     await next();

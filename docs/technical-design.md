@@ -526,6 +526,27 @@ Likely attack vectors for this project, most likely first:
 
 **Audience compiler checks (2026-12-27, #39).** The audience tests use fast-check with seed `394121`. Each run checks 2,000 literal variants, 2,000 parameter lists and 5,000 parser inputs. A fresh database covers 300 comparisons per synthetic organization against an independent reference, 300 read-only evaluations of hostile values, 200 tenant checks and 200 complements. Set `AUDIENCE_FUZZ_SEED` to replay a seed and `AUDIENCE_FUZZ_RUNS` to run more examples for each property. See [the audience test guide](../packages/audience/README.md#replaying-the-audience-tests).
 
+### Browser protections (2026-11, #25)
+
+Every API response, including error responses, uses these headers. Routes can override the CSP (for example the docs sandbox) and cache policy. Omit `X-Powered-By`.
+
+| Header | Value |
+| --- | --- |
+| Content-Security-Policy | `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` |
+| X-Content-Type-Options | `nosniff` |
+| X-Frame-Options | `DENY` |
+| Referrer-Policy | `no-referrer` |
+| Cross-Origin-Opener-Policy | `same-origin` |
+| Cross-Origin-Resource-Policy | `same-origin` |
+| Strict-Transport-Security | `max-age=63072000; includeSubDomains` |
+| Cache-Control | `no-store` |
+
+`GET`, `HEAD` and `OPTIONS` must never change state. For other methods, a Cookie header or an `/api/v1/auth/` path requires an exact match on `Origin` against `TACTUS_APP_ORIGIN` or `Sec-Fetch-Site: same-origin`. At least one signal must be present and every supplied signal must match. The guard rejects failures before session lookup, logging or body parsing. Outside login, requests without cookies (including bearer-only requests) are exempt.
+
+The session cookie (#71) is `__Host-tactus_session`, Secure, HttpOnly, SameSite=Lax, Path=/, without Domain. Plain HTTP on localhost uses `tactus_session` without Secure.
+
+The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and preview. It defaults to denying all sources, allows scripts, styles (`style-src 'self'`), images, fonts, connections, manifests, workers and form submissions only from or to the same origin, and forbids frames, framing, base URLs and objects. It enforces `require-trusted-types-for 'script'` and `trusted-types 'none'`. Vite writes the static delivery policy to `dist/_headers`. Relaxing these controls requires operator review through CODEOWNERS.
+
 ## ADR-018 Observability
 - OpenTelemetry; structured JSON logs to stdout.
   - **Redaction (2026-10-23, #23):** the API and the worker log through `createLogger()` in [`@tactus/observability`](../packages/observability/README.md), a pino logger that writes one JSON line per record, `{ level, time, msg, ...bindings, ...fields }`, with `time` from the injected `Clock`.
@@ -1018,6 +1039,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
 
 - **Our own apps:**
   - **Web:** the SPA and the API share one host. Cloudflare serves the SPA from the CDN at `/` and routes `/api` to Cloud Run, through an edge Worker (ADR-013). Sessions use Better Auth's HttpOnly, `SameSite=Lax` cookie with the `__Host-` prefix (interview, 2026-11-01), plus CSRF protection.
+    - **2026-11 (#25)** The web session uses `__Host-tactus_session` over HTTPS. ADR-021 requires matching Origin or Sec-Fetch-Site on cookie-authenticated writes and login, rejecting any contradictory signal.
   - **Native:** Better Auth bearer session tokens, kept in the OS secure store.
   - Both use the same endpoints and the same permission checks as third parties.
 - **Third-party credentials:**

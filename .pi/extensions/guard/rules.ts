@@ -33,6 +33,9 @@ export const HARNESS_PATHS = [
 export const SENSITIVE_PATHS = [
   'infra/',
   'apps/api/src/auth/',
+  'apps/api/src/security-headers.ts',
+  'apps/api/src/csrf.ts',
+  'apps/web/security-headers.ts',
   'packages/audience/',
   'packages/commands/src/people/go-live-gates.ts',
 ] as const;
