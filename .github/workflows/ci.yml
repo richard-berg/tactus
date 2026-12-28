@@ -17,6 +17,25 @@ env:
   TURBO_TELEMETRY_DISABLED: 1
 
 jobs:
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version_file: infra/.opentofu-version
+          tofu_wrapper: false
+          # Update the Linux amd64 archive digest alongside infra/.opentofu-version.
+          checksums: fd5382d25a14f19fd03c6190407bd1e940492b81cbf72c00a6d0743a0eba7068
+      - run: node scripts/infra-check.ts
+
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 15
