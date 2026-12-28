@@ -115,6 +115,10 @@
     "defaultMessage": "That’s too big to send.",
     "description": "API problem: the request or file was too large."
   },
+  "problem.rate-limited": {
+    "defaultMessage": "Too many attempts. Try again in {minutes, plural, one {# minute} other {# minutes}}.",
+    "description": "API problem: minimum wait before the next sign-in attempt."
+  },
   "problem.request-id": {
     "defaultMessage": "Request ID: {id}",
     "description": "The ID people quote when reporting an error."

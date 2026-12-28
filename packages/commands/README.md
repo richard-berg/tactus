@@ -146,6 +146,10 @@ export const nightly = defineCron({
 - **Errors.** A handler that throws is logged once with `task`, `jobId`, `requestId`, `attempt`, `errorName`, and a command error's `code`, never the message, stack, or payload. In its place the runner throws an error whose message is just `job failed`, with `errorName` and `code` as properties and no `cause`: graphile-worker stores the message in the job's `last_error`, which has no RLS or audit trail, and a failed query's message quotes every bound value. graphile-worker retries with its backoff up to `maxAttempts`, so a handler must be safe to run again.
 - **Invalid payloads.** One that fails the envelope or the task's schema is logged once at `warn` (`task`, `jobId`, `reason: 'invalid_payload'`) and completes: a retry can't fix it.
 
+## Rate limits
+
+[`rate_limit.consume`](src/rate-limit/index.ts) is anonymous platform bookkeeping. It accepts a pseudonymous key, a positive integer capacity and hourly refill, and a positive integer cost up to capacity. One upsert refills the bucket and charges an affordable request. The wall-clock refill anchor advances in whole microsecond steps that produce exact four-decimal token amounts. The stored balance at that anchor can be negative when a charge spends credit earned since then. The effective balance includes all elapsed time up to the request. A denial leaves the anchor untouched. Each charge commits separately from authentication with the same request ID. It writes a global audit row and touches no tenant.
+
 ## People and orgs
 
 The people-and-orgs commands (#30) are in [`src/people/`](src/people). Each command's logic is also exported as a transaction-level operation, `(tx, ctx, input) => output`, so #41's seeding and #51's import commit can call several of them in one command; inside a platform command, call the org-scoped ones in `tx.forOrg()`. Inputs are the Zod contracts from `@tactus/domain` (`ProfileFields`, `ProfileFieldsPatch`, `OrgSlug`, `IanaTimeZone`, `LocaleTag`); an operation trusts its caller to have parsed them.

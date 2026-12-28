@@ -1,5 +1,9 @@
 import type { AddressInfo } from 'node:net';
-import { createAdaptorServer } from '@hono/node-server';
+import {
+  createAdaptorServer,
+  type HttpBindings,
+  type Http2Bindings,
+} from '@hono/node-server';
 import { z } from 'zod';
 
 export const DEFAULT_PORT = 8080;
@@ -27,7 +31,10 @@ export interface RunningServer {
 }
 
 export interface App {
-  fetch(request: Request): Response | Promise<Response>;
+  fetch(
+    request: Request,
+    env: HttpBindings | Http2Bindings,
+  ): Response | Promise<Response>;
 }
 
 /** Serves `app` on `port` (0 for an ephemeral port) and resolves once it's listening. */
@@ -36,7 +43,7 @@ export async function startServer(
   options: { port: number; hostname?: string },
 ): Promise<RunningServer> {
   const server = createAdaptorServer({
-    fetch: (request) => app.fetch(request),
+    fetch: (request, env) => app.fetch(request, env),
   });
   await new Promise<void>((resolve, reject) => {
     const listening = () => {

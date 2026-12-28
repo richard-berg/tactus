@@ -16,6 +16,7 @@ export interface AppConfig {
   readonly mail: MailConfig;
   readonly auth: {
     readonly secret: string;
+    readonly clientIpHeader?: string;
     readonly mailFrom: MailAddress;
   };
 }
@@ -176,6 +177,15 @@ export function parseAppConfig(env: Env): AppConfig {
   const database = read(env, 'DATABASE_URL', databaseUrl);
   const origin = read(env, 'TACTUS_APP_ORIGIN', appOrigin);
   const secret = read(env, 'TACTUS_AUTH_SECRET', authSecret);
+  const clientIpHeader = read(
+    env,
+    'TACTUS_CLIENT_IP_HEADER',
+    z
+      .string()
+      .regex(/^[!#$%&'*+.^_`|~0-9a-z-]+$/i)
+      .toLowerCase()
+      .optional(),
+  );
   const mail = readMail(env);
   const from = read(env, 'TACTUS_AUTH_MAIL_FROM', z.string().min(1));
 
@@ -185,6 +195,7 @@ export function parseAppConfig(env: Env): AppConfig {
     mail,
     auth: {
       secret,
+      ...(clientIpHeader === undefined ? {} : { clientIpHeader }),
       mailFrom: parseFrom(from, mail.allowedFromDomains),
     },
   };

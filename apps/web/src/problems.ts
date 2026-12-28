@@ -45,6 +45,12 @@ const messages = defineMessages({
       'You can’t make changes while viewing the past. Return to today first.',
     description: 'API problem: a write while viewing an earlier date.',
   },
+  'rate-limited': {
+    id: 'problem.rate-limited',
+    defaultMessage:
+      'Too many attempts. Try again in {minutes, plural, one {# minute} other {# minutes}}.',
+    description: 'API problem: minimum wait before the next sign-in attempt.',
+  },
   'internal-error': {
     id: 'problem.internal-error',
     defaultMessage: 'Something went wrong on our side.',

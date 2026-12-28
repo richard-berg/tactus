@@ -8,6 +8,7 @@ import { customFieldCommands } from './custom-fields/index.ts';
 import { importCommands } from './import/index.ts';
 import { leaveCommands } from './leave/index.ts';
 import { peopleCommands } from './people/index.ts';
+import { rateLimitCommands } from './rate-limit/index.ts';
 import { rosterCommands } from './rosters/index.ts';
 import { scheduleCommands } from './schedule/index.ts';
 import { structureCommands } from './structure/index.ts';
@@ -20,6 +21,7 @@ export const commands: readonly CommandDefinition[] = [
   ...(scheduleCommands as readonly CommandDefinition[]),
   ...(taxonomyCommands as readonly CommandDefinition[]),
   ...(attendanceCommands as readonly CommandDefinition[]),
+  ...rateLimitCommands,
   ...(rosterCommands as readonly CommandDefinition[]),
   ...(auditionCommands as readonly CommandDefinition[]),
   ...importCommands,

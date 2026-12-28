@@ -20,7 +20,16 @@ import { csrf } from './csrf.ts';
 import { securityHeaders } from './security-headers.ts';
 import { createAuth } from './auth/auth.ts';
 import { sessionMiddleware } from './auth/middleware.ts';
-import { registerAuth } from './routes/auth.ts';
+import { limitSignIn } from './auth/limits.ts';
+import {
+  createPostgresRateLimiter,
+  rateLimitSecret,
+} from './rate-limit/index.ts';
+import {
+  registerAuth,
+  requestEmailCode,
+  verifyEmailCode,
+} from './routes/auth.ts';
 import type { AppDeps, AppEnv, RequestContext } from './context.ts';
 import { registerDocs } from './docs.ts';
 import { openApiDocument } from './openapi.ts';
@@ -95,7 +104,18 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   });
 
   app.use(accessLog);
-  app.use(sessionMiddleware(auth));
+  const session = sessionMiddleware(auth);
+  app.use((c, next) => {
+    // Both operations are anonymous. Even a returning browser must pass
+    // the limiter before any lookup, including an existing session.
+    if (
+      c.req.method === 'POST' &&
+      (c.req.path === requestEmailCode.path ||
+        c.req.path === verifyEmailCode.path)
+    )
+      return next();
+    return session(c, next);
+  });
   app.use('/api/v1/orgs/:orgId/*', orgContext(deps));
 
   app.use(
@@ -119,7 +139,21 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
 
   app.openAPIRegistry.register('Problem', ProblemSchema);
   registerHealth(app);
-  registerAuth(app, auth);
+  const secret = rateLimitSecret(deps.auth.secret);
+  registerAuth(app, auth, (c, policy, email) =>
+    limitSignIn(
+      c,
+      createPostgresRateLimiter({
+        pool: deps.pool,
+        wallClock: deps.clock,
+        secret,
+        requestId: c.var.ctx.requestId,
+      }),
+      deps.auth.clientIpHeader,
+      policy,
+      email,
+    ),
+  );
   registerOrgs(app);
 
   app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));

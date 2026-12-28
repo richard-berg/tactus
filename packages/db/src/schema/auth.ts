@@ -1,4 +1,4 @@
-import { index, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { index, numeric, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { dataClass, globalForeignKey, globalTable } from '../conventions.ts';
 import { instant } from '../temporal.ts';
 import { person } from './people.ts';
@@ -56,4 +56,17 @@ export const authAccount = globalTable(
       t.accountId,
     ),
   ],
+);
+
+export const rateLimitBucket = globalTable(
+  'rate_limit_bucket',
+  {
+    key: dataClass('personal', text('key').notNull()),
+    tokens: dataClass(
+      'directory',
+      numeric('tokens', { precision: 12, scale: 4 }).notNull(),
+    ),
+    updatedAt: dataClass('directory', instant('updated_at').notNull()),
+  },
+  (t) => [uniqueIndex('rate_limit_bucket_key').on(t.key)],
 );

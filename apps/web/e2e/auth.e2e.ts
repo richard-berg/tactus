@@ -275,3 +275,64 @@ test('server failure shows only the localized problem and request ID', async ({
   await expect(input).toBeFocused();
   await expect(page.getByText('CANARY')).toHaveCount(0);
 });
+
+test('the sixth code request shows the wait on both steps and in the pseudo-locale', async ({
+  page,
+  problems,
+}) => {
+  expectStatus(problems, 429);
+  await page.goto(appUrl('/sign-in'));
+  await requestCode(page);
+  const resend = page.getByRole('button', { name: 'Send a new code' });
+  for (let attempt = 2; attempt <= 6; attempt++) {
+    const response = page.waitForResponse('**/api/v1/auth/email-code');
+    await resend.click();
+    expect((await response).status()).toBe(attempt === 6 ? 429 : 202);
+  }
+  const wait = /Too many attempts\. Try again in 12 minutes\./;
+  await expect(page.getByLabel('6-digit code')).toHaveAccessibleDescription(
+    wait,
+  );
+  await expectAccessible(page, 'code-rate-limited');
+  await page.getByRole('button', { name: 'Use a different email' }).click();
+  const email = page.getByLabel('Email address');
+  await email.fill(OPERATOR);
+  await email.press('Enter');
+  await expect(email).toHaveAccessibleDescription(wait);
+  await expectAccessible(page, 'email-rate-limited');
+
+  await page.goto(pseudoUrl('/sign-in'));
+  const input = page.getByRole('textbox');
+  await input.fill(OPERATOR);
+  await input.press('Enter');
+  await expect(input).toHaveAccessibleDescription(/12/);
+  await expectNoUnlocalizedText(page);
+});
+
+test('verification rounds the retry delay up and keeps the code step focused', async ({
+  page,
+  problems,
+}) => {
+  expectStatus(problems, 429);
+  await page.goto(appUrl('/sign-in'));
+  await requestCode(page);
+  await page.route('**/api/v1/auth/email-code/verify', (route) =>
+    route.fulfill({
+      status: 429,
+      headers: { 'Retry-After': '59' },
+      contentType: 'application/problem+json',
+      body: JSON.stringify({
+        type: 'https://jointactus.com/problems/rate-limited',
+        title: 'Too many requests',
+        status: 429,
+        instance: 'urn:uuid:01920000-0000-7000-8000-000000000142',
+      }),
+    }),
+  );
+  await verify(page, '123456');
+  const input = page.getByLabel('6-digit code');
+  await expect(input).toHaveAccessibleDescription(
+    /Too many attempts\. Try again in 1 minute\./,
+  );
+  await expect(input).toBeFocused();
+});

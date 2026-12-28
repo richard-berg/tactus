@@ -172,3 +172,25 @@ describe('spec conventions', () => {
     expect(found.filter((m) => m.startsWith('GET /api/v1/good:'))).toEqual([]);
   });
 });
+
+test('both code operations document rate limiting and required retry headers', () => {
+  const { app } = setup();
+  const { paths } = openApiDocument(app);
+  for (const path of [
+    '/api/v1/auth/email-code',
+    '/api/v1/auth/email-code/verify',
+  ]) {
+    expect(paths?.[path]?.post?.responses?.['429']).toMatchObject({
+      headers: {
+        'Retry-After': { required: true },
+        'RateLimit-Policy': { required: true },
+        RateLimit: { required: true },
+      },
+      content: {
+        'application/problem+json': {
+          schema: { $ref: '#/components/schemas/Problem' },
+        },
+      },
+    });
+  }
+});

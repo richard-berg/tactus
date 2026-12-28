@@ -16,6 +16,7 @@ export const problemTypes = {
   'not-found': { status: 404, title: 'Not found' },
   'payload-too-large': { status: 413, title: 'Payload too large' },
   'unsupported-media-type': { status: 415, title: 'Unsupported media type' },
+  'rate-limited': { status: 429, title: 'Too many requests' },
   'validation-failed': { status: 422, title: 'Validation failed' },
   /** A domain rule refused a command. 409 by default; a rule may choose 422. Carries `code`. */
   'command-rejected': { status: 409, title: 'Command rejected' },

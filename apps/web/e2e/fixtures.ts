@@ -1,8 +1,15 @@
 import { fileURLToPath } from 'node:url';
+import { withTestMigrator } from '@tactus/test-db/stack';
 import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect, type Page } from '@playwright/test';
 
 export { expect };
+
+// Remove from the worker environment before it launches any browser.
+const bucketDb = process.env['TACTUS_E2E_BUCKET_DB'];
+if (process.env['TEST_WORKER_INDEX'] !== undefined) {
+  delete process.env['TACTUS_E2E_BUCKET_DB'];
+}
 
 const HEALTH = '**/api/v1/health';
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -27,6 +34,7 @@ export interface Problems {
 export const test = base.extend<{ problems: Problems }>({
   problems: [
     async ({ page }, use) => {
+      await resetTestBuckets();
       const problems: Problems = { found: [], expected: [] };
       await page.exposeFunction('reportCspViolation', (text: string) => {
         problems.found.push(text);
@@ -60,6 +68,15 @@ export const test = base.extend<{ problems: Problems }>({
     { auto: true },
   ],
 });
+
+// Each test starts with full buckets. The private stack has a single worker
+// because tests share its operator account and mailbox across all projects.
+async function resetTestBuckets() {
+  if (!bucketDb) throw new Error('Missing Playwright database');
+  await withTestMigrator(bucketDb, async (db, { rateLimitBucket }) => {
+    await db.delete(rateLimitBucket);
+  });
+}
 
 /** Makes the health check fail on the network until the returned function is called. */
 export async function stopApi(

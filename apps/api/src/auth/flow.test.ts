@@ -276,7 +276,8 @@ async function audit(
   }>(
     `select table_name, row_id, op, actor_kind, actor_id, xact_id,
             changed_columns, recorded_at = $2::timestamptz as correct_time
-     from global_audit_log where request_id = $1 order by xact_seq`,
+     from global_audit_log where request_id = $1
+       and table_name <> 'rate_limit_bucket' order by xact_seq`,
     [requestId(response), encodeInstant(SYNTHETIC_NOW)],
   );
 
@@ -698,7 +699,7 @@ dbTest(
     const auditCount = async () =>
       (
         await f.db.query<{ count: string }>(
-          'select count(*) as count from global_audit_log',
+          `select count(*) as count from global_audit_log where table_name <> 'rate_limit_bucket'`,
         )
       ).rows[0]?.count;
     const count = await auditCount();
@@ -726,11 +727,15 @@ dbTest(
       expect(response.status).toBe(500);
       expect(response.headers.has('set-cookie')).toBe(false);
 
-      const failed = await f.db.query<{ row_id: string }>(
-        'select row_id from global_audit_log where request_id = $1',
+      // Both limiter transactions must survive the auth rollback.
+      const failed = await f.db.query<{ table_name: string }>(
+        'select table_name from global_audit_log where request_id = $1',
         [requestId(response)],
       );
-      expect(failed.rows).toEqual([]);
+      expect(failed.rows).toEqual([
+        { table_name: 'rate_limit_bucket' },
+        { table_name: 'rate_limit_bucket' },
+      ]);
       expect(await auditCount()).toBe(count);
       expect(await access(f.db, OPERATOR)).toEqual(before);
       expect(await access(f.db, MEMBER)).toEqual(unaffected);
@@ -909,5 +914,124 @@ dbTest(
       expect(await response.text()).not.toContain(address);
     }
     expect(f.mail.sent).toHaveLength(0);
+  },
+);
+
+async function limited(response: Response, policy: string, capacity: number) {
+  const retry = String(3600 / capacity);
+  expect(response.status).toBe(429);
+  expect(response.headers.get('content-type')).toBe(PROBLEM_CONTENT_TYPE);
+  expect(response.headers.get('retry-after')).toBe(retry);
+  expect(response.headers.get('ratelimit-policy')).toBe(
+    '"' + policy + '";q=' + String(capacity) + ';w=3600',
+  );
+  expect(response.headers.get('ratelimit')).toBe(
+    '"' + policy + '";a=0;w=' + retry,
+  );
+  expect(await response.json()).toEqual({
+    type: problemTypeUri('rate-limited'),
+    status: 429,
+    title: 'Too many requests',
+    instance: 'urn:uuid:' + requestId(response),
+  });
+  return publicHeaders(response);
+}
+
+dbTest(
+  'the sixth request counts normalized known and unknown logins equally before lookup and mail',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const ip = '203.0.113.7';
+    const cookie = await sessionCookieFor(f.app, OPERATOR);
+    const send = (email: string) => {
+      const request = jsonPost(CODE, { email });
+      request.headers.set('cookie', cookie);
+      return f.app.request(request, undefined, {
+        incoming: { socket: { remoteAddress: ip } },
+      });
+    };
+    for (let i = 0; i < 5; i++) {
+      expect((await send(LOGIN)).status).toBe(202);
+      expect((await send(UNKNOWN)).status).toBe(202);
+    }
+    const lookup = vi.spyOn(database, 'authStore');
+    const known = await limited(
+      await send(' Operator@EXAMPLE.test '),
+      'request-email-code',
+      5,
+    );
+    const unknown = await limited(await send(UNKNOWN), 'request-email-code', 5);
+    expect(known).toEqual(unknown);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(f.mail.sent).toHaveLength(5);
+    const audits = await f.db.query(
+      `select * from global_audit_log where table_name = 'rate_limit_bucket'`,
+    );
+    expect(audits.rows).toHaveLength(22);
+    const buckets = await f.db.query('select * from rate_limit_bucket');
+    expect(buckets.rows).toHaveLength(3);
+    for (const value of [LOGIN, UNKNOWN, ip]) {
+      expect(JSON.stringify([buckets.rows, audits.rows])).not.toContain(value);
+    }
+  },
+);
+
+dbTest(
+  'verification attempts consume a separate ten-guess address bucket',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    for (let i = 0; i < 10; i++) await f.invalid('123456');
+    await limited(await f.verify('123456'), 'verify-email-code', 10);
+    await f.issue();
+  },
+);
+
+dbTest(
+  'one socket gets 20 requests regardless of spoofed headers, and a new socket has its own budget',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const send = (attempt: number, remoteAddress = '203.0.113.7') => {
+      const req = jsonPost(CODE, {
+        email: 'stranger' + String(attempt) + '@example.test',
+      });
+      req.headers.set('cf-connecting-ip', '192.0.2.' + String(attempt));
+      return f.app.request(req, undefined, {
+        incoming: { socket: { remoteAddress } },
+      });
+    };
+    for (let i = 1; i <= 20; i++) expect((await send(i)).status).toBe(202);
+    await limited(await send(21), 'request-email-code-ip', 20);
+    expect((await send(21, '203.0.113.8')).status).toBe(202);
+  },
+);
+
+dbTest(
+  'the trusted header shares verification quota across one IPv6 /64 and separates other clients',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const header = 'cf-connecting-ip';
+    const app = createApp({
+      ...f.deps,
+      auth: { ...f.deps.auth, clientIpHeader: header },
+    });
+    const verify = (attempt: number, ip: string) => {
+      const req = jsonPost(CODE + '/verify', {
+        email: 'stranger' + String(attempt) + '@example.test',
+        code: '123456',
+      });
+      req.headers.set(header, ip);
+      return app.request(req, undefined, {
+        incoming: { socket: { remoteAddress: '192.0.2.2' } },
+      });
+    };
+    for (let i = 1; i <= 30; i++)
+      expect((await verify(i, '2001:db8::1')).status).toBe(400);
+    await limited(
+      await verify(31, '2001:0db8:0:0::fe'),
+      'verify-email-code-ip',
+      30,
+    );
+    expect((await verify(31, '2001:db8:0:1::1')).status).toBe(400);
+    expect((await verify(31, '198.51.100.7')).status).toBe(400);
   },
 );

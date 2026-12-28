@@ -436,6 +436,8 @@ To prove invariants 3 and 42 for a new fact table, call `describeNoOverlap()` fr
 
 ## People and orgs
 
+The global `rate_limit_bucket` table holds a unique personal key (policy name plus HMAC), a `numeric(12,4)` token balance and a wall-clock `updated_at`. Its audit triggers record the pseudonymous key. The limiter never sends an email or IP address to Postgres.
+
 `person.login_email` is a nullable, unique login address. `person.email` is shared contact data. The [global authentication tables](src/schema/auth.ts) hold provider links (`auth_account`), active tokens (`auth_session`) and expiring proof records (`auth_verification`). Each table has a global audit trigger. See [the authentication model](../../docs/domain-model.md#1-people-and-orgs) for the write limits.
 
 The people-and-orgs core ([domain model §1](../../docs/domain-model.md#1-people-and-orgs), #30) is declared in [`src/schema/people.ts`](src/schema/people.ts). Its value lists and Zod contracts (`ORG_STATUSES`, `HOME_REGIONS`, `ABSENCE_ROUNDING`, `SHARED_PROFILE_FIELDS`, `OrgSlug`, `IanaTimeZone`, `LocaleTag`, `PostalAddress`, `ProfileFields`, `ProfileFieldsPatch`) are in `@tactus/domain`; the commands that write them are in [`@tactus/commands`](../commands/README.md#people-and-orgs).

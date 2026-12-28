@@ -11,10 +11,11 @@ import {
   authAccount,
   authSession,
   authVerification,
+  rateLimitBucket,
   person,
 } from './schema/index.ts';
 
-const auth = { authAccount, authSession, authVerification };
+const auth = { authAccount, authSession, authVerification, rateLimitBucket };
 
 function classes(table: PgTable) {
   return Object.fromEntries(
@@ -58,6 +59,12 @@ test('auth stores only the specified fields and data classes', () => {
     person_id: 'directory',
     provider_id: 'personal',
     account_id: 'personal',
+  });
+  expect(classes(rateLimitBucket)).toEqual({
+    id: 'directory',
+    key: 'personal',
+    tokens: 'directory',
+    updated_at: 'directory',
   });
   expect(classes(person)).toMatchObject({
     email: 'personal',

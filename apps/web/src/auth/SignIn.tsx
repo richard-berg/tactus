@@ -13,7 +13,8 @@ import { sessionQuery } from './session.ts';
 
 const sentMessage: MessageDescriptor = messages.sent;
 
-type Failure = 'offline' | 'invalid' | Problem;
+type Failure =
+  'offline' | 'invalid' | { problem: Problem; retryAfter: string | null };
 
 export function SignIn({ email }: { email?: string }) {
   const api = useApi();
@@ -29,13 +30,16 @@ export function SignIn({ email }: { email?: string }) {
   const field = useRef<HTMLInputElement>(null);
   const busy = pending !== undefined;
 
-  function fail(problem: unknown) {
+  function fail(problem: unknown, response?: Response) {
     setFailure(
       !isProblem(problem)
         ? 'offline'
         : problem.type.endsWith('/invalid-code')
           ? 'invalid'
-          : problem,
+          : {
+              problem,
+              retryAfter: response?.headers.get('Retry-After') ?? null,
+            },
     );
     field.current?.focus();
   }
@@ -50,8 +54,12 @@ export function SignIn({ email }: { email?: string }) {
         const { response, error } = await api.POST('/api/v1/auth/email-code', {
           body: { email: address },
         });
-        if (response.status === 422 || response.status >= 500) {
-          fail(error);
+        if (
+          response.status === 422 ||
+          response.status === 429 ||
+          response.status >= 500
+        ) {
+          fail(error, response);
         } else if (resend) {
           setValue('');
           field.current?.focus();
@@ -61,11 +69,14 @@ export function SignIn({ email }: { email?: string }) {
         }
         return;
       }
-      const { data, error } = await api.POST('/api/v1/auth/email-code/verify', {
-        body: { email, code: value },
-      });
+      const { data, error, response } = await api.POST(
+        '/api/v1/auth/email-code/verify',
+        {
+          body: { email, code: value },
+        },
+      );
       if (!data) {
-        fail(error);
+        fail(error, response);
         return;
       }
       signIn.setAddress(undefined);
@@ -119,7 +130,7 @@ export function SignIn({ email }: { email?: string }) {
           maxLength={codeStep ? 6 : 254}
           aria-invalid={
             failure === 'invalid' ||
-            (typeof failure === 'object' && failure.status === 422)
+            (typeof failure === 'object' && failure.problem.status === 422)
           }
           aria-describedby={codeStep ? 'auth-error auth-hint' : 'auth-error'}
           value={value}
@@ -138,7 +149,7 @@ export function SignIn({ email }: { email?: string }) {
         />
         <div id="auth-error" aria-live="polite" className="mt-2 text-danger">
           {typeof failure === 'object' ? (
-            <ProblemNotice problem={failure} />
+            <ProblemNotice {...failure} />
           ) : (
             failure && <FormattedMessage {...messages[failure]} />
           )}

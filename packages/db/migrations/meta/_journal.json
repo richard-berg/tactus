@@ -561,6 +561,20 @@
       "when": 1798422097552,
       "tag": "0079_org_history_purge",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1798496624639,
+      "tag": "0080_rate_limit_bucket",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798496628198,
+      "tag": "0081_rate_limit_bucket_audit",
+      "breakpoints": true
     }
   ]
 }

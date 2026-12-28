@@ -33,6 +33,7 @@ export * from './leave/index.ts';
 export * from './people/index.ts';
 export * from './permissions/index.ts';
 export { commands } from './registry.ts';
+export * from './rate-limit/index.ts';
 export * from './rosters/index.ts';
 export * from './schedule/index.ts';
 export * from './structure/index.ts';

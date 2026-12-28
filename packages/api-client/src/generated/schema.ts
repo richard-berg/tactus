@@ -276,6 +276,21 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Too many requests */
+      429: {
+        headers: {
+          /** @description Seconds to wait before retrying. */
+          'Retry-After': number;
+          /** @description The affected policy and hourly quota. */
+          'RateLimit-Policy': string;
+          /** @description Available requests and window in seconds. */
+          RateLimit: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
       /** @description Client error */
       '4XX': {
         headers: {
@@ -319,6 +334,21 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SessionInfo'];
+        };
+      };
+      /** @description Too many requests */
+      429: {
+        headers: {
+          /** @description Seconds to wait before retrying. */
+          'Retry-After': number;
+          /** @description The affected policy and hourly quota. */
+          'RateLimit-Policy': string;
+          /** @description Available requests and window in seconds. */
+          RateLimit: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
         };
       };
       /** @description Client error */

@@ -61,8 +61,12 @@ export default async function globalSetup() {
     try {
       process.env['TACTUS_E2E_MAILPIT'] = mail.apiOrigin;
       const close = await startStack(db.appUrl, mail);
+      // Only the serial Playwright workers use this disposable stack's URL.
+      // Assign after starting both APIs and Vite previews, overriding any ambient value.
+      process.env['TACTUS_E2E_BUCKET_DB'] = db.migratorUrl;
       return async () => {
         try {
+          delete process.env['TACTUS_E2E_BUCKET_DB'];
           await close();
         } finally {
           await Promise.all([mail.stop(), db.stop()]);

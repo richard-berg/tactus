@@ -192,6 +192,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - Memoize per request only.
   - Never use a cross-request cache unless both the org and the viewer are part of its key.
 - **Interfaces kept separate from their users from day 1:** `JobQueue`, `PubSub`, `RateLimiter`, `Cache`.
+- **Built (2026-12-28, #142).** The API uses [`RateLimiter.consume(policy, subject, cost)`](../apps/api/src/rate-limit/index.ts). Each decision runs a short anonymous platform command against the audited global `rate_limit_bucket` table. The key combines the policy name and a hex HMAC-SHA256 of the subject. HKDF-SHA256 derives the HMAC key from `TACTUS_AUTH_SECRET` using the info string `tactus rate limit`. The limiter keeps no cross-request state in memory.
 - **Add Valkey or NATS, behind those interfaces, when:**
   1. Rate limiting under abuse would add write load to Postgres. Cloudflare's edge rules come first.
   2. Live-update fan-out spans many pods or regions, or NOTIFY's commit lock shows up as contention.
@@ -1050,6 +1051,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
   - In the app, a Postgres-backed token bucket (the `RateLimiter` interface, ADR-006) limits each credential and each org.
     - **Interview (2026-11-01, #142):** the buckets live in a global table, audited like every other.
   - Over the limit, the API returns 429 with `Retry-After` and `RateLimit` headers.
+  - **Built (2026-12-28, #142).** Sign-in uses the Postgres `RateLimiter` with pseudonymous bucket keys (ADR-006). A refusal returns the `rate-limited` problem, `Retry-After` in seconds and structured fields `RateLimit-Policy` and `RateLimit` ([IETF draft 12](https://www.ietf.org/archive/id/draft-ietf-httpapi-ratelimit-headers-12.html)). Per-credential and per-org limits remain future work.
   - Limits are generous; patron tiers can raise them once metering exists.
 - **Webhooks:**
   - **Source:** the domain event log (ADR-022), through a **curated public event catalog** versioned with the API: `person.created`, `rsvp.changed`, `attendance.recorded`, `roster_state.changed`, `event.changed`, `event.cancelled`, `engagement.stage_changed`, `form.submitted`, `message.sent`, … Internal domain events aren't exposed by default.
@@ -1111,6 +1113,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
   - Without a grant, only break-glass access works (ADR-021). It is logged, and the org is told afterward unless the law prohibits it.
 - **Authentication abuse:**
   - One-time code and magic-link requests are rate-limited per address and per IP, and a HumanCheck (ADR-028) kicks in after repeated requests. The HumanCheck waits for Phase 1 (interview, 2026-11-01).
+  - **Built (2026-12-28, #142).** Check the IP and normalized address before looking up the login. Code requests have a capacity of 5 per address and 20 per IP. Verification has 10 per address and 30 per IP. Each bucket refills linearly by its capacity per wall-clock hour. The start and finish passkey policies each have 30 per IP, ready for #141. HumanCheck is deferred to Phase 1.
   - A code is locked out after 5 wrong attempts.
   - Login responses never reveal whether an account exists.
   - People can see their sessions and sign them out remotely.

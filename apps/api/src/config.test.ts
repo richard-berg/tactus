@@ -233,3 +233,15 @@ describe('parseAppConfig', () => {
     expect(JSON.stringify(error.details)).not.toContain(marker);
   });
 });
+
+test('the trusted IP header is an explicit, single HTTP field name', () => {
+  expect(parseAppConfig(validEnv()).auth.clientIpHeader).toBeUndefined();
+  expect(
+    parseAppConfig({
+      ...validEnv(),
+      TACTUS_CLIENT_IP_HEADER: 'CF-Connecting-IP',
+    }).auth.clientIpHeader,
+  ).toBe('cf-connecting-ip');
+  for (const value of ['', 'x-a,x-b', 'x-a: b', 'x-a\nx-b'])
+    rejected('TACTUS_CLIENT_IP_HEADER', value);
+});

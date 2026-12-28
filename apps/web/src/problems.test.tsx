@@ -16,6 +16,7 @@ const SLUGS = [
   'validation-failed',
   'command-rejected',
   'time-travel-read-only',
+  'rate-limited',
   'internal-error',
 ];
 
@@ -71,3 +72,27 @@ test('each slug reads differently', () => {
   );
   expect(new Set(texts).size).toBe(texts.length);
 });
+
+test.each([
+  ['1', '1 minute'],
+  ['60', '1 minute'],
+  ['61', '2 minutes'],
+  ['720', '12 minutes'],
+])(
+  'rounds Retry-After of %s seconds up to whole minutes',
+  (retryAfter, expected) => {
+    const html = renderToStaticMarkup(
+      <I18nProvider
+        locale="en"
+        messages={englishMessages}
+        onError={throwIntlError}
+      >
+        <ProblemNotice
+          problem={problem('https://jointactus.com/problems/rate-limited')}
+          retryAfter={retryAfter}
+        />
+      </I18nProvider>,
+    );
+    expect(html).toContain('Too many attempts. Try again in ' + expected + '.');
+  },
+);

@@ -66,12 +66,14 @@ export interface AppDeps {
   readonly appOrigin: string;
   readonly auth: {
     readonly secret: string;
+    readonly clientIpHeader?: string;
     readonly mailFrom: MailAddress;
   };
   readonly errorReporter?: ErrorReporter;
 }
 
 export interface AppEnv {
+  Bindings: { incoming?: { socket: { remoteAddress?: string | undefined } } };
   Variables: {
     ctx: RequestContext;
     pool: AppDeps['pool'];

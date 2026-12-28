@@ -1,3 +1,4 @@
+import { createTestGuardedClient } from '@tactus/http-guard/testing';
 import { afterEach, describe, expect, test } from 'vitest';
 import { setup } from './fixtures/app.ts';
 import {
@@ -44,6 +45,26 @@ describe('startServer', () => {
     const running = server;
     server = undefined;
     await expect(running.close()).resolves.toBeUndefined();
+  });
+
+  test('forwards the socket address to Hono', async () => {
+    const { app } = setup();
+    app.get('/socket', (c) =>
+      c.json({ hasPeer: Boolean(c.env.incoming?.socket.remoteAddress) }),
+    );
+    server = await startServer(app, { port: 0, hostname: '127.0.0.1' });
+    const client = createTestGuardedClient({
+      timeoutMs: 5000,
+      maxResponseBytes: 1024,
+      maxRedirects: 0,
+      userAgent: 'tactus-test/1.0',
+      allowHttp: true,
+      allowLoopbackPorts: [server.port],
+    });
+    const response = await client.fetch(
+      'http://127.0.0.1:' + String(server.port) + '/socket',
+    );
+    expect(await response.json()).toEqual({ hasPeer: true });
   });
 
   test('rejects when the port is taken', async () => {

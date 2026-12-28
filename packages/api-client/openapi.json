@@ -269,6 +269,40 @@
           "202": {
             "description": "The request was accepted."
           },
+          "429": {
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
+              },
+              "RateLimit-Policy": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The affected policy and hourly quota."
+              },
+              "RateLimit": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Available requests and window in seconds."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "4XX": {
             "description": "Client error",
             "content": {
@@ -325,6 +359,40 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
+              },
+              "RateLimit-Policy": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The affected policy and hourly quota."
+              },
+              "RateLimit": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Available requests and window in seconds."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }

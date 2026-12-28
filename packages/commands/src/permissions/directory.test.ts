@@ -139,7 +139,7 @@ const directory = {
   'org_person.create': { givenName: 'Synthetic' },
 };
 
-test('every product command has its expected capability and target or an explicit account or system policy', () => {
+test('every product command has its expected capability and target or an explicit account, anonymous or system policy', () => {
   for (const type of Object.keys(admin))
     expect(registered(type), type).toMatchObject({ authorize: administerOrg });
   for (const type of Object.keys(directory))
@@ -160,6 +160,12 @@ test('every product command has its expected capability and target or an explici
     'org_person.set_sharing',
     'org_person.link',
   ];
+  const anonymousPlatform = ['rate_limit.consume'];
+  for (const type of anonymousPlatform)
+    expect(registered(type), type).toMatchObject({
+      scope: 'platform',
+      system: [],
+    });
   const systemOnly = {
     'audience.refresh_all': ['job.audience.refresh_all'],
     'audience.refresh_org': ['job.audience.refresh_org'],
@@ -180,6 +186,7 @@ test('every product command has its expected capability and target or an explici
       ...Object.keys(affected(tenor)),
       ...Object.keys(participationCases),
       ...accountPolicies,
+      ...anonymousPlatform,
       ...Object.keys(systemOnly),
     ].sort(),
   );
