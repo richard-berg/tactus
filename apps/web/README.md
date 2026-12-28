@@ -71,4 +71,4 @@ CI's `e2e` job uploads `test-results/` as an artifact.
 
 [security-headers.ts](security-headers.ts) defines the production policy. Vite emits `dist/_headers` for static delivery. End-to-end tests run the production build through `vite preview` with the same headers. Trusted Types and `style-src 'self'` are enforced there. The development server omits the policy because hot reload injects inline scripts.
 
-To add an origin, edit only the directive that needs it in `SPA_CSP`, update the directive contract test and explain the change in the PR. CODEOWNERS requires operator review.
+To add an origin, edit only the directive that needs it in `SPA_CSP`, update the directive contract test and explain the change in the PR. Relaxing browser trust boundaries requires operator review (ADR-020).

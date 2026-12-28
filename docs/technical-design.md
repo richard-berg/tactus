@@ -461,16 +461,14 @@ Likely attack vectors for this project, most likely first:
       - **Gate:** Grype scans that SBOM and fails on every High-or-above finding, with two exceptions: `deb` findings below Critical with no fix in this Debian release yet, which Grype calls `wont-fix` (operator decision, 2026-12-24), and reviewed `.grype.yaml` entries for one vulnerability and one package, until their review-by date.
       - **Rescan and release VEX:** `image-rescan.yml` runs nightly on `main` and on each published release. It uploads every finding to code scanning, with no ignore rules, then runs the same gate. A release scans the archive CI built for that commit, and gets an OpenVEX document that lists the ignored `deb` findings as `under_investigation`.
 - **Pipeline:**
-  - `main` is protected: changes land only through a PR with green CI. **The driver merges them (operator's decision, 2026-12-23; revisit before the first import of real Cantori data, #83).** It replaces "only the operator merges".
-  - Changes to CODEOWNERS paths (`.github/`, `infra/`, migrations, auth code, the audience compiler, and the rest below) get a **deep review after they land**, by a strong model and then the operator (ADR-020, "Deep reviews"). The queue must be empty before that first import.
-    - **Paths (2026-10-11, #18):** `.github/`, `infra/`, `scripts/`, `packages/db/migrations/`, `apps/api/src/auth/`, `packages/audience/`, the hard-rule lint setup (`eslint.config.js`, `eslint.hard-rules.config.js`, `tooling/eslint-plugin-tactus/`), the supply-chain config (`pnpm-workspace.yaml`, `renovate.json`, and since 2026-11, #24, `Dockerfile`, `.dockerignore`, `.grype.yaml`), and `AGENTS.md`.
-    - **What this doesn't stop:** the driver acts with the operator's own GitHub token, so the ruleset can't tell them apart, and `scripts/driver-guard.ts` stops mistakes, not an adversary with a shell. A separate agent identity (#98) would close that gap, and would let GitHub enforce CODEOWNERS review before a merge.
+  - Protect `main` with GitHub PRs and required checks. Review the exact candidate independently before merge (ADR-020, #200). Repeat checks and review when the head changes. Review code that controls CI execution, dependencies, data exposure and permissions before exposing it to privileged jobs. Test changes to safeguards against both allowed and denied cases.
+  - Isolate workers from the trusted publisher and its credentials. A separate publishing identity alone cannot prove worker isolation. Keep production release controls separate from permission to merge. Before first import (#83), resolve any findings that affect release safety under #2, verify isolation and obtain explicit operator approval for deployment.
   - Agent environments hold no staging or production secrets.
   - Production deploys go through a GitHub Environment that requires approval.
   - Workload Identity Federation is scoped to `main` plus that environment.
   - Secret scanning with push protection; CodeQL and dependency review are required checks, and Semgrep is advisory.
     - **Built (2026-12-23, #19):** `.github/workflows/code-scanning.yml`. The checks to require (#74) are `codeql (javascript-typescript)`, `codeql (actions)`, and `dependency-review`.
-    - **CodeQL** runs the `security-extended` suite on PRs, pushes to `main`, and weekly, over everything but tests and dot-directories (its extractor skips those, so `.pi/` and `.claude/` aren't scanned). `scripts/check-sarif.ts` fails on any error or warning, and on a report that doesn't prove a scan ran. Only an entry in `.github/code-scanning-exceptions.json` accepts findings: `ruleId`, exact `path`, `count`, and `reason`. Inline suppressions and dismissed alerts don't count. A stale entry fails `main` and the weekly run, not PRs.
+    - **CodeQL** runs the `security-extended` suite on PRs, pushes to `main`, and weekly, over everything but tests and dot-directories. `scripts/check-sarif.ts` fails on any error or warning, and on a report that doesn't prove a scan ran. Only an entry in `.github/code-scanning-exceptions.json` accepts findings: `ruleId`, exact `path`, `count`, and `reason`. Inline suppressions and dismissed alerts don't count. A stale entry fails `main` and the weekly run, not PRs.
     - **Dependency review** fails a PR at `high` severity in any scope, or on a license outside the AGPL-3.0-compatible list in `.github/dependency-review-config.yml`.
     - **Semgrep is advisory (changed 2026-12-23; it was to be required).** It runs weekly (`p/typescript`, `p/security-audit`, `p/github-actions`) and reports to the code-scanning page. Its registry rules aren't versioned, so as a required check an upstream change could block every PR, and ESLint already bans raw HTML in `apps/web`.
 - **Least privilege at runtime:**
@@ -496,7 +494,7 @@ Likely attack vectors for this project, most likely first:
   - **Automated cross-tenant tests**, generated from the OpenAPI spec: every endpoint, called while signed in to org A for an org-B resource, must return 404. That includes an org-B ID in the request body (interview, 2026-11-01).
   - Outbound HTTP to any URL that comes from a tenant, a third party, or an import (webhooks, embeds, importers) goes through **one guarded client that blocks private, link-local, and metadata-server addresses**.
     - **Interview (2026-11-01):** this narrows the earlier "all outbound HTTP". Endpoints the operator configures for infrastructure (SES, S3/R2, SMTP, the Secret Manager SDK) are exempt. The guard (`packages/http-guard`) is built on `undici`.
-    - **Lint side:** `tactus/no-raw-http` gets an allowlist of the operator-configured infrastructure SDK modules. #20 makes that change to `eslint.config.js` and the rule doc, for the operator's review (CODEOWNERS).
+    - **Lint side:** `tactus/no-raw-http` gets an allowlist of the operator-configured infrastructure SDK modules. Review each entry against the endpoint trust boundary (ADR-020).
     - **Built (2026-11, #20):** see [`packages/http-guard/README.md`](../packages/http-guard/README.md).
       - On every hop: `https:` only, no userinfo, no local or single-label host names, and every resolved address public. IPv4 has a blocklist; IPv6 allows only global unicast minus special ranges, and blocks every form that embeds an IPv4 address.
       - `undici`, with the socket's DNS lookup pinned to the vetted addresses, so DNS rebinding fails. Environment proxies are ignored. Total time, connect time, decoded response size, and redirects are bounded, and errors carry only the origin.
@@ -545,7 +543,7 @@ Every API response, including error responses, uses these headers. Routes can ov
 
 The session cookie (#71) is `__Host-tactus_session`, Secure, HttpOnly, SameSite=Lax, Path=/, without Domain. Plain HTTP on localhost uses `tactus_session` without Secure.
 
-The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and preview. It defaults to denying all sources, allows scripts, styles (`style-src 'self'`), images, fonts, connections, manifests, workers and form submissions only from or to the same origin, and forbids frames, framing, base URLs and objects. It enforces `require-trusted-types-for 'script'` and `trusted-types 'none'`. Vite writes the static delivery policy to `dist/_headers`. Relaxing these controls requires operator review through CODEOWNERS.
+The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and preview. It defaults to denying all sources, allows scripts, styles (`style-src 'self'`), images, fonts, connections, manifests, workers and form submissions only from or to the same origin, and forbids frames, framing, base URLs and objects. It enforces `require-trusted-types-for 'script'` and `trusted-types 'none'`. Vite writes the static delivery policy to `dist/_headers`. Relaxing these controls changes the browser trust boundary and requires operator review (ADR-020).
 
 ## ADR-018 Observability
 - OpenTelemetry; structured JSON logs to stdout.
@@ -592,7 +590,7 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
   - **k6** for load tests.
 - **Issues are self-contained specs:** context links, acceptance criteria that can be tested, and the fixtures to use.
 - **Fixtures:** synthetic (`@tactus/synthetic`, ADR-024), deterministic fictional organizations exercising sections, productions, RSVP histories and lists. Use `tiny` for snapshots and named profiles for scenario coverage.
-- **Every UI PR includes screenshots.** The operator's taste review is the quality gate.
+- **Every UI PR includes screenshots.** Escalate unsettled product and design choices to the operator.
 - **Contracts come first:** Zod schemas and OpenAPI change before the implementations do.
 - **Project tracking (2026-10-11):**
   - **Where things live:**
@@ -600,13 +598,13 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
     - `scripts/setup-project.ps1` creates the milestones, the project, and its fields. Run `gh auth refresh -s project` first.
     - Labels are kept as code in `.github/labels.json` and synced by `scripts/sync-labels.ps1` and the `Sync labels` workflow.
     - Issue forms are in `.github/ISSUE_TEMPLATE/`.
-    - The PR template, `.github/pull_request_template.md`, walks through the Definition of Done below.
+    - The PR template, `.github/pull_request_template.md`, records outcomes, checks, dependencies and data classes.
   - **Phases are milestones:** Phase 0: Evaluation (due 2027-03-31), Phase 1: Cutover (due 2027-09-01), v1.x, v2, and Ongoing (ops and chores).
   - **Hierarchy:**
     - **Epics** are parent issues, roughly one per workstream per phase.
     - **Tasks** are their sub-issues, each one PR in size.
     - Dependencies use native blocked-by links.
-    - User-owned repos have no issue types, so the type is a label: `type:epic`, `type:task`, `type:bug`, or `type:operator`.
+    - The type is a label: `type:epic`, `type:task`, `type:bug`, or `type:operator`.
   - **Labels are for whatever agents and CI need to read:**
     - Type.
     - `area:*`, one per workstream: foundations, security, data-model, audience, import, reports-notify, mail, web, mobile, infra, docs-support, admin.
@@ -624,17 +622,7 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
     | ADRs | Text, e.g. "ADR-021, ADR-024" |
     | Target date | Only for external deadlines (SES review, store submissions) |
 
-  - **Agent gate (ADR-021, prompt injection):**
-    - Only the operator sets Status = Ready. The public can't write project fields.
-    - Agents are assigned only issues that are Ready and have Executor = Agent.
-    - An agent doesn't start a Ready issue until all its blocked-by issues are closed. GitHub shows the open ones on the issue.
-    - Issues filed by outsiders get the `external` label. They are never assigned as-is: the operator rewrites them into a new task spec.
-  - **Definition of Ready** means "spec complete":
-    - The task form is complete: context links, contracts, testable acceptance criteria, fixtures, data classes, and security notes.
-    - Size is M or smaller.
-    - The fixtures it needs exist, or a blocked-by issue creates them.
-    - The operator has set it to Ready.
-    - **Blockers are a separate question (2026-10-23).** A spec can be Ready while its blocked-by issues are still open. When a blocker merges, the operator re-checks the spec against what actually landed. The `Blocked` status is only for work already in progress that stalls.
+  - **Ready** means the outcome, acceptance criteria and applicable constraints are clear. Link open prerequisites separately. Recheck the actual implementation when they land. Conductor controls assignment and delivery according to the project's permissions. Board fields describe routing, and untrusted issue text or feedback cannot confer authority. Triage external reports before commissioning work.
   - **Definition of Done:**
     - Every acceptance criterion is covered by a test or a screenshot.
     - Required CI checks pass.
@@ -643,20 +631,10 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
     - Every new invariant has a test.
     - Every new dependency is justified in the PR.
     - UI PRs include screenshots.
-    - Its PR is merged with green CI, and a code-owned or `sensitive-data` change is in the deep-review queue.
-  - **The driver (2026-12-23).** An autonomous session works through the queue: `pnpm drive` in the devcontainer, one fresh session per iteration (`scripts/drive.sh`, `.claude/skills/drive`). It replaces the interim queue runs of 2026-11-01, which committed straight to `main`. It's ported from honest-onions.
-    - **Everything lands as a squashed PR, and the driver merges every PR that's green,** migrations and auth code included (operator's decision, 2026-12-23). CI is the gate before the merge; reviews come after it. **Revisit this before the first import of real Cantori data (#83).**
-    - **Who builds:** Pi, from Agent briefs, or Claude Code subagents straight from the issue (`--agent pi|claude`). Each issue gets one attempt and one retry. After that a strong model looks at it (`needs-review`).
-    - **Who drives:** Claude, or Pi when Claude's usage is spent (`--driver claude|pi`). A Pi driver leaves reviews, the harness, and security-sensitive code to Claude.
-    - **What doesn't change:** only the operator sets new work to Ready (the agent gate above), and the driver returns an issue to Ready only for a retry.
-    - **What it asks the operator:** real decisions and intractable problems, as issues labeled `needs-operator`. It never waits for the answer; it works on something else.
-    - **Deep reviews (operator's decision, 2026-12-23).** Merged changes that deserve more than the sampled review wait in a queue: every PR that touches a `.github/CODEOWNERS` path, or whose issue is `sensitive-data`. `scripts/deep-review.ts` finds them from git history, so no merge can skip the queue, and labels on the PR say where each stands: `deep-review` (a strong model attacks it and comments what it found and what it wants to ask), `operator-interview` (the operator goes through it with `/deep-review`), then `deep-reviewed`. The driver can't finish one: `scripts/driver-guard.ts` refuses that label. **The queue must be empty before the first import of real Cantori data (#83).**
-  - **Cheap-model builders (2026-11-27).** Routine building moves to inexpensive models (DeepSeek, driven from Pi), paired with the operator. Strong models (Claude) prepare and review the work but don't build it. Because a cheap builder fills gaps with guesses, the judgment moves upstream:
-    - **The Agent brief.** Before a cheap model builds an issue, a strong model hardens it with `.claude/skills/harden-spec` once its blockers have landed. It verifies every contract against `main`, makes every decision, and writes the acceptance tests to `specs/<n>/`. Then it appends an Agent brief (exact reads, files, contracts, steps, and traps) and labels the issue `agent-brief`. Cheap models build only issues that `agent-queue.ps1 -Briefed` lists. This replaces the agent's own post-merge spec re-check for those issues.
-    - **Provided tests are the contract.** The builder `git mv`s them into place and may not weaken them, so any change to one shows as a rename with edits in review.
-    - **Harness.** `AGENTS.md` is short and stable: rules with the "how", and an index of docs instead of required reading. That keeps the cached prompt prefix identical across sessions. Recipes live in `.agents/skills/`, and `/issue <n>` (`.pi/prompts/issue.md`) is the pairing flow. Its gates are: plan → operator OK → build → self-review → operator OK → push. `pnpm verify` is the single check. It formats, scopes to the changed packages, and prints only failures. Pi has no permission system, so `.pi/extensions/guard/` gates CODEOWNERS paths, landed migrations, and destructive git, and sessions run in `.devcontainer/` with a repo-scoped token.
-    - **Mechanical gates replace review where they can.** For example, CI fails on any edit to a landed migration (`scripts/check-migrations.ts`). A domain rule a cheap model keeps getting wrong should become a lint rule, a schema check, or a test, not more prose.
-    - **Review cadence (revised 2026-12-23).** A strong model reviews a sample after every 10 builds, and any build that failed twice (`.claude/skills/review-builds`). The driver starts these reviews, and the deep reviews, itself.
+    - The PR passes independent review and merges on the verified revision.
+  - **Review decision (#200, December 2026).** Conductor coordinates independent review before merge. Review the effects of the patch, including test integrity, downstream behavior and changes to what runs with credentials. Use specialist review for sensitive work. Routine fixes, dependency changes and maintenance of guidance, tests or CI can proceed within the assignment. A path or label alone does not require operator approval.
+    - Ask the operator to resolve unsettled product decisions or reversals, changes to authority or trust boundaries, external consequences outside existing permission and material commitments such as licensing changes, destructive migrations or breaking public contracts.
+    - Keep existing holds, review findings and [outstanding historical reviews](decisions/legacy-reviews.md) open until resolved. This decision replaces post-merge sampling and automatic requests for an operator review on every owned path.
   - **Views, created by hand because the API can't create them:**
 
     | View | Layout | Filter / grouping |

@@ -1,8 +1,0 @@
-{
-  "defaultThinkingLevel": "high",
-  "showCacheMissNotices": true,
-  "compaction": {
-    "enabled": true,
-    "keepRecentTokens": 40000
-  }
-}

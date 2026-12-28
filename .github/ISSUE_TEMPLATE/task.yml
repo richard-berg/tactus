@@ -1,12 +1,12 @@
 name: Task spec
-description: A PR-sized, self-contained spec an agent can build without supervision (ADR-020).
+description: Describe an outcome, acceptance criteria and material risks (ADR-020).
 title: "[Task] "
 labels: ["type:task"]
 body:
   - type: markdown
     attributes:
       value: |
-        A task is **Ready** (spec complete) only when the operator sets Status = Ready in the project. Link it as a sub-issue of its epic, and add blocked-by links for its dependencies. A task can be Ready while its blockers are still open; agents wait for them to close.
+        Link the parent epic and any dependencies. Use blocked-by links for prerequisites.
         Never paste real member data. Use fixture names only.
   - type: textarea
     id: context
@@ -17,7 +17,7 @@ body:
         - ADR-022 (time axis), domain-model §4
         - Builds on #12
     validations:
-      required: true
+      required: false
   - type: textarea
     id: goal
     attributes:
@@ -28,10 +28,10 @@ body:
   - type: textarea
     id: contracts
     attributes:
-      label: Contracts first
-      description: Zod schemas, OpenAPI operations, DB tables, or domain events added or changed. These land before the implementation. Write "none" if nothing changes.
+      label: Contracts
+      description: Zod schemas, OpenAPI operations, DB tables, or domain events added or changed.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: acceptance
     attributes:
@@ -48,7 +48,7 @@ body:
       label: Fixtures
       description: Which synthetic fixtures to use or extend (ADR-024). Never real data.
     validations:
-      required: true
+      required: false
   - type: dropdown
     id: data-classes
     attributes:
@@ -65,9 +65,9 @@ body:
     id: security
     attributes:
       label: Security notes
-      description: The ADR-021 risks that apply (cross-tenant access, SQL injection, SSRF, XSS, untrusted parsers, secrets) and how the acceptance criteria cover them. Write "none" with a reason if none apply.
+      description: The ADR-021 risks that apply (cross-tenant access, SQL injection, SSRF, XSS, untrusted parsers, secrets) and how the acceptance criteria cover them.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: out-of-scope
     attributes:

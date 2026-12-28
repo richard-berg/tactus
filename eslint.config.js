@@ -6,7 +6,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
-// Exceptions to the hard rules (AGENTS.md). Each path here needs the operator's review.
+// Exceptions to the hard rules (AGENTS.md). Review the scope and effect of each exception (ADR-020).
 /** Adapters that convert between Date and Temporal at a library boundary (ADR-025). */
 const DATE_ADAPTERS = /** @type {string[]} */ ([]);
 /**
@@ -115,13 +115,7 @@ const RAW_HTML_PROPERTIES = [
   message: 'Raw HTML is banned in apps/web (ADR-021).',
 }));
 
-export const ignores = [
-  '**/dist/',
-  '**/coverage/',
-  // The driver's subagents build in worktrees here (.claude/agents/builder.md).
-  '.claude/worktrees/',
-  '.pnpm-store/',
-];
+export const ignores = ['**/dist/', '**/coverage/', '.pnpm-store/'];
 
 /** Also run by eslint.hard-rules.config.js, which ignores inline disable comments. */
 export const hardRules = defineConfig(

@@ -7,7 +7,7 @@ description: Tactus domain vocabulary and the one canonical function for each bu
 
 Two rules matter more than anything else here:
 
-1. **Every business rule has exactly one definition.** It is a function in `@tactus/db` or `@tactus/domain`. Call it; never re-derive the rule inline, even when it looks like "just a WHERE clause". If the function you need doesn't exist, stop and ask: don't write a second definition.
+1. **Every business rule has exactly one definition.** It is a function in `@tactus/db` or `@tactus/domain`. Call it; never re-derive the rule inline, even when it looks like "just a WHERE clause". Add or extend the canonical function and its tests if the rule is settled. Escalate unresolved product choices.
 2. **Words mean exactly what this file says**, not their everyday meaning. When a spec word isn't here, look it up in `docs/domain-model.md` (grep the heading) before guessing.
 
 ## Canonical definitions: call these

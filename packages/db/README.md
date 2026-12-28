@@ -16,7 +16,7 @@ Run these from the repo root.
 
 In code, `migrate(client, clock)` applies pending migrations through the given `pg` client and rejects if one fails. Applied migrations are recorded in `drizzle.__drizzle_migrations`, so running it again does nothing. For the run it sets the session's `tactus.now` to `clock.now()`, so any row a migration writes is audited at that one instant, and clears it afterward (see [Audit trail](#audit-trail)). `db:migrate` passes the `SystemClock`. The test harness ([`@tactus/test-db`](../test-db)) uses it, with a `FixedClock`, to build its template database.
 
-`migrations/` needs the operator's review (CODEOWNERS). Don't edit a migration once it's merged; add a new one. [`src/schema.test.ts`](src/schema.test.ts) fails when the schema has changes that no migration covers.
+Review compatibility, lock duration and data integrity for each migration. Don't edit a migration once it's merged; add a new one. [`src/schema.test.ts`](src/schema.test.ts) fails when the schema has changes that no migration covers.
 
 ## Declaring tables
 

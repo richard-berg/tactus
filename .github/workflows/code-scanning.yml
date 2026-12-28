@@ -51,7 +51,7 @@ jobs:
           node-version-file: .nvmrc
       - name: Gate on reviewed exceptions
         # An exception that no longer matches fails main and the weekly run, not the PR that fixed
-        # the finding: only the operator edits the exceptions.
+        # the finding. Adding a risk exception requires a trust decision under ADR-020.
         run: node scripts/check-sarif.ts ${{ github.event_name != 'pull_request' && '--fail-on-stale' || '' }} .github/code-scanning-exceptions.json codeql-results/*.sarif
 
   # Advisory: findings go to the code-scanning page and block nothing. The registry rulesets aren't

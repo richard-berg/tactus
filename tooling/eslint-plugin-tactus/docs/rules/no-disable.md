@@ -26,4 +26,4 @@ It runs only the `tactus/*` rules, ignores every inline directive, and needs no 
 
 ## What to do instead
 
-Fix the code. If the code is a legitimate exception, such as an adapter that has to convert a library's `Date`, add its path to the overrides in the root [`eslint.config.js`](../../../../eslint.config.js). Changes there need the operator's review.
+Fix the code. If the code is a legitimate exception, such as an adapter that has to convert a library's `Date`, add its path to the overrides in the root [`eslint.config.js`](../../../../eslint.config.js). Justify its scope and preserve the underlying invariant under independent review.
