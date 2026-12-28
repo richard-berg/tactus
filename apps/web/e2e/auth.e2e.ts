@@ -167,7 +167,9 @@ test('a session revoked elsewhere clears protected content on the next probe', a
     storageState: await page.context().storageState(),
   });
   try {
-    const response = await other.request.delete(appUrl('/api/v1/session'));
+    const response = await other.request.delete(appUrl('/api/v1/session'), {
+      headers: { Origin: new URL(appUrl()).origin },
+    });
     expect(response.status()).toBe(204);
     // TanStack Query refetches active queries on visibilitychange.
     await page.evaluate(() =>

@@ -83,6 +83,40 @@ async function startStack(
   mail: Awaited<ReturnType<typeof startMailpit>>,
 ) {
   mkdirSync(join(WEB, 'test-results'), { recursive: true });
+  const vite = createRequire(import.meta.url).resolve('vite/package.json');
+  execFileSync(
+    process.execPath,
+    [join(dirname(vite), 'bin/vite.js'), 'build', '--outDir', PSEUDO_DIST],
+    {
+      cwd: WEB,
+      env: { ...process.env, VITE_TACTUS_PSEUDO_LOCALE: 'true' },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    },
+  );
+
+  // Each preview has a distinct origin. Give it a matching API so both builds
+  // exercise real same-origin checks and can read the same signed session.
+  const secret = randomBytes(32).toString('hex');
+  const app = await startSite('dist', databaseUrl, mail, secret);
+  try {
+    const pseudo = await startSite(PSEUDO_DIST, databaseUrl, mail, secret);
+    process.env['TACTUS_E2E_URL'] = app.url;
+    process.env['TACTUS_E2E_PSEUDO_URL'] = pseudo.url;
+    return async () => {
+      await Promise.all([app.close(), pseudo.close()]);
+    };
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
+}
+
+async function startSite(
+  outDir: string,
+  databaseUrl: string,
+  mail: Awaited<ReturnType<typeof startMailpit>>,
+  secret: string,
+) {
   const port = await freePort();
   const apiOrigin = `http://127.0.0.1:${String(port)}`;
   const previewPort = await freePort();
@@ -95,7 +129,7 @@ async function startStack(
         PORT: String(port),
         DATABASE_URL: databaseUrl,
         TACTUS_APP_ORIGIN: `http://127.0.0.1:${String(previewPort)}`,
-        TACTUS_AUTH_SECRET: randomBytes(32).toString('hex'),
+        TACTUS_AUTH_SECRET: secret,
         TACTUS_AUTH_MAIL_FROM: 'Tactus <login@mail.example.test>',
         TACTUS_MAIL_PROVIDER: 'smtp',
         TACTUS_MAIL_FROM_DOMAINS: 'mail.example.test',
@@ -120,30 +154,13 @@ async function startStack(
   try {
     await waitForHealth(apiOrigin, () => api.exitCode === null);
 
-    const vite = createRequire(import.meta.url).resolve('vite/package.json');
-    execFileSync(
-      process.execPath,
-      [join(dirname(vite), 'bin/vite.js'), 'build', '--outDir', PSEUDO_DIST],
-      {
-        cwd: WEB,
-        env: { ...process.env, VITE_TACTUS_PSEUDO_LOCALE: 'true' },
-        stdio: ['ignore', 'ignore', 'inherit'],
-      },
-    );
-
     process.env['TACTUS_API_ORIGIN'] = apiOrigin;
-    const app = await serve('dist', previewPort);
-    const pseudo = await serve(PSEUDO_DIST, await freePort()).catch(
-      async (error: unknown) => {
-        await app.server.close();
-        throw error;
+    const { server, url } = await serve(outDir, previewPort);
+    return {
+      url,
+      async close() {
+        await Promise.all([server.close(), stopApi()]);
       },
-    );
-    process.env['TACTUS_E2E_URL'] = app.url;
-    process.env['TACTUS_E2E_PSEUDO_URL'] = pseudo.url;
-
-    return async () => {
-      await Promise.all([app.server.close(), pseudo.server.close(), stopApi()]);
     };
   } catch (error) {
     await stopApi();
