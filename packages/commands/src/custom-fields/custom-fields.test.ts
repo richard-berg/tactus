@@ -361,7 +361,7 @@ describe('custom_field.define and custom_field.update', () => {
   );
 
   dbTest(
-    'authorization: the operator only; system actors only on define',
+    'the operator can manage fields, a person without roles cannot and only define allows system actors',
     async ({ freshDb }) => {
       const { pool } = await seeded(freshDb);
       const inputs: [CommandDefinition, unknown, boolean][] = [

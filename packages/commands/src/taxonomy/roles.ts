@@ -13,7 +13,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findProduction } from '../schedule/shared.ts';
 import { requireOrgPerson } from '../structure/shared.ts';
@@ -101,7 +101,7 @@ export const grantRoleCommand = defineCommand({
   scope: 'org',
   input: GrantRoleInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: grantRole,
 });
 
@@ -191,6 +191,6 @@ export const revokeRoleCommand = defineCommand({
   type: 'role.revoke',
   scope: 'org',
   input: RevokeRoleInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: revokeRole,
 });

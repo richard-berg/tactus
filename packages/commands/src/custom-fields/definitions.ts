@@ -18,7 +18,7 @@ import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { isUniqueViolation } from '../pg-error.ts';
 
@@ -181,7 +181,7 @@ export const defineCustomFieldCommand = defineCommand({
   scope: 'org',
   input: DefineCustomFieldInput,
   system: ['seed.synthetic', 'import.commit'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: defineCustomField,
 });
 
@@ -305,7 +305,7 @@ export const updateCustomFieldCommand = defineCommand({
   type: 'custom_field.update',
   scope: 'org',
   input: UpdateCustomFieldInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: updateCustomField,
 });
 
@@ -343,6 +343,6 @@ export const retireCustomFieldCommand = defineCommand({
   type: 'custom_field.retire',
   scope: 'org',
   input: RetireCustomFieldInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: retireCustomField,
 });

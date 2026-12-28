@@ -12,7 +12,7 @@ import { and, eq, ne, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { postgresError } from '../pg-error.ts';
 import { rejectTakenName } from './shared.ts';
@@ -101,7 +101,7 @@ export const createSeasonCommand = defineCommand({
   scope: 'org',
   input: CreateSeasonInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: createSeason,
 });
 
@@ -168,6 +168,6 @@ export const updateSeasonCommand = defineCommand({
   type: 'season.update',
   scope: 'org',
   input: UpdateSeasonInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: updateSeason,
 });

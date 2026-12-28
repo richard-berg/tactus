@@ -7,7 +7,7 @@ import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
 import { GO_LIVE_GATES, type GoLiveGate } from './go-live-gates.ts';
-import { operatorOnly } from './policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from './profile.ts';
 
 const { org } = schema;
@@ -75,7 +75,7 @@ export function makeGoLiveCommand(options: GoLiveOptions) {
     type: 'org.go_live',
     scope: 'org',
     input: GoLiveInput,
-    authorize: (tx, ctx) => operatorOnly(tx, ctx),
+    authorize: administerOrg,
     handler: (tx, ctx, input) => goLive(tx, ctx, input, options),
   });
 }

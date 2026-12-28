@@ -1,5 +1,5 @@
-// The interim authorization policy for people and orgs (C12). When #118 lands, the org-scoped
-// commands here accept org admins as well; `org.create` stays operator-only.
+// Global account and org creation remain operator-only (C12). The administration
+// and directory commands use the capabilities in permissions/directory.ts.
 import { isPlatformOperator, type Actor, type DbExecutor } from '@tactus/db';
 import { CommandForbidden } from '../errors.ts';
 

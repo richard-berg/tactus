@@ -14,7 +14,7 @@ import {
   ORG_B_GROUPS,
   ORG_B_PEOPLE,
   ORG_B_POSITIONS,
-  PERSON_LINKED,
+  PERSON_UNLINKED,
   seedTaxonomy,
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
@@ -55,7 +55,7 @@ import {
 } from './index.ts';
 
 const OPERATOR: Actor = { kind: 'person', id: SYNTHETIC_OPERATOR };
-const NON_OPERATOR: Actor = { kind: 'person', id: PERSON_LINKED };
+const NON_OPERATOR: Actor = { kind: 'person', id: PERSON_UNLINKED };
 const ANONYMOUS: Actor = { kind: 'anonymous' };
 const G = ORG_A_GROUPS;
 const P = ORG_A_POSITIONS;
@@ -292,7 +292,7 @@ describe('the registry', () => {
 
 describe.each(CASES)('$command.type', (c) => {
   dbTest(
-    'authorization: the operator, and seed.synthetic if listed; nobody else; org-B IDs are not found',
+    'operator and opted-in seed allowed, unlinked and anonymous refused, foreign IDs hidden',
     async ({ freshDb }) => {
       const { pool } = await seeded(freshDb);
       await run(pool, c.command, c.input(1));

@@ -21,6 +21,7 @@ import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
 import { isUniqueViolation } from '../pg-error.ts';
 import { operatorOnly } from './policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from './profile.ts';
 
 const { org, orgSettings, policyBinding, position } = schema;
@@ -151,7 +152,7 @@ export const updateOrgCommand = defineCommand({
   type: 'org.update',
   scope: 'org',
   input: UpdateOrgInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: updateOrg,
 });
 
@@ -245,6 +246,6 @@ export const updateOrgSettingsCommand = defineCommand({
   scope: 'org',
   input: UpdateOrgSettingsInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: updateOrgSettings,
 });

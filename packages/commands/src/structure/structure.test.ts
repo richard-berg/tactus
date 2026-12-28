@@ -284,7 +284,7 @@ describe('the registry', () => {
 
 describe.each(CASES)('$event', (c) => {
   dbTest(
-    'authorization: the operator, and seed.synthetic if listed; nobody else',
+    'authorization for the operator, a person without roles and system purposes',
     async ({ freshDb }) => {
       const { pool } = await seeded(freshDb);
       await run(pool, c.command, c.input(1));

@@ -23,7 +23,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { checkExpression } from '../audience/expression.ts';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { manageDirectory } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { rejectTakenName, requireOrgPerson } from '../structure/shared.ts';
 import {
@@ -77,7 +77,7 @@ export const createGroupCommand = defineCommand({
   scope: 'org',
   input: CreateGroupInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageDirectory,
   handler: createGroup,
 });
 
@@ -108,7 +108,7 @@ export const updateGroupCommand = defineCommand({
   type: 'group.update',
   scope: 'org',
   input: UpdateGroupInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageDirectory,
   handler: updateGroup,
 });
 
@@ -186,7 +186,7 @@ export const addGroupMemberCommand = defineCommand({
   scope: 'org',
   input: GroupMemberInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageDirectory,
   handler: addGroupMember,
 });
 
@@ -227,7 +227,7 @@ export const removeGroupMemberCommand = defineCommand({
   type: 'group.remove_member',
   scope: 'org',
   input: GroupMemberInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: manageDirectory,
   handler: removeGroupMember,
 });
 

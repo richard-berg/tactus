@@ -220,7 +220,7 @@ describe('org.go_live (NEW-58-1)', () => {
   );
 
   dbTest(
-    'anyone but the operator is forbidden, and nothing changes',
+    'without operator or admin access go-live is forbidden, and nothing changes',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
       for (const actor of [
