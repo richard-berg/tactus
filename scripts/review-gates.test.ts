@@ -25,3 +25,21 @@ test('the PR template offers the same data classes as the task form', () => {
   expect(options).toEqual(['none', 'directory', 'personal', 'sensitive']);
   expect(templateChecklist('Data classes touched')).toEqual(options);
 });
+
+test('review guidance links contributors to the independent review requirement', () => {
+  const readme = readFileSync('README.md', 'utf8');
+  const agents = readFileSync('AGENTS.md', 'utf8');
+  const design = readFileSync('docs/technical-design.md', 'utf8');
+  expect(readme).toContain('(AGENTS.md)');
+  expect(agents).toContain('(docs/technical-design.md)');
+  expect(agents).toContain('independent review of the exact revision');
+  expect(design).toMatch(
+    /## ADR-020 [^\n]+[\s\S]*?\*\*Definition of Done:\*\*[\s\S]*?independent review and merges on the verified revision/,
+  );
+});
+
+test('development guides document the full pre-push verification command', () => {
+  for (const file of ['README.md', 'AGENTS.md', '.devcontainer/README.md']) {
+    expect(readFileSync(file, 'utf8'), file).toContain('`pnpm verify --all`');
+  }
+});
