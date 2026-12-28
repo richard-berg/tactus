@@ -16,9 +16,13 @@ Reusable components live in `modules/`. Each directory in `roots/` is an indepen
 
 Each project uses a private `<projectId>-tfstate` GCS bucket in `us-east1` with versioning and a 90-day noncurrent lifecycle. `environments.json` contains the repository name, immutable numeric repository and owner IDs, zone name, project IDs from #76 and region. Keep IDs as strings. Before enabling deployment, the operator must add `cloudflare.accountId`, `cloudflare.zoneId`, and each project's `projectNumber`, `wifProvider`, `tofuServiceAccount` and `tofuPlanServiceAccount`. The mock numbers in tests must never be used as inventory. No personal email, credential, Neon owner URL or management token belongs in configuration, state or plans.
 
+The Zod contract in `scripts/infra-inventory.test.ts` checks this file in the root test suite. Record each project number as a positive decimal string before or alongside all three bootstrap outputs. The provider name must identify that project's `github-actions` pool and `github` provider. The Plan and Apply emails must match their respective service accounts in that project. Record the two Cloudflare IDs together. New inventory keys require a schema change. These offline comparisons cannot confirm live ownership or effective permissions.
+
 ## Offline checks
 
 Use Linux, Node from `.nvmrc` and the OpenTofu version in `.opentofu-version`. Run `pnpm infra:check` from the repository root. It requires `tofu` on PATH. It checks recursive formatting, reviewed locks, backend-disabled initialization, validation and plan-only provider mocks. No cloud credentials are required. Registry downloads still need a network unless `INFRA_PROVIDER_MIRROR` points to an absolute path containing verified provider packages. The checker discards ambient cloud environment variables and gives the CLI a temporary home and data directory. Use a network-disabled guest with a verified local mirror for untrusted changes.
+
+Use the repository checker for bootstrap mocks. It runs the plans in a temporary copy, substituting the recorded project number into each static root mock when available. The checked-in tests use a synthetic fallback before bootstrap. The source inventory and deployment inputs stay unchanged.
 
 Every root and module has a lock. For an approved update, follow the seven-day release delay, verify publisher signatures and regenerate each affected lock from the registry, for example
 

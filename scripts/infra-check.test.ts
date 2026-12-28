@@ -26,6 +26,7 @@ case "$*" in
   test)
     [ -f tests/check.tftest.hcl ]
     [ ! -f tests/failing.tftest.hcl ] || exit 1
+    if [ -f tests/grants.tftest.hcl ]; then /bin/cat tests/grants.tftest.hcl; fi
     echo mock
     ;;
   *) exit 64 ;;
@@ -40,6 +41,11 @@ function fixture() {
   const bin = join(cwd, 'bin');
   const infra = join(cwd, 'infra');
   mkdirSync(bin);
+  mkdirSync(infra);
+  writeFileSync(
+    join(infra, 'environments.json'),
+    JSON.stringify({ staging: {}, production: {} }),
+  );
   for (const key of [
     'modules/gcp-bootstrap',
     'modules/cloudflare-zone',
@@ -264,3 +270,57 @@ test.each([
     expect(result.stderr).toContain('plan-only runs');
   },
 );
+
+test('each bootstrap mock follows its recorded number without rewriting the checkout', () => {
+  const { infra, install, run } = fixture();
+  install();
+  const inventory = join(infra, 'environments.json');
+  const roots = ['staging', 'production'].map((name) => {
+    const relative = join(
+      'roots',
+      'bootstrap-' + name,
+      'tests',
+      'grants.tftest.hcl',
+    );
+    const source = readFileSync(join('infra', relative), 'utf8');
+    const path = join(infra, relative);
+    writeFileSync(path, source);
+    return { path, source };
+  });
+  for (const production of [undefined, '222222222222']) {
+    const contents = JSON.stringify({
+      staging: { projectNumber: '111111111111' },
+      production: { projectNumber: production },
+    });
+    writeFileSync(inventory, contents);
+    const result = run();
+    expect(result.status, result.stderr).toBe(0);
+    for (const [index, { path, source }] of roots.entries()) {
+      const expected =
+        index === 0 ? '111111111111' : (production ?? '123456789012');
+      expect(result.stdout).toContain(
+        source.replaceAll('123456789012', expected),
+      );
+      expect(readFileSync(path, 'utf8')).toBe(source);
+    }
+    expect(readFileSync(inventory, 'utf8')).toBe(contents);
+  }
+});
+
+test('invalid project numbers cannot inject HCL into a mock', () => {
+  const { infra, install, run } = fixture();
+  install();
+  writeFileSync(
+    join(infra, 'environments.json'),
+    JSON.stringify({
+      staging: { projectNumber: '123"\n#' },
+      production: {},
+    }),
+  );
+  const result = run();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(
+    'Expected a positive decimal project number.',
+  );
+  expect(result.stdout).not.toContain('mock');
+});
