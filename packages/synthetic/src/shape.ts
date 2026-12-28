@@ -1,5 +1,4 @@
-// The aggregate shape of an org. The preset values are generic placeholders, not taken from any real
-// choir (ADR-024); #42 retunes `reference`.
+// Shared synthetic shapes. Named fictional organizations live in profiles.ts (ADR-024).
 import { IanaTimeZone, LocaleTag } from '@tactus/domain';
 import { z } from 'zod';
 
@@ -10,7 +9,7 @@ const range = (min: number, max: number) =>
     .tuple([count(min, max), count(min, max)])
     .refine(([from, to]) => from <= to, { error: 'min is above max' });
 /** Aggregate shares must sum to 1 within an inclusive tolerance of 0.001. */
-const sumsToOne = (shares: readonly number[]) => {
+export const sumsToOne = (shares: readonly number[]) => {
   // Sum the shortest decimal forms as integers so splitting a share cannot
   // round a boundary total out of range. Start in thousandths and scale up as needed.
   let places = 3;

@@ -133,13 +133,19 @@ const profileShape = {
   familyName: text(100, 'Invalid family name'),
   preferredName: text(100, 'Invalid preferred name'),
   pronouns: text(40, 'Invalid pronouns'),
-  /** Trimmed and lower-cased before it's checked. */
+  /** Check the trimmed address before case folding can turn Unicode into ASCII. */
   email: z
     .string({ error: 'Invalid email' })
     .trim()
-    .toLowerCase()
     .max(254, { error: 'Invalid email' })
-    .pipe(z.email({ error: 'Invalid email' })),
+    .pipe(
+      z
+        .email({
+          error:
+            'Enter a valid email address using ASCII characters only. Internationalized email addresses are not supported.',
+        })
+        .toLowerCase(),
+    ),
   /** Digits, spaces, and `+ ( ) - .`, with at least one digit. */
   phone: z
     .string({ error: 'Invalid phone' })

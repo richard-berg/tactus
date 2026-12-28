@@ -29,7 +29,7 @@ This is the spec agents build the schema from. Decisions come from "Domain model
     - Imports, seeding, and jobs use it too, as the `system` actor (§13). These operations have no direct-write exception.
     - Domain event names are dotted lower case (`roster_entry.state_changed`). An event's `source` is `rsvp`, `form`, `admin`, `automation`, `self`, `import`, or `system` (ADR-022).
     - Event and job payloads hold only IDs, enums, instants, and `directory` fields, checked when the event or job is defined.
-  - **Better Auth exception (2026-12-24, #71 W4, OQ-71-7, Option A).** Only Better Auth's own writes to `auth_session` and `auth_verification` and its updates to `person.email_verified` bypass `runCommand()`. These writes must use `withAuthScope()` and emit no domain event. The triggers still write to `global_audit_log` in the same transaction (invariants 39 and 40).
+  - **Better Auth exception.** In `withAuthScope()`, Better Auth can write sessions and verification records and set `person.email_verified` to true. On the first successful proof of a login address, it can delete only that person's unproven account links. These writes bypass commands and emit no domain event. Triggers record them in `global_audit_log` in the same transaction.
     - `setSessionContext()` sets `orgId: null`, the request actor, request ID and injected wall-clock instant on the transaction client. The adapter must reject calls without an active scope. See [ADR-022](technical-design.md#adr-022-time-axis-and-change-history-accepted-2026-10-10) for actor selection, cleanup and required tests.
     - The adapter must reject person creation, deletion and changes to any other field, including email and name. The bootstrap worker still runs `person.create` as a `system` actor (§13). Every other domain write still requires a command.
 - **Configurable vocabularies:** wherever an org defines its own vocabulary that the system needs to understand, each org-defined value maps to a **fixed system category**. Workflows key off the category, never the org's label.
@@ -67,6 +67,10 @@ erDiagram
 ```
 
 ## 1. People and orgs
+
+A person can have a unique, normalized `login_email` for sign-in. A null value means the person has no login. A separate contact address (`email`) can belong to several profiles. Editing it never affects sign-in, `email_verified` or current sessions. A contact match never links profiles.
+
+`auth_account` records provider links. Both provider and account identifiers are personal. `auth_session` holds a sensitive token and expiry for one person. `auth_verification` holds a personal identifier, a sensitive code hash with its attempt count and an expiry. On first verification, remove only that person's links and previous sessions, then verify and issue the new session atomically.
 
 | Entity | Scope | Key fields | Notes |
 |---|---|---|---|
@@ -521,7 +525,9 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 |---|---|
 | **ImportSource** | connector (`choirgenius` / `monday`), `secret_ref` (a SecretStore reference, never the secret itself), last fetched |
 | **ImportProfile** | sources, saved decisions: identity matches, taxonomy mapping, production boundaries, value mappings |
-| **ImportRun** | profile, status (`fetching` / `awaiting_review` / `committed` / `failed`), started/finished, counts, fetched source data and preview (object storage keys) |
+| **ImportRun** | profile, initiating actor, mode, progress, counts, start and finish times, error code and status (`queued`, `fetching`, `mapping`, `awaiting_review`, `committing`, `committed`, `failed`, `cancelled`). Source snapshots stay in private object storage. The preview combines run counts and review items. |
+| **ImportDecision** | profile, review kind, subject key, subject fingerprint and validated choice. Replay requires the same fingerprint. |
+| **ImportReviewItem** | one `import_review_item` per run, kind and subject key, with fingerprint, proposal, default, blocking flag, sort key and status (`pending`, `decided`, `defaulted`). Proposals exclude sensitive fields. |
 | **ExternalRef** | source, external type, external ID, Tactus entity type + id |
 | **ReportSchedule** | report kind (`rehearsal_debrief` / `pre_rehearsal` / `pipeline` / …), schedule, recipients (audience or position), send conditions, parameters (overrides of the ladder's at-risk threshold and whether projected absences count) |
 | **CapturedMail** | origin (report / reminder / list / notification), intended recipients, subject, body, `captured_at` |
@@ -570,6 +576,8 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 - **The public feed** has one URL per org, needs no token, and contains only `public` events.
 
 ## 13. API credentials and webhooks (ADR-028)
+
+A valid session identifies the person and session. It grants no organization access by itself. Code requests, verification and lookup use the anonymous audit actor. Sign-out uses the signed-in person. The worker provisions logins as a system actor with purpose `job.auth.bootstrap_people` through `person.create`.
 
 | Entity | Key fields |
 |---|---|
@@ -639,7 +647,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 6. A leave never overwrites a non-leave attendance mark. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts); end to end through approval and withdrawal (#117), [`packages/commands/src/leave/leave.test.ts`](../packages/commands/src/leave/leave.test.ts).
 7. Production state transitions follow the state machine.
 8. Expression groups form a directed acyclic graph. Tests: [`packages/commands/src/audience/audience.test.ts`](../packages/commands/src/audience/audience.test.ts).
-9. Audience compilation emits only parameterized SQL; fuzz tests find no injection. The first half is #38's SQL snapshots and literal-invariance tests in `packages/audience/src/compile.test.ts`, plus tenant/complement integration coverage; independent reference evaluation and fuzzing follow in #39.
+9. Audience compilation emits only parameterized SQL. #38 covers exact SQL snapshots and literal invariance in `packages/audience/src/compile.test.ts`.
+   - 2026-12-27 (#39) added `packages/audience/src/compiler-fuzz.test.ts` for statement shape, parameter binding and parser robustness. In the same directory, `equivalence.test.ts` compares results with an independent in-memory evaluator for two synthetic organizations and checks hostile literals, tenant isolation, complements and error redaction.
 10. `sensitive` values never appear in logs, Sentry events, emails, or push payloads (enforced with a redaction test over fixtures).
     - The harness (2026-10-23, #23) is `canary()`, `expectNoCanaries()`, and `captureLogs()` from `@tactus/observability/testing`. [`packages/observability/src/invariant-10.test.ts`](../packages/observability/src/invariant-10.test.ts) plants a canary in every `sensitive` column of the synthetic fixture schema and of the production schema, logs it in every row and error shape, including real Drizzle and Postgres errors, and checks that no canary reaches the output.
     - Each sink adds its own scenario to that test: logs (#23, done), Sentry (#50, done), mail (#66, #68), and push (#88). See [the package README](../packages/observability/README.md#adding-a-sink-to-the-invariant-10-test).

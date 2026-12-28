@@ -76,6 +76,8 @@ export interface SyntheticHandles {
 
 /** The plan: its `id`s are plan IDs, except `orgId`, which seeding keeps. */
 export interface SyntheticOrg {
+  /** Person plan IDs created by previous organizations in the same stream. */
+  externalPersonPlanIds?: readonly string[];
   seed: string;
   anchor: Temporal.Instant;
   shape: OrgShape;

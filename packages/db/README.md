@@ -426,6 +426,8 @@ To prove invariants 3 and 42 for a new fact table, call `describeNoOverlap()` fr
 
 ## People and orgs
 
+`person.login_email` is a nullable, unique login address. `person.email` is shared contact data. The [global authentication tables](src/schema/auth.ts) hold provider links (`auth_account`), active tokens (`auth_session`) and expiring proof records (`auth_verification`). Each table has a global audit trigger. See [the authentication model](../../docs/domain-model.md#1-people-and-orgs) for the write limits.
+
 The people-and-orgs core ([domain model §1](../../docs/domain-model.md#1-people-and-orgs), #30) is declared in [`src/schema/people.ts`](src/schema/people.ts). Its value lists and Zod contracts (`ORG_STATUSES`, `HOME_REGIONS`, `ABSENCE_ROUNDING`, `SHARED_PROFILE_FIELDS`, `OrgSlug`, `IanaTimeZone`, `LocaleTag`, `PostalAddress`, `ProfileFields`, `ProfileFieldsPatch`) are in `@tactus/domain`; the commands that write them are in [`@tactus/commands`](../commands/README.md#people-and-orgs).
 
 ### Tables
@@ -689,3 +691,9 @@ customIndex(t, 'org_person'),
 - `customColumn()` is `custom jsonb not null default '{}'`, typed `CustomValues`: field key to value. It's classed `sensitive`, because it can hold values of any class, so every class-based control treats it at its strictest: redaction (which also replaces any `custom` key wholesale), the invariant-10 canaries, and search exclusion. Each value's real class is its definition's `data_class`; read paths filter by it and by `visibility`. Write it only with values checked by `validateCustomValues()`.
 - `customIndex(t, table)` is the GIN index `<table>_custom_idx` on `(org_id, custom jsonb_path_ops)`. It leads with `org_id`, as `checkSchema()` requires, which needs `btree_gin`.
 - **Containment queries bind the value:** `` sql`${t.custom} @> ${JSON.stringify(value)}::jsonb` ``. Under strict FORCE RLS, `@>` (like every jsonb operator) isn't leakproof, so Postgres applies it after the tenant policy and never as an index condition: the query reaches the org's rows through the `(org_id, id)` primary key and filters them. Its cost scales with the org's size, never with the number of orgs. The GIN index is kept for later use (operator decision, 2026-11-01; see ADR-004).
+
+## Imports
+
+The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign keys and audit triggers. Each org has at most one `import_profile`, one `import_source` per connector and one active `import_run`. The partial unique index releases the slot on commit, cancellation or failure.
+
+`import_decision` keeps saved choices by profile, kind and subject. The command layer replaces `import_review_item` rows and run counts together. A unique `external_ref` maps a source, external type and external ID to an entity within the org. The writer checks that polymorphic target. Subject keys, proposals and external IDs are personal data. Store only an opaque credential reference and keep source snapshots outside Postgres. See the [import engine](../import/README.md) for replay and batch semantics.

@@ -1,38 +1,141 @@
 // The composition root: the only place the real clock and logger are created (ADR-014, ADR-018).
 // Run with `--import ./dist/instrument.js`, which starts Sentry first.
 import * as Sentry from '@sentry/node';
-import { SystemClock } from '@tactus/clock';
-import { schema, sensitiveColumns } from '@tactus/db';
-import { redactionPolicy } from '@tactus/observability';
+import { SystemClock, type Clock } from '@tactus/clock';
+import { checkRolePosture, schema, sensitiveColumns } from '@tactus/db';
+import { createGuardedClient } from '@tactus/http-guard';
+import { createMailProvider } from '@tactus/mail';
+import { redactionPolicy, type Logger } from '@tactus/observability';
 import { createSentryReporter } from '@tactus/observability/sentry';
+import { Pool } from 'pg';
 import { createApp } from './app.ts';
+import { ConfigError, parseAppConfig } from './config.ts';
 import { createAppLogger } from './logging.ts';
-import { PORT_MESSAGE, parsePort, startServer } from './server.ts';
+import {
+  PORT_MESSAGE,
+  parsePort,
+  startServer,
+  type RunningServer,
+} from './server.ts';
 
-async function main(): Promise<void> {
+type Env = Record<string, string | undefined>;
+
+export async function startApi(
+  env: Env,
+  clock: Clock,
+  logger: Logger,
+): Promise<RunningServer | undefined> {
+  let port: number;
+  try {
+    port = parsePort(env['PORT']);
+  } catch {
+    logger.fatal(PORT_MESSAGE);
+    return undefined;
+  }
+
+  let pool: Pool | undefined;
+  let mail: ReturnType<typeof createMailProvider> | undefined;
+
+  async function dispose(): Promise<void> {
+    try {
+      mail?.close?.();
+    } finally {
+      await pool?.end();
+    }
+  }
+
+  let listening = false;
+  try {
+    const config = parseAppConfig(env);
+    pool = new Pool({ connectionString: config.databaseUrl });
+
+    pool.on('connect', (client) => {
+      client.on('error', () => {
+        logger.error('database connection failed');
+      });
+    });
+    // The client listener above also handles idle connection errors.
+    pool.on('error', () => undefined);
+
+    const client = await pool.connect();
+    try {
+      const findings = await checkRolePosture(client, 'app');
+      if (findings.length !== 0) {
+        logger.fatal({ findings }, 'database role posture check failed');
+        return undefined;
+      }
+    } finally {
+      client.release();
+    }
+
+    const guarded = createGuardedClient({
+      timeoutMs: 15000,
+      maxResponseBytes: 1048576,
+      maxRedirects: 0,
+      userAgent: 'Tactus Mail',
+    });
+    mail = createMailProvider(config.mail, {
+      clock,
+      logger,
+      fetch: (request) => guarded.fetch(request),
+    });
+
+    const app = createApp({
+      clock,
+      logger,
+      pool,
+      mail,
+      appOrigin: config.appOrigin,
+      auth: config.auth,
+      ...(Sentry.isInitialized()
+        ? { errorReporter: createSentryReporter() }
+        : {}),
+    });
+
+    const server = await startServer(app, { port });
+    listening = true;
+
+    return {
+      port: server.port,
+      async close() {
+        try {
+          await server.close();
+        } finally {
+          await dispose();
+        }
+      },
+    };
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      logger.fatal({ ...error.details }, 'invalid configuration');
+    } else {
+      logger.fatal('startup failed');
+    }
+    return undefined;
+  } finally {
+    if (!listening) {
+      try {
+        await dispose();
+      } catch {
+        logger.error('startup cleanup failed');
+      }
+    }
+  }
+}
+
+export async function main(env: Env = process.env): Promise<void> {
   const clock = new SystemClock();
-  const logger = createAppLogger(process.env, {
+  const logger = createAppLogger(env, {
     clock,
     policy: redactionPolicy(sensitiveColumns(schema)),
   });
 
-  let port: number;
-  try {
-    port = parsePort(process.env['PORT']);
-  } catch {
-    logger.fatal(PORT_MESSAGE);
+  const server = await startApi(env, clock, logger);
+  if (server === undefined) {
     process.exitCode = 1;
     return;
   }
 
-  const app = createApp({
-    clock,
-    logger,
-    ...(Sentry.isInitialized()
-      ? { errorReporter: createSentryReporter() }
-      : {}),
-  });
-  const server = await startServer(app, { port });
   logger.info({ port: server.port }, 'listening');
 
   let stopping = false;
@@ -40,18 +143,19 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     logger.info('shutting down');
-    server.close().then(
+    void server.close().then(
       () => {
         process.exitCode = 0;
       },
-      (err: unknown) => {
-        logger.error({ err }, 'shutdown failed');
+      () => {
+        logger.error('shutdown failed');
         process.exitCode = 1;
       },
     );
   };
+
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
 }
 
-await main();
+if (import.meta.main) await main();

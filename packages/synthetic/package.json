@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 .",
     "test": "vitest run",
+    "seed": "node --conditions=@tactus/source src/bin/seed.ts",
     "test:scale": "vitest run --config vitest.scale.config.ts"
   },
   "dependencies": {
@@ -22,13 +23,13 @@
     "@tactus/commands": "workspace:*",
     "@tactus/db": "workspace:*",
     "@tactus/domain": "workspace:*",
+    "@tactus/observability": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tactus/audience": "workspace:*",
-    "@tactus/observability": "workspace:*",
     "@tactus/test-db": "workspace:*",
     "@types/pg": "^8.23.1"
   }

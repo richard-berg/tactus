@@ -72,4 +72,7 @@ export const SENSITIVE_COLUMN_AREAS = {
   'audit_log.new_row': 'admin',
   'global_audit_log.old_row': 'admin',
   'global_audit_log.new_row': 'admin',
+  // Classification only. Global credentials stay private to the auth adapter.
+  'auth_session.token': 'admin',
+  'auth_verification.value': 'admin',
 } as const satisfies Record<`${string}.${string}`, Area>;

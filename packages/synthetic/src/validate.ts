@@ -1,5 +1,6 @@
 // The validation rules, over a plan or a seeded org. A problem names the rule, the table, and the
 // row's `id`, never a value: a problem string can reach a log.
+import { z } from 'zod';
 import { Temporal } from '@tactus/clock';
 import { dataClassOf, schema, type InstantRange } from '@tactus/db';
 import { getTableColumns, is } from 'drizzle-orm';
@@ -192,25 +193,67 @@ export const VALIDATION_RULES: readonly ValidationRule[] = registerRules([
   },
   {
     name: 'references',
-    check(_org, rows) {
+    check(org, rows) {
       const ids = new Map<string, Set<string>>();
-      const entries = rows();
-      for (const [table, row] of entries) {
-        ids.set(table, (ids.get(table) ?? new Set()).add(row.id));
+      for (const [table, row] of rows()) {
+        ids.set(table, (ids.get(table) ?? new Set<string>()).add(row.id));
       }
-      return rows()
-        .filter(([, row]) =>
-          Object.keys(row).some((column) => {
-            const target = REFERENCES[column];
-            const value = row[column];
-            return (
-              target !== undefined &&
-              typeof value === 'string' &&
-              !ids.get(target)?.has(value)
-            );
-          }),
-        )
-        .map(([table, row]) => problem('references', table, row.id));
+
+      const problems: string[] = [];
+      // A standalone check must observe row replacements during ID collection.
+      const entries = rows();
+      const external = new Set<string>();
+      const people: string[] = [];
+      for (const [table, row] of entries) {
+        if (table !== 'orgPerson' || row['personId'] === null) continue;
+        if (typeof row['personId'] !== 'string')
+          problems.push(problem('references', 'orgPerson', row.id));
+        else people.push(row['personId']);
+      }
+      const linked = new Set(people);
+
+      if ('externalPersonPlanIds' in org) {
+        const parsed = z.array(z.uuid()).safeParse(org.externalPersonPlanIds);
+        if (!parsed.success) {
+          problems.push(problem('references', 'org', org.orgId));
+        } else {
+          const local = new Set(entries.map(([, row]) => row.id));
+          for (const id of parsed.data) {
+            if (external.has(id) || local.has(id) || !linked.has(id)) {
+              problems.push(problem('references', 'org', org.orgId));
+            }
+            external.add(id);
+          }
+        }
+      }
+
+      for (const [table, row] of entries) {
+        const invalid = Object.keys(row).some((column) => {
+          const target = REFERENCES[column];
+          const value = row[column];
+          if (target === undefined || typeof value !== 'string') return false;
+          if (
+            table === 'orgPerson' &&
+            column === 'personId' &&
+            external.has(value)
+          ) {
+            return false;
+          }
+          return !ids.get(target)?.has(value);
+        });
+        if (invalid) problems.push(problem('references', table, row.id));
+      }
+      // A broken link can orphan a person as a consequence. Prefer the
+      // precise row diagnostic in that case.
+      if (
+        problems.length === 0 &&
+        (linked.size !== people.length ||
+          entries.some(
+            ([table, row]) => table === 'person' && !linked.has(row.id),
+          ))
+      )
+        problems.push(problem('references', 'org', org.orgId));
+      return problems;
     },
   },
   {
@@ -403,6 +446,17 @@ export const VALIDATION_RULES: readonly ValidationRule[] = registerRules([
         .map((row) =>
           problem('sectionOverride', 'productionSectionOverride', row.id),
         );
+    },
+  },
+  {
+    name: 'rsvpSelfLinked',
+    check(org) {
+      const linked = new Set(
+        org.rows.orgPerson.filter((p) => p.personId !== null).map((p) => p.id),
+      );
+      return org.rows.rsvp
+        .filter((r) => r.source === 'self' && !linked.has(r.orgPersonId))
+        .map((r) => problem('rsvpSelfLinked', 'rsvp', r.id));
     },
   },
   {

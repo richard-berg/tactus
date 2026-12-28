@@ -24,8 +24,7 @@ test('the committed migrations are up to date with the schema (run db:generate)'
   const snapshotFile = `${String(last?.idx).padStart(4, '0')}_snapshot.json`;
   expect(
     await generateMigration(
-      // drizzle-kit's bundled typings don't name its snapshot type, so pass the parsed JSON as is.
-      readJson('meta', snapshotFile) as never,
+      readJson('meta', snapshotFile),
       generateDrizzleJson(schema),
     ),
   ).toEqual([]);

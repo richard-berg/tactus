@@ -7,9 +7,21 @@ const MAX_BODY_BYTES = 1024 * 1024;
 
 const oneLine = z.string().regex(/^[^\r\n\0]*$/);
 
+// An RFC 2047 reader would decode an encoded word after our one-line check.
+const literal = oneLine.refine(
+  (value) =>
+    !/=\?[A-Za-z0-9!#$%&'*+.^_`{|}~-]+\?[bBqQ]\?[^\s?]+\?=/u.test(value),
+  'Use plain text instead of encoded words.',
+);
+
 const address = z.strictObject({
-  address: z.email().max(254),
-  name: z.exactOptional(oneLine),
+  address: z
+    .email({
+      error:
+        'Enter a valid email address using ASCII characters only. Internationalized email addresses are not supported.',
+    })
+    .max(254),
+  name: z.exactOptional(literal),
 });
 
 export const MailOriginSchema = z.discriminatedUnion('kind', [
@@ -31,7 +43,7 @@ export const OutboundMailSchema = z
     to: z.array(address).min(1).max(MAX_RECIPIENTS),
     cc: z.exactOptional(z.array(address)),
     bcc: z.exactOptional(z.array(address)),
-    subject: oneLine.max(998),
+    subject: literal.max(998),
     text: z.string().min(1),
     html: z.exactOptional(z.string()),
     headers: z.exactOptional(

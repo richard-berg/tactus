@@ -16,6 +16,9 @@ import type { Context, Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { matchedRoutes } from 'hono/route';
+import { createAuth } from './auth/auth.ts';
+import { sessionMiddleware } from './auth/middleware.ts';
+import { registerAuth } from './routes/auth.ts';
 import type { AppDeps, AppEnv, RequestContext } from './context.ts';
 import { registerDocs } from './docs.ts';
 import { openApiDocument } from './openapi.ts';
@@ -42,6 +45,7 @@ const INTERNAL_ERROR_DETAIL =
  * composition root (`main.ts`) supplies the real clock and logger.
  */
 export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
+  const auth = createAuth(deps);
   const reporter = deps.errorReporter ?? noopErrorReporter;
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (result, c) => {
@@ -80,6 +84,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   });
 
   app.use(accessLog);
+  app.use(sessionMiddleware(auth));
 
   app.use(
     bodyLimit({
@@ -102,6 +107,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
 
   app.openAPIRegistry.register('Problem', ProblemSchema);
   registerHealth(app);
+  registerAuth(app, auth);
 
   app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));
   registerDocs(app, () => openApiDocument(app));

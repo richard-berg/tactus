@@ -10,6 +10,8 @@ export interface Credentials {
 
 /** Provided by the global setup to every test as `inject('tactusTestDb')`. */
 export interface TestDbConfig {
+  /** ID for running PostgreSQL client tools in this disposable database container. */
+  containerId?: string;
   host: string;
   port: number;
   superuser: Credentials & { database: string };

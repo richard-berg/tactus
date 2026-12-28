@@ -1,5 +1,6 @@
 import type { Temporal } from '@tactus/clock';
 import { seededUuidv7, type Rng } from '../random.ts';
+import type { ProfileKey } from '../profiles.ts';
 import type { OrgShape } from '../shape.ts';
 import type { SyntheticHandles, SyntheticRows } from '../types.ts';
 
@@ -11,6 +12,7 @@ export interface Membership {
 }
 
 export interface GenerationContext {
+  readonly profile?: ProfileKey;
   readonly shape: OrgShape;
   readonly anchor: Temporal.Instant;
   readonly orgId: string;

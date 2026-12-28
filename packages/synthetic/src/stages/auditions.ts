@@ -43,7 +43,10 @@ export const auditionsStage: GenerationStage = {
     const slug = required(rows.org[0]).slug;
     const ensembleId = required(rows.ensemble[0]).id;
     const leaves = rows.section.filter((s) => s.parentSectionId !== null);
-    const sings = leaves.length > 0 ? leaves : rows.section;
+    const sings =
+      leaves.length > 0
+        ? leaves
+        : rows.section.filter((s) => s.ensembleId === ensembleId);
     const profiles = rng.fork('profiles');
     const links = rng.fork('links');
     const stage = (category: string) =>

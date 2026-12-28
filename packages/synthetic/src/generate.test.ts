@@ -75,7 +75,7 @@ describe('determinism', () => {
       .digest('hex');
     // Updating this needs a reason in the PR (README, "Determinism").
     expect(hash).toBe(
-      'c1e19c35fd686ad35f9b7b8b03917bb6090614d074d54a9e8e2836cd1c50e976',
+      '6f97e999aacb774d271cf5d9c6977fc1a35f5ae19be6137fd4c85931835ea29b',
     );
   });
 
@@ -152,8 +152,15 @@ test('the source uses no ambient randomness, clock, locale, or platform math', a
   const found: string[] = [];
   for (const file of files) {
     const text = await readFile(join(dir, file), 'utf8');
-    for (const pattern of banned)
+    for (const pattern of banned) {
+      // The executable supplies an explicit clock. The generator remains deterministic.
+      if (
+        file === join('bin', 'seed.ts') &&
+        pattern.source === /\bSystemClock\b/.source
+      )
+        continue;
       if (pattern.test(text)) found.push(`${file}: ${pattern.source}`);
+    }
   }
   expect(found).toEqual([]);
 });

@@ -1,0 +1,42 @@
+{
+  "name": "@tactus/import",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@tactus/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "@tactus/source": "./src/framework/testing.ts",
+      "types": "./dist/framework/testing.d.ts",
+      "default": "./dist/framework/testing.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tactus/clock": "workspace:*",
+    "@tactus/commands": "workspace:*",
+    "@tactus/db": "workspace:*",
+    "@tactus/domain": "workspace:*",
+    "@tactus/object-store": "workspace:*",
+    "@tactus/observability": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "parse5": "8.1.1",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "hono": "^4.13.13",
+    "@tactus/synthetic": "workspace:*",
+    "@tactus/test-db": "workspace:*",
+    "@types/pg": "^8.23.1"
+  }
+}

@@ -331,6 +331,9 @@ export async function applyApprovedLeaves(
   eventId: string,
 ): Promise<number> {
   const orgId = tenantOf(ctx);
+  // Don't wait on withdrawals while holding the event if no marks can be written.
+  const valueId = await usableLeaveValue(tx, orgId);
+  if (valueId === null) return 0;
   const { timeZone } = await getOrg(tx);
   const covering = await tx
     .select({ id: leave.id, orgPersonId: leave.orgPersonId })
@@ -343,10 +346,9 @@ export async function applyApprovedLeaves(
           where c.event_id = ${eventId}::uuid)`,
       ),
     )
-    .orderBy(leave.id);
-  if (covering.length === 0) return 0;
-  const valueId = await usableLeaveValue(tx, orgId);
-  if (valueId === null) return 0;
+    .orderBy(leave.id)
+    // Recheck approval after a concurrent withdrawal before scheduling its mark.
+    .for('share');
   let written = 0;
   for (const row of covering) {
     written += await writeMarks(tx, ctx, row, valueId, [eventId]);

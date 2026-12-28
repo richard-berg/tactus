@@ -74,6 +74,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `packages/db`: Drizzle schema and migrations.
   - `packages/test-db`: the Postgres test harness (ADR-020). Packages use it only as a devDependency.
   - `packages/audience`: the audience-expression engine.
+  - `packages/import`: the worker import engine, snapshots, mapping stages and commit orchestration (ADR-024).
   - `packages/synthetic`: the synthetic data generator (ADR-024) (interview, 2026-11-01).
   - `packages/http-guard`: the guarded outbound HTTP client (ADR-021), server-only.
   - `packages/mail`: the `MailProvider` transports, SES and SMTP (ADR-012), server-only.
@@ -196,6 +197,9 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   3. Profiling shows hot aggregates that are worth caching.
 
 ## ADR-007 Capacity model and tactics
+
+**2026-12.** Build the synthetic `LOAD_SET` once and restore its data-only dump for each k6 run. See [Seeding](../packages/synthetic/README.md#seeding). Keep the fixed size distribution as the baseline. Record mixed `catalog` workloads separately so changes in membership and rehearsal density do not distort baseline comparisons (#42).
+
 - **Load estimate:**
 
   | Assumption | Value |
@@ -251,7 +255,8 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - Login codes are sent inline, in the request. The response-timing difference between known and unknown addresses is an accepted Phase 0 gap (ADR-029).
   - HumanCheck (ADR-028) on login waits for Phase 1.
   - **Org access needs the `login_access` PolicyBinding from Phase 0 on**, evaluated live for the one person through the audience compiler (domain model §1).
-- **Operator decision (2026-12-24, #71 W4, OQ-71-7).** Option A limits the command exception to Better Auth's own writes to `auth_session` and `auth_verification` and its updates to `person.email_verified`. [ADR-022](#adr-022-time-axis-and-change-history-accepted-2026-10-10) defines the required audit scope.
+- **Email codes.** Only a provisioned `person.login_email` can receive a sign-in code. The nullable profile field `person.email` is for contact and can be shared. Neither its value nor a match on it grants access. The worker provisions missing logins with `person.create`. A request never provisions one.
+- **First verification.** On proof of mailbox control, remove the person's unproven account links and revoke earlier sessions in the same transaction as verification and session creation. [ADR-022](#adr-022-time-axis-and-change-history-accepted-2026-10-10) defines the exception. Later sign-ins preserve existing links and sessions.
 
 ## ADR-010 Web: React + Vite SPA
 - TanStack Router and TanStack Query; Tailwind + shadcn/ui.
@@ -368,7 +373,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 | Env | Where | Data | Purpose |
 |---|---|---|---|
 | **Local** | Operator's homelab: a Proxmox VM running the Docker Compose file of ADR-016 (API, worker, web, Postgres, Garage, **Mailpit** to capture mail). Cloudflare Tunnel provides remote access. | Synthetic | Fast loop for the core app (not the whole product), self-host validation, k6 load tests |
-| **PR preview** | A separate Cloud Run service per PR in the staging project + a Neon branch per PR | Synthetic, Cantori-shaped | Agent PR review and screenshots |
+| **PR preview** | A separate Cloud Run service per PR in the staging project + a Neon branch per PR | Fictional profiles (ADR-024) | Agent PR review and screenshots |
 | **Staging** | Cloud Run + isolated Neon Postgres | Synthetic only | Matches production; migration rehearsal |
 | **Production** | Cloud Run + dedicated Neon Postgres | Synthetic until #83, then real | Cantori's `evaluation` org (Phase 0), then all tenants |
 
@@ -422,6 +427,8 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Ships at cutover:** all three data classes, including medical notes and emergency contacts. The tour-scoped ID form ships with the forms feature.
 
 ## ADR-021 Security: prevent app-server compromise
+
+Before the API listens, it opens a connection from its application pool and calls `checkRolePosture(client, 'app')`. Any finding stops startup. The worker checks both of its roles separately.
 The app server, and the credentials it holds, can read every tenant. It is the crown jewel.
 
 Likely attack vectors for this project, most likely first:
@@ -517,6 +524,8 @@ Likely attack vectors for this project, most likely first:
   - The breach runbook from ADR-017.
 - **Timing:** supply-chain, pipeline, least-privilege, and cross-tenant-test controls must be in place **before Phase 0 imports real Cantori data**.
 
+**Audience compiler checks (2026-12-27, #39).** The audience tests use fast-check with seed `394121`. Each run checks 2,000 literal variants, 2,000 parameter lists and 5,000 parser inputs. A fresh database covers 300 comparisons per synthetic organization against an independent reference, 300 read-only evaluations of hostile values, 200 tenant checks and 200 complements. Set `AUDIENCE_FUZZ_SEED` to replay a seed and `AUDIENCE_FUZZ_RUNS` to run more examples for each property. See [the audience test guide](../packages/audience/README.md#replaying-the-audience-tests).
+
 ## ADR-018 Observability
 - OpenTelemetry; structured JSON logs to stdout.
   - **Redaction (2026-10-23, #23):** the API and the worker log through `createLogger()` in [`@tactus/observability`](../packages/observability/README.md), a pino logger that writes one JSON line per record, `{ level, time, msg, ...bindings, ...fields }`, with `time` from the injected `Clock`.
@@ -561,7 +570,7 @@ Likely attack vectors for this project, most likely first:
   - **Maestro** (YAML flows) for mobile end-to-end tests.
   - **k6** for load tests.
 - **Issues are self-contained specs:** context links, acceptance criteria that can be tested, and the fixtures to use.
-- **Fixtures:** synthetic (`@tactus/synthetic`, ADR-024), Cantori-shaped data (sections, productions, RSVP histories, lists).
+- **Fixtures:** synthetic (`@tactus/synthetic`, ADR-024), deterministic fictional organizations exercising sections, productions, RSVP histories and lists. Use `tiny` for snapshots and named profiles for scenario coverage.
 - **Every UI PR includes screenshots.** The operator's taste review is the quality gate.
 - **Contracts come first:** Zod schemas and OpenAPI change before the implementations do.
 - **Project tracking (2026-10-11):**
@@ -694,12 +703,13 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
     - **Every org command that writes emits** (invariant 41), unless it sets `allowNoEvent` for derived or bookkeeping writes.
     - **Platform commands** (scope `platform`) run with no tenant, write global rows, and use `tx.forOrg(orgId, fn)` to write and emit in one org at a time, all in one transaction.
     - The `source` and `actor_kind` check constraints are in a migration rather than the Drizzle schema, because Drizzle Kit can't inline values from a list into a CHECK. `checkCommandLayer()` reports drift from `EVENT_SOURCES` and `ACTOR_KINDS`.
-- **Better Auth writes (#71 W4, OQ-71-7).** The operator chose **Option A** on 2026-12-24. The exception covers only Better Auth's own writes to `auth_session` and `auth_verification` and its updates to `person.email_verified`. These writes, including session refresh during lookup, must use `withAuthScope()`. They skip `runCommand()` and its `authorize` step and emit no domain event. The usual triggers record each change in `global_audit_log`.
+- **Better Auth writes.** Inside `withAuthScope()`, Better Auth can write `auth_session` and `auth_verification` and set `person.email_verified` to true. It can delete `auth_account` rows only for the person proving control of their unverified login address and only during that first verification. It cannot create or edit account links. A failed code, a repeat login or another person's ID never authorizes deletion. A contact edit cannot change the login address or reset verification.
+  - **Atomicity.** Lock the login row and commit link cleanup, prior session revocation, verification and the new session together. These writes and session refresh skip `runCommand()` and emit no domain event. Triggers record every change in `global_audit_log`. A failure rolls back cleanup and its audit rows too.
   - **Write limits.** The adapter must reject unmapped models, person creation or deletion, and any update that touches another `person` column, including email or name changes. All other domain writes still require commands. The bootstrap worker runs `person.create` as the `system` actor with purpose `job.auth.bootstrap_people`.
   - **Transaction.** `withAuthScope()` checks out one pool client, begins a transaction and calls `setSessionContext()` on that client before any adapter access. It sets `orgId: null`, the request actor, `requestId: ctx.requestId` and `now: wallClock.now()` from the injected wall clock. Code requests, code verification and session lookup (including refresh) use `anonymous`. Sign-out uses the signed-in person.
   - **Lifetime.** Every adapter call must use the transaction client bound to the active request by `AsyncLocalStorage`. Calls outside that scope or after it ends must throw, with no fallback to the pool. Commit on success. On failure, roll back both the data and the audit rows and rethrow. In `finally`, invalidate the scope and release the client on both paths.
   - **Tests required for #71** (with `freshDb` and a `FixedClock`)
-    - Cover all three tables with `checkAuditCoverage()`. For sign-in, refresh and sign-out, check the audit actor, person ID when signed in, `request_id` against `X-Request-Id` and `recorded_at` against the injected clock. Assert a null org, no `runCommand()` call and no `domain_event` row.
+    - Cover all four tables with `checkAuditCoverage()`. For sign-in, refresh and sign-out, check the audit actor, person ID when signed in, `request_id` against `X-Request-Id` and `recorded_at` against the injected clock. Assert a null org, no `runCommand()` call and no `domain_event` row.
     - Test adapter calls outside the scope and each forbidden write directly, including an update mixing `email_verified` with another field. Check that an unmapped model also throws.
     - Force a failure after a write. Verify that the error propagates and neither the change nor its audit row survives. After both commit and rollback, check client release, rejection of calls using the expired scope and isolation between requests.
     - Verify that bootstrap uses `person.create` and records `job.auth.bootstrap_people` as the audit purpose.
@@ -852,9 +862,9 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - **Mail allowlist:** while an org is in `evaluation`, outbound mail goes only to allowlisted addresses. Everything else is captured in an in-app outbox. The operator tests real sending from personal subdomains (ADR-012).
     - **Interview (2026-11-01):** the allowlist is a tenant table that org admins manage, capped at 50 addresses; revisit the cap before public signup. The outbox viewer shows a captured message's text part plus its HTML source, escaped; it never renders the HTML.
   - Native betas use a separate throwaway org seeded from an import.
-- **Fixtures:** a synthetic generator, calibrated by hand to Cantori's aggregate shape: counts, section sizes, RSVP and attendance rates, cycle structure. Nothing is derived from real data.
+- **Fixtures (2026-12-27, #42).** Use a [catalog of fictional organizations](../packages/synthetic/README.md#fictional-organizations) across tests, previews, local development, load exercises, public demos and connector round trips. Select for contrasting operations, such as a quartet, a second ensemble, event cover or a large attendance grid. Verify those scenarios and the shared invariants. This supersedes the calibration decision. No real choir statistics, published reference sheet, measurement job or statistical fidelity gate is required.
   - **Seeding (interview, 2026-11-01):** the generator lives in `packages/synthetic` and seeds through the command layer, as the `system` actor, so domain events are emitted. Each connector renders its own source format from a generated org, for a round-trip test.
-  - **Built (2026-12, #41):** [`@tactus/synthetic`](../packages/synthetic/README.md) plans an org's skeleton (people, structure, roles, `login_access`, and the schedule) from a seed and an aggregate shape, and seeds it in one transaction per org through the product commands' tx-level operations, as `system` with purpose `seed.synthetic`. No real data is an input: the planner reads no file, environment, network, or database, and names come from committed generic lists. Emails are under `example.test`, phones are `555-01NN`, and every `sensitive` value starts with `SYNTHETIC-SENSITIVE: `. Participation (#121), the seed CLI (#122), and calibration (#42) follow.
+  - **Built (2026-12, #41):** [`@tactus/synthetic`](../packages/synthetic/README.md) plans an org's skeleton (people, structure, roles, `login_access`, and the schedule) from a seed and an aggregate shape, and seeds it in one transaction per org through the product commands' tx-level operations, as `system` with purpose `seed.synthetic`. No real data is an input: the planner reads no file, environment, network, or database, and names come from committed generic lists. Emails are under `example.test`, phones are `555-01NN`, and every `sensitive` value starts with `SYNTHETIC-SENSITIVE: `. Participation (#121) and the seed CLI (#122) use the same plans.
 - **The security controls in ADR-021** still have to be in place before the first import of real Cantori data.
 
 ## ADR-025 Time zones, recurring events, and calendar feeds (accepted 2026-10-11)
@@ -1214,7 +1224,7 @@ These ship before public signup opens. They address product gap 8: a solo operat
   - Migration guides for ChoirGenius, Chorus Connection, and HarmonySite.
 - **Community forum** for org admins (Discourse or GitHub Discussions).
 - **Onboarding checklist** for new org admins: import, then sections, then the first production, then inviting members.
-- **Public demo org** with synthetic data from the fixture generator. Visitors can switch between personas (member, section leader, admin). It's read-only, so no visitor can post content that others see.
+- **Public demo org** seeded from a named fictional profile (ADR-024). Identify it as fictional and allow the operator to choose the scenario. Visitors can switch between personas (member, section leader, admin). It's read-only, so no visitor can post content that others see.
 - **Member help goes to the member's own org first.**
   - A "Get help" button reaches a position the org chooses (e.g., membership@).
   - The platform forum is for admins.

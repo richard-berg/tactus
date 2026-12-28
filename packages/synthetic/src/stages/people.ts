@@ -3,6 +3,7 @@ import type { SharedProfileField } from '@tactus/domain';
 import { FAMILY_NAMES, GIVEN_NAMES } from '../names.ts';
 import type { Rng } from '../random.ts';
 import {
+  localToday,
   required,
   type GenerationStage,
   type StageContext,
@@ -46,7 +47,10 @@ export function addPerson(
     phone: `555-01${String(profiles.int(0, 99)).padStart(2, '0')}`,
     address: null,
     birthday: Temporal.PlainDate.from({
-      year: profiles.int(1950, 2005),
+      year:
+        ctx.profile === 'children' && number > ctx.shape.nonSingers
+          ? localToday(ctx).year - profiles.int(10, 16)
+          : profiles.int(1950, 2005),
       month: profiles.int(1, 12),
       day: profiles.int(1, 28),
     }),
@@ -56,6 +60,8 @@ export function addPerson(
     personId = ctx.newId();
     ctx.rows.person.push({
       id: personId,
+      loginEmail: null,
+      emailVerified: false,
       ...profile,
       timeZone: null,
       locale: null,

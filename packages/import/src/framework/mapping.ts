@@ -1,0 +1,304 @@
+import {
+  CommandNotFound,
+  recordMappingCommand,
+  runCommand,
+  withReadTransaction,
+  type CommandContext,
+} from '@tactus/commands';
+import { schema, uuidv7 } from '@tactus/db';
+import { ExternalKey, type ProfilePreset } from '@tactus/domain';
+import { and, eq, inArray } from 'drizzle-orm';
+import type { z } from 'zod';
+import { canonicalJson } from './canonical.ts';
+import type { RecordSchemas } from './connector.ts';
+import {
+  createDecisionCollector,
+  reviewRevision,
+  type StoredDecision,
+} from './decisions.ts';
+import { ImportError } from './import-error.ts';
+import { stageWrite } from './plan.ts';
+import { orderStages } from './registry.ts';
+import { checkIdentifier, failImport, importContext } from './runtime.ts';
+import { createSnapshotStore, type SnapshotReader } from './snapshot.ts';
+import type {
+  ExternalRefLookup,
+  ExternalRefTarget,
+  ImportSourceRow,
+  MappingArgs,
+  MappingDeps,
+  MappingResult,
+  StageInput,
+  StagedWrite,
+} from './stage.ts';
+
+const { importRun, importProfile, importSource, importDecision, externalRef } =
+  schema;
+
+interface MappingState {
+  preset: ProfilePreset;
+  sources: readonly ImportSourceRow[];
+  decisions: readonly StoredDecision[];
+  refs: ExternalRefLookup;
+}
+
+function refKey(key: ExternalKey): string {
+  return canonicalJson([key.sourceId.toLowerCase(), key.type, key.id]);
+}
+
+async function readMappingState(
+  deps: MappingDeps,
+  ctx: CommandContext,
+  orgId: string,
+  runId: string,
+): Promise<MappingState> {
+  return withReadTransaction(deps.pool, ctx, async (db) => {
+    const [run] = await db
+      .select({
+        profileId: importRun.profileId,
+        preset: importProfile.preset,
+      })
+      .from(importRun)
+      .innerJoin(
+        importProfile,
+        and(
+          eq(importProfile.orgId, orgId),
+          eq(importProfile.orgId, importRun.orgId),
+          eq(importProfile.id, importRun.profileId),
+        ),
+      )
+      .where(and(eq(importRun.orgId, orgId), eq(importRun.id, runId)))
+      .limit(1);
+
+    if (run === undefined) throw new CommandNotFound();
+
+    const sources = await db
+      .select({
+        orgId: importSource.orgId,
+        id: importSource.id,
+        profileId: importSource.profileId,
+        connector: importSource.connector,
+        label: importSource.label,
+        config: importSource.config,
+      })
+      .from(importSource)
+      .where(
+        and(
+          eq(importSource.orgId, orgId),
+          eq(importSource.profileId, run.profileId),
+        ),
+      )
+      .orderBy(importSource.id);
+
+    const decisions = await db
+      .select({
+        kind: importDecision.kind,
+        subjectKey: importDecision.subjectKey,
+        fingerprint: importDecision.fingerprint,
+        value: importDecision.value,
+      })
+      .from(importDecision)
+      .where(
+        and(
+          eq(importDecision.orgId, orgId),
+          eq(importDecision.profileId, run.profileId),
+        ),
+      );
+
+    const sourceIds = new Set(sources.map((source) => source.id));
+    const targets = new Map<string, ExternalRefTarget>();
+
+    if (sourceIds.size !== 0) {
+      const refs = await db
+        .select({
+          sourceId: externalRef.sourceId,
+          type: externalRef.externalType,
+          id: externalRef.externalId,
+          entityType: externalRef.entityType,
+          entityId: externalRef.entityId,
+        })
+        .from(externalRef)
+        .where(
+          and(
+            eq(externalRef.orgId, orgId),
+            inArray(externalRef.sourceId, [...sourceIds]),
+          ),
+        );
+
+      for (const ref of refs) {
+        const key = refKey(ref);
+
+        if (targets.has(key)) {
+          throw new ImportError('internal');
+        }
+
+        targets.set(
+          key,
+          Object.freeze({
+            entityType: ref.entityType,
+            entityId: ref.entityId,
+          }),
+        );
+      }
+    }
+
+    const refs: ExternalRefLookup = {
+      get(key) {
+        const parsed = ExternalKey.safeParse(key);
+
+        if (!parsed.success) {
+          throw new ImportError('unexpected_response');
+        }
+
+        if (!sourceIds.has(parsed.data.sourceId.toLowerCase())) {
+          return undefined;
+        }
+
+        return targets.get(refKey(parsed.data));
+      },
+    };
+
+    return {
+      preset: run.preset,
+      sources: Object.freeze(sources.map((source) => Object.freeze(source))),
+      decisions,
+      refs: Object.freeze(refs),
+    };
+  });
+}
+
+function scopedReader(
+  reader: SnapshotReader,
+  sources: readonly ImportSourceRow[],
+): SnapshotReader {
+  const allowed = new Set(sources.map((source) => source.id));
+
+  return {
+    read<R extends RecordSchemas, K extends keyof R & string>(
+      sourceId: string,
+      schemas: R,
+      kind: K,
+    ): AsyncIterable<z.output<R[K]>> {
+      if (!allowed.has(sourceId)) {
+        throw new ImportError('unexpected_response');
+      }
+
+      return reader.read(sourceId, schemas, kind);
+    },
+  };
+}
+
+function priorReader(
+  completed: ReadonlyMap<string, unknown>,
+): StageInput['prior'] {
+  // The one-argument form is the trusted stage-to-stage type contract.
+  // Callers consuming dynamically shaped data can supply a schema.
+  function prior<T>(stage: string, schema?: z.ZodType<T>): T;
+  function prior(stage: string, schema?: z.ZodType): unknown {
+    if (!completed.has(stage)) {
+      throw new ImportError('internal');
+    }
+
+    const data = completed.get(stage);
+
+    if (schema === undefined) return data;
+
+    const parsed = schema.safeParse(data);
+
+    if (!parsed.success) {
+      throw new ImportError('unexpected_response');
+    }
+
+    return parsed.data;
+  }
+
+  return prior;
+}
+
+export async function runMapping(
+  deps: MappingDeps,
+  args: MappingArgs,
+): Promise<MappingResult> {
+  try {
+    const { orgId, runId } = args;
+
+    checkIdentifier(orgId);
+    checkIdentifier(runId);
+
+    const purpose =
+      args.purpose === undefined ? 'job.import.map' : args.purpose;
+
+    if (!['job.import.map', 'job.import.commit'].includes(purpose)) {
+      throw new ImportError('internal');
+    }
+
+    const stages = orderStages(args.stages);
+
+    const ctx = importContext(
+      deps,
+      orgId,
+      args.requestId === undefined ? uuidv7(deps.clock) : args.requestId,
+      purpose,
+    );
+
+    const state = await readMappingState(deps, ctx, orgId, runId);
+
+    const snapshot = scopedReader(
+      createSnapshotStore(deps.store, orgId, runId).reader,
+      state.sources,
+    );
+
+    const decisions = createDecisionCollector(state.decisions);
+    const completed = new Map<string, unknown>();
+    const writes: StagedWrite[] = [];
+
+    for (const stage of stages) {
+      const decide = decisions.forStage(stage);
+      const prior = priorReader(completed);
+      let active = true;
+
+      const input: StageInput = {
+        orgId,
+        preset: state.preset,
+        sources: state.sources,
+        snapshot,
+        refs: state.refs,
+        prior,
+
+        decide(kind, options) {
+          if (!active) throw new ImportError('internal');
+
+          return decide(kind, options);
+        },
+      };
+
+      try {
+        const result = await stage.run(input);
+
+        if (!Array.isArray(result.writes)) {
+          throw new ImportError('unexpected_response');
+        }
+
+        for (const write of result.writes) {
+          writes.push(stageWrite(stage.name, write));
+        }
+
+        completed.set(stage.name, result.data);
+      } finally {
+        active = false;
+      }
+    }
+
+    // The command replaces every review item and its counts atomically.
+    const items = decisions.items();
+    const revision = reviewRevision(items, state.decisions);
+    const counts = await runCommand(deps.pool, ctx, recordMappingCommand, {
+      runId,
+      items,
+    });
+
+    return { orgId, runId, writes, counts, reviewRevision: revision };
+  } catch (error) {
+    failImport(error);
+  }
+}
