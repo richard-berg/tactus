@@ -60,7 +60,11 @@ async function loadAssignments(
   });
 }
 
-function targetKey(target: Target): string {
+export function isSelf(orgPersonId: string | null, id: string): boolean {
+  return orgPersonId !== null && orgPersonId.toLowerCase() === id.toLowerCase();
+}
+
+export function targetKey(target: Target): string {
   switch (target.kind) {
     case 'org':
       return 'org';
@@ -245,9 +249,7 @@ export function createPermissions(
       if (!grants.has(capability)) throw new CommandForbidden();
     },
     isSelf(id) {
-      return (
-        orgPersonId !== null && orgPersonId.toLowerCase() === id.toLowerCase()
-      );
+      return isSelf(orgPersonId, id);
     },
   };
 }

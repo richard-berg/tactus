@@ -114,6 +114,90 @@
           }
         },
         "required": ["person", "session"]
+      },
+      "OrgSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["evaluation", "live"]
+          },
+          "locale": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "slug", "name", "status", "locale", "timeZone"]
+      },
+      "OrgMembership": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "$ref": "#/components/schemas/OrgSummary"
+          },
+          "orgPersonId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            }
+          }
+        },
+        "required": ["org", "orgPersonId", "displayName", "capabilities"]
+      },
+      "Capability": {
+        "type": "string",
+        "enum": [
+          "people:read",
+          "people:write",
+          "people:read_sensitive",
+          "schedule:read",
+          "schedule:write",
+          "schedule:read_sensitive",
+          "attendance:read",
+          "attendance:write",
+          "attendance:read_sensitive",
+          "rosters:read",
+          "rosters:write",
+          "rosters:read_sensitive",
+          "auditions:read",
+          "auditions:write",
+          "auditions:read_sensitive",
+          "music:read",
+          "music:write",
+          "music:read_sensitive",
+          "mail:read",
+          "mail:write",
+          "mail:read_sensitive",
+          "comms:read",
+          "comms:write",
+          "comms:read_sensitive",
+          "production_ops:read",
+          "production_ops:write",
+          "production_ops:read_sensitive",
+          "admin:read",
+          "admin:write",
+          "admin:read_sensitive"
+        ]
       }
     },
     "parameters": {}
@@ -313,6 +397,105 @@
         "responses": {
           "204": {
             "description": "The session cookie was cleared."
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/orgs": {
+      "get": {
+        "operationId": "listMyOrgs",
+        "tags": ["orgs"],
+        "summary": "List the organizations the signed-in person can access",
+        "responses": {
+          "200": {
+            "description": "Accessible organizations sorted by name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OrgSummary"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/me": {
+      "get": {
+        "operationId": "getMyOrgMembership",
+        "tags": ["orgs"],
+        "summary": "Get my membership and organization-wide capabilities",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Membership in this organization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgMembership"
+                }
+              }
+            }
           },
           "4XX": {
             "description": "Client error",

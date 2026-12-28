@@ -1,3 +1,5 @@
+import type { Permissions, CommandContext } from '@tactus/commands';
+import type { OrgStatus } from '@tactus/domain';
 import type { Clock } from '@tactus/clock';
 import type { Logger } from '@tactus/observability';
 import type { ErrorReporter } from '@tactus/observability/sentry';
@@ -15,10 +17,18 @@ export type Actor =
       readonly sessionId: string;
     };
 
+export interface OrgContext {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly status: OrgStatus;
+  readonly locale: string;
+  readonly timeZone: string;
+}
+
 /**
  * Everything a handler needs about the current request, built fresh for each one before any other
- * middleware runs. It doesn't depend on Hono. #144 widens it with the org and the actor (X8), and #59
- * with time travel.
+ * middleware runs. It doesn't depend on Hono.
  */
 export interface RequestContext {
   /** The injected clock. Read time only through it. */
@@ -26,8 +36,26 @@ export interface RequestContext {
   /** A lowercase UUIDv7, also sent as `X-Request-Id` and in every problem's `instance`. */
   readonly requestId: string;
   readonly actor: Actor;
+  readonly org?: OrgContext;
+  readonly orgPersonId?: string;
+  readonly permissions?: Permissions;
   /** The app's logger, bound to `requestId`. */
   readonly log: Logger;
+}
+
+/** Translate a session actor to the database's person actor. #59 adds time travel. */
+export function commandContext(
+  ctx: RequestContext,
+  orgId: string | null,
+): Omit<CommandContext, 'source'> {
+  if (ctx.actor.kind !== 'person') throw new Error('Missing person actor');
+  return {
+    actor: { kind: 'person', id: ctx.actor.personId },
+    requestId: ctx.requestId,
+    clock: ctx.clock,
+    timeTravel: null,
+    orgId,
+  };
 }
 
 export interface AppDeps {
@@ -46,6 +74,7 @@ export interface AppDeps {
 export interface AppEnv {
   Variables: {
     ctx: RequestContext;
+    pool: AppDeps['pool'];
     sessionInfo?: SessionInfo;
   };
 }

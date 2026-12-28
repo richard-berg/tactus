@@ -16,6 +16,8 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `POST /api/v1/auth/email-code/verify` | Yes (`verifyEmailCode`) | Exchange a code for a session |
 | `GET /api/v1/session` | Yes (`getSession`) | Read the person and session |
 | `DELETE /api/v1/session` | Yes (`signOut`) | Sign out and clear the cookie |
+| `GET /api/v1/me/orgs` | Yes (`listMyOrgs`) | List my accessible orgs by name |
+| `GET /api/v1/orgs/{orgId}/me` | Yes (`getMyOrgMembership`) | My OrgPerson ID, display name, org summary and sorted org-wide capabilities |
 | Anything else | No | A 404 `not-found` problem, for any method. There's no 405. |
 
 The app serves the full `/api/v1` path itself, so local, self-host, preview, and production URLs match. The spec has no `servers` entry; a client's `baseUrl` is just the origin.
@@ -37,7 +39,7 @@ Set `DATABASE_URL` to a PostgreSQL URL for `tactus_app`. The API checks the role
 
 ## Authentication
 
-Only the four operations above expose Better Auth. Send JSON with `email` to request a code. The response is an empty 202 for known and unknown addresses and for mail delivery failures. Only a provisioned login receives mail. Inline mail can still affect timing. Set `TACTUS_BOOTSTRAP_EMAILS` on the long-running worker to a comma-separated list. Every five minutes, `auth.bootstrap_people` provisions missing people through `person.create`. An absent or blank list disables provisioning. Remove an address from the list before deprovisioning its login.
+Only the four auth and session operations expose Better Auth. Send JSON with `email` to request a code. The response is an empty 202 for known and unknown addresses and for mail delivery failures. Only a provisioned login receives mail. Inline mail can still affect timing. Set `TACTUS_BOOTSTRAP_EMAILS` on the long-running worker to a comma-separated list. Every five minutes, `auth.bootstrap_people` provisions missing people through `person.create`. An absent or blank list disables provisioning. Remove an address from the list before deprovisioning its login.
 
 Verify with `email` and a six-digit `code`. A new code replaces the old one. The code expires after ten minutes or five wrong attempts. Success and session lookup return the person and session. The signed `__Host-tactus_session` cookie lasts 30 days, uses Secure, HttpOnly and SameSite=Lax, and has path `/` and no Domain. Local HTTP uses `tactus_session` without Secure. Sign-out returns 204 even without a session.
 
@@ -87,13 +89,43 @@ interface RequestContext {
   readonly actor:
     | { readonly kind: 'anonymous' }
     | { readonly kind: 'person'; readonly personId: string; readonly sessionId: string };
+  readonly org?: OrgContext;
+  readonly orgPersonId?: string;
+  readonly permissions?: Permissions;
   readonly log: Logger; // the app's logger, bound to requestId
 }
 ```
 
-It doesn't depend on Hono. #144 adds organization context, and #59 with time travel.
+## Org routes
 
-For #144, build one [`createPermissions` checker](../../packages/commands/src/permissions/checker.ts) in the request's tenant transaction. Supply the result of `actorOrgPersonId`, a wall-clock instant, `defaultResolver` and the redacting logger. Reserve the time-travel clock for domain reads. Keep the checker local to this actor and transaction. #144 puts `Permissions` on `RequestContext` for route checks. Writes go through `runCommand`, which checks authorization again inside the write transaction at `HandlerContext.now` (#160, #161). Never reuse a request's cached answers for a command.
+Use [`createOrgRoute()`](src/openapi.ts) with a full path starting with `ORG_PATH_PREFIX` and `request: { params: OrgParams }`. Extend `OrgParams` for more path parameters. The helper marks the operation `x-tactus-org-scoped: true`. The spec conventions check that mark, the UUID parameter and the prefix `/api/v1/orgs/{orgId}/`. Slugs belong in web URLs.
+
+After session lookup, [`orgContext`](src/org.ts) requires a signed-in person (401), then validates the UUID (422 at `/path/orgId`). In one tenant transaction it looks up the org and the caller's linked OrgPerson and checks the `login_access` audience live for that person at the wall clock. A missing org, absent link, missing binding, unresolvable audience or exclusion yields the same 404. A permission grant alone cannot admit someone. `listMyOrgs` looks up only the caller's links in `person_org_link` and applies that same gate separately in each tenant.
+
+Use `requireOrg(c)` for a context with `org`, `orgPersonId` and `permissions` present. [`ctx.permissions`](src/permissions.ts) implements `can`, `assert`, `orgCapabilities` and `isSelf`. Each uncached check uses a short tenant transaction, the wall clock and the live scope resolver. Only this request shares answers. A missing or foreign target raises 404 on assertion. A visible target without the grant raises 403.
+
+For a read, `orgRead(c, capability, fn)` checks the org-wide capability and runs the callback in a tenant read transaction using the request's domain clock. Pass `null` for a read open to anyone with login access. Include explicit org filters in queries. For a write, call `runCommand` with the session actor and org from the request. The command's `authorize` step checks permissions independently inside its own transaction.
+
+```ts
+// Read handler
+const settings = await orgRead(c, 'admin:read', getOrgSettings);
+
+// Write handler
+const ctx = requireOrg(c);
+const result = await runCommand(
+  c.var.pool,
+  { ...commandContext(ctx, ctx.org.id), source: 'admin' },
+  updateOrgSettingsCommand,
+  c.req.valid('json'),
+);
+```
+
+For an in-process org test, call `seedOrgLogins(freshDb)` and `setupWithDb(freshDb)`. The [`orgRequest` fixture](src/fixtures/org.ts) calls `sessionCookieFor(app, personId)` once and supplies its Cookie header to each request. Keep Better Auth's clock aligned with `SYNTHETIC_NOW` as in [the membership tests](src/org.test.ts).
+
+```ts
+const request = await orgRequest(app, { personId: MEMBER, orgId: ORG_A });
+const response = await request('me');
+```
 
 Use the target rules in [domain model §5](../../docs/domain-model.md#5-groups-positions-roles-audiences). A scoped section leader can read event attendance across the choir. Check the affected person before allowing edits or revealing notes or leave reasons. Personal profile fields still require `admin:read` (W6), and sensitive custom fields remain admin-only (C11).
 
@@ -144,7 +176,8 @@ Every error is an RFC 9457 `application/problem+json` body matching the `Problem
 | `unauthenticated` | 401 | The request needs a valid session |
 | `cross-site-request` | 403 | An unsafe request with cookies or to a login endpoint lacks a valid same-origin signal or supplies a conflicting one |
 | `malformed-request` | 400 | The body can't be parsed as JSON |
-| `not-found` | 404 | No matching route, for any method |
+| `not-found` | 404 | No matching route, inaccessible org or missing or foreign resource |
+| `forbidden` | 403 | Insufficient permission for a visible resource |
 | `payload-too-large` | 413 | The body is over 1 MiB (1,048,576 bytes), checked before parsing |
 | `unsupported-media-type` | 415 | A JSON operation's `Content-Type` is missing or isn't `application/json` |
 | `validation-failed` | 422 | A Zod schema failed on the body, query, path, or headers |

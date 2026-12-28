@@ -8,7 +8,7 @@ import {
 import { domainEventSchema } from '@tactus/domain';
 import { sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import type { ClientBase, Pool, PoolClient } from 'pg';
+import type { ClientBase, PoolClient } from 'pg';
 import type { z } from 'zod';
 import type { CommandContext, HandlerContext } from './context.ts';
 import type { CommandDefinition, CommandTx, Schema } from './define.ts';
@@ -68,7 +68,7 @@ function mapError(error: unknown): unknown {
  * State and domain events commit or roll back together. It doesn't retry and logs nothing.
  */
 export async function runCommand<I, O, E extends { type: string }>(
-  pool: Pool,
+  pool: { connect(): Promise<PoolClient> },
   ctx: CommandContext,
   command: CommandDefinition<string, I, O, E>,
   input: unknown,
@@ -273,7 +273,7 @@ function commandTx<E extends { type: string }>(
  * Under time travel the transaction is also `READ ONLY`.
  */
 export async function withReadTransaction<T>(
-  pool: Pool,
+  pool: { connect(): Promise<PoolClient> },
   ctx: Pick<
     CommandContext,
     'clock' | 'timeTravel' | 'requestId' | 'actor' | 'orgId'

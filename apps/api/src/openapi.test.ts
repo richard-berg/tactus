@@ -1,7 +1,11 @@
 import { z, type RouteConfig } from '@hono/zod-openapi';
 import { describe, expect, test } from 'vitest';
 import { mountFixtures, setup } from './fixtures/app.ts';
-import { checkSpecConventions, openApiDocument } from './openapi.ts';
+import {
+  checkSpecConventions,
+  openApiDocument,
+  ORG_PATH_PREFIX,
+} from './openapi.ts';
 import { problemResponses } from './problems.ts';
 
 const ok = {
@@ -41,6 +45,23 @@ describe('spec conventions', () => {
     expect(checkSpecConventions(openApiDocument(app))).toEqual([]);
   });
 
+  test('the two org reads distinguish global discovery from tenant membership', () => {
+    const { paths } = openApiDocument(setup().app);
+    expect(paths?.['/api/v1/me/orgs']?.get?.operationId).toBe('listMyOrgs');
+    expect(paths?.[`${ORG_PATH_PREFIX}me`]?.get).toMatchObject({
+      operationId: 'getMyOrgMembership',
+      'x-tactus-org-scoped': true,
+      parameters: [
+        {
+          in: 'path',
+          name: 'orgId',
+          required: true,
+          schema: { type: 'string', format: 'uuid' },
+        },
+      ],
+    });
+  });
+
   test('the fixture routes follow them too', () => {
     const { app } = setup();
     mountFixtures(app);
@@ -57,6 +78,25 @@ describe('spec conventions', () => {
   };
 
   test.each([
+    [
+      'an unmarked org operation',
+      { path: `${ORG_PATH_PREFIX}other` },
+      'use createOrgRoute()',
+    ],
+    [
+      'a slug instead of the UUID',
+      { path: '/api/v1/orgs/{slug}/other', 'x-tactus-org-scoped': true },
+      'use createOrgRoute()',
+    ],
+    [
+      'a string orgId without UUID validation',
+      {
+        path: `${ORG_PATH_PREFIX}other`,
+        'x-tactus-org-scoped': true,
+        request: { params: z.object({ orgId: z.string() }) },
+      },
+      'orgId must be a required UUID path parameter',
+    ],
     [
       'a path outside /api/v1/',
       { path: '/api/v2/bad' },

@@ -1,9 +1,24 @@
-import type { OpenAPIHono } from '@hono/zod-openapi';
+import {
+  createRoute,
+  z,
+  type OpenAPIHono,
+  type RouteConfig,
+} from '@hono/zod-openapi';
 import type { AppEnv } from './context.ts';
 import { PROBLEM_CONTENT_TYPE } from './problems.ts';
 
 export const OPENAPI_INFO = { title: 'Tactus API', version: '1.0.0' } as const;
 export const API_PREFIX = '/api/v1/';
+
+export const ORG_PATH_PREFIX = '/api/v1/orgs/{orgId}/';
+export const OrgParams = z.object({ orgId: z.uuid() });
+
+/** Keep the full path and response types while marking the operation for cross-tenant tests. */
+export function createOrgRoute<
+  R extends RouteConfig & { path: `${typeof ORG_PATH_PREFIX}${string}` },
+>(route: R) {
+  return createRoute({ ...route, 'x-tactus-org-scoped': true as const });
+}
 
 type Document = ReturnType<OpenAPIHono['getOpenAPI31Document']>;
 
@@ -29,6 +44,13 @@ const OPERATION_ID = /^[a-z][a-zA-Z0-9]*$/;
 const PROBLEM_REF = '#/components/schemas/Problem';
 
 interface OperationLike {
+  'x-tactus-org-scoped'?: unknown;
+  parameters?: {
+    name?: string;
+    in?: string;
+    required?: boolean;
+    schema?: { type?: string; format?: string };
+  }[];
   operationId?: string;
   tags?: string[];
   summary?: string;
@@ -50,6 +72,27 @@ export function checkSpecConventions(doc: Document): string[] {
       const where = `${method.toUpperCase()} ${path}`;
       if (!path.startsWith(API_PREFIX)) {
         problems.push(`${where}: path must start with ${API_PREFIX}`);
+      }
+      const scoped = op['x-tactus-org-scoped'] === true;
+      if (scoped || path.startsWith('/api/v1/orgs/')) {
+        if (!scoped || !path.startsWith(ORG_PATH_PREFIX)) {
+          problems.push(
+            `${where}: use createOrgRoute() with ${ORG_PATH_PREFIX}`,
+          );
+        }
+        if (
+          !op.parameters?.some(
+            (param) =>
+              param.name === 'orgId' &&
+              param.in === 'path' &&
+              param.required &&
+              param.schema?.type === 'string' &&
+              param.schema.format === 'uuid',
+          )
+        )
+          problems.push(
+            `${where}: orgId must be a required UUID path parameter`,
+          );
       }
       const id = op.operationId;
       if (id === undefined || !OPERATION_ID.test(id)) {

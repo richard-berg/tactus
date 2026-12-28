@@ -33,6 +33,8 @@ import {
   toValidationErrors,
   type ProblemSlug,
 } from './problems.ts';
+import { registerOrgs } from './routes/orgs.ts';
+import { orgContext } from './org.ts';
 import { registerHealth } from './routes/health.ts';
 
 /** 1 MiB, applied before any parsing. */
@@ -76,6 +78,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
       log: deps.logger.child({ requestId }),
     };
     c.set('ctx', ctx);
+    c.set('pool', deps.pool);
     await next();
     c.res.headers.set(REQUEST_ID_HEADER, requestId);
   });
@@ -93,6 +96,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
 
   app.use(accessLog);
   app.use(sessionMiddleware(auth));
+  app.use('/api/v1/orgs/:orgId/*', orgContext(deps));
 
   app.use(
     bodyLimit({
@@ -116,6 +120,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   app.openAPIRegistry.register('Problem', ProblemSchema);
   registerHealth(app);
   registerAuth(app, auth);
+  registerOrgs(app);
 
   app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));
   registerDocs(app, () => openApiDocument(app));

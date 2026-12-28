@@ -95,7 +95,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
      - 400 `malformed-request` for an unparseable body; 422 `validation-failed` for a schema failure in the body, query, path, or headers.
      - Validation problems carry `errors: [{ pointer, code, message }]`. `pointer` is a JSON Pointer under `/body`, `/query`, `/path`, or `/headers`, and `code` is the Zod 4 issue code. `message` is built from the schema side of the issue and never echoes input.
   4. **Request IDs:** a UUIDv7 from the app's clock for each request. Any inbound `X-Request-Id` is ignored. Every response has `X-Request-Id`, and every problem's `instance` is `urn:uuid:<requestId>`.
-  5. **Request context:** a plain `RequestContext { clock, requestId, actor: { kind: 'anonymous' }, log }`, read as `c.var.ctx`. `log` is the app's logger bound to `requestId`. #144 widens it with `ctx.org` and `ctx.actor`, and #59 adds `ctx.wallClock` (ADR-024) (interview, 2026-11-01).
+  5. **Request context:** a plain `RequestContext { clock, requestId, actor: { kind: 'anonymous' }, log }`, read as `c.var.ctx`. `log` is the app's logger bound to `requestId`. Session middleware sets the signed-in actor. Org routes also receive `ctx.org`, `ctx.orgPersonId` and `ctx.permissions` (#144). #59 adds `ctx.wallClock` (ADR-024) (interview, 2026-11-01).
   6. **Error logging:** through the injected `@tactus/observability` logger (ADR-018), since #23 landed first. Each 5xx logs one record with `requestId`, `method`, `route`, `status`, and `errorName`, never the error's message or stack. 4xx responses log nothing.
   7. **Generated client:** `openapi-typescript` (types only) plus `openapi-fetch`, in `packages/api-client`. Its `openapi.json` and generated types are committed, and a drift test fails if they're stale. The package is MIT, "Copyright (c) 2026 Richard Berg", and stays private (not published to npm).
      - openapi-typescript 7 declares a `typescript ^5` peer but generates correctly under TypeScript 6, so `pnpm-workspace.yaml` allows that one peer.
@@ -110,6 +110,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 ## ADR-004 Database: Postgres 17+, shared-schema multi-tenancy
 - **ORM:** Drizzle, plus raw SQL for the audience-expression compiler.
 - **Driver (2026-10-12, #15):** `pg` (node-postgres). graphile-worker uses it, and so do Neon and our local Postgres setup.
+- **Org addressing (2026-12-28, #144).** The API addresses orgs by UUID under `/api/v1/orgs/{orgId}/`. Web URLs use the org slug. A person's orgs come from the global `person_org_link` mirror. The API checks each link and the live `login_access` policy inside the corresponding tenant before returning an org.
 - **Tenancy:** every tenant table has an `org_id` column.
   - **Row-level security** is a second line of defense behind app-level checks.
   - The tenant and actor are set with `SET LOCAL` inside each transaction. That still works through a pooler in transaction mode.
@@ -1036,7 +1037,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
   - Each credential also has a data-class ceiling. Reading an area's `sensitive` values requires that area's `read_sensitive` scope, and only org admins can grant it.
     - **Interview (2026-11-01):** this replaces a single `sensitive:read` scope. Sensitive reads are granted per area for roles as well as credentials, not only to org admins; e.g., an auditions role can read audition notes. The role matrix is in domain model §5. A credential's data-class ceiling intersects with it once credentials ship.
     - **#159 (2026-12).** The six-role checker evaluates `area:access` on a tenant-visible target at wall time using live group membership (domain model §5). Neither `read` nor `write` implies `read_sensitive`. A scoped section leader can read event attendance across the org. Attendance edits and access to notes and leave reasons require checking the affected person in the group. An org capability list alone cannot authorize those operations. Personal profile fields still require `admin:read` (W6), and sensitive custom fields remain admin-only (C11).
-    - **#160 and #161 (2026-12).** Org commands evaluate the affected target inside the transaction. A production manager may create events only in a managed production. Moving an event checks both the existing event and the destination under a transaction lock. The API request checker follows in #144.
+    - **#160 and #161 (2026-12).** Org commands evaluate the affected target inside the transaction. A production manager may create events only in a managed production. Moving an event checks both the existing event and the destination under a transaction lock. The API request checker (#144) caches answers only for the current request.
   - **A credential never exceeds its owner's permissions.**
 - **Conventions:**
   - Versioned under `/v1`. Only additive changes within a version. A breaking change means a new version, with at least 12 months of overlap and `Deprecation` / `Sunset` headers.
