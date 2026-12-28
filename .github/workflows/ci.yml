@@ -329,7 +329,8 @@ jobs:
           [ -s scan/grype.sarif ] || exit 0
           jq -r '.runs[].results | "\(length) findings", (.[] | "\(.ruleId): \(.message.text)")' scan/grype.sarif
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        if: always()
+        # GitHub can delete the temporary merge group ref before the upload starts.
+        if: always() && github.event_name != 'merge_group'
         with:
           sarif_file: scan/grype.sarif
           category: image

@@ -1,6 +1,7 @@
 // Guards the code-scanning workflow and its check-name contract (ADR-021, #19).
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { isMap, isSeq, parseDocument } from 'yaml';
 import { readExceptions } from './check-sarif.ts';
 
 const workflow = readFileSync('.github/workflows/code-scanning.yml', 'utf8');
@@ -146,6 +147,28 @@ test('CodeQL scans the whole repo on PRs, and only other runs fail on a stale ex
   expect(codeql).toContain("CODEQL_ACTION_DIFF_INFORMED_QUERIES: 'false'");
   expect(codeql).toContain(
     "node scripts/check-sarif.ts ${{ github.event_name != 'pull_request' && '--fail-on-stale' || '' }} .github/code-scanning-exceptions.json codeql-results/*.sarif",
+  );
+});
+
+test('merge groups skip the image SARIF upload but keep the gate and artifact', () => {
+  const yaml = parseDocument(ci);
+  expect(yaml.errors).toEqual([]);
+  expect(yaml.hasIn(['jobs', 'image', 'if'])).toBe(false);
+  const steps = yaml.getIn(['jobs', 'image', 'steps']);
+  if (!isSeq(steps)) throw new Error('Missing image steps');
+  const step = (action: string) => {
+    const found = steps.items.find((item) => {
+      if (!isMap(item)) return false;
+      const uses = item.get('uses');
+      return typeof uses === 'string' && uses.split('@')[0] === action;
+    });
+    if (!isMap(found)) throw new Error('Missing image step');
+    return found;
+  };
+  expect(step('./.github/actions/gate-image').has('if')).toBe(false);
+  expect(step('actions/upload-artifact').has('if')).toBe(false);
+  expect(step('github/codeql-action/upload-sarif').get('if')).toBe(
+    "always() && github.event_name != 'merge_group'",
   );
 });
 
