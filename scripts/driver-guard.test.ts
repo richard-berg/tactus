@@ -25,8 +25,8 @@ test("the driver's ordinary work is allowed", () => {
     'gh pr merge 12 --squash --match-head-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --subject "app: scaffold (#145)"',
     'gh issue comment 145 --body x',
     'gh issue edit 145 --add-label needs-operator',
-    'gh api -X POST repos/richard-berg/tactus/issues/145/sub_issues -F sub_issue_id=1',
-    'gh issue list --repo richard-berg/tactus',
+    'gh api -X POST repos/tactus-project/tactus/issues/145/sub_issues -F sub_issue_id=1',
+    'gh issue list --repo tactus-project/tactus',
     'pnpm pi:runs 140 28',
     'rm -rf node_modules/.cache',
   ])
@@ -63,14 +63,18 @@ test('operator-only GitHub actions and other repositories are refused', () => {
   for (const command of [
     'gh auth token',
     'gh secret set X',
-    'gh repo delete richard-berg/tactus --yes',
+    'gh repo delete tactus-project/tactus --yes',
     'gh repo create x',
     'gh issue delete 12',
-    'gh api -X DELETE repos/richard-berg/tactus/git/refs/heads/x',
-    'gh api repos/richard-berg/tactus/collaborators/x',
-    'gh api repos/richard-berg/tactus/rulesets -f name=x',
-    'gh api repos/richard-berg/tactus/merges -f base=main -f head=drive/1',
+    'gh api -X DELETE repos/tactus-project/tactus/git/refs/heads/x',
+    'gh api repos/tactus-project/tactus/collaborators/x',
+    'gh api repos/tactus-project/tactus/rulesets -f name=x',
+    'gh api repos/tactus-project/tactus/merges -f base=main -f head=drive/1',
     'gh issue list --repo richard-berg/other',
+    'gh issue list --repo richard-berg/tactus',
+    'gh pr checks 12 -R richard-berg/tactus',
+    'gh api repos/richard-berg/tactus/issues/12',
+    'gh api -X POST "/repos/richard-berg/tactus/issues/145/sub_issues" -F sub_issue_id=1',
     'gh pr merge 3 -R someone/else',
     'rm -rf ~',
     'rm -rf /',
@@ -109,7 +113,7 @@ test('a line continuation or `git -C` hides nothing from the rules', () => {
 });
 
 test("a Pi driver can't edit an issue's body without --allow-pi-specs, but can work with issues", () => {
-  const api = 'gh api repos/richard-berg/tactus/issues/12';
+  const api = 'gh api repos/tactus-project/tactus/issues/12';
   for (const command of [
     'gh issue edit 12 --body-file /tmp/body.md',
     'gh issue edit 12 \\\n  --body-file /tmp/body.md',
@@ -318,7 +322,7 @@ test('only a review session moves a PR through the deep-review queue, and only t
   for (const command of [
     'gh pr edit 12 --add-label operator-interview',
     'gh pr edit 12 --remove-label=needs-review,deep-review',
-    'gh api -X POST repos/richard-berg/tactus/issues/12/labels -f labels[]=operator-interview',
+    'gh api -X POST repos/tactus-project/tactus/issues/12/labels -f labels[]=operator-interview',
   ])
     expect(act(command), command).toBe('block');
   for (const command of [

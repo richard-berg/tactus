@@ -43,9 +43,9 @@ const zone = z.strictObject({ zone: z.literal('jointactus.com') });
 const inventory = z
   .strictObject({
     github: z.strictObject({
-      repository: z.literal('richard-berg/tactus'),
+      repository: z.literal('tactus-project/tactus'),
       repositoryId: decimal.pipe(z.literal('1413816771')),
-      ownerId: decimal.pipe(z.literal('23229242')),
+      ownerId: decimal.pipe(z.literal('374112408')),
     }),
     cloudflare: z.union([
       zone,
@@ -98,9 +98,9 @@ function bootstrapped(p: typeof staging, projectNumber: string) {
 }
 const before = {
   github: {
-    repository: 'richard-berg/tactus',
+    repository: 'tactus-project/tactus',
     repositoryId: '1413816771',
-    ownerId: '23229242',
+    ownerId: '374112408',
   },
   cloudflare: { zone: 'jointactus.com' },
   staging,
@@ -138,6 +138,11 @@ test.each([
     { production: { ...production, password: 'fixture' } },
   ],
   ['wrong owner', { github: { ...before.github, ownerId: '12' } }],
+  ['previous owner', { github: { ...before.github, ownerId: '23229242' } }],
+  [
+    'previous repository name',
+    { github: { ...before.github, repository: 'richard-berg/tactus' } },
+  ],
   [
     'numeric repository ID',
     { github: { ...before.github, repositoryId: 1413816771 } },

@@ -3,7 +3,7 @@
 # Prerequisite: gh auth refresh -s project
 param(
     [string]$Owner = 'richard-berg',
-    [string]$Repo = 'richard-berg/tactus',
+    [string]$Repo = 'tactus-project/tactus',
     [string]$Title = 'Tactus'
 )
 $ErrorActionPreference = 'Stop'

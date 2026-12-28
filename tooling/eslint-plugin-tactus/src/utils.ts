@@ -7,7 +7,7 @@ import type { TSESLint, TSESTree } from '@typescript-eslint/utils';
 
 const ruleCreator = ESLintUtils.RuleCreator(
   (name) =>
-    `https://github.com/richard-berg/tactus/blob/main/tooling/eslint-plugin-tactus/docs/rules/${name}.md`,
+    `https://github.com/tactus-project/tactus/blob/main/tooling/eslint-plugin-tactus/docs/rules/${name}.md`,
 );
 
 /** Most hard rules take no options, so `Options` defaults to `[]` and they declare no `defaultOptions`. */

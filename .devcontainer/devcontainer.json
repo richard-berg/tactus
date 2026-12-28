@@ -54,7 +54,7 @@
   // two "not found" lines into every agent's output before falling back to VS Code's helper, which stays.
   // Then clone once, with VS Code attached (its credential forwarding is only certain then). Skipped when
   // the clone already exists, so later attaches are instant; run `pnpm install` yourself after a pull.
-  "postAttachCommand": "bash -c 'for s in github.com gist.github.com; do git config --global --remove-section credential.https://$s 2>/dev/null; done; [ -d .git ] && exit 0; set -e; git clone https://github.com/richard-berg/tactus.git .; git config user.name \"Tactus agent (Pi, deepseek-flash)\"; git config user.email pi-deepseek-flash@jointactus.com; pnpm install --frozen-lockfile'",
+  "postAttachCommand": "bash -c 'for s in github.com gist.github.com; do git config --global --remove-section credential.https://$s 2>/dev/null; done; [ -d .git ] && exit 0; set -e; git clone https://github.com/tactus-project/tactus.git .; git config user.name \"Tactus agent (Pi, deepseek-flash)\"; git config user.email pi-deepseek-flash@jointactus.com; pnpm install --frozen-lockfile'",
   // Pi keeps sessions and settings under ~/.pi; a named volume keeps them across rebuilds.
   "mounts": [
     "source=tactus-pi-home,target=/home/vscode/.pi,type=volume",

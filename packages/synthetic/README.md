@@ -192,7 +192,7 @@ Start with a fresh database for a repeatable run.
 
 `LOAD_SET` uses the reference shape and two past seasons. The active member counts are 30, 60, 100, 200, and 400.
 Their respective shares are 30%, 30%, 20%, 15%, and 5%. The sharing rate is 5%.
-Complete [the homelab measurements](https://github.com/richard-berg/tactus/issues/272) before running k6.
+Complete [the homelab measurements](https://github.com/tactus-project/tactus/issues/272) before running k6.
 
 Only the optional dump and restore flow needs PostgreSQL 17 client tools and a superuser.
 Use it only on the homelab or in Testcontainers. For a dump, start with an empty migrated database reserved for this run. Set `ADMIN_DATABASE_URL` to the same database as `DATABASE_URL`.
@@ -234,4 +234,4 @@ The plan is a pure function of the options. Randomness comes from the package's 
 
 ## Scale tests
 
-Seeding a `reference` org takes over a minute, so the tests that do it are named `*.scale.test.ts`, and `test` leaves them out. `pnpm --filter @tactus/synthetic test:scale` runs them. Run it after changing seeding or a command that seeding calls. CI runs them nightly. When [#45](https://github.com/richard-berg/tactus/issues/45) adds a release or deployment workflow, it must call [scale.yml](../../.github/workflows/scale.yml) and wait for the tests to pass.
+Seeding a `reference` org takes over a minute, so the tests that do it are named `*.scale.test.ts`, and `test` leaves them out. `pnpm --filter @tactus/synthetic test:scale` runs them. Run it after changing seeding or a command that seeding calls. CI runs them nightly. When [#45](https://github.com/tactus-project/tactus/issues/45) adds a release or deployment workflow, it must call [scale.yml](../../.github/workflows/scale.yml) and wait for the tests to pass.

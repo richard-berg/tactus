@@ -99,7 +99,7 @@ test('reading GitHub is allowed; printing or changing gh credentials is refused'
     'gh auth login --with-token',
     'gh auth logout',
     'gh secret list',
-    'gh repo delete richard-berg/tactus',
+    'gh repo delete tactus-project/tactus',
   ])
     expect(bash(command), command).toBe('block');
 });

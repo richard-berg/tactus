@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 # Syncs repo labels from .github/labels.json. -Prune also deletes labels not in the file.
 param(
-    [string]$Repo = 'richard-berg/tactus',
+    [string]$Repo = 'tactus-project/tactus',
     [switch]$Prune
 )
 $ErrorActionPreference = 'Stop'

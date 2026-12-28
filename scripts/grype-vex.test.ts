@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { openvexFromGrype } from './grype-vex.ts';
 
 const DIGEST = `sha256:${'a'.repeat(64)}`;
-const PRODUCT = 'https://github.com/richard-berg/tactus/releases/tag/v1.0.0';
+const PRODUCT = 'https://github.com/tactus-project/tactus/releases/tag/v1.0.0';
 const TIMESTAMP = '2026-12-23T12:00:00Z';
 
 test('converts ignored deb wont-fix matches into sorted OpenVEX statements', () => {

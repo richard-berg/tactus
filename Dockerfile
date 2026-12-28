@@ -96,7 +96,7 @@ RUN --mount=type=bind,from=build,source=/repo,target=/built \
 # No shell and no package manager. Files stay owned by root, so the process can't change its own code.
 FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
 ARG REVISION=""
-LABEL org.opencontainers.image.source="https://github.com/richard-berg/tactus" \
+LABEL org.opencontainers.image.source="https://github.com/tactus-project/tactus" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.title="app" \
       org.opencontainers.image.revision="$REVISION"

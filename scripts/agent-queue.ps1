@@ -10,7 +10,9 @@
 #   -Status <name>                Ready (default), or another Status, e.g. 'In progress'.
 [CmdletBinding(PositionalBinding = $false)]
 param(
+    # The project belongs to the operator. Its issues belong to the organization.
     [string]$Owner = 'richard-berg',
+    [string]$RepoOwner = 'tactus-project',
     [string]$Repo = 'tactus',
     [int]$Project = 1,
     [int]$Issue,
@@ -57,7 +59,7 @@ do {
     $proj = $r; $items += $r.items.nodes
     $cursor = $r.items.pageInfo.endCursor
 } while ($r.items.pageInfo.hasNextPage)
-$items = $items | Where-Object { $_.content.number -and $_.content.repository.nameWithOwner -eq "$Owner/$Repo" }
+$items = $items | Where-Object { $_.content.number -and $_.content.repository.nameWithOwner -eq "$RepoOwner/$Repo" }
 
 if ($Issue -or $SetStatus) {
     if (-not ($Issue -and $SetStatus)) { throw 'Usage: -Issue <n> -SetStatus <status name>' }
@@ -89,7 +91,7 @@ query($owner: String!, $repo: String!, $cursor: String) {
 '@
 $issues = @{}; $cursor = $null
 do {
-    $r = (Invoke-Gql $issueQuery @{ owner = $Owner; repo = $Repo; cursor = $cursor }).data.repository.issues
+    $r = (Invoke-Gql $issueQuery @{ owner = $RepoOwner; repo = $Repo; cursor = $cursor }).data.repository.issues
     foreach ($i in $r.nodes) { $issues[[int]$i.number] = $i }
     $cursor = $r.pageInfo.endCursor
 } while ($r.pageInfo.hasNextPage)

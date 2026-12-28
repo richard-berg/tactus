@@ -16,7 +16,7 @@ import {
   SHARED_REFUSED,
 } from '../.pi/extensions/guard/rules.ts';
 
-const REPO = 'richard-berg/tactus';
+const REPO = 'tactus-project/tactus';
 
 /** Never allowed for the driver: [pattern, why]. */
 const REFUSED: readonly [RegExp, string][] = [
@@ -299,6 +299,18 @@ export function decide(raw: string, options: DriverOptions = {}): Verdict {
         action: 'block',
         reason: `Refused \`--repo ${repo}\`: the driver works in ${REPO} only.`,
       };
+  }
+  // A REST endpoint can select a repository without --repo.
+  for (const { words } of simpleCommands(command)) {
+    if (words[0] !== 'gh' || words[1] !== 'api') continue;
+    for (const word of words.slice(2)) {
+      const repo = /^\/?repos\/([\w.-]+\/[\w.-]+)(?:[/?]|$)/.exec(word)?.[1];
+      if (repo !== undefined && repo !== REPO)
+        return {
+          action: 'block',
+          reason: `Refused API access to ${repo}: the driver works in ${REPO} only.`,
+        };
+    }
   }
   return options.harness === 'pi'
     ? decidePi(command, options)

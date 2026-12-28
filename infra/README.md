@@ -1,6 +1,6 @@
 # Tactus infrastructure
 
-This increment of [#43](https://github.com/richard-berg/tactus/issues/43) supports offline review only. No deployment workflow is enabled here. The operator still needs to supply the GCP project numbers, Cloudflare identifiers and bootstrap outputs, verify effective IAM, and authorize rollout. Never `tofu apply` from a laptop except bootstrap.
+This increment of [#43](https://github.com/tactus-project/tactus/issues/43) supports offline review only. No deployment workflow is enabled here. The operator still needs to supply the GCP project numbers, Cloudflare identifiers and bootstrap outputs, verify effective IAM, and authorize rollout. Never `tofu apply` from a laptop except bootstrap.
 
 ## Layout and non-secret inventory
 

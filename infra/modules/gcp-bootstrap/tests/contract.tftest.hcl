@@ -11,7 +11,7 @@ variables {
   project_number = "123456789012"
   project_id     = "tactus-518404"
   repository_id  = "1413816771"
-  owner_id       = "23229242"
+  owner_id       = "374112408"
   environment    = "production"
 }
 
