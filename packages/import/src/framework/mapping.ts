@@ -265,6 +265,12 @@ export async function runMapping(
         refs: state.refs,
         prior,
 
+        savedDecision(kind, key, subject) {
+          if (!active || !stage.kinds.includes(kind))
+            throw new ImportError('internal');
+          return decisions.savedDecision(kind, key, subject);
+        },
+
         decide(kind, options) {
           if (!active) throw new ImportError('internal');
 

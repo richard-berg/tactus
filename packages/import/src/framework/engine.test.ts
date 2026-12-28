@@ -1,3 +1,8 @@
+import {
+  defineCandidateProvider,
+  identityStage,
+  type IdentityResult,
+} from '../identity/index.ts';
 import { FixedClock } from '@tactus/clock';
 import {
   CommandForbidden,
@@ -1235,5 +1240,82 @@ dbTest(
     );
     await expectConflict(f.commit(empty, { stages: [fakeStage] }));
     expect(await f.batches()).toEqual([]);
+  },
+);
+
+dbTest(
+  'identity preview replays saved links and keeps personal fields out of logs (invariant 10)',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const name = canary('person-name');
+    const address = canary('person-email') + '@example.test';
+    await f.fetchSnapshot({
+      people: [
+        { id: 'a', name, email: address },
+        { id: 'b', name, email: address },
+        { id: 'c', name: 'Another Singer', email: person.email },
+        { id: 'd', name: 'Another Singer', email: person.email },
+      ],
+      things: [],
+    });
+    const provider = defineCandidateProvider({
+      sourceKind: 'choirgenius',
+      recordKind: 'fake.person',
+      toCandidate(record, source) {
+        const {
+          id,
+          name: displayName,
+          email,
+        } = fakeConnector.records['fake.person'].parse(record);
+        return {
+          key: { sourceId: source.id, type: 'fake.person', id },
+          displayName,
+          emails: email === address ? [email] : [],
+          precedence: 1,
+          context: source.label,
+        };
+      },
+    });
+    const consumer = defineStage({
+      name: 'test.preview',
+      after: ['identity'],
+      kinds: [],
+      run(input) {
+        const result = input.prior<IdentityResult>('identity');
+        const get = (id: string) =>
+          result.clusterOf({ sourceId: f.sourceId, type: 'fake.person', id });
+        expect(result.clusters).toHaveLength(2);
+        expect(get('a')).toBe(get('b'));
+        expect(get('c')).toBe(get('d'));
+        expect(get('a')).not.toBe(get('c'));
+        return Promise.resolve({ writes: [] });
+      },
+    });
+    const selected = [consumer, identityStage([provider])];
+    const initial = await f.map(selected);
+    expect(initial.counts.reviews['identity.link']?.pending).toBe(1);
+    expect(await f.reviews()).toMatchObject([
+      {
+        kind: 'identity.email_match',
+        proposal: { left: { displayName: name, emails: [address] } },
+      },
+      { kind: 'identity.link', proposal: { reason: 'name' } },
+    ]);
+    await f.saveDecisions('same');
+    const replay = await f.map(selected);
+    expect(replay.counts.reviews['identity.link']).toMatchObject({
+      pending: 0,
+      decided: 1,
+    });
+    expect((await f.map(selected)).reviewRevision).toBe(replay.reviewRevision);
+    expect(f.logs.records().length).toBeGreaterThan(0);
+    expectNoCanaries(
+      [
+        f.logs.text(),
+        f.logs.records(),
+        await f.events('import.mapping_recorded'),
+      ],
+      [name, address],
+    );
   },
 );

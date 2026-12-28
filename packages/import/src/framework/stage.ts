@@ -56,6 +56,13 @@ export interface StageInput {
 
   decide<P, V>(kind: ReviewKind<P, V>, opts: DecideOptions<P, V>): V;
 
+  /** Check a saved constraint before proposing new automatic matches. */
+  savedDecision?<P, V>(
+    kind: ReviewKind<P, V>,
+    subjectKey: string,
+    subject: unknown,
+  ): V | undefined;
+
   prior<T>(stage: string, schema?: z.ZodType<T>): T;
 
   refs: ExternalRefLookup;

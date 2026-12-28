@@ -42,3 +42,21 @@ The connector reads every visible account, including blocked accounts, through t
 | `choirgenius.voice_part` | `cg.voice_part` | `externalId` (term ID) | Directory name and account count |
 
 Only allowlisted fields enter the snapshot. Sensitive profile extras and photos stay out. Equal catalog names remain distinct. Ambiguous voices and missing or inconsistent assignments contribute to the `cg.catalog.issues` progress count. Month/day birthdays are omitted and counted in `cg.birthday.incomplete`. No submitted credential, profile value or source URL is needed for progress reporting.
+
+## Identity matching
+
+Register `identityStage(providers)` before person and fact mappings. Each provider validates its snapshot record and returns a strict `PersonCandidate` or null. Give it an exclusive group per account system or season board and a continuity group for rosters that repeat across seasons. Only external references to OrgPersons count as existing identities.
+
+Read `prior<IdentityResult>('identity')` and resolve each key with `clusterOf(key)`. Omit a skipped cluster and all facts keyed to it. The primary key and display name come from an existing reference first, then precedence and stable key order. Emails are normalized and deduplicated, primary first. The pure `matchPeople` entry point takes saved decisions and an existing-ID map indexed by `identityKey(key)`. It also returns the review items.
+
+| Review kind | Default | When an administrator must answer |
+| --- | --- | --- |
+| `identity.email_match` | Same person | Optional. A split prevents indirect matches through other addresses. |
+| `identity.shared_email` | Different people | Optional. Accounts in the same exclusive group can share an address. |
+| `identity.link` | Same for an exact normalized name, different for a partial name, conflicting emails or different existing identities | Always |
+| `identity.partition` | Separate repeated exclusive keys, keeping earlier attachments | Always. Include each member key exactly once. |
+| `identity.unmatched` | Create | Optional. Select skip to exclude this person. |
+
+Email normalization trims and lowercases Unicode compatibility forms and retains dots and plus tags. Name matching ignores accents, punctuation, common titles and suffixes. First and last tokens suggest a partial match. Equal full names on different boards in a continuity group carry forward automatically when addresses agree or are absent.
+
+Reviews use stable sorted external keys. Pair fingerprints depend only on normalized names and sorted addresses. The preview contains display names, addresses and short source labels. Providers must exclude sensitive fields.

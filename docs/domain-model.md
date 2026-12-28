@@ -713,6 +713,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 51. Every sensitive SQL column maps to one permission area. [Coverage tests](../packages/commands/src/permissions/sensitive-columns.test.ts) include a synthetic unmapped column.
 52. Permission grants follow §5 at the supplied wall-clock instant on tenant-visible targets. The [role matrix](../packages/commands/src/permissions/matrix.test.ts), [checker](../packages/commands/src/permissions/checker.test.ts) and [live scope tests](../packages/commands/src/permissions/resolvers.test.ts) cover scope, time and failure cases.
 53. Permission assignments and answers are cached only inside one checker instance bound to one org. [Checker tests](../packages/commands/src/permissions/checker.test.ts) verify isolation across tenant switches, grants and revocations.
+54. Two records from the same exclusive group never become one OrgPerson without an administrator decision. [Identity tests](../packages/import/src/identity/match.test.ts) cover shared addresses and indirect links (NEW-55-1 in #55).
 
 ## Open questions
 None. New ones get added here as they come up.

@@ -1,0 +1,71 @@
+import type { ConnectorKind } from '@tactus/domain';
+import { z } from 'zod';
+import {
+  defineStage,
+  ImportError,
+  type ImportSourceRow,
+  type MapStage,
+} from '../framework/index.ts';
+import { identityKey, kinds, PersonCandidate } from './model.ts';
+import { resolvePeople } from './match.ts';
+
+export {
+  identityKey,
+  normalizeEmail,
+  normalizeName,
+  PersonCandidate,
+  type IdentityCluster,
+  type IdentityResult,
+} from './model.ts';
+export { matchPeople, type IdentityDecisions } from './match.ts';
+
+export interface CandidateProvider {
+  recordKind: string;
+  sourceKind: ConnectorKind;
+  toCandidate(record: unknown, source: ImportSourceRow): PersonCandidate | null;
+}
+
+export function defineCandidateProvider<K extends string>(
+  provider: CandidateProvider & { recordKind: K },
+): CandidateProvider & { recordKind: K } {
+  return provider;
+}
+
+export function identityStage(providers: CandidateProvider[]): MapStage {
+  return defineStage({
+    name: 'identity',
+    after: [],
+    kinds,
+    async run(input) {
+      const candidates: PersonCandidate[] = [];
+      const existing = new Map<string, string>();
+      for (const source of input.sources) {
+        for (const provider of providers) {
+          if (source.connector !== provider.sourceKind) continue;
+          const kind = provider.recordKind;
+          for await (const record of input.snapshot.read(
+            source.id,
+            { [kind]: z.unknown() },
+            kind,
+          )) {
+            const value = provider.toCandidate(record, source);
+            if (value === null) continue;
+            const parsed = PersonCandidate.safeParse(value);
+            if (!parsed.success || parsed.data.key.sourceId !== source.id) {
+              throw new ImportError('unexpected_response');
+            }
+            const candidate = parsed.data;
+            const ref = input.refs.get(candidate.key);
+            if (ref !== undefined) {
+              if (ref.entityType !== 'org_person')
+                throw new ImportError('commit_conflict');
+              existing.set(identityKey(candidate.key), ref.entityId);
+            }
+            candidates.push(candidate);
+          }
+        }
+      }
+      return { writes: [], data: resolvePeople(candidates, existing, input) };
+    },
+  });
+}

@@ -16,7 +16,8 @@ export type StoredDecision = Pick<
 >;
 
 export interface DecisionCollector {
-  forStage(stage: MapStage): StageInput['decide'];
+  forStage(stage: Pick<MapStage, 'kinds'>): StageInput['decide'];
+  savedDecision: NonNullable<StageInput['savedDecision']>;
   items(): MappingReviewItem[];
 }
 
@@ -89,6 +90,13 @@ export function createDecisionCollector(
   }
 
   return {
+    savedDecision(kind, key, subject) {
+      const decision = stored.get(decisionKey(kind.kind, key));
+      if (decision === undefined) return undefined;
+      const match = matchDecision(kind, fingerprint(subject), decision);
+      return match.matched ? match.value : undefined;
+    },
+
     forStage(stage) {
       const registered = new Map<string, ReviewKind<unknown, unknown>>();
 
