@@ -1,69 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { z } from 'zod';
-
-const decimal = z.string().regex(/^[1-9][0-9]*$/);
-const cloudflareId = z
-  .string()
-  .regex(/^[a-f0-9]{32}$/)
-  .refine((id) => id !== '01010101010101010101010101010101');
-
-// The operator can record a project number before bootstrap. Once the
-// outputs arrive, review the complete set against that project's identity.
-function project(projectId: string) {
-  const base = z.strictObject({
-    projectId: z.literal(projectId),
-    region: z.literal('us-east1'),
-  });
-  const projectNumber = decimal.refine((number) => number !== '123456789012');
-  return z.union([
-    base.extend({ projectNumber: projectNumber.optional() }),
-    base
-      .extend({
-        projectNumber,
-        wifProvider: z.string(),
-        tofuServiceAccount: z.literal(
-          'tactus-tofu@' + projectId + '.iam.gserviceaccount.com',
-        ),
-        tofuPlanServiceAccount: z.literal(
-          'tactus-tofu-plan@' + projectId + '.iam.gserviceaccount.com',
-        ),
-      })
-      .refine(
-        (p) =>
-          p.wifProvider ===
-          'projects/' +
-            p.projectNumber +
-            '/locations/global/workloadIdentityPools/github-actions/providers/github',
-      ),
-  ]);
-}
-
-const zone = z.strictObject({ zone: z.literal('jointactus.com') });
-const inventory = z
-  .strictObject({
-    github: z.strictObject({
-      repository: z.literal('tactus-project/tactus'),
-      repositoryId: decimal.pipe(z.literal('1413816771')),
-      ownerId: decimal.pipe(z.literal('374112408')),
-    }),
-    cloudflare: z.union([
-      zone,
-      zone
-        .extend({
-          accountId: cloudflareId,
-          zoneId: cloudflareId,
-        })
-        .refine((c) => c.accountId !== c.zoneId),
-    ]),
-    staging: project('tactus-staging-518404'),
-    production: project('tactus-518404'),
-  })
-  .refine(
-    (i) =>
-      i.staging.projectNumber === undefined ||
-      i.staging.projectNumber !== i.production.projectNumber,
-  );
+import { deploymentInventory, inventory } from './infra-inventory.ts';
 
 test('the checked-in non-secret inventory matches the approved projects, region, zone and GitHub IDs', () => {
   const contents: unknown = JSON.parse(
@@ -217,4 +154,27 @@ test.each([
   ],
 ] as const)('rejects %s', (_why, change) => {
   expect(inventory.safeParse({ ...after, ...change }).success).toBe(false);
+});
+
+test('deployment waits for both projects and Cloudflare and enforces the offline schema', () => {
+  expect(deploymentInventory.safeParse(after).success).toBe(true);
+  for (const value of [
+    before,
+    { ...after, staging: before.staging },
+    { ...after, production: before.production },
+    { ...after, cloudflare: before.cloudflare },
+    {
+      ...after,
+      staging: { ...staging, projectNumber: after.staging.projectNumber },
+    },
+    {
+      ...after,
+      production: {
+        ...after.production,
+        wifProvider: after.staging.wifProvider,
+      },
+    },
+  ]) {
+    expect(deploymentInventory.safeParse(value).success).toBe(false);
+  }
 });
