@@ -1,5 +1,4 @@
-// The aggregate shape of an org. The preset values are generic placeholders, not taken from any real
-// choir (ADR-024); #42 retunes `reference`.
+// Shared synthetic shapes. Named fictional organizations live in profiles.ts (ADR-024).
 import { IanaTimeZone, LocaleTag } from '@tactus/domain';
 import { z } from 'zod';
 

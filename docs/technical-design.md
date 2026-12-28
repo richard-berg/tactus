@@ -198,7 +198,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 
 ## ADR-007 Capacity model and tactics
 
-**2026-12.** Build the synthetic `LOAD_SET` once and restore its data-only dump for each k6 run. See [Seeding](../packages/synthetic/README.md#seeding).
+**2026-12.** Build the synthetic `LOAD_SET` once and restore its data-only dump for each k6 run. See [Seeding](../packages/synthetic/README.md#seeding). Keep the fixed size distribution as the baseline. Record mixed `catalog` workloads separately so changes in membership and rehearsal density do not distort baseline comparisons (#42).
 
 - **Load estimate:**
 
@@ -373,7 +373,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 | Env | Where | Data | Purpose |
 |---|---|---|---|
 | **Local** | Operator's homelab: a Proxmox VM running the Docker Compose file of ADR-016 (API, worker, web, Postgres, Garage, **Mailpit** to capture mail). Cloudflare Tunnel provides remote access. | Synthetic | Fast loop for the core app (not the whole product), self-host validation, k6 load tests |
-| **PR preview** | A separate Cloud Run service per PR in the staging project + a Neon branch per PR | Synthetic, Cantori-shaped | Agent PR review and screenshots |
+| **PR preview** | A separate Cloud Run service per PR in the staging project + a Neon branch per PR | Fictional profiles (ADR-024) | Agent PR review and screenshots |
 | **Staging** | Cloud Run + isolated Neon Postgres | Synthetic only | Matches production; migration rehearsal |
 | **Production** | Cloud Run + dedicated Neon Postgres | Synthetic until #83, then real | Cantori's `evaluation` org (Phase 0), then all tenants |
 
@@ -570,7 +570,7 @@ Likely attack vectors for this project, most likely first:
   - **Maestro** (YAML flows) for mobile end-to-end tests.
   - **k6** for load tests.
 - **Issues are self-contained specs:** context links, acceptance criteria that can be tested, and the fixtures to use.
-- **Fixtures:** synthetic (`@tactus/synthetic`, ADR-024), Cantori-shaped data (sections, productions, RSVP histories, lists).
+- **Fixtures:** synthetic (`@tactus/synthetic`, ADR-024), deterministic fictional organizations exercising sections, productions, RSVP histories and lists. Use `tiny` for snapshots and named profiles for scenario coverage.
 - **Every UI PR includes screenshots.** The operator's taste review is the quality gate.
 - **Contracts come first:** Zod schemas and OpenAPI change before the implementations do.
 - **Project tracking (2026-10-11):**
@@ -862,9 +862,9 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - **Mail allowlist:** while an org is in `evaluation`, outbound mail goes only to allowlisted addresses. Everything else is captured in an in-app outbox. The operator tests real sending from personal subdomains (ADR-012).
     - **Interview (2026-11-01):** the allowlist is a tenant table that org admins manage, capped at 50 addresses; revisit the cap before public signup. The outbox viewer shows a captured message's text part plus its HTML source, escaped; it never renders the HTML.
   - Native betas use a separate throwaway org seeded from an import.
-- **Fixtures:** a synthetic generator, calibrated by hand to Cantori's aggregate shape: counts, section sizes, RSVP and attendance rates, cycle structure. Nothing is derived from real data.
+- **Fixtures (2026-12-27, #42).** Use a [catalog of fictional organizations](../packages/synthetic/README.md#fictional-organizations) across tests, previews, local development, load exercises, public demos and connector round trips. Select for contrasting operations, such as a quartet, a second ensemble, event cover or a large attendance grid. Verify those scenarios and the shared invariants. This supersedes the calibration decision. No real choir statistics, published reference sheet, measurement job or statistical fidelity gate is required.
   - **Seeding (interview, 2026-11-01):** the generator lives in `packages/synthetic` and seeds through the command layer, as the `system` actor, so domain events are emitted. Each connector renders its own source format from a generated org, for a round-trip test.
-  - **Built (2026-12, #41):** [`@tactus/synthetic`](../packages/synthetic/README.md) plans an org's skeleton (people, structure, roles, `login_access`, and the schedule) from a seed and an aggregate shape, and seeds it in one transaction per org through the product commands' tx-level operations, as `system` with purpose `seed.synthetic`. No real data is an input: the planner reads no file, environment, network, or database, and names come from committed generic lists. Emails are under `example.test`, phones are `555-01NN`, and every `sensitive` value starts with `SYNTHETIC-SENSITIVE: `. Participation (#121), the seed CLI (#122), and calibration (#42) follow.
+  - **Built (2026-12, #41):** [`@tactus/synthetic`](../packages/synthetic/README.md) plans an org's skeleton (people, structure, roles, `login_access`, and the schedule) from a seed and an aggregate shape, and seeds it in one transaction per org through the product commands' tx-level operations, as `system` with purpose `seed.synthetic`. No real data is an input: the planner reads no file, environment, network, or database, and names come from committed generic lists. Emails are under `example.test`, phones are `555-01NN`, and every `sensitive` value starts with `SYNTHETIC-SENSITIVE: `. Participation (#121) and the seed CLI (#122) use the same plans.
 - **The security controls in ADR-021** still have to be in place before the first import of real Cantori data.
 
 ## ADR-025 Time zones, recurring events, and calendar feeds (accepted 2026-10-11)
@@ -1224,7 +1224,7 @@ These ship before public signup opens. They address product gap 8: a solo operat
   - Migration guides for ChoirGenius, Chorus Connection, and HarmonySite.
 - **Community forum** for org admins (Discourse or GitHub Discussions).
 - **Onboarding checklist** for new org admins: import, then sections, then the first production, then inviting members.
-- **Public demo org** with synthetic data from the fixture generator. Visitors can switch between personas (member, section leader, admin). It's read-only, so no visitor can post content that others see.
+- **Public demo org** seeded from a named fictional profile (ADR-024). Identify it as fictional and allow the operator to choose the scenario. Visitors can switch between personas (member, section leader, admin). It's read-only, so no visitor can post content that others see.
 - **Member help goes to the member's own org first.**
   - A "Get help" button reaches a position the org chooses (e.g., membership@).
   - The platform forum is for admins.

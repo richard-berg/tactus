@@ -12,7 +12,7 @@ const [org] = await seedSyntheticOrgs(pool, [plan]); // a tactus_app pool
 org.handles.member; // an OrgPerson ID in the database
 ```
 
-**Use `tiny` for snapshot tests.** #42 retunes `reference`, so its rows will change.
+**Use `tiny` for snapshot tests.** Use `reference` for the existing generic benchmark and named profiles for specific scenarios.
 
 To seed the two orgs tests usually use, pass their IDs from `@tactus/test-db/fixtures`:
 
@@ -35,9 +35,44 @@ await seedSyntheticOrgs(freshDb.appPool(), [
 | `name`   | `Synthetic Chorale <4 hex>`   |                                                                        |
 | `status` | `'evaluation'`                | `'live'` is for tests only: seeding it goes live with no gates (#58). |
 
+## Fictional organizations
+
+Use the same named scenarios for integration tests, local development and previews, load exercises, read-only demos and synthetic connector round trips. These are invented organizations. Their numbers are design choices. No source choir, calibration sheet or report is required.
+
+| Key | Organization | Singers per season | Scenario to exercise |
+| --- | --- | ---: | --- |
+| `chamber` | Copper Rail Chamber Singers | 68 | Four cycles, divided SATB sections, retreats and partial commitments |
+| `children` | Papaya Tree Children's Chorus | 160 | Afternoon rehearsals, two overlapping treble ensembles, family contacts and admin-recorded RSVPs |
+| `quartet` | Exit 47 Quartet | 4 | One each on tenor, lead, baritone and bass, with fixed cycle rosters |
+| `oratorio` | Lake Marisol Oratorio Society | 320 | Large attendance grids, two long cycles and multiple performances |
+| `professional` | Twelve in Transit | 12 | A separate pool of 24 substitutes. One covers the next rehearsal in a principal's section |
+| `community` | Monday Potluck Choir | 45 | High turnover, low response rates and unmarked attendance |
+| `union` | Canal District Choral Union | 110 | A chamber ensemble drawn from the main chorus, with its own productions |
+| `chapel` | Santa Luz Chapel Choir | 24 | Thursday rehearsals followed by Sunday services |
+| `festival` | Painted Mesa Festival Chorus | 180 | A single short cycle, three performances and many new singers each year |
+| `partners` | Songbook Neighbors | 40 | Daytime sessions, a volunteer group and assisted RSVPs |
+
+The profiles use existing Tactus records. Family contacts and volunteers are manual groups. They grant no guardian rights and encode no family or medical information. The substitute call uses event roster overrides and a production section override. Services are concert events. Every profile retains the generator's standard handles, including an alum and a cancelled rehearsal.
+
+```ts
+import { generateOrg, generateOrgs } from '@tactus/synthetic';
+
+const plan = generateOrg({ seed: 'roundtrip', shape: 'chamber' });
+const stream = generateOrgs({ seed: 'tour', count: 10, shape: 'catalog' });
+```
+
+```sh
+pnpm --filter @tactus/synthetic seed -- --seed tour --orgs 10 --preset catalog
+pnpm --filter @tactus/synthetic seed -- --seed covers --orgs 1 --preset professional
+```
+
+Choose the key to reproduce a scenario. Use different seeds when combining individual plans in one database because the seed determines IDs. Passing only its numeric shape drops the special behavior. `catalog` repeats the table in order, generating one plan at a time. The seed suffix changes the identities and the default slug on each pass. Named profiles keep separate identities and fixed sizes and histories, so size, sharing and history overrides are rejected. Use the existing `load-set` for comparable capacity measurements and a separate `catalog` run for mixed workloads. The rotation gives every scenario equal coverage.
+
+For new profiles, check the full name and variants against public directories and web search. Verify the distinguishing rows, replay the seed and run the standard plan validator. No customer records or measured population targets belong in fixtures.
+
 ## Shape knobs
 
-Aggregate numbers only. The preset values are generic placeholders, not taken from any real choir.
+The two baseline shapes below supply defaults for tests and larger runs.
 
 | Knob | Meaning | `reference` | `tiny` |
 | --- | --- | --- | --- |
@@ -76,7 +111,7 @@ The shares of each mix, and of the tiers, sum to 1.
 | `definitions` | Roster states Yes, Partial (`on_roster`), Maybe (`candidate`), and No (`off_roster`); attendance values Present (1), Late (`partial`, 0.5, flagged in the debrief, R2), Partial (0.5, at retreats only), Absent (0), Excused, and Leave (the org's leave value); one audition stage per category |
 | `auditions` | In the season before they join, an **accepted** audition for every new singer; and for every season (the current one included) applicants who never join, who are new OrgPersons with no role |
 | `groupsPositions` | Manual groups Chorus Emails and Social Emails (ranged by season) and Board (open); Section Leader and Section Coordinator (one per parent section per season), Artistic Director, and Executive Director |
-| `rosters` | An entry per singer per concert cycle (a production with rehearsals; gigs have none), a change closing one range and opening the next; Partial singers' off-roster overrides; one section override per cycle |
+| `rosters` | Entries for the production ensemble's singers, ranged changes, partial absences and scenario-specific overrides. Gigs have no entries |
 | `rsvps` | Expected singers' answers, recorded before the event starts |
 | `leaves` | Approved leaves over events their singers are expected at, approved before they start; and one per season still requested (current season), denied, or withdrawn |
 | `attendance` | Marks at ended, tracked, non-cancelled events, except where an approved leave covers (approval marks those). Late becomes Partial at a retreat |
@@ -145,10 +180,10 @@ pnpm --filter @tactus/synthetic seed -- --seed rehearsal --orgs 3 --preset tiny 
 ```
 
 The image entry point is `node packages/synthetic/dist/bin/seed.js` with the same options.
-The default preset is `tiny`. Use `reference` for a larger org.
+The default preset is `tiny`. The CLI also accepts each [fictional organization](#fictional-organizations), `catalog`, `reference` and `load-set`.
 The default anchor is 2027-01-20 at midnight UTC. Pass an ISO instant with `--anchor` or use `--anchor now` for the start of the current UTC day.
 Reserve the disposable database exclusively for this invocation. Do not run other writers or seed processes alongside it.
-The CLI plans shared people across orgs. The library's `generateOrgs` defaults to no sharing.
+The baseline CLI presets plan shared people across orgs. Named profiles and `catalog` keep people separate. The library's `generateOrgs` defaults to no sharing.
 Concurrent commands wait for earlier orgs that supply shared people.
 Each org commits separately. A failure can leave completed orgs. A repeat with the same seed refuses duplicates.
 Start with a fresh database for a repeatable run.

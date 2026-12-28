@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { generateOrg, type GenerateOrgOptions } from './generate.ts';
+import { PROFILE_KEYS } from './profiles.ts';
 import { createRng, type Rng } from './random.ts';
 import { orgShapeSchema, PRESETS, sumsToOne } from './shape.ts';
 import { required } from './stages/context.ts';
@@ -21,8 +22,9 @@ type SizeEntry = z.infer<typeof sizeMixSchema>[number];
 
 export interface GenerateOrgsOptions extends Pick<
   GenerateOrgOptions,
-  'seed' | 'shape' | 'anchor'
+  'seed' | 'anchor'
 > {
+  shape?: NonNullable<GenerateOrgOptions['shape']> | 'catalog';
   count: number;
   sizeMix?: readonly SizeEntry[];
   pastSeasons?: number;
@@ -148,6 +150,26 @@ export function* generateOrgs(
       : sizeMixSchema.parse(options.sizeMix);
 
   const given = options.shape ?? 'tiny';
+  // The catalog preserves the cast of each organization, including four quartet parts
+  // and separate accounts for children. Use a custom shape for arbitrary size mixes.
+  if (typeof given === 'string' && given !== 'tiny' && given !== 'reference') {
+    if (mix || options.pastSeasons !== undefined || rate !== 0) {
+      throw new Error(
+        'Named profiles require their own sizes, seasons and identities',
+      );
+    }
+    for (let i = 0; i < count; i++) {
+      yield generateOrg({
+        seed: `${options.seed}/${String(i)}`,
+        shape:
+          given === 'catalog'
+            ? required(PROFILE_KEYS[i % PROFILE_KEYS.length])
+            : given,
+        ...(options.anchor === undefined ? {} : { anchor: options.anchor }),
+      });
+    }
+    return;
+  }
   const base = typeof given === 'string' ? PRESETS[given] : given;
   const shape = orgShapeSchema.parse({
     ...base,

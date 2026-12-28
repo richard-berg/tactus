@@ -2,6 +2,7 @@ import { Temporal } from '@tactus/clock';
 import { CreateOrgInput } from '@tactus/commands';
 import { OrgSlug } from '@tactus/domain';
 import { SYNTHETIC_ANCHOR } from './constants.ts';
+import { PROFILES, type ProfileKey } from './profiles.ts';
 import { GENERATION_STAGES } from './pipeline.ts';
 import { createRng, seededUuidv7 } from './random.ts';
 import { orgShapeSchema, PRESETS, type OrgShape } from './shape.ts';
@@ -15,7 +16,7 @@ import type { SyntheticHandles, SyntheticOrg } from './types.ts';
 export interface GenerateOrgOptions {
   seed: string;
   /** A preset's name or a custom shape; `tiny` by default. */
-  shape?: OrgShape | keyof typeof PRESETS;
+  shape?: OrgShape | keyof typeof PRESETS | ProfileKey;
   /** "Now" in the generated world; `SYNTHETIC_ANCHOR` by default. */
   anchor?: Temporal.Instant;
   /** A UUIDv7 for `org.create`; seeded by default. */
@@ -62,23 +63,28 @@ orderStages(GENERATION_STAGES);
 export function generateOrg(options: GenerateOrgOptions): SyntheticOrg {
   const { seed, anchor = SYNTHETIC_ANCHOR, status = 'evaluation' } = options;
   const given = options.shape ?? 'tiny';
+  const resolved =
+    given === 'tiny' || given === 'reference' ? PRESETS[given] : given;
+  const profile = typeof resolved === 'string' ? resolved : undefined;
   const shape = orgShapeSchema.parse(
-    typeof given === 'string' ? PRESETS[given] : given,
+    typeof resolved === 'string' ? PROFILES[resolved].shape : resolved,
   );
+  const name =
+    options.name ??
+    (profile === undefined ? undefined : PROFILES[profile].name);
   const root = createRng(seed);
   const defaultId = seededUuidv7(root.fork('orgId'), anchor.epochMilliseconds);
   const handles: Partial<SyntheticHandles> = {};
   const context: GenerationContext = {
     shape,
+    ...(profile === undefined ? {} : { profile }),
     anchor,
     orgId: (
       CreateOrgInput.shape.id.parse(options.orgId) ?? defaultId
     ).toLowerCase(),
     slug: options.slug === undefined ? undefined : OrgSlug.parse(options.slug),
     name:
-      options.name === undefined
-        ? undefined
-        : CreateOrgInput.shape.name.parse(options.name),
+      name === undefined ? undefined : CreateOrgInput.shape.name.parse(name),
     status,
     rows: {
       person: [],
