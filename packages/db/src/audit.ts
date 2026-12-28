@@ -85,7 +85,7 @@ const MIGRATOR_FORBIDDEN = ['UPDATE', 'DELETE', 'TRUNCATE'] as const;
  * Checks the connected database's audit trail (#27, ADR-022), as either role. Every ordinary or
  * partitioned table in `public` other than the audit tables needs the enabled `audit` and
  * `audit_no_truncate` triggers; the audit tables need their enabled immutability guards;
- * `tactus_app` may only `SELECT` `audit_log`; `tactus_migrator` may not `UPDATE`, `DELETE`, or
+ * `tactus_app` may only `SELECT` `audit_log`; `tactus_migrator` may only delete from the tenant audit log during purge and may not update or
  * `TRUNCATE` either audit table; and `tactus_audit()` must be a `SECURITY DEFINER` function owned
  * by `tactus_migrator` with `search_path` pinned to `''` that neither `PUBLIC` nor `tactus_app`
  * can execute. Returns one message per problem; an empty array means the database conforms.
@@ -182,7 +182,24 @@ export async function checkAuditCoverage(
       MIGRATOR_FORBIDDEN,
     ],
   );
+  if (
+    present.has(AUDIT_TABLES.tenant) &&
+    !privileges.rows.some(
+      (p) =>
+        p.table === AUDIT_TABLES.tenant &&
+        p.role === ROLES.migrator &&
+        p.privilege === 'DELETE',
+    )
+  ) {
+    problems.push(`audit_log: ${ROLES.migrator} needs DELETE`);
+  }
   for (const { table, role, privilege } of privileges.rows) {
+    if (
+      table === AUDIT_TABLES.tenant &&
+      role === ROLES.migrator &&
+      privilege === 'DELETE'
+    )
+      continue;
     problems.push(`${table}: ${role} has ${privilege}`);
   }
 
@@ -216,6 +233,37 @@ export async function checkAuditCoverage(
     }
     if (audit.public_execute) problems.push(`${name}: PUBLIC has EXECUTE`);
     if (audit.app_execute) problems.push(`${name}: ${ROLES.app} has EXECUTE`);
+  }
+  const purgeName = 'public.tactus_purge_org_history(uuid,text[])';
+  const {
+    rows: [purge],
+  } = await client.query<{
+    definer: boolean;
+    owner: string;
+    config: string[] | null;
+    app_execute: boolean;
+    unexpected: string[];
+  }>(
+    `select p.prosecdef as definer, p.proowner::regrole::text as owner, p.proconfig as config,
+      has_function_privilege($1,p.oid,'EXECUTE') as app_execute,
+      array(select case when a.grantee=0 then 'PUBLIC' else a.grantee::regrole::text end
+            from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+            where a.privilege_type='EXECUTE' and a.grantee<>p.proowner
+              and (a.grantee<>$1::regrole or a.is_grantable) order by 1) as unexpected
+     from pg_proc p where p.oid=to_regprocedure($2)`,
+    [ROLES.app, purgeName],
+  );
+  if (!purge) problems.push(`${purgeName} is missing; run the migrations`);
+  else {
+    if (!purge.definer) problems.push(`${purgeName} must be SECURITY DEFINER`);
+    if (purge.owner !== ROLES.migrator)
+      problems.push(`${purgeName} must be owned by ${ROLES.migrator}`);
+    if (!purge.config?.includes('search_path=""'))
+      problems.push(`${purgeName} must pin search_path = ''`);
+    if (!purge.app_execute)
+      problems.push(`${purgeName}: ${ROLES.app} needs EXECUTE`);
+    for (const role of purge.unexpected)
+      problems.push(`${purgeName}: unexpected EXECUTE grant to ${role}`);
   }
   return problems;
 }

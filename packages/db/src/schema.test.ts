@@ -1,3 +1,4 @@
+import { checkWipePolicy } from './purge.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateDrizzleJson, generateMigration } from 'drizzle-kit/api';
@@ -28,4 +29,8 @@ test('the committed migrations are up to date with the schema (run db:generate)'
       generateDrizzleJson(schema),
     ),
   ).toEqual([]);
+});
+
+test('every tenant table has a valid wipe policy', () => {
+  expect(checkWipePolicy(schema)).toEqual([]);
 });

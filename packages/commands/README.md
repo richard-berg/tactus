@@ -39,7 +39,7 @@ export const createThing = defineCommand({
 2. It checks the scope against `ctx.orgId` (`CommandMisuseError`), then runs the pre-connect checks: a `system` actor whose purpose the command doesn't list gets `CommandForbidden`.
 3. It parses the input. On failure it throws `CommandInputError` with Zod's paths and codes, never its messages, which can quote the input.
 4. It reads `ctx.clock` exactly once.
-5. It takes a connection, begins a transaction, and calls `setSessionContext()` with the tenant, actor, request ID, and that instant.
+5. It takes a connection and begins a transaction. Only org commands declaring `wipeIsolation: true` start at `REPEATABLE READ`, so the data and history deletes share a snapshot. Other commands retain the database default. It calls `setSessionContext()` with the tenant, actor, request ID, and that instant.
 6. It runs `authorize` (skipped for a `system` actor whose purpose the command lists), then `handler`.
 7. If an `org` command wrote anything but emitted nothing, and doesn't set `allowNoEvent`, it throws `CommandWithoutEventError`.
 8. It commits and returns the handler's result.
