@@ -3,6 +3,8 @@ name: CI
 # Runs untrusted PR code: never pull_request_target, no secrets, read-only token.
 on:
   pull_request:
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
 
@@ -135,7 +137,7 @@ jobs:
       # Landed migrations are immutable (packages/db/README.md). Compare with what this push or PR builds on.
       - run: node scripts/check-migrations.ts
         env:
-          MIGRATIONS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          MIGRATIONS_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
 
   e2e:
     runs-on: ubuntu-latest
