@@ -19,6 +19,40 @@ env:
   TURBO_TELEMETRY_DISABLED: 1
 
 jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: github.event_name == 'pull_request'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      # The first PR introducing the selector has no copy in its base and takes the full path.
+      - id: plan
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request || "$GITHUB_BASE_REF" != main ]]; then
+            echo "Only pull requests targeting main qualify for reduced CI. Running all CI jobs." >> "$GITHUB_STEP_SUMMARY"
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          elif [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BASE:scripts/select-ci.ts"; then
+            git show "$BASE:scripts/select-ci.ts" > "$RUNNER_TEMP/select-ci.mts"
+            node "$RUNNER_TEMP/select-ci.mts"
+          else
+            echo "Base selector unavailable. Running all CI jobs." >> "$GITHUB_STEP_SUMMARY"
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          fi
+
   infra:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -39,6 +73,8 @@ jobs:
       - run: node scripts/infra-check.ts
 
   typecheck:
+    needs: select
+    if: github.event_name != 'pull_request' || needs.select.outputs.mode != 'prose'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -49,6 +85,8 @@ jobs:
       - run: pnpm typecheck
 
   lint:
+    needs: select
+    if: github.event_name != 'pull_request' || needs.select.outputs.mode != 'prose'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -61,6 +99,8 @@ jobs:
   # The tests, split across runners. A new package lands in `rest`. The reference-size seeding tests
   # are in scale.yml instead.
   test-shard:
+    needs: select
+    if: github.event_name != 'pull_request' || needs.select.outputs.mode == 'full'
     name: test-shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -89,19 +129,43 @@ jobs:
       - if: matrix.shard == 'rest'
         run: pnpm exec vitest run --dir scripts
 
-  # The required check: it passes only if every shard did. It must run even when one failed, since
-  # GitHub counts a skipped required check as passed.
+  # GitHub accepts skipped required checks. Always validate the selection and the matrix
+  # result, and run the script suite here when the rest shard did not run it.
   test:
-    needs: test-shard
+    needs: [select, test-shard]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - run: test "$RESULT" = success
+      - id: gate
+        shell: bash
         env:
-          RESULT: ${{ needs.test-shard.result }}
+          SELECT: ${{ needs.select.result }}
+          MODE: ${{ needs.select.outputs.mode }}
+          SHARDS: ${{ needs.test-shard.result }}
+        run: |
+          test "$SELECT" = success
+          case "$MODE:$SHARDS" in
+            full:success) ;;
+            prose:skipped|tooling:skipped)
+              test "$GITHUB_EVENT_NAME" = pull_request
+              test "$GITHUB_BASE_REF" = main
+              echo "scripts=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *) exit 1 ;;
+          esac
+      - if: steps.gate.outputs.scripts == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: steps.gate.outputs.scripts == 'true'
+        uses: ./.github/actions/setup
+      - if: steps.gate.outputs.scripts == 'true'
+        run: pnpm exec vitest run --dir scripts
 
   format:
+    needs: select
+    if: github.event_name != 'pull_request' || needs.select.outputs.mode != 'prose'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -140,6 +204,8 @@ jobs:
           MIGRATIONS_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
 
   e2e:
+    needs: select
+    if: github.event_name != 'pull_request' || needs.select.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -158,6 +224,8 @@ jobs:
           retention-days: 14
 
   image:
+    needs: select
+    if: github.event_name != 'pull_request' || needs.select.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -346,6 +414,8 @@ jobs:
           retention-days: 30
 
   compose-smoke:
+    needs: select
+    if: github.event_name != 'pull_request' || needs.select.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

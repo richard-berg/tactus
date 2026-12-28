@@ -153,7 +153,9 @@ test('CodeQL scans the whole repo on PRs, and only other runs fail on a stale ex
 test('merge groups skip the image SARIF upload but keep the gate and artifact', () => {
   const yaml = parseDocument(ci);
   expect(yaml.errors).toEqual([]);
-  expect(yaml.hasIn(['jobs', 'image', 'if'])).toBe(false);
+  expect(yaml.getIn(['jobs', 'image', 'if'])).toBe(
+    "github.event_name != 'pull_request' || needs.select.outputs.mode == 'full'",
+  );
   const steps = yaml.getIn(['jobs', 'image', 'steps']);
   if (!isSeq(steps)) throw new Error('Missing image steps');
   const step = (action: string) => {
