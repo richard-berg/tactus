@@ -77,6 +77,45 @@ function changedPaths(
   return paths;
 }
 
+// The package jobs use Turbo's --affected against BASE and the tested merge.
+// Only opt in for source files in existing workspaces, with no other inputs
+// (including manifests, migrations, tooling or shared configuration) changing.
+function sourceOnly(
+  cwd: string,
+  base: string,
+  merge: string,
+  pr: string[],
+  candidate: string[],
+) {
+  const roots = new Set<string>();
+  const changed = new Set(candidate);
+  if (!pr.every((path) => changed.has(path))) return false;
+  for (const path of changed) {
+    const root =
+      /^((?:apps|packages)\/[a-z0-9-]+)\/src\/(?:[\w-]+\/)*[\w.-]+\.(?:tsx?|css)$/.exec(
+        path,
+      )?.[1];
+    if (!root) return false;
+    roots.add(root);
+  }
+  try {
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    if (git('rev-parse', '--is-shallow-repository').trim() !== 'false')
+      return false;
+    git('merge-base', '--is-ancestor', base, merge);
+    for (const root of roots)
+      git('cat-file', '-e', `${base}:${root}/package.json`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function selectCi(
   cwd: string,
   base: string,
@@ -89,6 +128,7 @@ export function selectCi(
   const pr = changedPaths(cwd, '--merge-base', base, head);
   const candidate = changedPaths(cwd, base, merge);
   if (!pr?.length || !candidate?.length) return undefined;
+  if (sourceOnly(cwd, base, merge, pr, candidate)) return 'affected';
   return classify([...pr, ...candidate]);
 }
 
@@ -101,6 +141,8 @@ if (import.meta.main) {
     env['GITHUB_SHA'] ?? '',
   );
   const reason = {
+    affected:
+      'Run all CI jobs. Turbo selects changed workspaces and their dependents for typecheck, lint and each test shard.',
     full: 'A change outside the allowlists requires all CI jobs.',
     unavailable: 'Incomplete, empty or unsupported diff. Running all CI jobs.',
     prose:
@@ -112,5 +154,12 @@ if (import.meta.main) {
     env['GITHUB_STEP_SUMMARY'] ?? '',
     `### CI selection\n\n${reason}\n\nScript tests, action pins, migration checks, infra and code scanning still run.\n`,
   );
-  appendFileSync(env['GITHUB_OUTPUT'] ?? '', `mode=${mode ?? 'full'}\n`);
+  // Retain the full job set and its required shard gate. Missing or old selectors
+  // never supply the extra opt-in, so all packages run by default.
+  appendFileSync(
+    env['GITHUB_OUTPUT'] ?? '',
+    mode === 'affected'
+      ? 'mode=full\naffected=true\n'
+      : `mode=${mode ?? 'full'}\n`,
+  );
 }

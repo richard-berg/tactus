@@ -17,6 +17,8 @@ concurrency:
 
 env:
   TURBO_TELEMETRY_DISABLED: 1
+  TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha }}
+  TURBO_SCM_HEAD: ${{ github.sha }}
 
 jobs:
   select:
@@ -24,6 +26,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
+      affected: ${{ steps.plan.outputs.affected }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,8 +84,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ needs.select.outputs.affected == 'true' && '0' || '1' }}
       - uses: ./.github/actions/setup
-      - run: pnpm typecheck
+      - run: pnpm exec turbo run typecheck $SCOPE
+        env:
+          SCOPE: ${{ needs.select.outputs.affected == 'true' && '--affected' || '' }}
+      - run: pnpm run typecheck:root
 
   lint:
     needs: select
@@ -93,8 +100,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ needs.select.outputs.affected == 'true' && '0' || '1' }}
       - uses: ./.github/actions/setup
-      - run: pnpm lint
+      - run: pnpm exec turbo run lint $SCOPE
+        env:
+          SCOPE: ${{ needs.select.outputs.affected == 'true' && '--affected' || '' }}
+      - run: pnpm run lint:root
 
   # The tests, split across runners. A new package lands in `rest`. The reference-size seeding tests
   # are in scale.yml instead.
@@ -122,10 +133,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ needs.select.outputs.affected == 'true' && '0' || '1' }}
       - uses: ./.github/actions/setup
-      - run: pnpm exec turbo run test $FILTERS
+      - run: pnpm exec turbo run test $SCOPE $FILTERS
         env:
+          SCOPE: ${{ needs.select.outputs.affected == 'true' && '--affected' || '' }}
           FILTERS: ${{ matrix.filters }}
+      # These tests in commands scan all apps and packages regardless of dependencies.
+      - if: matrix.shard == 'commands' && needs.select.outputs.affected == 'true'
+        run: pnpm exec vitest run --no-passWithNoTests packages/commands/src/structure.test.ts packages/commands/src/people/go-live-structure.test.ts
       - if: matrix.shard == 'rest'
         run: pnpm exec vitest run --dir scripts
 

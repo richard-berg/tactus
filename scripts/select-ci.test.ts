@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 import { parseDocument } from 'yaml';
 import { classify, selectCi } from './select-ci.ts';
@@ -115,7 +115,7 @@ function history() {
     );
     return git('rev-parse', 'HEAD');
   }
-  return { cwd, commit };
+  return { cwd, commit, git };
 }
 
 test('the real Git diff covers both ends of moves, deletions, strange names and symlinks', () => {
@@ -148,9 +148,13 @@ test('the workflow loads the base selector and checks both PR and merge diffs wi
   const selector = join(cwd, 'scripts/select-ci.ts');
   mkdirSync(join(cwd, 'scripts'));
   writeFileSync(selector, readFileSync('scripts/select-ci.ts'));
+  mkdirSync(join(cwd, 'apps/web/src'), { recursive: true });
+  writeFileSync(join(cwd, 'apps/web/package.json'), '{"name":"@tactus/web"}');
   const base = commit();
   writeFileSync(join(cwd, 'README.md'), 'text');
   const prose = commit();
+  writeFileSync(join(cwd, 'apps/web/src/main.tsx'), 'data');
+  const source = commit();
   writeFileSync(join(cwd, 'secret\nmode=prose'), 'test');
   const code = commit();
   writeFileSync(selector, 'process.exit(11)');
@@ -186,6 +190,13 @@ test('the workflow loads the base selector and checks both PR and merge diffs wi
     return readFileSync(output, 'utf8');
   }
   expect(plan('pull_request', prose, prose)).toBe('mode=prose\n');
+  expect(plan('pull_request', source, source, prose)).toBe(
+    'mode=full\naffected=true\n',
+  );
+  expect(plan('pull_request', source, source, prose, 'release')).toBe(
+    'mode=full\n',
+  );
+  expect(plan('pull_request', source, source)).toBe('mode=full\n');
   expect(plan('pull_request', code, prose)).toBe('mode=full\n');
   expect(plan('pull_request', prose, code)).toBe('mode=full\n');
   expect(plan('pull_request', edited, edited)).toBe('mode=full\n');
@@ -196,6 +207,7 @@ test('the workflow loads the base selector and checks both PR and merge diffs wi
   expect(() => plan('pull_request', edited, edited, edited)).toThrow();
   for (const event of ['push', 'merge_group']) {
     expect(plan(event, prose, prose)).toBe('mode=full\n');
+    expect(plan(event, source, source, prose)).toBe('mode=full\n');
   }
 });
 
@@ -342,3 +354,235 @@ test('the rollup checks the classifier, requires script tests on both paths and 
     );
   }
 });
+
+test('only source in existing workspaces can opt into filtering and incomplete history falls back', () => {
+  const { cwd, commit, git } = history();
+  mkdirSync(join(cwd, 'apps/web/src'), { recursive: true });
+  writeFileSync(join(cwd, 'apps/web/package.json'), '{"name":"@tactus/web"}');
+  const base = commit();
+  writeFileSync(join(cwd, 'apps/web/src/index.tsx'), 'data');
+  const source = commit();
+  expect(selectCi(cwd, base, source, source)).toBe('affected');
+  const shallow = directory();
+  git('clone', '-q', '--depth=1', 'file://' + cwd, shallow);
+  expect(selectCi(shallow, base, source, source)).toBeUndefined();
+  mkdirSync(join(cwd, 'apps/unknown/src'), { recursive: true });
+  writeFileSync(join(cwd, 'apps/unknown/src/main.ts'), 'data');
+  const unknown = commit();
+  expect(selectCi(cwd, source, unknown, unknown)).toBe('full');
+  rmSync(join(cwd, 'apps/web'), { recursive: true });
+  const removed = commit();
+  expect(selectCi(cwd, unknown, removed, removed)).toBe('full');
+  writeFileSync(
+    join(cwd, 'apps/unknown/package.json'),
+    '{"name":"@tactus/unknown"}',
+  );
+  let previous = commit();
+  for (const file of [
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+    'package.json',
+    'tsconfig.base.json',
+    'vitest.config.ts',
+    'eslint.config.js',
+    'turbo.json',
+    'apps/api/package.json',
+    'apps/api/vitest.config.ts',
+    'packages/db/migrations/001.sql',
+  ]) {
+    mkdirSync(join(cwd, dirname(file)), { recursive: true });
+    writeFileSync(join(cwd, file), 'data');
+    writeFileSync(join(cwd, 'apps/unknown/src/main.ts'), file);
+    const mixed = commit();
+    expect(selectCi(cwd, previous, mixed, mixed)).toBe('full');
+    previous = mixed;
+  }
+});
+
+test('the package jobs use the tested merge, complete history, and keep the root checks', () => {
+  expect(ci.getIn(['env', 'TURBO_SCM_BASE'])).toBe(
+    '${{ github.event.pull_request.base.sha }}',
+  );
+  expect(ci.getIn(['env', 'TURBO_SCM_HEAD'])).toBe('${{ github.sha }}');
+  expect(ci.getIn(['jobs', 'select', 'outputs', 'affected'])).toBe(
+    '${{ steps.plan.outputs.affected }}',
+  );
+  for (const job of ['typecheck', 'lint', 'test-shard']) {
+    expect(ci.getIn(['jobs', job, 'steps', 0, 'with', 'fetch-depth'])).toBe(
+      "${{ needs.select.outputs.affected == 'true' && '0' || '1' }}",
+    );
+    expect(ci.getIn(['jobs', job, 'steps', 2, 'env', 'SCOPE'])).toBe(
+      "${{ needs.select.outputs.affected == 'true' && '--affected' || '' }}",
+    );
+    if (job !== 'test-shard') {
+      expect(runStep(job, 2)).toBe(`pnpm exec turbo run ${job} $SCOPE`);
+      expect(runStep(job, 3)).toBe(`pnpm run ${job}:root`);
+    }
+  }
+  expect(runStep('test-shard', 2)).toBe(
+    'pnpm exec turbo run test $SCOPE $FILTERS',
+  );
+  expect(ci.getIn(['jobs', 'test-shard', 'steps', 2, 'env', 'FILTERS'])).toBe(
+    '${{ matrix.filters }}',
+  );
+  expect(runStep('test-shard', 3)).toContain(
+    'packages/commands/src/structure.test.ts packages/commands/src/people/go-live-structure.test.ts',
+  );
+  expect(runStep('format', 2)).toBe('pnpm format:check');
+  expect(JSON.parse(readFileSync('package.json', 'utf8'))).toMatchObject({
+    scripts: {
+      'typecheck:root': 'tsc --noEmit',
+      'lint:root':
+        'eslint --max-warnings 0 *.js *.ts scripts && pnpm run lint:hard-rules',
+    },
+  });
+});
+
+test('Turbo intersects the dependency graph with the actual shards and reports a broken transitive consumer', () => {
+  const { cwd, commit, git } = history();
+  function write(path: string, text: string) {
+    writeFileSync(join(cwd, path), text);
+  }
+  const { packageManager } = JSON.parse(
+    readFileSync('package.json', 'utf8'),
+  ) as { packageManager: string };
+  write(
+    'package.json',
+    JSON.stringify({ name: 'fixture', private: true, packageManager }),
+  );
+  write('.gitignore', 'node_modules/\n.turbo/\n');
+  write(
+    'pnpm-workspace.yaml',
+    'packages:\n  - apps/*\n  - packages/*\nverifyDepsBeforeRun: false\n',
+  );
+  write('turbo.json', readFileSync('turbo.json', 'utf8'));
+  function add(path: string, name: string, deps: string[] = []) {
+    mkdirSync(join(cwd, path, 'src'), { recursive: true });
+    write(
+      path + '/package.json',
+      JSON.stringify({
+        name: '@tactus/' + name,
+        type: 'module',
+        scripts: {
+          test: 'node src/check.ts',
+          typecheck: 'node src/check.ts',
+          lint: 'node src/check.ts',
+        },
+        devDependencies: Object.fromEntries(
+          deps.map((dep) => ['@tactus/' + dep, 'workspace:*']),
+        ),
+      }),
+    );
+    write(path + '/src/check.ts', 'export {}');
+  }
+  add('packages/clock', 'clock');
+  add('packages/domain', 'domain', ['clock']);
+  add('packages/commands', 'commands', ['domain']);
+  add('packages/audience', 'audience');
+  add('packages/synthetic', 'synthetic', ['commands']);
+  add('packages/test-db', 'test-db', ['domain']);
+  add('apps/api', 'api', ['commands']);
+  add('apps/web', 'web');
+  write('packages/clock/src/value.ts', 'export const value = 1');
+  write(
+    'packages/domain/src/value.ts',
+    "export {value} from '../../clock/src/value.ts'",
+  );
+  write(
+    'packages/commands/src/check.ts',
+    "import {value} from '../../domain/src/value.ts'; if (value !== 1) throw new Error('broken consumer')",
+  );
+  const fork = commit();
+  git('checkout', '-qb', 'feature');
+  write('apps/web/src/main.tsx', 'export {}');
+  const head = commit();
+  git('checkout', '-q', 'main');
+  write('apps/api/src/main.ts', 'export {}');
+  const base = commit();
+  git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    '-c',
+    'commit.gpgsign=false',
+    'merge',
+    '-q',
+    '--no-edit',
+    head,
+  );
+  const merge = git('rev-parse', 'HEAD');
+  expect(selectCi(cwd, base, head, merge)).toBe('affected');
+  const shards = ci.getIn([
+    'jobs',
+    'test-shard',
+    'strategy',
+    'matrix',
+    'include',
+  ]) as { toJSON(): { shard: string; filters: string }[] };
+  const turbo = resolve('node_modules/.bin/turbo');
+  function run(
+    baseSha: string,
+    candidate: string,
+    task: string,
+    flags: string[],
+  ) {
+    return spawnSync(turbo, ['run', task, '--affected', ...flags], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        TURBO_SCM_BASE: baseSha,
+        TURBO_SCM_HEAD: candidate,
+      },
+    });
+  }
+  function selected(
+    baseSha: string,
+    candidate: string,
+    task: string,
+    filters = '',
+  ) {
+    const result = run(baseSha, candidate, task, [
+      '--dry=json',
+      ...filters.split(/\s+/).filter(Boolean),
+    ]);
+    expect(result.status, result.stderr).toBe(0);
+    const dry = JSON.parse(result.stdout) as { packages: string[] };
+    return dry.packages.sort();
+  }
+  for (const task of ['typecheck', 'lint', 'test']) {
+    expect(selected(base, merge, task)).toEqual(['@tactus/web']);
+    expect(selected(fork, base, task)).toEqual(['@tactus/api']);
+    expect(selected(fork, merge, task)).toEqual(['@tactus/api', '@tactus/web']);
+  }
+  write('packages/clock/src/value.ts', 'export const value = 2');
+  const broken = commit();
+  const matrix = shards.toJSON();
+  for (const { shard, filters } of matrix) {
+    expect(selected(base, merge, 'test', filters)).toEqual(
+      shard === 'rest' ? ['@tactus/web'] : [],
+    );
+  }
+  const scope = Object.fromEntries(
+    matrix.map(({ shard, filters }) => [
+      shard,
+      selected(merge, broken, 'test', filters),
+    ]),
+  );
+  expect(scope).toEqual({
+    synthetic: ['@tactus/synthetic'],
+    db: ['@tactus/test-db'],
+    commands: ['@tactus/commands'],
+    rest: ['@tactus/api', '@tactus/clock', '@tactus/domain'],
+  });
+  const commands = matrix.find((entry) => entry.shard === 'commands');
+  if (!commands) throw new Error('Missing commands shard');
+  const filters = commands.filters.split(/\s+/);
+  const empty = run(base, merge, 'test', filters);
+  expect(empty.status, empty.stderr).toBe(0);
+  expect(empty.stdout + empty.stderr).toContain('0 total');
+  const failure = run(merge, broken, 'test', filters);
+  expect(failure.status).toBe(1);
+  expect(failure.stdout + failure.stderr).toContain('broken consumer');
+}, 30000);

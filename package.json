@@ -10,8 +10,10 @@
   },
   "scripts": {
     "build": "turbo run build",
-    "typecheck": "turbo run typecheck && tsc --noEmit",
-    "lint": "turbo run lint && eslint --max-warnings 0 *.js *.ts scripts && pnpm run lint:hard-rules",
+    "typecheck": "turbo run typecheck && pnpm run typecheck:root",
+    "typecheck:root": "tsc --noEmit",
+    "lint": "turbo run lint && pnpm run lint:root",
+    "lint:root": "eslint --max-warnings 0 *.js *.ts scripts && pnpm run lint:hard-rules",
     "lint:hard-rules": "eslint --no-inline-config --max-warnings 0 --config eslint.hard-rules.config.js .",
     "test": "turbo run test && vitest run --dir scripts",
     "format": "prettier --write .",
