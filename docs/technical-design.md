@@ -474,7 +474,8 @@ Likely attack vectors for this project, most likely first:
     - **Dependency review** fails a PR at `high` severity in any scope, or on a license outside the AGPL-3.0-compatible list in `.github/dependency-review-config.yml`.
     - **Semgrep is advisory (changed 2026-12-23; it was to be required).** It runs weekly (`p/typescript`, `p/security-audit`, `p/github-actions`) and reports to the code-scanning page. Its registry rules aren't versioned, so as a required check an upstream change could block every PR, and ESLint already bans raw HTML in `apps/web`.
 - **Least privilege at runtime:**
-  - Separate service accounts for the API, worker, migrator, and media processor.
+  - **GCP identities (2026-11, #44).** Each environment gives `tactus-api`, `tactus-worker`, `tactus-migrator` and `tactus-db-admin` [per-secret access](../infra/README.md#service-accounts-and-secrets). Database secrets contain full connection URLs. Only the admin job can read all four. The worker uses both application and worker URLs. `tactus-media` has no grants.
+  - `tactus-deployer` can write to that project's image repository and has `actAs` only on those first four service accounts. Treat deployment as database-equivalent. WIF restricts impersonation to `main` in the matching GitHub Environment, with operator approval for production.
   - Database roles:
     - The `app` role owns no tables and doesn't have `BYPASSRLS`, so RLS always applies to it (`FORCE ROW LEVEL SECURITY` on every tenant table).
     - The `migrator` role is used only by the deploy job.

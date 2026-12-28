@@ -9,10 +9,24 @@
   },
   "staging": {
     "projectId": "tactus-staging-518404",
-    "region": "us-east1"
+    "region": "us-east1",
+    "artifactRepository": "us-east1-docker.pkg.dev/tactus-staging-518404/tactus",
+    "deployerServiceAccount": "tactus-deployer@tactus-staging-518404.iam.gserviceaccount.com",
+    "apiServiceAccount": "tactus-api@tactus-staging-518404.iam.gserviceaccount.com",
+    "workerServiceAccount": "tactus-worker@tactus-staging-518404.iam.gserviceaccount.com",
+    "migratorServiceAccount": "tactus-migrator@tactus-staging-518404.iam.gserviceaccount.com",
+    "dbAdminServiceAccount": "tactus-db-admin@tactus-staging-518404.iam.gserviceaccount.com",
+    "mediaServiceAccount": "tactus-media@tactus-staging-518404.iam.gserviceaccount.com"
   },
   "production": {
     "projectId": "tactus-518404",
-    "region": "us-east1"
+    "region": "us-east1",
+    "artifactRepository": "us-east1-docker.pkg.dev/tactus-518404/tactus",
+    "deployerServiceAccount": "tactus-deployer@tactus-518404.iam.gserviceaccount.com",
+    "apiServiceAccount": "tactus-api@tactus-518404.iam.gserviceaccount.com",
+    "workerServiceAccount": "tactus-worker@tactus-518404.iam.gserviceaccount.com",
+    "migratorServiceAccount": "tactus-migrator@tactus-518404.iam.gserviceaccount.com",
+    "dbAdminServiceAccount": "tactus-db-admin@tactus-518404.iam.gserviceaccount.com",
+    "mediaServiceAccount": "tactus-media@tactus-518404.iam.gserviceaccount.com"
   }
 }
