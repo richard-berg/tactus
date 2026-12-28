@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { defineMessages, FormattedMessage } from 'react-intl';
 import { useApi } from '../app/context.ts';
 import { HealthError, healthQuery } from '../app/health.ts';
+import { SignOut } from '../auth/SignOut.tsx';
 import { ProblemNotice } from '../components/ProblemNotice.tsx';
 import { Button } from '../components/ui/button.tsx';
 
@@ -61,6 +62,7 @@ export function HomePage() {
           {problem && <ProblemNotice problem={problem} />}
         </div>
       )}
+      <SignOut />
     </>
   );
 }

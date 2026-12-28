@@ -1,4 +1,64 @@
 {
+  "auth.check": {
+    "defaultMessage": "Check your email.",
+    "description": "Code step heading."
+  },
+  "auth.code": {
+    "defaultMessage": "6-digit code",
+    "description": "Code field label."
+  },
+  "auth.different": {
+    "defaultMessage": "Use a different email",
+    "description": "Return to the email step."
+  },
+  "auth.email": {
+    "defaultMessage": "Email address",
+    "description": "Email field label."
+  },
+  "auth.hint": {
+    "defaultMessage": "The code expires in 10 minutes. Can't find it? Check your spam folder.",
+    "description": "When to request a new code."
+  },
+  "auth.intro": {
+    "defaultMessage": "Enter your email address. We'll send you a 6-digit code.",
+    "description": "Email step instructions."
+  },
+  "auth.invalid": {
+    "defaultMessage": "That code didn't work. Check it, or send a new code.",
+    "description": "The code was incorrect or expired."
+  },
+  "auth.offline": {
+    "defaultMessage": "We can’t reach the server right now. Try again.",
+    "description": "Network error without a response."
+  },
+  "auth.resend": {
+    "defaultMessage": "Send a new code",
+    "description": "Request a replacement code."
+  },
+  "auth.send": {
+    "defaultMessage": "Send code",
+    "description": "Request a sign-in code."
+  },
+  "auth.sending": {
+    "defaultMessage": "Sending…",
+    "description": "Waiting for the sign-in email."
+  },
+  "auth.sent": {
+    "defaultMessage": "We sent a 6-digit code to {email}.",
+    "description": "The address entered on the previous step."
+  },
+  "auth.signout": {
+    "defaultMessage": "Sign out",
+    "description": "End this session."
+  },
+  "auth.title": {
+    "defaultMessage": "Sign in",
+    "description": "Email step heading and code submit button."
+  },
+  "auth.verifying": {
+    "defaultMessage": "Signing in…",
+    "description": "Waiting for the code check."
+  },
   "errorpage.failed": {
     "defaultMessage": "Something went wrong. Reload the page to try again.",
     "description": "A page failed to render."

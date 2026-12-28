@@ -6,6 +6,8 @@ import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import pseudoMessages from 'virtual:tactus-pseudo-messages';
+import { createSignInState, watchSession } from './auth/session.ts';
+import { safeNext } from './auth/input.ts';
 import { AppProviders } from './app/AppProviders.tsx';
 import {
   requestedLocale,
@@ -26,9 +28,26 @@ const locale =
   requestedLocale(window.location.search, supported) ??
   resolveLocale({ browser: navigator.languages, supported });
 
+const context = {
+  api: createApiClient({ baseUrl: window.location.origin }),
+  queryClient: new QueryClient(),
+  signIn: createSignInState(),
+};
 const router = createRouter({
+  context,
   routeTree,
   defaultErrorComponent: ErrorPage,
+});
+
+watchSession(context, () => {
+  const { pathname, searchStr } = router.state.location;
+  if (pathname !== '/sign-in' && pathname !== '/sign-in/code') {
+    void router.navigate({
+      to: '/sign-in',
+      search: { next: safeNext(pathname + searchStr) },
+      replace: true,
+    });
+  }
 });
 
 declare module '@tanstack/react-router' {
@@ -44,8 +63,8 @@ createRoot(root).render(
   <StrictMode>
     <AppProviders
       clock={new SystemClock()}
-      api={createApiClient({ baseUrl: window.location.origin })}
-      queryClient={new QueryClient()}
+      api={context.api}
+      queryClient={context.queryClient}
       locale={locale}
       messages={
         locale === PSEUDO_LOCALE && pseudoMessages !== null

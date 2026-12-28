@@ -13,7 +13,8 @@ export default defineConfig({
   outputDir: 'test-results/artifacts',
   globalSetup: './e2e/stack.ts',
   forbidOnly: process.env['CI'] !== undefined,
-  fullyParallel: true,
+  // Each sign-in rotates the one seeded account's code across all projects.
+  workers: 1,
   reporter: 'list',
   use: { trace: 'retain-on-failure' },
   // Chromium only in Phase 0 (W2).

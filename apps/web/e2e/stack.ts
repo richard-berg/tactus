@@ -8,6 +8,8 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startMailpit, startTestStack } from '@tactus/test-db/stack';
+import { seed } from './seed.ts';
 import { preview } from 'vite';
 import { E2E_CSP } from './csp.ts';
 
@@ -39,8 +41,7 @@ async function waitForHealth(origin: string, alive: () => boolean) {
   throw new Error('the API didn’t start; see test-results/api.log');
 }
 
-async function serve(outDir: string) {
-  const port = await freePort();
+async function serve(outDir: string, port: number) {
   const server = await preview({
     root: WEB,
     build: { outDir },
@@ -54,93 +55,39 @@ async function serve(outDir: string) {
   return { server, url: `http://127.0.0.1:${String(port)}` };
 }
 
-/** Give the real API a migrated, disposable cluster and only the app role. */
-async function startDatabase() {
-  const secret = () => randomBytes(32).toString('hex');
-  const password = secret();
-  const id = execFileSync(
-    'docker',
-    [
-      'run',
-      '--rm',
-      '-d',
-      '--tmpfs',
-      '/var/lib/postgresql/data',
-      '-p',
-      '127.0.0.1::5432',
-      '-e',
-      'POSTGRES_PASSWORD',
-      'postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73',
-    ],
-    { env: { ...process.env, POSTGRES_PASSWORD: password }, encoding: 'utf8' },
-  ).trim();
-  if (!/^[a-f0-9]{64}$/u.test(id)) throw new Error('Invalid test container id');
-  const stop = () =>
-    execFileSync('docker', ['stop', '-t', '2', id], { stdio: 'ignore' });
-  try {
-    const address = execFileSync('docker', ['port', id, '5432/tcp'], {
-      encoding: 'utf8',
-    }).trim();
-    if (!/^127\.0\.0\.1:\d+$/u.test(address))
-      throw new Error('Unexpected test database address');
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        execFileSync(
-          'docker',
-          ['exec', id, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres'],
-          { stdio: 'ignore' },
-        );
-        break;
-      } catch (error) {
-        if (attempt >= 240) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
-    const role = (name: string) =>
-      `postgresql://tactus_${name}:${secret()}@${address}/e2e`;
-    const url = role('app');
-    const migrator = role('migrator');
-    const run = (file: string, settings: Record<string, string>) =>
-      execFileSync(process.execPath, ['--conditions=@tactus/source', file], {
-        cwd: WEB,
-        env: { ...process.env, ...settings },
-        stdio: ['ignore', 'ignore', 'inherit'],
-      });
-    run('../api/src/bin/db-bootstrap.ts', {
-      DATABASE_URL: `postgresql://postgres:${password}@${address}/postgres`,
-      TACTUS_APP_DATABASE_URL: url,
-      TACTUS_MIGRATOR_DATABASE_URL: migrator,
-      TACTUS_WORKER_DATABASE_URL: role('worker'),
-    });
-    run('../../packages/db/src/bin/migrate.ts', { DATABASE_URL: migrator });
-    return { url, stop };
-  } catch (error) {
-    stop();
-    throw error;
-  }
-}
-
 export default async function globalSetup() {
-  const db = await startDatabase();
+  const db = await startTestStack();
   try {
-    const close = await startStack(db.url);
-    return async () => {
-      try {
-        await close();
-      } finally {
-        db.stop();
-      }
-    };
+    await seed(db.migratorUrl);
+    const mail = await startMailpit();
+    try {
+      process.env['TACTUS_E2E_MAILPIT'] = mail.apiOrigin;
+      const close = await startStack(db.appUrl, mail);
+      return async () => {
+        try {
+          await close();
+        } finally {
+          await Promise.all([mail.stop(), db.stop()]);
+        }
+      };
+    } catch (error) {
+      await mail.stop();
+      throw error;
+    }
   } catch (error) {
-    db.stop();
+    await db.stop();
     throw error;
   }
 }
 
-async function startStack(databaseUrl: string) {
+async function startStack(
+  databaseUrl: string,
+  mail: Awaited<ReturnType<typeof startMailpit>>,
+) {
   mkdirSync(join(WEB, 'test-results'), { recursive: true });
   const port = await freePort();
   const apiOrigin = `http://127.0.0.1:${String(port)}`;
+  const previewPort = await freePort();
   const api = spawn(
     process.execPath,
     ['--conditions=@tactus/source', '../api/src/main.ts'],
@@ -149,13 +96,13 @@ async function startStack(databaseUrl: string) {
       env: {
         PORT: String(port),
         DATABASE_URL: databaseUrl,
-        TACTUS_APP_ORIGIN: 'https://app.example.test',
+        TACTUS_APP_ORIGIN: `http://127.0.0.1:${String(previewPort)}`,
         TACTUS_AUTH_SECRET: randomBytes(32).toString('hex'),
         TACTUS_AUTH_MAIL_FROM: 'Tactus <login@mail.example.test>',
         TACTUS_MAIL_PROVIDER: 'smtp',
         TACTUS_MAIL_FROM_DOMAINS: 'mail.example.test',
-        TACTUS_SMTP_HOST: 'localhost',
-        TACTUS_SMTP_PORT: '1025',
+        TACTUS_SMTP_HOST: mail.host,
+        TACTUS_SMTP_PORT: String(mail.smtpPort),
         TACTUS_SMTP_SECURITY: 'none',
         TACTUS_SMTP_ALLOW_INSECURE: 'true',
       },
@@ -187,15 +134,18 @@ async function startStack(databaseUrl: string) {
     );
 
     process.env['TACTUS_API_ORIGIN'] = apiOrigin;
-    const app = await serve('dist');
-    const pseudo = await serve(PSEUDO_DIST);
+    const app = await serve('dist', previewPort);
+    const pseudo = await serve(PSEUDO_DIST, await freePort()).catch(
+      async (error: unknown) => {
+        await app.server.close();
+        throw error;
+      },
+    );
     process.env['TACTUS_E2E_URL'] = app.url;
     process.env['TACTUS_E2E_PSEUDO_URL'] = pseudo.url;
 
     return async () => {
-      await app.server.close();
-      await pseudo.server.close();
-      await stopApi();
+      await Promise.all([app.server.close(), pseudo.server.close(), stopApi()]);
     };
   } catch (error) {
     await stopApi();

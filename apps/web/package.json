@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 .",
     "test": "vitest run --config ../../vitest.config.ts",
-    "test:e2e": "vite build && playwright test",
+    "test:e2e": "vite build && node --conditions=@tactus/source node_modules/@playwright/test/cli.js test",
     "i18n:extract": "node i18n-extract.ts"
   },
   "dependencies": {
@@ -32,6 +32,7 @@
     "@formatjs/cli": "^6.23.8",
     "@formatjs/icu-messageformat-parser": "^3.5.23",
     "@playwright/test": "^1.66.0",
+    "@tactus/test-db": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
