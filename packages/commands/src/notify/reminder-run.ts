@@ -11,6 +11,7 @@ import {
   type TickWindow,
 } from '@tactus/notify';
 import { and, eq, sql } from 'drizzle-orm';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
@@ -32,6 +33,13 @@ const occurrence = target.extend({
     subject: z
       .strictObject({ type: z.enum(NOTIFICATION_SUBJECTS), id: z.uuid() })
       .nullable(),
+    subjectEvent: z
+      .strictObject({
+        id: z.uuid(),
+        startsAt: z.iso.datetime(),
+        endsAt: z.iso.datetime(),
+      })
+      .optional(),
   }),
 });
 const count = z.int().nonnegative();
@@ -117,12 +125,15 @@ async function record(
     after: firesAt.subtract({ microseconds: 1 }),
     upTo: firesAt,
   });
+  // The same fire time can hide a longer event or a different first event.
+  // Leave it pending so the next tick evaluates leave and renders afresh.
   if (
     !pending.some(
       (o) =>
         o.key === key &&
         o.subject?.type === subject?.type &&
-        o.subject?.id === subject?.id,
+        o.subject?.id === subject?.id &&
+        isDeepStrictEqual(o.subjectEvent, input.occurrence.subjectEvent),
     )
   )
     return false;

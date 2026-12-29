@@ -1,4 +1,5 @@
-import { MessageTemplate } from '@tactus/domain';
+import type { components } from '@tactus/api-client';
+import { MessageTemplate, ReminderTrigger } from '@tactus/domain';
 import { dbTest } from '@tactus/test-db';
 import {
   asTenant,
@@ -12,7 +13,7 @@ import {
 } from '@tactus/test-db/fixtures';
 import { FixedClock } from '@tactus/clock';
 import { uuidv7 } from '@tactus/db';
-import { expect } from 'vitest';
+import { expect, expectTypeOf, test } from 'vitest';
 import { z } from 'zod';
 import { setupWithDb } from './fixtures/app.ts';
 import {
@@ -32,6 +33,23 @@ const post = (data: unknown, method = 'POST') => ({
   body: JSON.stringify(data),
 });
 const remove = { method: 'DELETE' };
+
+test('recurring reminders accept only production references that need no subject', () => {
+  type Rule = components['schemas']['ReminderRule' | 'ReminderRuleInput'];
+  type Recurring = Extract<Rule['trigger'], { kind: 'recurring' }>;
+  type Ref = NonNullable<Recurring['contextProduction']>;
+  expectTypeOf<Ref['kind']>().toEqualTypeOf<
+    'id' | 'current' | 'next' | 'previous'
+  >();
+  for (const kind of ['subject', 'subjectPrevious'])
+    expect(
+      ReminderTrigger.safeParse({
+        kind: 'recurring',
+        cadence: { weekdays: [2], time: '07:30' },
+        contextProduction: { kind },
+      }).success,
+    ).toBe(false);
+});
 
 dbTest(
   'reminder CRUD, cursor ties, guarded deletion, reference isolation and validation pointers',

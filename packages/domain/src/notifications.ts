@@ -1,4 +1,7 @@
-import { parseAudienceExpression, prodRefSchema } from './audience/index.ts';
+import {
+  parseAudienceExpression,
+  prodRefWithoutSubjectSchema,
+} from './audience/index.ts';
 import { WeeklyCadence } from './scheduling.ts';
 import { z } from 'zod';
 import type { CapturedMailOrigin } from './evaluation.ts';
@@ -145,9 +148,7 @@ export const ReminderTrigger = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('recurring'),
     cadence: WeeklyCadence,
-    contextProduction: prodRefSchema
-      .refine((ref) => ref.kind !== 'subject' && ref.kind !== 'subjectPrevious')
-      .nullable(),
+    contextProduction: prodRefWithoutSubjectSchema.nullable(),
   }),
 ]);
 export type ReminderTrigger = z.infer<typeof ReminderTrigger>;

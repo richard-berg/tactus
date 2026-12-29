@@ -1543,10 +1543,6 @@ export interface components {
                   n: number;
                   ensemble?: string;
                 }
-              | {
-                  /** @enum {string} */
-                  kind: 'subject' | 'subjectPrevious';
-                }
               | null;
           };
       audience: {
@@ -1623,10 +1619,6 @@ export interface components {
                   kind: 'previous';
                   n: number;
                   ensemble?: string;
-                }
-              | {
-                  /** @enum {string} */
-                  kind: 'subject' | 'subjectPrevious';
                 }
               | null;
           };
