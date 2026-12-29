@@ -288,3 +288,41 @@ same season with these parameters.
 ```
 
 The existing live delivery readiness check applies.
+
+### Rehearsal debrief (#63)
+
+`rehearsal_debrief` replaces the nightly attendance report. “This Week”
+becomes a section table for the selected event. It counts expected singers
+as attended (present or partial), absent (including missing marks after
+the event ends), or excused. Each value with `flag_in_debrief` also gets a
+column and a named list. A Late mark can count as both attended and Late.
+Absence details show prior notice (Marked or AWOL?), running points and
+the policy step. Guidance appears once per reached step, in ladder order.
+When the policy has no score for an expected absence, such as a future
+mark or a rehearsal outside the rolling window, only the counts include
+that absence. The debrief explains the omission and hides the name from
+both the absence and flagged lists. Production risk still uses the current
+policy evaluation.
+Missing marks prompt follow-up. “Marked but not on the roster” lists
+unexpected marks separately from the counts.
+
+“This Cycle” shows the production span and current roster by section,
+candidates to confirm, and people at risk. Risk uses the policy scope,
+which can cover a season or rolling window. The list shows total and
+current points, flagged marks and the current step. Names link to member
+pages. Reports exclude addresses, notes and leave reasons.
+
+The schedule selects the latest counted event ending in
+`(firesAt − lookbackHours, firesAt]`. It sends nothing if none qualifies.
+`lookbackHours` is an integer from 1 to 168 and defaults to 24.
+`eventTypeIds` defaults to `null` for all types. An empty list allows none.
+Creating or replacing a schedule requires every listed event type to exist in the org.
+Optional `atRiskThreshold` (positive decimal string, or `null` to disable)
+and `countProjected` (boolean) override the ladder for this report only.
+
+For Cantori, use the `cantori` policy preset and schedule all seven weekdays
+at `22:00` in `America/New_York` with a 24-hour lookback and only the
+Rehearsal type ID. Send to the attendance and section leader positions
+with Reply-To set to the attendance position. Recipients need current
+event attendance read access at planning and delivery. The live delivery
+gate still applies.

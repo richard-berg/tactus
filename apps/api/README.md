@@ -127,7 +127,9 @@ interface RequestContext extends TimeContext {
 }
 ```
 
-## Pre-rehearsal dashboard
+## Attendance reports
+
+`GET /api/v1/orgs/{orgId}/reports/rehearsal-debrief` (`getRehearsalDebrief`) shows attendance by section, absences, flagged and unexpected marks, policy guidance and production risk. An expected absence without a policy score appears only in the counts. The localized `absenceNotice` explains this when applicable and is otherwise `null`. Supply an `eventId` UUID or default to the latest counted event ending by the read instant. The optional positive decimal `atRiskThreshold` and `countProjected` (`true` or `false`) override risk settings. `Tactus-As-Of` applies to event selection and visible marks and responses. Current `attendance:read` access to the event allows the whole report, including for group-scoped section leaders. It omits addresses, notes and leave reasons.
 
 `GET /api/v1/orgs/{orgId}/reports/pre-rehearsal` (`getPreRehearsalDashboard`) returns expected attendance by section and named response lists. Pass an optional `eventId` UUID to select an event. By default it shows the earliest eligible event that has not ended. It honors `Tactus-As-Of` for event selection, RSVPs and marks, with current `attendance:read` access checked on that event. Group-scoped section leaders see all sections. No notes, leave reasons or addresses are returned.
 

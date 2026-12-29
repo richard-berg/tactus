@@ -435,6 +435,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/reports/rehearsal-debrief': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read attendance and policy guidance for a selected or recently ended event */
+    get: operations['getRehearsalDebrief'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/message-templates': {
     parameters: {
       query?: never;
@@ -1038,6 +1055,139 @@ export interface components {
           sectionId: string | null;
         }[];
       }[];
+    };
+    RehearsalDebrief: {
+      /** Format: date-time */
+      asOf: string;
+      event: {
+        /** Format: uuid */
+        id: string;
+        title: string;
+        /** Format: date-time */
+        startsAt: string;
+        /** Format: date-time */
+        endsAt: string;
+        timeZone: string;
+        /** Format: uuid */
+        productionId: string;
+        productionName: string;
+        weight: string;
+      };
+      scope: {
+        /** @enum {string} */
+        kind: 'production' | 'season' | 'rolling_window';
+        /** Format: uuid */
+        productionId: string | null;
+        /** Format: uuid */
+        seasonId: string | null;
+        windowDays: number | null;
+      };
+      sections: {
+        /** Format: uuid */
+        sectionId: string | null;
+        name: string;
+        abbreviation: string | null;
+        color: string | null;
+      }[];
+      tonight: {
+        columns: {
+          key: string;
+          /** @enum {string} */
+          kind: 'attended' | 'absent' | 'excused' | 'flagged';
+          /** Format: uuid */
+          attendanceValueDefId: string | null;
+          label: string;
+        }[];
+        rows: {
+          /** Format: uuid */
+          sectionId: string | null;
+          counts: {
+            [key: string]: number;
+          };
+        }[];
+        totals: {
+          [key: string]: number;
+        };
+      };
+      absenceNotice: string | null;
+      absences: {
+        /** Format: uuid */
+        orgPersonId: string;
+        displayName: string;
+        /** Format: uuid */
+        sectionId: string | null;
+        /** @enum {string} */
+        kind: 'marked' | 'awol';
+        unmarked: boolean;
+        points: string;
+        pointsAfter: string;
+        step: {
+          position: number;
+          name: string;
+        } | null;
+      }[];
+      guidance: {
+        position: number;
+        name: string;
+        guidance: string;
+      }[];
+      hasUnmarked: boolean;
+      flagged: {
+        /** Format: uuid */
+        attendanceValueDefId: string;
+        name: string;
+        people: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+      }[];
+      unexpectedMarks: {
+        /** Format: uuid */
+        orgPersonId: string;
+        displayName: string;
+        /** Format: uuid */
+        sectionId: string | null;
+        valueName: string;
+      }[];
+      production: {
+        /** Format: date-time */
+        spanStart: string;
+        /** Format: date-time */
+        spanEnd: string;
+        rows: {
+          /** Format: uuid */
+          sectionId: string | null;
+          onRoster: number;
+          atRisk: number;
+        }[];
+        onRosterTotal: number;
+        candidates: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        atRisk: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+          pointsTotal: string;
+          pointsSoFar: string;
+          flaggedCount: number;
+          step: {
+            position: number;
+            name: string;
+          } | null;
+        }[];
+        atRiskThreshold: string | null;
+        atRiskCountsProjected: boolean;
+      };
     };
     MessageTemplate: {
       name: string;
@@ -2589,6 +2739,53 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['PipelineView'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getRehearsalDebrief: {
+    parameters: {
+      query?: {
+        eventId?: string;
+        atRiskThreshold?: string;
+        countProjected?: 'true' | 'false';
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Rehearsal attendance and production risk. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RehearsalDebrief'];
         };
       };
       /** @description Client error */
