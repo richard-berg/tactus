@@ -634,6 +634,98 @@ describe('mapping and profile replay', () => {
     },
   );
 
+  dbTest(
+    'cancelling a blocked snapshot read discards the record and stops further reads',
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const controller = new AbortController();
+      f.deps.signal = controller.signal;
+      const entered = Promise.withResolvers<undefined>();
+      const resume = Promise.withResolvers<undefined>();
+      const closed = vi.fn();
+      async function* gated(source: AsyncIterable<Uint8Array>) {
+        try {
+          entered.resolve(undefined);
+          await resume.promise;
+          yield* source;
+        } finally {
+          closed();
+        }
+      }
+      const store = f.deps.store;
+      const get = vi.fn(async (key: string) => gated(await store.get(key)));
+      f.deps.store = { ...store, get };
+      const seen: string[] = [];
+      const stage: MapStage = {
+        ...fakeStage,
+        async run({ snapshot }) {
+          for (const kind of ['fake.person', 'fake.thing'] as const) {
+            const rows = snapshot.read(f.sourceId, fakeConnector.records, kind);
+            for await (const row of rows) seen.push(row.id);
+          }
+          return { writes: [] };
+        },
+      };
+      const mapping = f.map([stage]);
+      try {
+        await Promise.race([entered.promise, mapping]);
+        controller.abort(new ImportError('cancelled'));
+        resume.resolve(undefined);
+        await expect(mapping).rejects.toMatchObject({ code: 'cancelled' });
+        expect(seen).toEqual([]);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(closed).toHaveBeenCalledTimes(1);
+        expect(await f.reviews()).toEqual([]);
+        expect(await f.events('import.mapping_recorded')).toEqual([]);
+      } finally {
+        resume.resolve(undefined);
+        await Promise.allSettled([mapping]);
+      }
+    },
+  );
+
+  dbTest(
+    'a timed-out stage cannot start a deferred read or publish a late result',
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const deadline = new Deadline(f.deps.clock);
+      f.deps.signal = deadline.signal;
+      const get = vi.spyOn(f.deps.store, 'get');
+      const writes = vi.fn(() => []);
+      const stage: MapStage = {
+        ...fakeStage,
+        async run({ snapshot }) {
+          const rows = snapshot.read(
+            f.sourceId,
+            fakeConnector.records,
+            'fake.person',
+          );
+          const iterator = rows[Symbol.asyncIterator]();
+          deadline.timeout();
+          // A stage may handle a rejected read and still return a result.
+          await Promise.allSettled([iterator.next()]);
+          await iterator.return?.();
+          return {
+            get writes() {
+              return writes();
+            },
+          };
+        },
+      };
+      try {
+        await expect(f.map([stage])).rejects.toMatchObject({
+          code: 'timeout',
+          retryable: true,
+        });
+        expect(get).not.toHaveBeenCalled();
+        expect(writes).not.toHaveBeenCalled();
+        expect(await f.events('import.mapping_recorded')).toEqual([]);
+      } finally {
+        deadline.close();
+      }
+    },
+  );
+
   dbTest('another tenant cannot map the run', async ({ freshDb }) => {
     const f = await fixture(freshDb);
 
