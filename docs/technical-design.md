@@ -390,6 +390,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - Agents (e.g., the Copilot coding agent) build and test in their own environments, using Testcontainers. They don't need homelab access.
 - **PR previews (interview, 2026-11-01):** a separate service rather than a revision tag of the staging service, so it runs as a service account with no permissions. Preview URLs are public, capped at 3 instances. The seed CLI ships in the production image behind its guard, and previews seed through it.
   - **Dev mail (interview, 2026-11-01):** previews send no real mail. A preview-only transport stores platform mail (e.g., sign-in codes) in a preview-only table, shown at `/dev/mail`. It's enabled only when `TACTUS_ENV=preview`, and in that mode the app refuses to start if the database holds any non-synthetic or `live` org.
+  - **2026-12-29, #124, K16.** [Preview mail](../apps/api/README.md#preview-mail-inactive) requires explicit preview and dev settings and separate admin setup outside migrations. The API checks synthetic evaluation orgs and isolated storage before listening, sending or serving a page. Only provisioned synthetic login addresses can appear as hints. Deployment remains inactive.
 
 ## ADR-016 Self-host artifact
 - **Docker Compose stack:** app, worker, Postgres, Garage, Caddy. Built from the same images as production.

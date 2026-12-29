@@ -257,6 +257,10 @@ All six environments are restricted to `main`. WIF checks numeric repository and
 
 Scope both infrastructure zone tokens to `jointactus.com` only (#151). Review [R2 token handling](#r2-and-import-credentials) separately before any activation.
 
+### PR previews (inactive)
+
+The [API preview mail page](../apps/api/README.md#preview-mail-inactive) is available only to a separately configured disposable preview. No workflow here provisions the preview table or enables the transport. Any future activation needs a dedicated synthetic database and preview-only setup after migration. The API rechecks evaluation status, synthetic slugs and restricted storage on startup, sends and reads. Anyone with the preview URL could read synthetic login codes. Keep this workflow separate from staging and production.
+
 ### Proposed deployment workflow (inactive)
 
 `infra/infra-apply.yml` is a template outside GitHub's workflows directory. The tests check the proposed jobs and action pins and reject activation until reviewed. No repository setting, credential or IAM grant is created by this template. Never plan or apply bootstrap in CI.

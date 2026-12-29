@@ -38,6 +38,26 @@ function rejected(variable: string, value: string | undefined): ConfigError {
 }
 
 describe('parseAppConfig', () => {
+  test('existing callers default to local and only explicit preview permits dev mail', () => {
+    expect(parseAppConfig(validEnv()).env).toBe('local');
+    rejected('TACTUS_MAIL_PROVIDER', 'dev');
+    for (const value of ['', 'unknown', 'Preview', 'preview '])
+      rejected('TACTUS_ENV', value);
+    for (const env of ['local', 'staging', 'production', 'preview']) {
+      expect(parseAppConfig({ ...validEnv(), TACTUS_ENV: env }).env).toBe(env);
+    }
+    expect(
+      parseAppConfig({
+        ...validEnv(),
+        TACTUS_ENV: 'preview',
+        TACTUS_MAIL_PROVIDER: 'dev',
+      }),
+    ).toMatchObject({
+      env: 'preview',
+      mail: { provider: 'dev' },
+    });
+  });
+
   test('returns typed application and mail settings', () => {
     const env = validEnv();
     const config = parseAppConfig(env);
