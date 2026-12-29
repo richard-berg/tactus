@@ -139,6 +139,9 @@ jobs:
         env:
           SCOPE: ${{ needs.select.outputs.affected == 'true' && '--affected' || '' }}
           FILTERS: ${{ matrix.filters }}
+          # Each package starts its own Vitest worker pool. Run one pool at a time
+          # on rest so other packages cannot starve template rendering or web lint.
+          TURBO_CONCURRENCY: ${{ matrix.shard == 'rest' && '1' || '' }}
       # These tests in commands scan all apps and packages regardless of dependencies.
       - if: matrix.shard == 'commands' && needs.select.outputs.affected == 'true'
         run: pnpm exec vitest run --no-passWithNoTests packages/commands/src/structure.test.ts packages/commands/src/people/go-live-structure.test.ts
