@@ -19,12 +19,14 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "verify": "node scripts/verify.ts",
+    "generate:sensitive-keys": "node --conditions=@tactus/source scripts/generate-sensitive-keys.ts",
     "infra:check": "node scripts/infra-check.ts",
     "check:migrations": "node scripts/check-migrations.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@tactus/commands": "workspace:*",
+    "@tactus/db": "workspace:*",
     "@tactus/eslint-plugin": "workspace:*",
     "@tactus/synthetic": "workspace:*",
     "@types/node": "^26.6.5",
