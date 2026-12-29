@@ -36,7 +36,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client } from 'pg';
 import { expect, test, vi } from 'vitest';
-import { fingerprint } from '../framework/index.ts';
+import { fingerprint, type EntityWriter } from '../framework/index.ts';
 import { attendanceValues } from './attendance-reviews.ts';
 import {
   attendanceStage,
@@ -1147,6 +1147,71 @@ async function gridSnapshot(
   }
   await writer.close();
 }
+
+dbTest(
+  'applied grid writes return the persisted IDs without a separate ID lookup on insert or update',
+  async ({ freshDb }) => {
+    const cells: {
+      type: string;
+      id: string;
+      outcome: string;
+      lookups: number;
+    }[] = [];
+    const writers = mapping.writers.map((writer): EntityWriter<unknown> => {
+      if (writer.op !== 'rsvp.import' && writer.op !== 'attendance.import')
+        return writer;
+      const table = writer.op === 'rsvp.import' ? rsvp : attendance;
+      return {
+        ...writer,
+        async write(tx, ctx, args) {
+          const select = vi.spyOn(tx, 'select');
+          try {
+            const result = await writer.write(tx, ctx, args);
+            const lookups = select.mock.calls.filter((call) => {
+              const fields = call.at(0); // select() has no projection argument.
+              return (
+                fields?.id === table.id && Object.keys(fields).length === 1
+              );
+            }).length;
+            cells.push({ type: writer.entityType, ...result, lookups });
+            return result;
+          } finally {
+            select.mockRestore();
+          }
+        },
+      };
+    });
+    const f = await peopleFixture(freshDb, undefined, { ...mapping, writers });
+    const commit = async (value: Cell) => {
+      await gridSnapshot(f, [{ forecast: value, mark: value }]);
+      const plan = await f.map();
+      await f.review();
+      await f.beginCommit();
+      return f.commit(plan);
+    };
+    await f.nextRun(await commit('1'));
+    await commit('0');
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    await asTenant(client, ORG_A, async () => {
+      for (const [type, table] of [
+        ['rsvp', rsvp],
+        ['attendance', attendance],
+      ] as const) {
+        const rows = await db
+          .select({ id: table.id })
+          .from(table)
+          .where(eq(table.orgId, ORG_A));
+        expect(rows).toHaveLength(1);
+        const { id } = required(rows[0]);
+        expect(cells.filter((cell) => cell.type === type)).toEqual([
+          { type, id, outcome: 'created', lookups: 0 },
+          { type, id, outcome: 'updated', lookups: 0 },
+        ]);
+      }
+    });
+  },
+);
 
 dbTest(
   'merged accounts expose conflicting forecasts and marks for review, ignoring untracked and cancelled marks',

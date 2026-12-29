@@ -35,8 +35,12 @@ async function rsvpTarget(
   return target;
 }
 
+/** Only a successful insert or a locked update guarantees the row ID. */
+export type CellWriteResult =
+  { outcome: 'applied'; id: string } | { outcome: 'superseded' | 'unchanged' };
+
 /** What a write did: changed the row, lost to a newer one, or repeated it exactly. */
-export type WriteOutcome = 'applied' | 'superseded' | 'unchanged';
+export type WriteOutcome = CellWriteResult['outcome'];
 
 /** `recordedAt`, or the command's instant, truncated to microseconds and clamped to no later than now. */
 export function clampRecordedAt(
@@ -75,7 +79,7 @@ async function writeRsvp(
   ctx: HandlerContext,
   write: RsvpWrite,
   mayReplace: (current: RsvpRow) => boolean = () => true,
-): Promise<WriteOutcome> {
+): Promise<CellWriteResult> {
   const where = and(
     eq(rsvp.orgId, write.orgId),
     eq(rsvp.orgPersonId, write.orgPersonId),
@@ -88,7 +92,7 @@ async function writeRsvp(
     row.recordedAt.equals(write.recordedAt);
   const ids = { orgPersonId: write.orgPersonId, eventId: write.eventId };
   const recordedAt = write.recordedAt.toString();
-  const superseded = async (): Promise<WriteOutcome> => {
+  const superseded = async (): Promise<CellWriteResult> => {
     await tx.emit({
       type: 'rsvp.write_superseded',
       ...ids,
@@ -96,7 +100,7 @@ async function writeRsvp(
       source: write.source,
       recordedAt,
     });
-    return 'superseded';
+    return { outcome: 'superseded' };
   };
   // Serialize before reading, even for a first answer. The next statement sees the previous
   // commit, and an exact repeat takes no row lock or transaction ID (invariant 41).
@@ -107,10 +111,10 @@ async function writeRsvp(
     select pg_advisory_xact_lock(hashtext(${namespace}::text), hashtext(${pair}::text) & 255)
   `);
   const [existing] = await tx.select().from(rsvp).where(where);
-  if (existing && same(existing)) return 'unchanged';
+  if (existing && same(existing)) return { outcome: 'unchanged' };
   if (existing && !mayReplace(existing)) return superseded();
   if (!existing) {
-    const inserted = await tx
+    const [inserted] = await tx
       .insert(rsvp)
       .values({
         orgId: write.orgId,
@@ -125,7 +129,7 @@ async function writeRsvp(
       })
       .onConflictDoNothing()
       .returning({ id: rsvp.id });
-    if (inserted.length > 0) {
+    if (inserted) {
       await tx.emit({
         type: 'rsvp.changed',
         ...ids,
@@ -134,7 +138,7 @@ async function writeRsvp(
         source: write.source,
         recordedAt,
       });
-      return 'applied';
+      return { outcome: 'applied', id: inserted.id };
     }
   }
   const [current] = await tx.select().from(rsvp).where(where).for('update');
@@ -167,7 +171,7 @@ async function writeRsvp(
     source: write.source,
     recordedAt,
   });
-  return 'applied';
+  return { outcome: 'applied', id: current.id };
 }
 
 /**
@@ -196,7 +200,7 @@ export async function recordRsvp(
       throw new CommandRejected('rsvp_value_disabled', { status: 409 });
     }
   }
-  const outcome = await writeRsvp(tx, ctx, {
+  const { outcome } = await writeRsvp(tx, ctx, {
     orgId,
     orgPersonId: input.orgPersonId,
     eventId: input.eventId,
@@ -235,9 +239,19 @@ export async function importRsvp(
   ctx: HandlerContext,
   input: ImportRsvpInput,
 ): Promise<{ outcome: WriteOutcome }> {
+  const { outcome } = await importRsvpCell(tx, ctx, input);
+  return { outcome };
+}
+
+/** The grid writer also needs the persisted row's ID for applied writes. */
+export async function importRsvpCell(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: ImportRsvpInput,
+): Promise<CellWriteResult> {
   const orgId = tenantOf(ctx);
   await rsvpTarget(tx, orgId, input);
-  const outcome = await writeRsvp(
+  return writeRsvp(
     tx,
     ctx,
     {
@@ -251,5 +265,4 @@ export async function importRsvp(
     },
     (current) => current.source === 'import',
   );
-  return { outcome };
 }

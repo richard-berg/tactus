@@ -1,8 +1,9 @@
 // RSVPs, attendance values, and attendance (#34). Each command's logic is also exported as a
 // transaction-level operation, `(tx, ctx, input) => output`, for #51's import commit, #121, and #117.
-// `importRsvp()`, `importAttendance()`, and `writeLeaveMark()` are operations with no command.
+// Imports and leave marks are operations with no separate command.
 export {
   importAttendance,
+  importAttendanceCell,
   recordAttendance,
   recordAttendanceCommand,
   writeLeaveMark,
@@ -18,10 +19,15 @@ export type { ReadTx } from './policy.ts';
 export {
   clampRecordedAt,
   importRsvp,
+  importRsvpCell,
   recordRsvp,
   recordRsvpCommand,
 } from './rsvps.ts';
-export type { ImportRsvpInput, WriteOutcome } from './rsvps.ts';
+export type {
+  CellWriteResult,
+  ImportRsvpInput,
+  WriteOutcome,
+} from './rsvps.ts';
 export {
   createAttendanceValueDef,
   createAttendanceValueDefCommand,

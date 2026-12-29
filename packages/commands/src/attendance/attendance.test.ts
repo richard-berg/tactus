@@ -763,22 +763,22 @@ describe('last writer wins (invariant 34)', () => {
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
       expect(
-        await outcome(pool, importRsvpCommand, {
+        await run(pool, importRsvpCommand, {
           orgPersonId: A_LIN,
           eventId: WINTER.rehearsal1,
           value: 'no',
         }),
-      ).toBe('superseded');
+      ).toEqual({ outcome: 'superseded' });
       expect((await rsvpOf(migrator, A_LIN, WINTER.rehearsal1))?.source).toBe(
         'self',
       );
       expect(
-        await outcome(pool, importRsvpCommand, {
+        await run(pool, importRsvpCommand, {
           orgPersonId: A_LIN,
           eventId: SPRING.rehearsal1,
           value: 'maybe',
         }),
-      ).toBe('applied');
+      ).toEqual({ outcome: 'applied' });
       expect(
         await outcome(pool, recordRsvpCommand, {
           orgPersonId: A_LIN,
@@ -795,13 +795,13 @@ describe('last writer wins (invariant 34)', () => {
         eventId: SPRING.rehearsal4,
         attendanceValueDefId: V.present,
       };
-      expect(await outcome(pool, importAttendanceCommand, mark)).toBe(
-        'applied',
-      );
+      expect(await run(pool, importAttendanceCommand, mark)).toEqual({
+        outcome: 'applied',
+      });
       const before = await snapshot(migrator);
-      expect(await outcome(pool, importAttendanceCommand, mark)).toBe(
-        'unchanged',
-      );
+      expect(await run(pool, importAttendanceCommand, mark)).toEqual({
+        outcome: 'unchanged',
+      });
       expect(await snapshot(migrator)).toEqual(before);
       const end = SYNTHETIC_EVENTS.find(
         (e) => e.id === SPRING.rehearsal4,
