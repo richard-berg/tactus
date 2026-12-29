@@ -59,7 +59,7 @@ const ProductionSummary = productionRef
   })
   .openapi('ProductionSummary');
 
-const EventSummary = z
+export const EventSummary = z
   .object({
     id: field(z.uuid(), event.id),
     productionId: field(z.uuid().nullable(), event.productionId),
@@ -92,9 +92,21 @@ export const SeasonsPage = pageSchema(Season).openapi('SeasonsPage');
 export const ProductionsPage =
   pageSchema(ProductionSummary).openapi('ProductionsPage');
 export const EventsPage = pageSchema(EventSummary).openapi('EventsPage');
+// Only ordinary reads on this production, checked against the live role grants.
+const productionAccess = () =>
+  field(
+    z.boolean(),
+    schema.roleAssignment.orgPersonId,
+    schema.roleAssignment.role,
+    schema.roleAssignment.scopeGroupId,
+    schema.roleAssignment.productionId,
+    schema.roleAssignment.validDuring,
+  );
 export const ProductionDetail = z
   .object({
     ...ProductionSummary.shape,
+    canReadRoster: productionAccess(),
+    canReadAttendance: productionAccess(),
     asOf: z.iso.datetime(),
     events: z.array(EventSummary),
   })
@@ -285,6 +297,20 @@ function summary(row: Awaited<ReturnType<typeof events>>[number]) {
   };
 }
 
+export async function productionEvents(
+  db: DbExecutor,
+  orgId: string,
+  productionId: string,
+  limit?: number,
+) {
+  const query = events(db, orgId, eq(event.productionId, productionId)).orderBy(
+    event.startsAt,
+    event.id,
+  );
+  const rows = await (limit === undefined ? query : query.limit(limit));
+  return rows.map(summary);
+}
+
 export function registerSchedule(app: OpenAPIHono<AppEnv>) {
   app.openapi(listSeasons, async (c) => {
     const { org, clock } = requireOrg(c);
@@ -343,28 +369,37 @@ export function registerSchedule(app: OpenAPIHono<AppEnv>) {
     return c.json(ProductionsPage.parse(result), 200);
   });
   app.openapi(getProduction, async (c) => {
-    const { org, clock } = requireOrg(c);
+    const { org, clock, permissions } = requireOrg(c);
     const { productionId } = c.req.valid('param');
-    const result = await orgRead(c, 'schedule:read', async (db) => {
-      const [found] = await productions(
-        db,
-        org.id,
-        eq(production.id, productionId),
-        1,
-      );
-      if (!found) throw new CommandNotFound();
-      const rows = await events(
-        db,
-        org.id,
-        eq(event.productionId, productionId),
-      ).orderBy(event.startsAt, event.id);
-      return {
-        ...found,
-        asOf: clock.now().toString(),
-        events: rows.map(summary),
-      };
-    });
-    return c.json(ProductionDetail.parse(result), 200);
+    const target = { kind: 'production', productionId } as const;
+    const result = await orgRead(
+      c,
+      'schedule:read',
+      async (db) => {
+        const [found] = await productions(
+          db,
+          org.id,
+          eq(production.id, productionId),
+          1,
+        );
+        if (!found) throw new CommandNotFound();
+        const rows = await productionEvents(db, org.id, productionId);
+        return {
+          ...found,
+          asOf: clock.now().toString(),
+          events: rows,
+        };
+      },
+      target,
+    );
+    return c.json(
+      ProductionDetail.parse({
+        ...result,
+        canReadRoster: await permissions.can('rosters:read', target),
+        canReadAttendance: await permissions.can('attendance:read', target),
+      }),
+      200,
+    );
   });
   app.openapi(listEvents, async (c) => {
     const { org, clock } = requireOrg(c);
@@ -395,34 +430,42 @@ export function registerSchedule(app: OpenAPIHono<AppEnv>) {
   app.openapi(getEvent, async (c) => {
     const { org, clock } = requireOrg(c);
     const { eventId } = c.req.valid('param');
-    const result = await orgRead(c, 'schedule:read', async (db) => {
-      const [row] = await db
-        .select({
-          ...eventColumns,
-          scheduleChangedAt: event.scheduleChangedAt,
-          production: { id: production.id, name: production.name },
-        })
-        .from(event)
-        .innerJoin(
-          eventType,
-          and(eq(eventType.orgId, org.id), eq(eventType.id, event.eventTypeId)),
-        )
-        .leftJoin(
-          production,
-          and(
-            eq(production.orgId, org.id),
-            eq(production.id, event.productionId),
-          ),
-        )
-        .where(and(eq(event.orgId, org.id), eq(event.id, eventId)));
-      if (!row) throw new CommandNotFound();
-      return {
-        ...summary(row),
-        production: row.production,
-        asOf: clock.now().toString(),
-        scheduleChangedAt: row.scheduleChangedAt?.toString() ?? null,
-      };
-    });
+    const result = await orgRead(
+      c,
+      'schedule:read',
+      async (db) => {
+        const [row] = await db
+          .select({
+            ...eventColumns,
+            scheduleChangedAt: event.scheduleChangedAt,
+            production: { id: production.id, name: production.name },
+          })
+          .from(event)
+          .innerJoin(
+            eventType,
+            and(
+              eq(eventType.orgId, org.id),
+              eq(eventType.id, event.eventTypeId),
+            ),
+          )
+          .leftJoin(
+            production,
+            and(
+              eq(production.orgId, org.id),
+              eq(production.id, event.productionId),
+            ),
+          )
+          .where(and(eq(event.orgId, org.id), eq(event.id, eventId)));
+        if (!row) throw new CommandNotFound();
+        return {
+          ...summary(row),
+          production: row.production,
+          asOf: clock.now().toString(),
+          scheduleChangedAt: row.scheduleChangedAt?.toString() ?? null,
+        };
+      },
+      { kind: 'event', eventId },
+    );
     return c.json(EventDetail.parse(result), 200);
   });
 }

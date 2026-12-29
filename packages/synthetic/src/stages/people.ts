@@ -81,8 +81,7 @@ export function addPerson(
 
 /**
  * Who exists, who sings when and in which section, and who has an account. Each season after the
- * first keeps `returnRate` of the previous one's singers, but always loses at least one, so there's
- * an alum.
+ * first keeps `returnRate` of the previous one's singers, rounded to a whole person.
  */
 export const peopleStage: GenerationStage = {
   name: 'people',
@@ -113,12 +112,8 @@ export const peopleStage: GenerationStage = {
     };
     const nonSingers = Array.from({ length: shape.nonSingers }, newPerson);
 
-    const returners = Math.min(
-      Math.round(shape.activeMembers * shape.returnRate),
-      shape.activeMembers - 1,
-    );
+    const returners = Math.round(shape.activeMembers * shape.returnRate);
     const sectionOf = new Map<string, string>();
-    const gone: string[] = [];
     let singers: string[] = [];
     let firstLeavers: string[] = [];
     // `rows.season` is in order: the past seasons, the current one, then the next (no singers yet).
@@ -126,9 +121,7 @@ export const peopleStage: GenerationStage = {
       const staying = new Set(
         index === 0 ? [] : returns.sample(singers, returners),
       );
-      const leaving = singers.filter((id) => !staying.has(id));
-      if (index === 1) firstLeavers = leaving;
-      gone.push(...leaving);
+      if (index === 1) firstLeavers = singers.filter((id) => !staying.has(id));
       const next = singers.filter((id) => staying.has(id));
       const filled = leaves.map(() => 0);
       for (const id of next) {
@@ -162,10 +155,10 @@ export const peopleStage: GenerationStage = {
       }
     }
 
-    // `unlinked` left after the first season, so holds no current role.
+    // When everyone returns, history gives the alum a term before the first season.
     handles.admin = required(nonSingers[0]);
-    handles.alum = required(gone[0]);
-    handles.unlinked = required(firstLeavers.at(-1));
+    handles.alum = firstLeavers[0] ?? newPerson();
+    handles.unlinked = firstLeavers.at(-1) ?? handles.alum;
     handles.member = links.pick(singers);
     const admins = new Set(nonSingers.slice(0, shape.admins));
 

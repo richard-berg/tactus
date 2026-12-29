@@ -43,7 +43,7 @@ Pass `OrgMailer` to org senders and only the `platformOnly()` wrapper to authent
 
 The gate trims and lowercases addresses for exact matches, preserving plus tags. It de-duplicates across To, Cc and Bcc in that order. Evaluation orgs send only to their allowlist. Live orgs send to everyone. Unknown statuses and replays capture everyone. Filtered messages may contain only Cc or Bcc recipients. A blind copy stays blind.
 
-The result contains `sentTo`, `capturedTo`, `capturedMailId` and the transport result `send`. Pass `replay: { asOf }` for a replay and use a stable opaque delivery ID for retries. The gate stores the captured subset before sending. Let errors abort the command so the capture rolls back. A repeated key reuses the capture ID within that org. The key does not deduplicate transport sends.
+The result contains `sentTo`, `capturedTo`, `capturedMailId` and the transport result `send`. Pass `replay: { asOf }` for a replay and use a stable opaque delivery ID for retries. The gate stores the captured subset before sending. On error, abort the command or roll back to a savepoint taken before the gate call so the capture rolls back too. A repeated key reuses the capture ID within that org. The key does not deduplicate transport sends.
 
 Org admins can inspect the current outbox even when viewing a past instant. Treat captured addresses, headers and bodies as personal data. Show HTML only as escaped source. Never put sensitive fields in a message.
 

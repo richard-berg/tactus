@@ -2,6 +2,7 @@ import { z } from '@hono/zod-openapi';
 import { dataClassOf, schema } from '@tactus/db';
 import { expect, test } from 'vitest';
 import { field, fieldSources } from './fields.ts';
+import { RosterView, AttendanceGrid } from './routes/rosters.ts';
 import { PeoplePage, PersonDetail } from './routes/people.ts';
 import {
   SeasonsPage,
@@ -58,6 +59,8 @@ test('every people response field declares directory sources or gated personal s
 
 test('schedule responses contain only directory fields', () => {
   for (const type of [
+    RosterView,
+    AttendanceGrid,
     SeasonsPage,
     ProductionsPage,
     ProductionDetail,

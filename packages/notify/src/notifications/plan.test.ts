@@ -102,25 +102,21 @@ dbTest(
         .values({ id: positionId, orgId: ORG_A, name: 'Synthetic board' });
       for (const prefix of ['g', 'e', 'd', 'b', 'a', 'F', 'A', 'c']) {
         const orgPersonId = uuidv7(clock);
-        await db
-          .insert(schema.orgPerson)
-          .values({
-            orgId: ORG_A,
-            id: orgPersonId,
-            givenName: 'Holder',
-            email: prefix + '@Example.org',
-            sharedFields: [],
-            overriddenFields: [],
-          });
-        await db
-          .insert(schema.positionHolder)
-          .values({
-            orgId: ORG_A,
-            id: uuidv7(clock),
-            orgPersonId,
-            positionId,
-            validDuring: { from: SYNTHETIC_NOW, to: null },
-          });
+        await db.insert(schema.orgPerson).values({
+          orgId: ORG_A,
+          id: orgPersonId,
+          givenName: 'Holder',
+          email: prefix + '@Example.org',
+          sharedFields: [],
+          overriddenFields: [],
+        });
+        await db.insert(schema.positionHolder).values({
+          orgId: ORG_A,
+          id: uuidv7(clock),
+          orgPersonId,
+          positionId,
+          validDuring: { from: SYNTHETIC_NOW, to: null },
+        });
       }
       expect((await at(positionId)).replyTo).toEqual(
         ['a', 'b', 'c', 'd', 'e'].map((prefix) => ({
