@@ -263,6 +263,44 @@ test('escape state and zones are isolated between concurrent recipients and part
   });
 });
 
+test.each([
+  "map:'title' | join:', '",
+  "sort:'title' | size",
+  "where:'title' | size",
+])(
+  'requires an own projected field on every list item for %s',
+  async (filter) => {
+    const t = compile('{{ production.events | ' + filter + ' }}');
+    const inherited: unknown = Object.create({ title: 'Inherited' });
+    for (const events of [
+      [{ title: 'Winter' }, {}],
+      [{}],
+      [{ title: 123 }],
+      [inherited],
+    ]) {
+      await expect(
+        renderTemplate(t, { production: { events } }, opts),
+      ).rejects.toMatchObject({
+        code: 'unknown_field',
+        message: 'Template rendering failed',
+      });
+    }
+  },
+);
+
+test('sorting and mapping retain typed instants without changing the source order', async () => {
+  const t = compile(
+    "{{ production.events | sort:'starts_at' | map:'starts_at' | first | date_local:'time', 'UTC' }} {{ production.events[0].title }}",
+  );
+  const events = [
+    { title: 'Later', starts_at: '2026-03-08T07:30:00Z' },
+    { title: 'Earlier', starts_at: '2026-03-08T06:30:00Z' },
+  ];
+  expect((await renderTemplate(t, { production: { events } }, opts)).text).toBe(
+    '6:30 AM Later',
+  );
+});
+
 test('literal list lookups, property filters, aliases and the event zone compose safely', async () => {
   const t = compile(
     "{% assign events = production.events | where:'title','Show' %}{% for e in events %}{{ forloop.index }}. {{ e.starts_at | date_local:'time', e.time_zone }}{% endfor %}",
@@ -509,4 +547,489 @@ test('namespace aliases and filtered lists remain usable in scalar output', asyn
   expect((await renderTemplate(compile(source), data, opts)).text).toBe(
     'Jo 1 2 A,B A',
   );
+});
+
+test('filter arguments cannot stringify records or lists of records', () => {
+  for (const [body, path] of [
+    ["{{ '' | append:recipient }}", 'recipient'],
+    ["{{ 'test' | replace:'test', recipient }}", 'recipient'],
+    ["{{ 'test' | replace:production.season, 'x' }}", 'production.season'],
+    ["{{ '' | append:production.events }}", 'production.events'],
+    [
+      "{% assign records = production.events %}{% echo 'x' | prepend:records %}",
+      'records',
+    ],
+    ["{{ production.events | map:'title' | join:recipient }}", 'recipient'],
+    [
+      "{{ 'test' | truncatewords:1, production.events[0] }}",
+      'production.events.0',
+    ],
+    ["{% for e in production.events %}{{ 'x' | remove:e }}{% endfor %}", 'e'],
+  ] as const) {
+    expect(issues(body), body).toMatchObject([{ code: 'unknown_field', path }]);
+  }
+});
+
+test('split returns scalar items for indexing, iteration and string filters', async () => {
+  const split = "{% assign names = recipient.first_name | split:' ' %}";
+  const source =
+    split +
+    "{{ names[0] }} {% for n in names %}{{ n | upcase }} {% endfor %}{{ '' | append:names }}";
+  expect(
+    (await renderTemplate(compile(source), person('Jo Lee'), opts)).text,
+  ).toBe('Jo JO LEE JoLee');
+  expect(issues(split + '{{ names[0].secret }}')[0]?.code).toBe(
+    'unknown_field',
+  );
+  expect(
+    issues(split + '{% for n in names %}{{ n.secret }}{% endfor %}')[0]?.code,
+  ).toBe('unknown_field');
+  const fallback = compile(
+    '{% assign x = nil | default: recipient %}{{ x.first_name }}',
+  );
+  expect((await renderTemplate(fallback, person('Jo'), opts)).text).toBe('Jo');
+});
+
+test('default preserves only the selected catalog instant for date_local', async () => {
+  const starts_at = '2026-03-08T07:30:00Z';
+  const event = (call_at: string) => ({
+    event: { starts_at, call_at, time_zone: 'UTC' },
+  });
+  const date = (fallback: string) => {
+    const template = compileTemplate(
+      {
+        subject: 'Reminder',
+        body:
+          '{{ event.call_at | default: ' +
+          fallback +
+          " | date_local: 'time', event.time_zone }}",
+      },
+      CATALOGS.event_relative,
+    );
+    if ('issues' in template) throw new Error('Invalid event template fixture');
+    return template;
+  };
+  const t = date('event.starts_at');
+  expect(
+    (await renderTemplate(t, event('2026-03-08T06:00:00Z'), opts)).text,
+  ).toBe('6:00 AM');
+  expect((await renderTemplate(t, event(''), opts)).text).toBe('7:30 AM');
+  const literal = date("'2026-03-08T07:30:00Z'");
+  await expect(renderTemplate(literal, event(''), opts)).rejects.toBeInstanceOf(
+    TemplateRenderError,
+  );
+  expect((await renderTemplate(literal, event(starts_at), opts)).text).toBe(
+    '7:30 AM',
+  );
+});
+
+test('default keeps mapped instant lists available to indexing, first, last and loop aliases', async () => {
+  const source =
+    "{% assign starts = production.events | map:'starts_at' %}{% assign dates = nil | default:starts %}{{ dates[0] | date_local:'time' }} {{ dates | last | default:now | date_local:'time' }} {% for d in dates %}{{ d | default:now | date_local:'time' }} {% endfor %}";
+  const data = {
+    now: '2026-03-08T08:30:00Z',
+    production: {
+      events: [
+        { starts_at: '2026-03-08T06:30:00Z' },
+        { starts_at: '2026-03-08T07:30:00Z' },
+      ],
+    },
+  };
+  expect((await renderTemplate(compile(source), data, opts)).text).toBe(
+    '1:30 AM 3:30 AM 1:30 AM 3:30 AM ',
+  );
+  const firstOrNow = compile(
+    "{{ production.events | map:'starts_at' | first | default:now | date_local:'time' }}",
+  );
+  expect((await renderTemplate(firstOrNow, data, opts)).text).toBe('1:30 AM');
+  expect(
+    (
+      await renderTemplate(
+        firstOrNow,
+        { ...data, production: { events: [] } },
+        opts,
+      )
+    ).text,
+  ).toBe('4:30 AM');
+  expect(
+    issues(
+      "{% assign starts = production.events | map:'starts_at' %}{{ recipient | default:starts }}",
+    )[0]?.code,
+  ).toBe('unknown_field');
+});
+
+test('default preserves the primary record schema in either order', async () => {
+  const data = {
+    production: {
+      first_event: { title: 'Summary' },
+      events: [{ title: 'Detail', url: 'link' }],
+    },
+  };
+  const summary =
+    '{% assign event = production.first_event | default: production.events[0] %}';
+  const detail =
+    '{% assign event = production.events[0] | default: production.first_event %}';
+  expect(issues(summary + '{{ event.url }}')).toMatchObject([
+    { code: 'unknown_field', path: 'event.url' },
+  ]);
+  expect(
+    (await renderTemplate(compile(summary + '{{ event.title }}'), data, opts))
+      .text,
+  ).toBe('Summary');
+  expect(
+    (await renderTemplate(compile(detail + '{{ event.url }}'), data, opts))
+      .text,
+  ).toBe('link');
+  expect(
+    issues(
+      '{% assign event = production.events[0] | default: production.invalid %}',
+    )[0]?.code,
+  ).toBe('unknown_field');
+});
+
+test('default on a possibly empty selection allows only shared record paths', async () => {
+  const data = {
+    production: {
+      first_event: { title: 'Summary' },
+      events: [{ title: 'Detail', url: 'link' }],
+    },
+  };
+  for (const which of ['first', 'last']) {
+    const pick =
+      "{% assign e = production.events | where:'title', recipient.first_name | " +
+      which +
+      ' | default: production.first_event | default: production.events[0] %}';
+    const title = compile(pick + '{{ e.title }}');
+    for (const [name, expected] of [
+      ['Detail', 'Detail'],
+      ['Missing', 'Summary'],
+    ] as const)
+      expect(
+        (await renderTemplate(title, { ...data, ...person(name) }, opts)).text,
+      ).toBe(expected);
+    expect(issues(pick + '{{ e.url }}')[0]?.code).toBe('unknown_field');
+  }
+});
+
+test('default handles empty, nonempty and ambiguous scalar and list inputs', async () => {
+  const data = {
+    ...person('Jo'),
+    production: {
+      events: [{ title: 'Show', url: 'link' }],
+      first_event: { title: 'Summary' },
+    },
+  };
+  for (const value of [
+    "''",
+    'nil',
+    'null',
+    'false',
+    'blank',
+    'empty',
+    "'' | split:' '",
+    "'' | split:' ' | first",
+    'recipient | last',
+    'nil | sort',
+    "'' | sort | first",
+    'false | sort | last',
+  ]) {
+    const t = compile(
+      '{% assign e = ' +
+        value +
+        ' | default: production.first_event %}{{ e.title }}',
+    );
+    expect((await renderTemplate(t, data, opts)).text).toBe('Summary');
+  }
+  expect(
+    (
+      await renderTemplate(
+        compile(
+          "{{ 'Jo' | default:recipient }} {{ 0 | default:recipient }} {{ true | default: recipient }} {{ false | default:recipient, allow_false:true }}",
+        ),
+        data,
+        opts,
+      )
+    ).text,
+  ).toBe('Jo 0 true false');
+  expect(
+    (
+      await renderTemplate(
+        compile('{{ production.events | size | default:recipient }}'),
+        data,
+        opts,
+      )
+    ).text,
+  ).toBe('1');
+});
+
+test('default on lists checks shared fields through indexing, loops and filters', async () => {
+  const data = {
+    production: {
+      events: [{ title: 'Show', url: 'link' }],
+      first_event: { title: 'Summary' },
+    },
+  };
+  const alternatives =
+    "{% assign summaries = production.first_event | sort %}{% assign events = production.events | where:'title',recipient.first_name | default: summaries %}";
+  const shared = compile(
+    alternatives +
+      "{{ events[0].title }} {% for e in events %}{{ e.title }}{% endfor %} {{ events | sort:'title' | map:'title' | first }}",
+  );
+  for (const [name, expected] of [
+    ['Show', 'Show'],
+    ['Missing', 'Summary'],
+  ] as const)
+    expect(
+      (await renderTemplate(shared, { ...data, ...person(name) }, opts)).text,
+    ).toBe([expected, expected, expected].join(' '));
+  for (const body of [
+    alternatives + '{{ events[0].url }}',
+    "{% assign e = '' | sort | default: production.first_event %}{{ e.title }}",
+    '{% assign e = false | sort | default: production.first_event %}{{ e.title }}',
+    "{{ nil | default:option:recipient | last | append:'!' }}",
+    alternatives + "{{ events | map:'url' | first }}",
+    "{% assign summaries = production.first_event | sort %}{% assign events = summaries | where:'title','Missing' | default:production.events %}{{ events[0].url }}",
+    '{% assign e = recipient.first_name | default:production.first_event %}{{ e.title }}',
+    '{% assign e = production.events | default:recipient | first %}{{ e.first_name }}',
+    "{% assign a = production.events | map:'title' %}{{ a | default:production.events | first }}",
+    "{% assign a = production.events | map:'title' %}{{ production.events | default:a | first }}",
+  ])
+    expect(issues(body)[0]?.code, body).toBe('unknown_field');
+});
+
+test.each([
+  ['if recipient.first_name == "Jo"', 'endif'],
+  ['unless recipient.first_name != "Jo"', 'endunless'],
+  ['case recipient.first_name %}{% when "Jo"', 'endcase'],
+])(
+  'sibling branches of %s start from the same bindings',
+  async (start, end) => {
+    const prefix =
+      '{% assign who = recipient %}{% ' +
+      start +
+      ' %}{% assign who = org %}{{ who.name }}{% else %}';
+    const suffix = '{% ' + end + ' %}';
+    const t = compile(prefix + '{{ who.first_name }}' + suffix);
+    for (const [name, expected] of [
+      ['Jo', 'Choir'],
+      ['Lin', 'Lin'],
+    ] as const)
+      expect(
+        (
+          await renderTemplate(
+            t,
+            { ...person(name), org: { name: 'Choir' } },
+            opts,
+          )
+        ).text,
+      ).toBe(expected);
+    expect(issues(prefix + '{{ who.name }}' + suffix)).toMatchObject([
+      { code: 'unknown_field', path: 'who.name' },
+    ]);
+  },
+);
+
+test('conditional assignments retain only shared fields after the branches meet', async () => {
+  const condition = '{% if recipient.first_name == "Jo" %}';
+  const choose =
+    condition +
+    '{% assign e = production.first_event %}{% elsif recipient.first_name == "Lin" %}' +
+    '{% assign e = production.performance %}{% else %}{% assign e = production.events[0] %}{% endif %}';
+  const data = {
+    production: {
+      first_event: { title: 'First' },
+      performance: { title: 'Concert' },
+      events: [{ title: 'Event', url: 'page' }],
+    },
+  };
+  const t = compile(choose + '{{ e.title }}');
+  for (const [name, expected] of [
+    ['Jo', 'First'],
+    ['Lin', 'Concert'],
+    ['Sam', 'Event'],
+  ] as const)
+    expect(
+      (await renderTemplate(t, { ...data, ...person(name) }, opts)).text,
+    ).toBe(expected);
+  expect(issues(choose + '{{ e.url }}')[0]?.code).toBe('unknown_field');
+  const partial =
+    '{% assign who = recipient %}' +
+    condition +
+    '{% assign who = org %}{% endif %}';
+  for (const field of ['who.name', 'who.first_name'])
+    expect(issues(partial + '{{ ' + field + ' }}')[0]?.code).toBe(
+      'unknown_field',
+    );
+  expect(
+    issues(
+      condition +
+        '{% assign x = recipient %}{% else %}{% capture x %}Text{% endcapture %}{% endif %}{{ x }}',
+    )[0]?.code,
+  ).toBe('unknown_field');
+});
+
+test('loop else uses the incoming bindings and merges its assignments with the body', async () => {
+  const choose =
+    '{% assign who = recipient %}{% for e in production.events %}' +
+    '{% assign who = e %}{% else %}{{ who.first_name }} {% assign who = production.first_event %}{% endfor %}';
+  const t = compile(choose + '{{ who.title }}');
+  for (const events of [[], [{ title: 'Show', url: 'page' }]]) {
+    const data = {
+      ...person('Lin'),
+      production: { events, first_event: { title: 'Summary' } },
+    };
+    expect((await renderTemplate(t, data, opts)).text).toBe(
+      events.length ? 'Show' : 'Lin Summary',
+    );
+  }
+  expect(issues(choose + '{{ who.url }}')[0]?.code).toBe('unknown_field');
+  expect(issues(choose.replace('who.first_name', 'who.url'))[0]?.code).toBe(
+    'unknown_field',
+  );
+});
+
+test.each(['break', 'continue'])(
+  '%s skips sibling reads and preserves the exiting bindings',
+  async (tag) => {
+    const loop =
+      '{% for e in production.events %}{% assign who = recipient %}' +
+      '{% if e.title == "Show" %}{% assign who = org %}{% ' +
+      tag +
+      ' %}{% endif %}{{ who.first_name }}{% endfor %}';
+    const t = compile(loop);
+    for (const title of ['Show', 'Other']) {
+      const data = {
+        ...person('Lin'),
+        org: { name: 'Choir' },
+        production: { events: [{ title }] },
+      };
+      expect((await renderTemplate(t, data, opts)).text).toBe(
+        title === 'Show' ? '' : 'Lin',
+      );
+    }
+    expect(issues(loop + '{{ who.first_name }}')[0]?.code).toBe(
+      'unknown_field',
+    );
+  },
+);
+
+test('matching when clauses see the previous matching assignments in order', async () => {
+  const prefix =
+    '{% assign x=recipient %}{% case 1 %}{% when 1 %}{% assign x=org %}{% when 1 %}';
+  expect(issues(prefix + '{{ x.first_name }}{% endcase %}')).toMatchObject([
+    { code: 'unknown_field', path: 'x.first_name' },
+  ]);
+  const constant = compile(prefix + '{{ x.name }}{% endcase %} {{ x.name }}');
+  const data = { ...person('Jo'), org: { name: 'Choir' } };
+  expect((await renderTemplate(constant, data, opts)).text).toBe('Choir Choir');
+  const byName = compile(
+    '{% assign x=recipient %}{% case recipient.first_name %}' +
+      '{% when "Jo", "Lee" %}{% assign x=org %}{% when "Lin" %}{{ x.first_name }}' +
+      "{% when 'Jo' %}{{ x.name }}{% else %}{{ x.first_name }}{% endcase %}",
+  );
+  for (const [name, expected] of [
+    ['Jo', 'Choir'],
+    ['Lin', 'Lin'],
+    ['Sam', 'Sam'],
+  ] as const)
+    expect(
+      (await renderTemplate(byName, { ...data, ...person(name) }, opts)).text,
+    ).toBe(expected);
+});
+
+test('loop reads must work for the first and subsequent iterations', async () => {
+  const initial = '{% assign prev = recipient %}';
+  const body = '{{ prev.first_name }}{% assign prev = e %}';
+  const loop = '{% for e in production.events %}';
+  for (const source of [
+    initial + loop + body + '{% endfor %}',
+    initial + loop + body + '{% continue %}{% endfor %}',
+    initial +
+      '{% assign next = recipient %}' +
+      loop +
+      '{{ prev.first_name }}{% assign prev = next %}{% assign next = e %}{% endfor %}',
+    initial +
+      loop +
+      '{% for nested in production.events %}{{ prev.first_name }}{% assign prev = nested %}{% endfor %}{% endfor %}',
+  ])
+    expect(issues(source), source).toMatchObject([
+      { code: 'unknown_field', path: 'prev.first_name' },
+    ]);
+  const data = {
+    ...person('Lin'),
+    production: {
+      first_event: { title: 'Start' },
+      events: [{ title: 'A' }, { title: 'B' }],
+    },
+  };
+  for (const once of [
+    initial +
+      '{% for e in production.events limit:1 %}' +
+      body +
+      '{% endfor %}',
+    initial + loop + body + '{% break %}{% endfor %}',
+  ])
+    expect((await renderTemplate(compile(once), data, opts)).text).toBe('Lin');
+  const compatible = compile(
+    '{% assign prev=production.first_event %}' +
+      loop +
+      '{{ prev.title }} {% assign prev=e %}{% endfor %}{{ prev.title }}',
+  );
+  expect((await renderTemplate(compatible, data, opts)).text).toBe('Start A B');
+});
+
+test('size counts the ISO text of catalog instants without losing date provenance', async () => {
+  const t = compile(
+    "{% assign instant = now %}{{ now | size }} {{ now | append:'' | size }} {{ instant | size }} {{ instant | date_local:'time' }}",
+  );
+  expect(
+    (await renderTemplate(t, { now: '2026-03-08T06:30:00Z' }, opts)).text,
+  ).toBe('20 20 20 1:30 AM');
+});
+
+test('dynamic when values account for earlier matches without leaking writes into else', async () => {
+  const source =
+    '{% case recipient.first_name %}{% when org.name %}{% assign x=production.first_event %}' +
+    '{% when production.name %}{% assign x=production.events[0] %}{% else %}{% assign x=production.performance %}{% endcase %}';
+  const data = {
+    ...person('Jo'),
+    org: { name: 'Jo' },
+    production: {
+      name: 'Jo',
+      first_event: { title: 'First' },
+      events: [{ title: 'Last' }],
+      performance: { title: 'Other' },
+    },
+  };
+  const t = compile(source + '{{ x.title }}');
+  expect((await renderTemplate(t, data, opts)).text).toBe('Last');
+  expect(
+    (await renderTemplate(t, { ...data, ...person('Lin') }, opts)).text,
+  ).toBe('Other');
+  const conflict =
+    '{% assign x=recipient %}{% case recipient.first_name %}{% when org.name %}{% assign x=org %}{% when "Jo" %}{{ x.first_name }}{% endcase %}';
+  expect(issues(conflict)[0]?.code).toBe('unknown_field');
+});
+
+test('nested loop analysis shares a bounded number of passes', () => {
+  const loop = '{% for e in production.events %}';
+  const end = '{% endfor %}';
+  const nested = loop.repeat(30) + '{% assign prev=e %}' + end.repeat(30);
+  expect(
+    compile('{% assign prev=recipient %}' + nested + '{{ prev.title }}'),
+  ).toBeDefined();
+  const count = 110;
+  const init = Array.from(
+    { length: count },
+    (_, i) => `{% assign x${String(i)}=recipient %}`,
+  ).join('');
+  const shift = Array.from(
+    { length: count - 1 },
+    (_, i) => `{% assign x${String(i)}=x${String(i + 1)} %}`,
+  ).join('');
+  expect(
+    issues(
+      init + loop + shift + `{% assign x${String(count - 1)}=e %}` + end,
+    )[0]?.code,
+  ).toBe('too_large');
 });

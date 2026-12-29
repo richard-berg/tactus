@@ -26,6 +26,7 @@
     "@tactus/mail": "workspace:*",
     "@tactus/observability": "workspace:*",
     "better-auth": "^1.7.31",
+    "drizzle-orm": "^0.45.4",
     "graphile-worker": "^0.18.0",
     "hono": "^4.13.13",
     "intl-messageformat": "^12.2.1",

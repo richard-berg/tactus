@@ -24,6 +24,8 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `DELETE /api/v1/session` | Yes (`signOut`) | Sign out and clear the cookie |
 | `GET /api/v1/me/orgs` | Yes (`listMyOrgs`) | List my accessible orgs by name |
 | `GET /api/v1/orgs/{orgId}/me` | Yes (`getMyOrgMembership`) | My OrgPerson ID, display name, org summary and sorted org-wide capabilities |
+| `GET /api/v1/orgs/{orgId}/people` | Yes (`listPeople`) | Directory with active sections |
+| `GET /api/v1/orgs/{orgId}/people/{orgPersonId}` | Yes (`getPerson`) | Profile, section history, current groups and positions |
 | Anything else | No | A 404 `not-found` problem, for any method. There's no 405. |
 
 The app serves the full `/api/v1` path itself, so local, self-host, preview, and production URLs match. The spec has no `servers` entry; a client's `baseUrl` is just the origin.
@@ -78,6 +80,7 @@ node dist/worker.js --once   # processes the due jobs, then exits
 - On `SIGTERM` or `SIGINT` it lets running jobs finish, starts no other, and exits 0.
 - `--once` is for the testbed and Cloud Run jobs. It schedules **no cron items**: graphile-worker does that only in a long-running worker. It also doesn't free a job that a killed worker left locked; a long-running worker does, after 4 hours.
 - graphile-worker's log lines reach the output with their level and scope only, never their text.
+- At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
 - [`src/worker.ts`](src/worker.ts) creates the clock and logger; [`src/run-worker.ts`](src/run-worker.ts) does the rest. Only they may import `@tactus/commands/jobs`.
 
 ### Clock exceptions
@@ -155,6 +158,19 @@ const response = await request('me');
 ```
 
 Use the target rules in [domain model §5](../../docs/domain-model.md#5-groups-positions-roles-audiences). A scoped section leader can read event attendance across the choir. Check the affected person before allowing edits or revealing notes or leave reasons. Personal profile fields still require `admin:read` (W6), and sensitive custom fields remain admin-only (C11).
+
+## Read conventions
+
+1. Take one `asOf = ctx.clock.now()` for a browsing response. Include its RFC 3339 string in the body. Select current facts with `activeAt(validDuring, asOf)` and apply `timeTravelFilter(table, ctx.timeTravel)` to RSVP and attendance reads. Definitions retain their current names and colors. Authorization always uses wall time.
+2. Omit history starting after `asOf`. An end after that instant appears as `to: null`. A fact ending exactly at the instant is historical, and one starting there is current.
+3. Use [PageQuery, pageSchema and page](src/pagination.ts) for `?cursor=&limit=`. The limit defaults to 100 and accepts 1–500. In the current org, read up to `limit + 1` rows in ascending UUIDv7 ID order strictly after the decoded cursor. Return `{ items, nextCursor, asOf }`. The opaque cursor encodes the last returned UUID in base64url, or is null on the last page. An invalid cursor yields 422 at `/query/cursor`. Clients load each page sequentially and sort locally.
+4. Select explicit columns. Declare their sources beside the [response schema](src/routes/people.ts) and check every mapping against `dataClassOf` in the [schema test](src/people.test.ts). Exclude sensitive columns. Until per-field visibility exists, only `admin:read` holders receive personal columns, grouped under `personal`. Everyone else receives `personal: null`.
+5. Return the uniform 404 for foreign resource IDs in paths and queries. Missing capabilities yield 403 `forbidden`.
+6. Register each resource parameter in [PARAM_RESOURCES](src/cross-tenant/resources.ts) and each query or body builder in [REQUEST_BUILDERS](src/cross-tenant/requests.ts).
+
+Both people reads require `people:read`. Callers with `admin:read` can browse everyone. For other callers, compile the org’s current `directory_listing` audience inside the read transaction and apply it before pagination and profile lookup. A missing or unresolvable binding lists nobody. An unlisted person returns the uniform 404. A group-scoped grant covers the directory, while an individual profile also requires the grant on that person (invariant 52). A listed person outside that scope returns 403.
+
+The first directory page also includes `sectionOptions` so a parent with no direct assignments remains selectable. Each option carries `matchingSectionIds` from the canonical `sectionSubtree()` query. These are directory-visible definitions, ordered by default ensemble first, then ensemble name and section sort order. The web client nests children under their parents. Profiles use the org’s copy of the fields and never expose the linked account ID.
 
 ## Request IDs
 
@@ -261,12 +277,14 @@ Here `route` is the pattern, or `null`. The error's message, stack, and cause, a
 
 ## Sentry
 
-[`src/instrument.ts`](src/instrument.ts) starts the Sentry SDK, and with it OpenTelemetry, before the app's modules load. The image and Compose must run `node --import ./dist/instrument.js dist/main.js`.
+[`src/instrument.ts`](src/instrument.ts) starts the Sentry SDK, and with it OpenTelemetry, before the app's modules load. The API runs with `node --import ./dist/instrument.js dist/main.js`. The worker imports the same module before loading jobs. It reports caught failures with fixed messages and includes the job ID for failed attempts.
+
+With or without a DSN, an uncaught exception or unhandled rejection writes a fixed fatal record to stdout and exits 1. With Sentry enabled, the process also gives the SDK up to two seconds to flush the scrubbed event.
 
 | Variable | |
 |---|---|
 | `SENTRY_DSN` | Sentry or any compatible endpoint, such as GlitchTip. Unset or empty: nothing starts. A malformed one logs a fatal record, without the DSN, and exits 1 |
-| `SENTRY_TRACES_SAMPLE_RATE` | 0 to 1; default 0, which traces nothing, whatever a caller's headers ask. Anything else logs a fatal record and exits 1 |
+| `SENTRY_TRACES_SAMPLE_RATE` | 0 to 1. Unset or empty defaults to 0, which traces nothing, whatever a caller's headers ask. Other values log a fatal record and exit 1 |
 | `TACTUS_ENV` | Sentry's environment; default `local` |
 | `TACTUS_RELEASE` | Sentry's release; default `unknown` |
 | `GOOGLE_CLOUD_PROJECT` | Turns on the Cloud Logging format |

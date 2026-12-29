@@ -13,6 +13,9 @@ import {
   useSession,
   type RouterContext,
 } from './auth/session.ts';
+import { People } from './routes/People.tsx';
+import { PersonPage } from './routes/PersonPage.tsx';
+import { people } from './people/messages.ts';
 import { HomePage } from './routes/HomePage.tsx';
 import { NotFoundPage } from './routes/NotFoundPage.tsx';
 import { Standalone } from './routes/RootLayout.tsx';
@@ -25,12 +28,15 @@ import {
   OrgNotFound,
   ForbiddenPage,
 } from './routes/Organizations.tsx';
-import { OrgLayout } from './shell/Shell.tsx';
+import { OrgLayout, PendingOrg } from './shell/Shell.tsx';
 import { messages } from './shell/messages.ts';
 import { PageHeading } from './shell/PageHeading.tsx';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useApi } from './app/context.ts';
 import { healthQuery } from './app/health.ts';
+import { CommandButton } from './time-travel/CommandButton.tsx';
+import { ProblemNotice } from './components/ProblemNotice.tsx';
+import { FormattedMessage } from 'react-intl';
 import { useOrg } from './org/index.ts';
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({});
@@ -71,10 +77,19 @@ function CodePage() {
   return 'email' in context ? <SignIn email={context.email} /> : null;
 }
 
+// The first pending match owns the fallback. A fresh visit can still
+// have the signed-in parent pending while the organization guard runs.
+const pendingOrg = {
+  pendingComponent: PendingOrg,
+  pendingMs: 0,
+  pendingMinMs: 0,
+};
+
 const signedIn = createRoute({
   getParentRoute: () => rootRoute,
   id: 'signedIn',
   beforeLoad: requireSession,
+  ...pendingOrg,
   // Keep the viewer identity observed even on pages without an account menu.
   component: function SignedIn() {
     return useSession() ? <Outlet /> : null;
@@ -120,6 +135,7 @@ const orgRoute = createRoute({
   getParentRoute: () => signedIn,
   path: '/o/$orgSlug',
   beforeLoad: requireOrg,
+  ...pendingOrg,
   component: OrgLayout,
   notFoundComponent: OrgNotFound,
 });
@@ -134,6 +150,22 @@ const overviewRoute = createRoute({
   path: '/',
   component: Overview,
   staticData: { title: messages.overview },
+});
+
+const peopleRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'people',
+  beforeLoad: requireCapability('people:read'),
+  component: People,
+  staticData: { title: people.title },
+});
+
+const personRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'people/$orgPersonId',
+  beforeLoad: requireCapability('people:read'),
+  component: PersonPage,
+  staticData: { title: people.profile },
 });
 
 // The separate Playwright bundle exercises guards and the original #70 health probe.
@@ -155,8 +187,31 @@ const guardRoutes = e2e
         beforeLoad: requireCapability('admin:write'),
         staticData: { title: messages.admin },
         component: function AdminTest() {
-          useQuery(healthQuery(useApi()));
-          return <PageHeading org={useOrg().name} />;
+          const api = useApi();
+          useQuery(healthQuery(api));
+          const org = useOrg();
+          const probe = useMutation({
+            mutationFn: () =>
+              api.POST('/api/v1/orgs/{orgId}/mail-allowlist', {
+                params: { path: { orgId: org.id } },
+                body: { address: 'probe@example.test' },
+              }),
+          });
+          return (
+            <>
+              <PageHeading org={org.name} />
+              <CommandButton
+                onClick={() => {
+                  probe.mutate();
+                }}
+              >
+                <FormattedMessage {...messages.admin} />
+              </CommandButton>
+              {probe.data?.error && (
+                <ProblemNotice problem={probe.data.error} />
+              )}
+            </>
+          );
         },
       }),
     ]
@@ -172,6 +227,13 @@ export const routeTree = rootRoute.addChildren([
       missingRoute,
       ...healthRoutes,
     ]),
-    orgRoute.addChildren([pages.addChildren([overviewRoute, ...guardRoutes])]),
+    orgRoute.addChildren([
+      pages.addChildren([
+        overviewRoute,
+        peopleRoute,
+        personRoute,
+        ...guardRoutes,
+      ]),
+    ]),
   ]),
 ]);

@@ -78,8 +78,16 @@ never allowed, including in nested lists. Personal fields can only describe
 the recipient. Update the batched loader, check catalog version compatibility,
 and test the field with synthetic data, including time travel and isolation.
 The compiler validates reads, loop item types, aliases and literal property
-filter arguments. The renderer separately projects the data through the
-catalog before Liquid sees it. See `catalogs.test.ts` and `engine.test.ts`.
+filter arguments. Each matching `when` runs in source order. For a dynamic
+match the compiler requires reads to work across the possible bindings, so
+it can reject templates that depend on relationships between data values.
+Loop assignments are checked again until the fields available at the start
+of an iteration stabilize. All analysis passes share a budget of 20,000
+template node visits per part. Exhausting it produces `too_large`.
+
+The renderer separately projects the data through the catalog before Liquid
+sees it. Strict rendering still checks missing values, including assignments
+skipped by an empty loop. See `catalogs.test.ts` and `engine.test.ts`.
 
 ## Dependencies
 

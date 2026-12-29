@@ -77,6 +77,10 @@ class CatalogInstant extends Drop {
     super();
     this.#iso = iso;
   }
+  // LiquidJS reads size directly on a Drop without unwrapping it.
+  get size(): number {
+    return this.#iso.length;
+  }
   override valueOf(): string {
     return this.#iso;
   }
@@ -165,6 +169,32 @@ function split(
   }
   ctx.renderLimit.check();
   return words;
+}
+
+// LiquidJS disables strictVariables for map and keyed sort. Check every
+// projected item before delegating, even when sort has no pairs to compare.
+// Keep Liquid's ordering, Drop values and allocation accounting intact.
+function requireItemFields(
+  context: Context,
+  value: unknown,
+  property: unknown,
+): void {
+  if (!Array.isArray(value) || typeof property !== 'string')
+    throw new TemplateRenderError('unknown_field');
+  const path = property.split('.');
+  for (const item of value) {
+    context.renderLimit.check();
+    let field: unknown = item;
+    for (const key of path) {
+      if (
+        typeof field !== 'object' ||
+        field === null ||
+        !Object.hasOwn(field, key)
+      )
+        throw new TemplateRenderError('unknown_field');
+      field = (field as Record<string, unknown>)[key];
+    }
+  }
 }
 
 function outputEscape(this: { context: Context }, value: unknown): string {
@@ -337,7 +367,29 @@ function engine(mode: TemplateMode) {
   ]);
   for (const [name, filter] of Object.entries(liquid.filters)) {
     if (!filters.has(name)) liquid.unregisterFilter(name);
-    else if (typeof filter !== 'function' && filter.raw)
+    else if (name === 'map' || name === 'sort') {
+      const apply = typeof filter === 'function' ? filter : filter.handler;
+      liquid.registerFilter(
+        name,
+        function (value: unknown, property?: unknown): unknown {
+          if (name === 'map' || property !== undefined)
+            requireItemFields(this.context, value, property);
+          return apply.call(this, value, property);
+        },
+      );
+    } else if (name === 'default') {
+      // LiquidJS unboxes the primary Drop before checking emptiness. Keep
+      // a selected instant intact so date_local can verify its provenance.
+      const select = typeof filter === 'function' ? filter : filter.handler;
+      liquid.registerFilter(
+        name,
+        function (value: unknown, ...args: unknown[]): unknown {
+          if (value instanceof CatalogInstant && value.valueOf() !== '')
+            return value;
+          return select.call(this, value, ...args);
+        },
+      );
+    } else if (typeof filter !== 'function' && filter.raw)
       liquid.registerFilter(name, filter.handler);
   }
   liquid.registerFilter('split', split);

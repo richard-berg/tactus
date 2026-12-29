@@ -16,6 +16,11 @@ function environment(projectId: string) {
   return {
     projectId,
     region: 'us-east1',
+    mailDomain:
+      projectId === 'tactus-518404'
+        ? 'mail.jointactus.com'
+        : 'mail.staging.jointactus.com',
+    sesOrgs: [],
     artifactRepository: 'us-east1-docker.pkg.dev/' + projectId + '/tactus',
     deployerServiceAccount: 'tactus-deployer' + suffix,
     apiServiceAccount: 'tactus-api' + suffix,
@@ -48,6 +53,7 @@ const before = {
     ownerId: '374112408',
   },
   cloudflare: { zone: 'jointactus.com' },
+  aws: { accountId: '148452406534', region: 'us-east-1' },
   staging,
   production,
 };
@@ -91,6 +97,10 @@ test.each([
   [
     'numeric repository ID',
     { github: { ...before.github, repositoryId: 1413816771 } },
+  ],
+  [
+    'foreign mail domain',
+    { staging: { ...staging, mailDomain: production.mailDomain } },
   ],
   ['wrong region', { staging: { ...staging, region: 'us-east2' } }],
   [
@@ -213,4 +223,79 @@ test('deployment waits for both projects and Cloudflare and enforces the offline
   ]) {
     expect(deploymentInventory.safeParse(value).success).toBe(false);
   }
+});
+
+const first = {
+  id: '01920000-0000-7000-8000-000000007f01',
+  slug: 'synthetic-one',
+};
+const second = {
+  id: '01920000-0000-7000-8000-000000007f02',
+  slug: 'synthetic-two',
+};
+
+test('accepts listed SES orgs and separate off-zone domains', () => {
+  expect(
+    inventory.safeParse({
+      ...before,
+      staging: {
+        ...staging,
+        sesOrgs: [first, second],
+        sesTestbedDomains: ['synthetic.test'],
+      },
+      production: { ...production, sesTestbedDomains: ['other.test'] },
+    }).success,
+  ).toBe(true);
+});
+
+test.each([
+  ['missing list', undefined],
+  ['non UUID', [{ ...first, id: '1234' }]],
+  ['duplicate ID', [first, { ...second, id: first.id.toUpperCase() }]],
+  ['duplicate slug', [first, { ...second, slug: first.slug }]],
+  ['invalid slug', [{ ...first, slug: 'synthetic--one' }]],
+  ['MAIL FROM conflict', [{ ...first, slug: 'bounce' }]],
+  ['extra data', [{ ...first, address: 'canary@example.test' }]],
+] as const)('rejects the SES org list with %s', (_why, sesOrgs) => {
+  expect(
+    inventory.safeParse({ ...before, staging: { ...staging, sesOrgs } })
+      .success,
+  ).toBe(false);
+});
+
+test.each([
+  ['jointactus.com'],
+  ['other.jointactus.com'],
+  ['SYNTHETIC.test'],
+  ['not a domain'],
+  ['*.synthetic.test'],
+  ['synthetic.test.'],
+  ['127.0.0.1'],
+  ['localhost'],
+  ['duplicate.test', 'duplicate.test'],
+  ['shared.test'],
+  ['child.shared.test'],
+  ['other.test', 'bounce.other.test'],
+])(
+  'rejects invalid or overlapping testbed domains (%s)',
+  (...sesTestbedDomains) => {
+    expect(
+      inventory.safeParse({
+        ...before,
+        staging: { ...staging, sesTestbedDomains },
+        production: { ...production, sesTestbedDomains: ['shared.test'] },
+      }).success,
+    ).toBe(false);
+  },
+);
+
+test.each([
+  { accountId: '111111111111' },
+  { region: 'us-west-2' },
+  { secret: 'canary' },
+])('rejects foreign or unexpected AWS settings', (settings) => {
+  expect(
+    inventory.safeParse({ ...before, aws: { ...before.aws, ...settings } })
+      .success,
+  ).toBe(false);
 });

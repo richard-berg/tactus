@@ -23,6 +23,10 @@ import { englishMessages } from './i18n/messages.ts';
 import { PSEUDO_LOCALE } from './i18n/pseudo.ts';
 import { PageError } from './shell/Shell.tsx';
 import { routeTree } from './router.tsx';
+import { orgQueryKey } from './org/queries.ts';
+import { createTimeTravelState } from './time-travel/state.ts';
+import { timeTravelMiddleware } from './time-travel/middleware.ts';
+import { TimeTravelContext } from './time-travel/hooks.ts';
 import './styles.css';
 
 const supported: string[] = [
@@ -37,15 +41,34 @@ const root = document.getElementById('root');
 if (root === null) throw new Error('index.html has no #root');
 const app = createRoot(root);
 
+const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    onError(error) {
+      if (error instanceof SessionChanged) {
+        timeTravel.reset();
+        reloadViewer();
+      }
+    },
+  }),
+});
+function tabStorage() {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+const timeTravel = createTimeTravelState(tabStorage(), (orgId) => {
+  const filter = { queryKey: orgQueryKey(orgId) };
+  // Cancellation aborts synchronously. Evict before notifying React so the
+  // next membership observer cannot attach to the previous selection.
+  void queryClient.cancelQueries(filter);
+  queryClient.removeQueries(filter);
+});
 const context = {
   api: createApiClient({ baseUrl: window.location.origin }),
-  queryClient: new QueryClient({
-    queryCache: new QueryCache({
-      onError(error) {
-        if (error instanceof SessionChanged) reloadViewer();
-      },
-    }),
-  }),
+  queryClient,
+  timeTravel,
   signIn: createSignInState(),
 };
 const router = createRouter({
@@ -78,6 +101,22 @@ watchSession(context, () => {
     });
   }
 });
+
+// Response middleware runs in reverse. Reject stale replies first, then
+// forget selections before the 401 handler can abort its own request.
+context.api.use({
+  onResponse({ request, response, schemaPath }) {
+    if (request.signal.aborted) return;
+    if (
+      response.status === 401 ||
+      (response.ok &&
+        (schemaPath === '/api/v1/auth/email-code/verify' ||
+          (schemaPath === '/api/v1/session' && request.method === 'DELETE')))
+    )
+      timeTravel.reset();
+  },
+});
+context.api.use(timeTravelMiddleware(timeTravel));
 
 declare module '@tanstack/react-router' {
   interface Register {
@@ -121,7 +160,9 @@ app.render(
           : englishMessages
       }
     >
-      <RouterProvider router={router} />
+      <TimeTravelContext value={timeTravel}>
+        <RouterProvider router={router} />
+      </TimeTravelContext>
     </AppProviders>
   </StrictMode>,
 );
