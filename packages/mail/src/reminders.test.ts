@@ -4,12 +4,15 @@ import {
   defineCommand,
   installReminderPresetCommand,
   createReminderRuleCommand,
+  previewMessageTemplate,
   runCommand,
   runReminderRuleCommand,
   deleteReminderRuleCommand,
   setEventStatusCommand,
+  transitionProductionCommand,
   updateEventCommand,
   withReadTransaction,
+  type CommandDefinition,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
 import { schema, uuidv7 } from '@tactus/db';
@@ -151,12 +154,46 @@ async function setup(f: Awaited<ReturnType<typeof setupNotifications>>) {
     if (concurrent) await Promise.all([run(), run()]);
     else await run();
   }
+  async function tickDuringEdit(
+    now: Temporal.Instant,
+    command: CommandDefinition,
+    input: unknown,
+    mode: 'ExclusiveLock' | 'ShareLock' = 'ExclusiveLock',
+  ) {
+    const planned = Promise.withResolvers<undefined>();
+    const written = Promise.withResolvers<undefined>();
+    const held = defineCommand({
+      ...command,
+      async handler(tx, ctx, args) {
+        const result = await command.handler(tx, ctx, args);
+        written.resolve(undefined);
+        // Hold the edit open until Postgres sees the reminder blocked by it.
+        const waiting = async () => {
+          const { rows } = await tx.execute(sql`
+            select mode from pg_locks where locktype = 'advisory' and not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiting, { timeout: 5000 }).toEqual([{ mode }]);
+        return result;
+      },
+    });
+    await Promise.all([
+      tick(now, false, () => {
+        planned.resolve(undefined);
+        return written.promise;
+      }),
+      planned.promise.then(() => runCommand(pool, ctx, held, input)),
+    ]);
+  }
   return {
     create,
     readRuns,
     replay,
     occurrences,
     tick,
+    tickDuringEdit,
     capture: worker.capture,
   };
 }
@@ -231,29 +268,125 @@ dbTest(
 );
 
 dbTest(
-  'invariant 22: extending an event past midnight into approved leave invalidates the plan before commit',
+  'invariant 22: both production lists omit only the recipient’s leave marks visible at fire time',
   async ({ freshDb }) => {
     const f = await setupNotifications(freshDb);
-    const { create, replay, tick, readRuns } = await setup(f);
+    const { create, replay } = await setup(f);
+    const firesAt = first.subtract({ hours: 24 }); // Sunday at 19:00 in New York
+    const audience = {
+      version: 1,
+      root: { kind: 'people', ids: ids.slice(0, 2) },
+    };
+    const recurring = await create(
+      'Weekly list',
+      { ...weekly, cadence: { weekdays: [7], time: '19:00' } },
+      { audience },
+      '{% for e in context_production.events %}{{ e.title }};{% endfor %}',
+    );
+    const lifecycle = await create(
+      'Welcome list',
+      { ...production, offsetMinutes: -1440 },
+      { audience },
+      '{% for e in production.events %}{{ e.title }};{% endfor %}',
+    );
+    // Only the second rehearsal is covered. The first has a real mark.
+    const markAt = (at: Temporal.Instant) =>
+      asTenant(f.client, ORG_A, async () => {
+        const values = [at.toString(), ORG_A, ORG_A_LEAVES.linApproved];
+        await f.client.query(
+          'update leave set starts_on=ends_on, approved_at=$1 where org_id=$2 and id=$3',
+          values,
+        );
+        await f.client.query(
+          'update attendance set recorded_at=$1 where org_id=$2 and leave_id=$3',
+          values,
+        );
+      });
+    const all =
+      'Synthetic rehearsal 1;Synthetic rehearsal 2;Synthetic retreat;Synthetic workshop weekend;Synthetic rehearsal 4;Synthetic concert;';
+    const check = async (lin: string) => {
+      for (const rule of [recurring, lifecycle]) {
+        expect((await replay(rule, firesAt)).planned).toMatchObject([
+          { orgPersonId: ids[0], mail: { text: lin } },
+          { orgPersonId: ids[1], mail: { text: all } },
+        ]);
+      }
+    };
+    await markAt(firesAt);
+    await check(all.replace('Synthetic rehearsal 2;', ''));
+    await markAt(firesAt.add({ microseconds: 1 }));
+    await check(all);
+  },
+);
+
+dbTest(
+  'recurring preview sees all committed answers live and only answers recorded by the pinned instant in time travel',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    await seedLeave(f.client);
+    const [lin, alto] = ORG_A_PEOPLE;
+    if (!lin || !alto) throw new Error('Missing recipients');
+    // The RSVP, real mark and leave mark were all recorded after this clock reading.
+    const at = instant('2026-10-20T12:00:00Z');
+    const preview = (orgPersonId: string, pinned: boolean) => {
+      const ctx = {
+        ...f.ctx,
+        ...timeContext(new FixedClock(at), pinned ? { instant: at } : null),
+      };
+      return withReadTransaction(f.pool, ctx, (tx) =>
+        previewMessageTemplate(tx, ctx, {
+          orgPersonId,
+          contextProductionId: ORG_A_PRODUCTIONS.winter,
+          template: {
+            kind: 'recurring',
+            subject:
+              '{% for e in context_production.events %}{{ e.title }};{% endfor %}',
+            body: '{% for e in recipient.unanswered_events %}{{ e.title }};{% endfor %}',
+          },
+        }),
+      );
+    };
+    const live = await preview(lin.id, false);
+    expect(live.subject).toContain('Synthetic rehearsal 1;Synthetic retreat');
+    expect(live.text).not.toContain('Synthetic rehearsal 2');
+    const past = await preview(lin.id, true);
+    expect(past.subject).toContain('Synthetic rehearsal 2');
+    expect(past.text).toContain('Synthetic rehearsal 2');
+    expect((await preview(alto.id, false)).text).not.toContain(
+      'Synthetic rehearsal 1',
+    );
+    expect((await preview(alto.id, true)).text).toContain(
+      'Synthetic rehearsal 1',
+    );
+  },
+);
+
+dbTest(
+  'invariant 22: a reminder waits for a concurrent extension past midnight into approved leave',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, replay, tick, tickDuringEdit, readRuns } = await setup(f);
     const rule = await create('Overnight', event, {
       audience: { version: 1, root: { kind: 'people', ids: [ids[0]] } },
     });
     const start = instant('2026-11-09T00:00:00Z');
     const midnight = instant('2026-11-09T05:00:00Z'); // Start of the approved leave in New York
     const firesAt = start.subtract({ hours: 24 });
-    const endAt = async (end: Temporal.Instant) => {
-      await runCommand(f.pool, f.ctx, updateEventCommand, {
-        eventId: ORG_A_EVENTS.winter.rehearsal1,
-        timing: {
-          allDay: false,
-          startsAt: start.toString(),
-          endsAt: end.toString(),
-        },
-      });
-    };
-    await endAt(midnight);
+    const endAt = (end: Temporal.Instant) => ({
+      eventId: ORG_A_EVENTS.winter.rehearsal1,
+      timing: {
+        allDay: false,
+        startsAt: start.toString(),
+        endsAt: end.toString(),
+      },
+    });
+    await runCommand(f.pool, f.ctx, updateEventCommand, endAt(midnight));
     expect((await replay(rule, firesAt)).planned).toHaveLength(1);
-    await tick(firesAt, false, () => endAt(midnight.add({ microseconds: 1 })));
+    await tickDuringEdit(
+      firesAt,
+      updateEventCommand,
+      endAt(midnight.add({ microseconds: 1 })),
+    );
     expect(await readRuns()).toEqual([]);
     expect((await f.read()).notifications).toEqual([]);
     expect(await f.jobs()).toEqual([]);
@@ -269,7 +402,7 @@ dbTest(
   'an event reminder waits for a concurrent production move and replans for the new roster only',
   async ({ freshDb }) => {
     const f = await setupNotifications(freshDb);
-    const { create, replay, tick, readRuns } = await setup(f);
+    const { create, replay, tick, tickDuringEdit, readRuns } = await setup(f);
     const eventId = ORG_A_EVENTS.winter.rehearsal1;
     const firesAt = first.subtract({ hours: 24 });
     const rule = await create(
@@ -298,39 +431,12 @@ dbTest(
       { orgPersonId: ids[1], mail: { text: 'Synthetic Winter Concert' } },
     ]);
 
-    const planned = Promise.withResolvers<undefined>();
-    const moved = Promise.withResolvers<undefined>();
-    const move = defineCommand({
-      ...updateEventCommand,
-      async handler(tx, ctx, input) {
-        const result = await updateEventCommand.handler(tx, ctx, input);
-        moved.resolve(undefined);
-        // Keep the move uncommitted until the reminder is waiting on its lock.
-        const waiting = async () => {
-          const { rows } = await tx.execute(sql`
-            select mode from pg_locks where locktype = 'advisory' and not granted
-              and pg_backend_pid() = any(pg_blocking_pids(pid))
-          `);
-          return rows;
-        };
-        await expect
-          .poll(waiting, { timeout: 5000 })
-          .toEqual([{ mode: 'ShareLock' }]);
-        return result;
-      },
-    });
-    await Promise.all([
-      tick(firesAt, false, () => {
-        planned.resolve(undefined);
-        return moved.promise;
-      }),
-      planned.promise.then(() =>
-        runCommand(f.pool, f.ctx, move, {
-          eventId,
-          productionId: ORG_A_PRODUCTIONS.spring,
-        }),
-      ),
-    ]);
+    await tickDuringEdit(
+      firesAt,
+      updateEventCommand,
+      { eventId, productionId: ORG_A_PRODUCTIONS.spring },
+      'ShareLock',
+    );
     expect(await readRuns()).toEqual([]);
     expect((await f.read()).notifications).toEqual([]);
     expect(await f.jobs()).toEqual([]);
@@ -351,10 +457,10 @@ dbTest(
 );
 
 dbTest(
-  'a replacement first event with identical times invalidates the production reminder before commit',
+  'a production reminder waits for cancellation of its first event even with an identical replacement time',
   async ({ freshDb }) => {
     const f = await setupNotifications(freshDb);
-    const { create, replay, tick, readRuns } = await setup(f);
+    const { create, replay, tick, tickDuringEdit, readRuns } = await setup(f);
     const rule = await create(
       'First rehearsal',
       { ...production, offsetMinutes: -1440 },
@@ -374,11 +480,9 @@ dbTest(
     expect((await replay(rule, firesAt)).planned[0]?.mail?.text).toBe(
       'Synthetic rehearsal 1',
     );
-    await tick(firesAt, false, async () => {
-      await runCommand(f.pool, f.ctx, setEventStatusCommand, {
-        eventId: winter.rehearsal1,
-        status: 'cancelled',
-      });
+    await tickDuringEdit(firesAt, setEventStatusCommand, {
+      eventId: winter.rehearsal1,
+      status: 'cancelled',
     });
     expect(await readRuns()).toEqual([]);
     expect(await f.jobs()).toEqual([]);
@@ -386,6 +490,40 @@ dbTest(
     expect((await f.read()).notifications).toMatchObject([
       { email: { text: 'Synthetic rehearsal 2' } },
     ]);
+  },
+);
+
+dbTest(
+  'an event reminder waits for production cancellation and leaves no run or delivery',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, replay, tickDuringEdit, readRuns } = await setup(f);
+    const rule = await create('Cancellation', event);
+    const firesAt = first.subtract({ hours: 24 });
+    expect((await replay(rule, firesAt)).planned.length).toBeGreaterThan(0);
+    await tickDuringEdit(firesAt, transitionProductionCommand, {
+      productionId: ORG_A_PRODUCTIONS.winter.toUpperCase(),
+      to: 'cancelled',
+    });
+    expect(await readRuns()).toEqual([]);
+    expect((await f.read()).notifications).toEqual([]);
+    expect(await f.jobs()).toEqual([]);
+  },
+);
+
+dbTest(
+  'a production reminder waits when a different event becomes first',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, tickDuringEdit, readRuns } = await setup(f);
+    await create('Earlier rehearsal', { ...production, offsetMinutes: -1440 });
+    await tickDuringEdit(first.subtract({ hours: 24 }), setEventStatusCommand, {
+      eventId: ORG_A_EVENTS.winter.cancelledRehearsal,
+      status: 'scheduled',
+    });
+    expect(await readRuns()).toEqual([]);
+    expect((await f.read()).notifications).toEqual([]);
+    expect(await f.jobs()).toEqual([]);
   },
 );
 
@@ -722,6 +860,43 @@ dbTest(
       (await f.read()).notifications.some((r) => r.originId === broken.id),
     ).toBe(false);
     expect(capture.text().match(/reminder planning failed/g)).toHaveLength(1);
+  },
+);
+
+dbTest(
+  'NUL and lone surrogates fail during planning and a later rule still sends on the same tick',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, tick, readRuns } = await setup(f);
+    const broken = [];
+    for (const [time, body] of [
+      ['07:28', '{{ "\\u0000" }}'],
+      ['07:29', '{{ "\\ud800" }}'],
+    ] as const) {
+      const rule = await create(
+        time,
+        { ...weekly, cadence: { weekdays: [2], time } },
+        {},
+        body,
+      );
+      broken.push({
+        ruleId: rule.id,
+        outcome: 'failed',
+        errorKind: 'plan_error',
+        recipientCount: 0,
+      });
+    }
+    const healthy = await create('Healthy', weekly);
+    await tick(tuesday);
+    expect(await readRuns()).toMatchObject([
+      ...broken,
+      { ruleId: healthy.id, outcome: 'sent' },
+    ]);
+    const { notifications, deliveries } = await f.read();
+    expect(deliveries.length).toBeGreaterThan(0);
+    expect(new Set(notifications.map((row) => row.originId))).toEqual(
+      new Set([healthy.id]),
+    );
   },
 );
 

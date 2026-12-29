@@ -35,6 +35,7 @@ import {
   findEventType,
   findProduction,
   lockEventProduction,
+  lockReminderSchedule,
   orgTimeZone,
   resolveTiming,
   type ResolvedTiming,
@@ -58,7 +59,10 @@ export async function createEvent(
   const orgId = tenantOf(ctx);
   const productionId = input.productionId ?? null;
   await findEventType(tx, orgId, input.eventTypeId);
-  if (productionId !== null) await findProduction(tx, orgId, productionId);
+  if (productionId !== null) {
+    await findProduction(tx, orgId, productionId);
+    await lockReminderSchedule(tx, orgId, productionId, 'shared');
+  }
   const timing = await resolveTiming(input.timing, orgTimeZone(tx));
   const custom =
     input.custom === undefined
@@ -169,6 +173,8 @@ export async function updateEvent(
   // order as scoped commands, including a combined move and timing edit.
   if (input.productionId !== undefined) {
     await lockEventProduction(tx, orgId, input.eventId, 'exclusive');
+  } else if (input.timing !== undefined || input.eventTypeId !== undefined) {
+    await lockEventProduction(tx, orgId, input.eventId, 'shared');
   }
   if (input.timing !== undefined) {
     // Serialize replacements before findEvent so its snapshot includes the previous writer's
@@ -267,6 +273,17 @@ export async function updateEvent(
   const scheduleChanged = SCHEDULE_FIELDS.some((name) => names.has(name));
   if (changed.length === 0) return { changed, scheduleChanged };
   if (scheduleChanged) set.scheduleChangedAt = ctx.now;
+  if (
+    scheduleChanged ||
+    names.has('production_id') ||
+    names.has('event_type_id')
+  ) {
+    const schedules = [current.productionId ?? current.id];
+    if (names.has('production_id') && productionId)
+      schedules.push(productionId);
+    for (const id of schedules.sort())
+      await lockReminderSchedule(tx, orgId, id, 'shared');
+  }
   await tx
     .update(event)
     .set(set)
@@ -302,6 +319,7 @@ export async function setEventStatus(
   input: SetEventStatusInput,
 ): Promise<{ changed: boolean }> {
   const orgId = tenantOf(ctx);
+  await lockEventProduction(tx, orgId, input.eventId, 'shared');
   // Lock before findEvent so it sees the preceding status change after waiting.
   // A row lock would assign a transaction ID even on a repeat (invariant 41).
   const key = `tactus.event.status:${orgId.toLowerCase()}:${input.eventId.toLowerCase()}`;
@@ -311,7 +329,12 @@ export async function setEventStatus(
   const current = await findEvent(tx, orgId, input.eventId);
   const from = current.status as EventStatus;
   if (from === input.status) return { changed: false };
-  // A production move can commit while this update waits for the event row.
+  await lockReminderSchedule(
+    tx,
+    orgId,
+    current.productionId ?? current.id,
+    'shared',
+  );
   const [updated] = await tx
     .update(event)
     .set({ status: input.status })

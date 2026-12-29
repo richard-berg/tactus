@@ -78,6 +78,11 @@ Version 1 of each catalog includes `org.name`, `recipient.first_name`,
 `production.*`, including the first event, performance and ordered list of
 non-cancelled events. For `recurring` those fields use `context_production.*`
 and are present only if a context production is selected.
+Both `production.events` and `context_production.events` omit events with a
+visible leave mark for the recipient. The first event and performance still
+refer to the whole production. Live previews and test sends use committed
+RSVPs and marks. Historical previews use the selected instant and reminder
+runs use the fire instant.
 
 To add a field, declare its path, type, description, classification and source
 columns in `src/templates/catalogs`. List items use relative paths. Computed
@@ -183,9 +188,11 @@ cutoff. Relative rules record the subject key and missed fire time in
 `reminder_skip` so even a later insertion with an earlier fire time gets
 counted. A skipped subject can still run if it moves to a future time.
 A unique key prevents another run after a reschedule, a retry or a concurrent
-tick. Before committing, the worker rechecks the rule revision and the
-subject event's ID, production, start and end. A move to another production
-or to standalone invalidates the planned audience even if the times match.
+tick. Before committing, the worker rechecks the rule revision. For relative
+reminders it waits for schedule edits to the production or standalone event,
+then rechecks subject eligibility, event ID, production, start and end under
+lock. A move to another production or to standalone invalidates the planned
+audience even if the times match.
 A later tick can replan within the window. The worker commits notifications,
 deliveries, jobs and the completed run together. Empty runs record `nothing_to_send`.
 Planning errors produce a terminal `failed` run with a fixed error code.
