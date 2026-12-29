@@ -31,7 +31,10 @@ import { defineWriter, type EntityWriter } from '../framework/index.ts';
 
 type Written = Awaited<ReturnType<EntityWriter<unknown>['write']>>;
 
-function updated(id: string, { changed }: { changed: string[] }): Written {
+export function updated(
+  id: string,
+  { changed }: { changed: string[] },
+): Written {
   return {
     id,
     outcome: changed.length ? 'updated' : 'unchanged',
@@ -51,7 +54,7 @@ const validDuring = z
     ({ from, to }) => to === null || Temporal.Instant.compare(from, to) < 0,
   );
 
-const history = z.strictObject({ validDuring });
+export const history = z.strictObject({ validDuring });
 const person = { orgPersonId: z.uuid() };
 const ensemble = { ensembleId: z.uuid() };
 const sectionRefs = z.strictObject({
@@ -66,14 +69,17 @@ const assignmentRefs = z.strictObject({
 const membershipRefs = z.strictObject({ ...person, groupId: z.uuid() });
 const holderRefs = z.strictObject({ ...person, positionId: z.uuid() });
 
-function resolve<T>(schema: z.ZodType<T>, refs: Record<string, string>): T {
+export function resolve<T>(
+  schema: z.ZodType<T>,
+  refs: Record<string, string>,
+): T {
   const parsed = schema.safeParse(refs);
   if (!parsed.success)
     throw new CommandRejected('commit_conflict', { status: 409 });
   return parsed.data;
 }
 
-function recorded(
+export function recorded(
   id: string,
   existingId: string | undefined,
   unchanged?: true,

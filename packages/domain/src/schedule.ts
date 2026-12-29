@@ -131,6 +131,14 @@ export function productionTransition(
   };
 }
 
+/** The in-memory twin of effectiveWeight() in @tactus/db, for events in an import preview. */
+export function effectiveWeight(
+  event: { weightOverride: string | null },
+  eventType: { defaultWeight: string },
+): string {
+  return event.weightOverride ?? eventType.defaultWeight;
+}
+
 /** The first non-NULL of the event's override, its production's override, and its type's default. */
 export function effectiveInvitationMode(sources: {
   event: { invitationModeOverride: InvitationMode | null };

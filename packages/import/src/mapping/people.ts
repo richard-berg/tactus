@@ -33,7 +33,7 @@ export function required<T>(value: T | undefined): T {
   return value;
 }
 
-function accountKey(sourceId: string, accountId: string): ExternalKey {
+export function accountKey(sourceId: string, accountId: string): ExternalKey {
   return { sourceId, type: 'cg.account', id: accountId };
 }
 

@@ -33,6 +33,8 @@ export interface ExternalRefTarget {
   readonly createdAsAlias?: boolean;
   /** This was the last committed primary key of the retained person. */
   readonly personPrimary?: boolean;
+  /** A bound event may have been cancelled since the schedule batch committed. */
+  readonly eventCancelled?: true;
 }
 
 export interface ExternalRefLookup {

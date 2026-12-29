@@ -19,6 +19,7 @@ import { SetRosterStateInput, type RosterCategory } from '@tactus/domain';
 import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
+import { prepareCorrection } from '../import/history.ts';
 import { changeRosterState } from '../permissions/schedule.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findProduction } from '../schedule/shared.ts';
@@ -195,6 +196,8 @@ export interface RecordRosterHistoryInput {
   rosterStateDefId: string;
   /** Such as `seasonRange()` of an imported season, open-ended (#132). */
   validDuring: InstantRange;
+  /** The same person, production and state previously bound by import.commit_batch. */
+  existingId?: string | undefined;
 }
 
 /**
@@ -207,7 +210,7 @@ export async function recordRosterHistory(
   tx: CommandTx,
   ctx: HandlerContext,
   input: RecordRosterHistoryInput,
-): Promise<{ rosterEntryId: string }> {
+): Promise<{ rosterEntryId: string; unchanged?: true }> {
   const key: Key = {
     orgId: tenantOf(ctx),
     orgPersonId: input.orgPersonId,
@@ -216,7 +219,21 @@ export async function recordRosterHistory(
   const from = truncateInstant(input.validDuring.from);
   await checkAndLockEntryKey(tx, key);
   const to = await lockRosterState(tx, key.orgId, input.rosterStateDefId);
-  const rosterEntryId = uuidv7(ctx.clock);
+  if (
+    input.existingId !== undefined &&
+    (await prepareCorrection(
+      tx,
+      ctx,
+      rosterEntry,
+      input.existingId,
+      input.validDuring,
+      eq(rosterEntry.orgPersonId, input.orgPersonId),
+      eq(rosterEntry.productionId, input.productionId),
+      eq(rosterEntry.rosterStateDefId, input.rosterStateDefId),
+    )) === 'unchanged'
+  )
+    return { rosterEntryId: input.existingId, unchanged: true };
+  const rosterEntryId = input.existingId ?? uuidv7(ctx.clock);
   await openFact(tx, rosterEntry, {
     ...key,
     id: rosterEntryId,
