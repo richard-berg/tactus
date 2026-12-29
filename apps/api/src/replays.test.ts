@@ -498,13 +498,20 @@ dbTest(
       { intended_recipients: ['linked@example.test'] },
     ]);
     const target = { ...(await rule(relative)), subject: event };
-    expect(await replay(target)).toMatchObject({
+    const result = await replay(target);
+    expect(result).toMatchObject({
       recipientCount: 2,
       noAddress: 1,
       suppressed: { leave: 1, cap: 0 },
     });
+    const rows = (await f.captured()).filter(
+      (row) => row['origin_id'] === target.id,
+    );
+    expect(rows).toHaveLength(2);
+    // The fixed clock gives both UUIDs the same timestamp. Only the response
+    // guarantees plan order.
     expect(
-      (await f.captured()).filter((row) => row['origin_id'] === target.id),
+      result.capturedMailIds.map((id) => rows.find((row) => row['id'] === id)),
     ).toMatchObject([
       { intended_recipients: ['alto@example.test'] },
       { intended_recipients: ['tenor@example.test'] },
