@@ -91,11 +91,13 @@ export async function findEvent(
   tx: CommandTx,
   orgId: string,
   eventId: string,
+  lock?: 'share',
 ): Promise<typeof event.$inferSelect> {
-  const [row] = await tx
+  const query = tx
     .select()
     .from(event)
     .where(and(eq(event.orgId, orgId), eq(event.id, eventId)));
+  const [row] = await (lock ? query.for(lock) : query);
   if (!row) throw new CommandNotFound();
   return row;
 }

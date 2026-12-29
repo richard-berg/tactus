@@ -821,7 +821,7 @@ for (const { credit, outcome } of [
 }
 
 dbTest(
-  'rescheduling can read the configured leave value while an import retries definitions and waits to mark the event',
+  'rescheduling can read the leave value while a waiting import records the mark at the new event end',
   async ({ freshDb }) => {
     const f = await peopleFixture(freshDb, undefined, {
       ...mapping,
@@ -844,6 +844,8 @@ dbTest(
         .from(event)
         .where(and(eq(event.orgId, ORG_A), eq(event.title, 'Week 1'))),
     );
+    const eventId = required(target).id;
+    const endsAt = '2026-09-01T20:00:00Z';
     const moved = Promise.withResolvers<undefined>();
     const reschedule = defineCommand({
       ...updateEventCommand,
@@ -862,11 +864,11 @@ dbTest(
     });
     const [update, counts] = await Promise.all([
       runCommand(freshDb.appPool(), adminContext(f), reschedule, {
-        eventId: required(target).id,
+        eventId,
         timing: {
           allDay: false,
           startsAt: '2026-09-01T18:00:00Z',
-          endsAt: '2026-09-01T20:00:00Z',
+          endsAt,
         },
       }),
       moved.promise.then(() =>
@@ -883,6 +885,15 @@ dbTest(
     expect(update.scheduleChanged).toBe(true);
     expect(counts.entities.attendance_value_def?.unchanged).toBe(5);
     expect(counts.entities.attendance?.created).toBe(5);
+    const [mark] = await asTenant(client, ORG_A, () =>
+      db
+        .select({ recordedAt: attendance.recordedAt })
+        .from(attendance)
+        .where(
+          and(eq(attendance.orgId, ORG_A), eq(attendance.eventId, eventId)),
+        ),
+    );
+    expect(mark?.recordedAt.toString()).toBe(endsAt);
   },
 );
 

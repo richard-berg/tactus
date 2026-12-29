@@ -28,8 +28,13 @@ const { attendance, event, leave } = schema;
  * (`event_not_attendance_tracked`, invariant 5) and it mustn't be cancelled (`event_cancelled`,
  * invariant 19). Both 409; another org's event is `CommandNotFound`.
  */
-async function markableEvent(tx: CommandTx, orgId: string, eventId: string) {
-  const target = await findEvent(tx, orgId, eventId);
+async function markableEvent(
+  tx: CommandTx,
+  orgId: string,
+  eventId: string,
+  lock?: 'share',
+) {
+  const target = await findEvent(tx, orgId, eventId, lock);
   const type = await findEventType(tx, orgId, target.eventTypeId);
   if (!type.tracksAttendance) {
     throw new CommandRejected('event_not_attendance_tracked', { status: 409 });
@@ -40,17 +45,21 @@ async function markableEvent(tx: CommandTx, orgId: string, eventId: string) {
   return target;
 }
 
-interface MarkWrite {
+type MarkWrite = {
   orgId: string;
   orgPersonId: string;
   eventId: string;
   attendanceValueDefId: string;
-  source: AttendanceSource;
   attendanceNote: string | null;
-  recordedAt: Temporal.Instant;
   /** The leave writing a leave mark; `null` for every other source. */
   leaveId: string | null;
-}
+} & (
+  | { source: 'import' }
+  | {
+      source: Exclude<AttendanceSource, 'import'>;
+      recordedAt: Temporal.Instant;
+    }
+);
 
 type MarkRow = typeof attendance.$inferSelect;
 
@@ -80,14 +89,17 @@ async function writeMark(
     eq(attendance.orgPersonId, write.orgPersonId),
     eq(attendance.eventId, write.eventId),
   );
-  const same = (row: MarkRow) =>
+  const sameValue = (row: MarkRow) =>
     row.attendanceValueDefId === write.attendanceValueDefId &&
     row.attendanceNote === write.attendanceNote &&
     row.source === write.source &&
-    row.leaveId === write.leaveId &&
-    row.recordedAt.equals(write.recordedAt);
+    row.leaveId === write.leaveId;
   const ids = { orgPersonId: write.orgPersonId, eventId: write.eventId };
-  const recordedAt = write.recordedAt.toString();
+  const recordingTime = async (lock?: 'share') => {
+    if (write.source !== 'import') return write.recordedAt;
+    const target = await markableEvent(tx, write.orgId, write.eventId, lock);
+    return clampRecordedAt(ctx, target.endsAt.toString());
+  };
   const superseded = async (): Promise<WriteOutcome> => {
     await tx.emit({
       type: 'attendance.write_superseded',
@@ -124,11 +136,20 @@ async function writeMark(
   }
   // Read without a lock first: an exact repeat must not take one (invariant 41).
   const [existing] = await tx.select().from(attendance).where(where);
-  if (existing && same(existing)) return 'unchanged';
+  if (
+    existing &&
+    sameValue(existing) &&
+    existing.recordedAt.equals(await recordingTime())
+  )
+    return 'unchanged';
+  // A reschedule may have been in progress during the no-op check. Imports
+  // must see the committed event end before timestamping or comparing marks.
+  const at = await recordingTime('share');
+  const recordedAt = at.toString();
   if (existing && !mayReplace(existing)) return superseded();
-  // Rescheduling holds the event before touching marks. Take the guard's event
-  // lock in the same order. A first real insert already does so in its BEFORE trigger.
-  if (existing || write.leaveId !== null) {
+  // Imports already hold the event. Other first real inserts lock it in the
+  // BEFORE trigger. Replacements and leave writes need it before the mark.
+  if (write.source !== 'import' && (existing || write.leaveId !== null)) {
     await tx
       .select({ id: event.id })
       .from(event)
@@ -168,7 +189,7 @@ async function writeMark(
         attendanceValueDefId: write.attendanceValueDefId,
         source: write.source,
         attendanceNote: write.attendanceNote,
-        recordedAt: write.recordedAt,
+        recordedAt: at,
         leaveId: write.leaveId,
       })
       .onConflictDoNothing()
@@ -176,16 +197,20 @@ async function writeMark(
     if (inserted.length > 0) return recorded(null);
     [current] = await lockMark();
   }
-  if (same(current)) return 'unchanged';
+  if (sameValue(current) && current.recordedAt.equals(at)) return 'unchanged';
   if (!mayReplace(current)) return superseded();
-  if (resolveWrite(current, write) === 'superseded') return superseded();
+  if (
+    resolveWrite(current, { source: write.source, recordedAt: at }) ===
+    'superseded'
+  )
+    return superseded();
   await tx
     .update(attendance)
     .set({
       attendanceValueDefId: write.attendanceValueDefId,
       source: write.source,
       attendanceNote: write.attendanceNote,
-      recordedAt: write.recordedAt,
+      recordedAt: at,
       leaveId: write.leaveId,
     })
     .where(where);
@@ -245,7 +270,6 @@ export async function importAttendance(
   input: ImportAttendanceInput,
 ): Promise<{ outcome: WriteOutcome }> {
   const orgId = tenantOf(ctx);
-  const target = await markableEvent(tx, orgId, input.eventId);
   await requireOrgPerson(tx, orgId, input.orgPersonId);
   await findAttendanceValueDef(tx, orgId, input.attendanceValueDefId);
   const outcome = await writeMark(tx, ctx, {
@@ -255,7 +279,6 @@ export async function importAttendance(
     attendanceValueDefId: input.attendanceValueDefId,
     source: 'import',
     attendanceNote: input.attendanceNote ?? null,
-    recordedAt: clampRecordedAt(ctx, target.endsAt.toString()),
     leaveId: null,
   });
   return { outcome };
