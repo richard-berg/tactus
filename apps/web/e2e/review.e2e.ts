@@ -171,6 +171,60 @@ function unmatchedFixture() {
   return { item, person: item.proposal.value };
 }
 
+test('a blocking email match defaults to different people and keeps a prior manual link', async ({
+  page,
+}) => {
+  const email = reviews().find((row) => row.kind === 'identity.email_match');
+  const target = clusters(2)[1];
+  if (email?.proposal.kind !== 'identity.email_match' || !target)
+    throw new Error('Missing email match fixture');
+  email.proposal.value.right.displayName = 'River Example';
+  email.blocking = true;
+  email.status = 'pending';
+  email.defaultValue = { kind: 'identity.email_match', value: 'different' };
+  const { item, person } = unmatchedFixture();
+  person.displayName = email.proposal.value.left.displayName;
+  item.status = 'decided';
+  item.decidedValue = {
+    kind: 'identity.unmatched',
+    value: {
+      action: 'link',
+      clusterKey: target.clusterKey,
+      clusterRevision: target.clusterRevision,
+    },
+  };
+  const state = await open(page, 'people', [item, email]);
+  state.clusters = [target];
+  const match = card(page, 'Matching email');
+  await expect(match).toContainText('Needs a decision');
+  await expect(match.getByText('sky@example.test')).toHaveCount(2);
+  await expect(button(match, 'Different people')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(button(match, 'Same person')).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+  await inspect(page, 'email-blocking');
+  await button(page, 'Accept suggestions for all 1').click();
+  await expect(match).toContainText('Decided');
+  expect(state.batches).toEqual([
+    [
+      {
+        reviewItemId: email.id,
+        value: { kind: 'identity.email_match', value: 'different' },
+      },
+    ],
+  ]);
+  await page.getByRole('tab', { name: 'Not matched 1' }).click();
+  await expand(page);
+  await expect(card(page, 'Unmatched people')).toContainText(
+    'Linked to Ash Example',
+  );
+  await inspect(page, 'email-link-kept');
+});
+
 test('an unmatched record links by keyboard across directory pages, replays and resets without persisting the search', async ({
   page,
 }) => {
@@ -694,6 +748,38 @@ test('an older production preview distinguishes missing details from an empty ev
   await inspect(page, 'production-legacy');
 });
 
+test('Enter in an audition name keeps focus on Save decision throughout remapping', async ({
+  page,
+}) => {
+  const state = await open(
+    page,
+    'values',
+    reviews().filter((item) => item.kind === 'auditions.result_label'),
+  );
+  state.holdMapping = true;
+  const result = card(page, 'Audition results');
+  const name = result.getByRole('textbox', { name: 'Name' });
+  const save = button(result, 'Save decision');
+  await name.fill('Shortlisted');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => state.batches.length).toBe(1);
+  await expect(name).toBeDisabled();
+  await expect(save).toBeFocused();
+  state.holdMapping = false;
+  state.runs = [preview(state.reviews)];
+  await page.clock.fastForward(2100);
+  await expect(result).toContainText('Decided');
+  await expect(name).toBeEnabled();
+  await expect(name).toHaveValue('Shortlisted');
+  await expect(save).toBeFocused();
+  await expect(save).toBeInViewport();
+  expect(state.batches[0]?.[0]?.value).toEqual({
+    kind: 'auditions.result_label',
+    value: { name: 'Shortlisted', category: 'scheduled' },
+  });
+  await inspect(page, 'values-keyboard');
+});
+
 test('generic editors use schema widgets and replay shows stored choices and reset', async ({
   page,
 }) => {
@@ -833,6 +919,61 @@ test('a run poll refreshes decisions when another admin finishes mapping between
   await inspect(page, 'other-admin');
 });
 
+test('a removed decision target shows a page alert at zero pending and a new save clears it', async ({
+  page,
+  problems,
+}) => {
+  const [removed, retained] = many(2);
+  if (!removed || retained?.defaultValue.kind !== 'identity.link')
+    throw new Error('Missing review pair');
+  retained.status = 'decided';
+  retained.decidedValue = retained.defaultValue;
+  const state = await open(page, 'people', [removed, retained]);
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 404 /,
+  );
+  await page.route(
+    '**/decisions',
+    async (route) => {
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().postDataJSON()).toMatchObject({
+        decisions: [{ reviewItemId: removed.id }],
+      });
+      state.reviews = [retained];
+      state.runs = [preview(state.reviews)];
+      await route.fulfill({
+        status: 404,
+        contentType: 'application/problem+json',
+        json: problem(404, 'not-found'),
+      });
+    },
+    { times: 1 },
+  );
+  const main = page.locator('main');
+  await button(
+    card(page, 'Same name').filter({ hasText: 'Singer Example 1' }),
+    'Different people',
+  ).click();
+  await expect(main).not.toContainText('Singer Example 1');
+  await expect(page.getByRole('link', { name: 'People 0' })).toBeVisible();
+  await expect(main.getByRole('alert')).toHaveText('We couldn’t find that.');
+  await expect(main).not.toContainText('Untrusted');
+  await expect(main).not.toContainText('All decisions complete');
+  await inspect(page, 'removed-target');
+  await button(card(page, 'Same name'), 'Different people').click();
+  await expect(main).toContainText('All decisions complete');
+  await expect(main.getByRole('alert')).toHaveCount(0);
+  expect(state.batches).toEqual([
+    [
+      {
+        reviewItemId: retained.id,
+        value: { kind: 'identity.link', value: 'different' },
+      },
+    ],
+  ]);
+  await inspect(page, 'save-recovered');
+});
+
 test('a lost decision response refreshes even if counts stayed the same and never retries', async ({
   page,
   problems,
@@ -858,6 +999,9 @@ test('a lost decision response refreshes even if counts stayed the same and neve
     'Couldn’t reach the server',
   );
   await expect(different).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('main')).not.toContainText(
+    'All decisions complete',
+  );
   expect(posts).toBe(1);
   await inspect(page, 'uncertain-save');
 });

@@ -52,7 +52,13 @@ export function ReviewPage() {
   const pending = suggestions(items);
   const open = run.data.status === 'awaiting_review' || updating;
   const ready =
-    Boolean(list.data) && !updating && open && !pendingCount(run.data);
+    Boolean(list.data) &&
+    !updating &&
+    open &&
+    !failure &&
+    !pendingCount(run.data);
+  // A concurrent remap can remove the card that would show this error.
+  const inline = target && open && items.some((item) => item.id === target);
   function change(item: ReviewItem, value: Decision) {
     // Structural sharing retains unchanged items across refetches. Never
     // apply an old draft to a replacement proposal or a new saved choice.
@@ -132,7 +138,7 @@ export function ReviewPage() {
                 </p>
               )}
             </div>
-            {!target && <CommandError failure={failure} />}
+            {!inline && <CommandError failure={failure} />}
             <EditorContext value={{ ...review, drafts, change }}>
               {!open ? (
                 <p>

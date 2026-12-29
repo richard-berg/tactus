@@ -219,6 +219,9 @@ export function ReviewItemEditor({ item }: { item: ReviewItem }) {
           autoComplete="off"
           onSubmit={(event) => {
             event.preventDefault();
+            if (locked) return;
+            // Enter can submit from a field that becomes disabled during remapping.
+            event.nativeEvent.submitter?.focus();
             submit([{ reviewItemId: item.id, value: selected }]);
           }}
         >
