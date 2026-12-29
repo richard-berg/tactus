@@ -27,6 +27,19 @@ export const RSVP_PROJECTED_CREDIT = { no: '0', partial: '0.5' } as const;
 /** The most steps a ladder holds; `attendance_policy.configure` refuses more (`too_many_steps`). */
 export const MAX_ESCALATION_STEPS = 10;
 
+/** R3: at counted events an expected person without a mark is absent once the event ends. */
+export function isUnmarked({
+  expected,
+  past,
+  marked,
+}: {
+  expected: boolean;
+  past: boolean;
+  marked: boolean;
+}): boolean {
+  return expected && past && !marked;
+}
+
 /** Decision 5: the credit `rsvpValue` projects, or null when it projects nothing. */
 export function projectedCredit(rsvpValue: RsvpValue | null): string | null {
   if (rsvpValue === 'no' || rsvpValue === 'partial') {

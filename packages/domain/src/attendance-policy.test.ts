@@ -5,6 +5,7 @@ import {
   ATTENDANCE_POLICY_PRESETS,
   AttendancePolicyInput,
   isAtRisk,
+  isUnmarked,
   projectedCredit,
   stepFor,
 } from './attendance-policy.ts';
@@ -16,6 +17,14 @@ const STEPS = [
   { position: 2, threshold: '3' },
   { position: 3, threshold: '4.50' },
 ];
+
+test('only an expected person without a mark at a past event is unmarked', () => {
+  const absence = { expected: true, past: true, marked: false };
+  expect(isUnmarked(absence)).toBe(true);
+  expect(isUnmarked({ ...absence, expected: false })).toBe(false);
+  expect(isUnmarked({ ...absence, past: false })).toBe(false);
+  expect(isUnmarked({ ...absence, marked: true })).toBe(false);
+});
 
 describe('projectedCredit()', () => {
   test('no projects 0, partial 0.5, and nothing else projects', () => {
