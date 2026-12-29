@@ -16,6 +16,7 @@ export {
   createOrgCommand,
   CreateOrgInput,
   DEFAULT_ORG_SETTINGS,
+  lockLeaveSettings,
   updateOrg,
   updateOrgCommand,
   UpdateOrgInput,
