@@ -175,6 +175,54 @@ test('debrief follows event, section and policy data, renders guidance as text a
   );
 });
 
+test('apply and reset discard risk drafts even when the report settings stay the same', async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto(appUrl(selected));
+  const threshold = page.getByLabel('At-risk threshold');
+  const projected = page.getByLabel('Count projected absences');
+  const apply = button(page, 'Apply to this report');
+  const reset = button(page, 'Use policy settings');
+  async function expectPolicy() {
+    await expect(threshold).toHaveValue('3');
+    await expect(projected).toBeChecked();
+    await expect(threshold).toHaveAttribute('aria-invalid', 'false');
+    await expect(page.locator('#threshold-error')).toHaveCount(0);
+  }
+  await expectPolicy();
+
+  // Omitting the threshold leaves the effective policy at 3, including projections.
+  await threshold.clear();
+  const applied = page.waitForResponse('**/reports/rehearsal-debrief?*');
+  await apply.click();
+  const response = await applied;
+  expect(new URL(response.url()).searchParams.has('atRiskThreshold')).toBe(
+    false,
+  );
+  expect(await response.json()).toMatchObject({
+    production: { atRiskThreshold: '3', atRiskCountsProjected: true },
+  });
+  await expect(reset).toBeEnabled();
+  await expectPolicy();
+
+  await threshold.fill('9');
+  await projected.uncheck();
+  await reset.click();
+  await expect(reset).toHaveCount(0);
+  await expectPolicy();
+
+  await apply.click();
+  await expect(reset).toBeEnabled();
+  await threshold.fill('0');
+  await apply.click();
+  await expect(threshold).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#threshold-error')).toBeVisible();
+  await reset.click();
+  await expect(reset).toHaveCount(0);
+  await expectPolicy();
+});
+
 test('pre-rehearsal shows the API status counts, names and section colors', async ({
   page,
 }) => {

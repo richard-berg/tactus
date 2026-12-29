@@ -225,22 +225,34 @@ function RiskControls({
   active: boolean;
   busy: boolean;
 }) {
-  const [invalid, setInvalid] = useState(false);
+  const [draft, setDraft] = useState<{
+    threshold: string;
+    projected: boolean;
+    invalid: boolean;
+  }>();
+  const { threshold, projected, invalid } = draft ?? {
+    threshold: production.atRiskThreshold ?? '',
+    projected: production.atRiskCountsProjected,
+    invalid: false,
+  };
+  function submit(next: Overrides) {
+    // Follow the displayed report again even when the effective policy is unchanged.
+    setDraft(undefined);
+    apply(next);
+  }
   return (
     <form
       className="flex flex-wrap items-end gap-3 rounded-lg bg-surface p-4 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
-        const input = new FormData(e.currentTarget);
-        const field = input.get('threshold');
-        const threshold = typeof field === 'string' ? field.trim() : '';
-        if (threshold && !Threshold.safeParse(threshold).success) {
-          setInvalid(true);
+        const value = threshold.trim();
+        if (value && !Threshold.safeParse(value).success) {
+          setDraft({ threshold, projected, invalid: true });
           return;
         }
-        apply({
-          ...(threshold && { atRiskThreshold: threshold }),
-          countProjected: input.has('projected') ? 'true' : 'false',
+        submit({
+          ...(value && { atRiskThreshold: value }),
+          countProjected: projected ? 'true' : 'false',
         });
       }}
     >
@@ -248,13 +260,14 @@ function RiskControls({
         <FormattedMessage {...m.threshold} />
         <input
           className={inputStyle}
-          defaultValue={production.atRiskThreshold ?? ''}
+          value={threshold}
+          disabled={busy}
           name="threshold"
           inputMode="decimal"
           aria-invalid={invalid}
           aria-describedby={invalid ? 'threshold-error' : undefined}
-          onChange={() => {
-            setInvalid(false);
+          onChange={(e) => {
+            setDraft({ threshold: e.target.value, projected, invalid: false });
           }}
         />
       </label>
@@ -263,7 +276,11 @@ function RiskControls({
           type="checkbox"
           name="projected"
           className="size-5 accent-accent"
-          defaultChecked={production.atRiskCountsProjected}
+          checked={projected}
+          disabled={busy}
+          onChange={(e) => {
+            setDraft({ threshold, projected: e.target.checked, invalid });
+          }}
         />
         <FormattedMessage {...m.projected} />
       </label>
@@ -276,7 +293,7 @@ function RiskControls({
           variant="link"
           disabled={busy}
           onClick={() => {
-            apply({});
+            submit({});
           }}
         >
           <FormattedMessage {...m.reset} />
@@ -420,10 +437,6 @@ function SelectedDebrief({ eventId }: { eventId: string }) {
       <Attendance report={data} />
       <Outlook report={data}>
         <RiskControls
-          key={JSON.stringify([
-            production.atRiskThreshold,
-            production.atRiskCountsProjected,
-          ])}
           production={production}
           apply={apply}
           active={overrides.countProjected !== undefined}

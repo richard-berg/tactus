@@ -131,6 +131,9 @@ dbTest(
     }
     for (const patch of [
       { atRiskThreshold: '0' },
+      { name: 'Synthetic\u0000policy' },
+      { steps: [{ ...step, name: 'Synthetic\u0000step' }] },
+      { steps: [{ ...step, guidance: 'Synthetic\u0000guidance' }] },
       { steps: [{ ...step, threshold: 2 }] },
       { ensembleId: ORG_B_ENSEMBLES.chorus },
     ]) {

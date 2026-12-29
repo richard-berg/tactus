@@ -123,6 +123,17 @@ describe('AttendancePolicyInput', () => {
   const accepts = (patch: object) =>
     AttendancePolicyInput.safeParse({ ...ok, ...patch }).success;
 
+  test('names and guidance must be storable as PostgreSQL text', () => {
+    const text = 'Synthetic\u0000text';
+    const step = { threshold: '2', name: 'Step', guidance: '' };
+    expect(accepts({ name: text })).toBe(false);
+    expect(accepts({ steps: [{ ...step, name: text }] })).toBe(false);
+    expect(accepts({ steps: [{ ...step, guidance: text }] })).toBe(false);
+    expect(accepts({ steps: [{ ...step, guidance: 'First\nSecond' }] })).toBe(
+      true,
+    );
+  });
+
   test('bounds', () => {
     expect(accepts({})).toBe(true);
     expect(accepts({ name: '' })).toBe(false);

@@ -79,8 +79,11 @@ export function isAtRisk({
   return compareDecimals(points, threshold) >= 0;
 }
 
-const PolicyName = z
-  .string({ error: 'Invalid name' })
+// Reject NUL before either a command or an HTTP request reaches PostgreSQL text.
+const policyText = (error: string) =>
+  z.string({ error }).refine((value) => !value.includes('\u0000'), { error });
+
+const PolicyName = policyText('Invalid name')
   .trim()
   .min(1, { error: 'Invalid name' })
   .max(80, { error: 'Invalid name' });
@@ -89,9 +92,9 @@ const EscalationStep = z.object({
   threshold: Threshold,
   name: PolicyName,
   /** Org policy text, rendered escaped. It should name positions, not people. */
-  guidance: z
-    .string({ error: 'Invalid guidance' })
-    .max(2000, { error: 'Invalid guidance' }),
+  guidance: policyText('Invalid guidance').max(2000, {
+    error: 'Invalid guidance',
+  }),
 });
 
 const policyShape = {
