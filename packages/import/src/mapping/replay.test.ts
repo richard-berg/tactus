@@ -329,6 +329,116 @@ dbTest(
 );
 
 dbTest(
+  'reordering adjacent seasons changes contact and section chronology without changing the elected identity',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    const second = {
+      ...board,
+      boardId: '2',
+      name: 'Roster 2024-25',
+      seasonLabel: '2024-25',
+    };
+    const old = {
+      ...roster,
+      boardId: second.boardId,
+      itemId: '11',
+      name: 'Lin LINKED',
+      email: 'prior@example.test',
+    };
+    const singer = {
+      ...roster,
+      itemId: '12',
+      name: 'Jo Example',
+      email: 'jo@example.test',
+    };
+    async function snapshot() {
+      await accounts(f, [
+        {
+          ...account,
+          displayName: 'Jo Profile',
+          emails: [singer.email],
+          voicePart: 'Alto 1',
+        },
+      ]);
+      await monday(
+        f,
+        [
+          { ...roster, email: 'Linked@example.test' },
+          old,
+          singer,
+          { ...singer, boardId: second.boardId, itemId: '13' },
+        ],
+        [board, second],
+      );
+    }
+    await snapshot();
+    await f.map();
+    const link = await item(f, 'identity.link');
+    const season = await item(f, 'structure.season', '/2023-24');
+    await f.review();
+    await f.save([
+      { reviewItemId: link.id, value: 'same' },
+      {
+        reviewItemId: season.id,
+        value: {
+          name: '2025-26',
+          startsOn: '2025-09-01',
+          endsOn: '2026-08-31',
+        },
+      },
+    ]);
+    const edited = await f.map();
+    expect(edited.writes.find((w) => w.key?.id === old.itemId)).toMatchObject({
+      key: { type: 'monday.item' },
+      aliases: [{ id: roster.itemId }],
+      input: { givenName: 'Lin', familyName: 'Linked', email: roster.email },
+    });
+    const assignments = (plan: MappingResult, id: string) =>
+      plan.writes.filter(
+        (w) =>
+          w.op === 'section_assignment.record' &&
+          w.refs?.orgPersonId?.id === id,
+      );
+    const from = '2024-09-01T04:00:00Z';
+    const boundary = '2025-09-01T04:00:00Z';
+    const to = '2026-09-01T04:00:00Z';
+    expect(assignments(edited, old.itemId)).toMatchObject([
+      {
+        refs: { sectionId: { id: 'S1' } },
+        input: { validDuring: { from, to } },
+      },
+    ]);
+    const disagreement = await item(f, 'structure.section_disagreement');
+    expect(disagreement.proposal).toMatchObject({ season: '2025-26' });
+    await f.review();
+    await f.save([{ reviewItemId: disagreement.id, value: 'choirgenius' }]);
+    const approved = await f.map();
+    expect(assignments(approved, account.accountId)).toMatchObject([
+      {
+        refs: { sectionId: { id: 'S1' } },
+        input: { validDuring: { from, to: boundary } },
+      },
+      {
+        refs: { sectionId: { id: 'Alto 1' } },
+        input: { validDuring: { from: boundary, to } },
+      },
+    ]);
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(approved);
+    expect(counts.entities['section_assignment']?.created).toBe(3);
+    await f.nextRun(counts);
+    await snapshot();
+    const replay = await f.map();
+    expect(replay.writes).toEqual(approved.writes);
+    expect((await f.items()).map((i) => i.proposal)).toContainEqual({
+      displayName: old.name,
+      emails: [roster.email, old.email],
+    });
+  },
+);
+
+dbTest(
   'a CG alias edit sets the shared leaf metadata and incompatible explicit choices reopen for correction',
   async ({ freshDb }) => {
     const f = await peopleFixture(freshDb, '1');
