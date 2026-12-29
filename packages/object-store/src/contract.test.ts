@@ -14,6 +14,19 @@ import {
 import { createStore } from './store.ts';
 import { createMemoryObjectStore } from './testing.ts';
 
+test('ObjectStoreError forwards only Error causes and preserves explicit undefined', () => {
+  const cause = new TypeError('backend');
+  expect(new ObjectStoreError('backend', { cause }).cause).toBe(cause);
+  expect(new ObjectStoreError('backend')).not.toHaveProperty('cause');
+  expect(new ObjectStoreError('backend', { cause: undefined })).toHaveProperty(
+    'cause',
+    undefined,
+  );
+  expect(
+    new ObjectStoreError('backend', { cause: canary('backend') }),
+  ).not.toHaveProperty('cause');
+});
+
 const MIB = 1024 * 1024;
 const bytes = Uint8Array.of(0, 1, 127, 128, 255);
 
