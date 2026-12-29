@@ -1,11 +1,16 @@
-import { lockAudiences } from '@tactus/audience';
-import { getOrg, schema, uuidv7 } from '@tactus/db';
+import { AudienceError, lockAudiences } from '@tactus/audience';
+import { timeContext, type TimeContext } from '@tactus/clock';
+import { getOrg, schema, uuidv7, type DbExecutor } from '@tactus/db';
 import {
   PIPELINE_EMPHASES,
   PIPELINE_PRESETS,
   PIPELINE_PRESET_KEYS,
 } from '@tactus/domain';
-import { formatMessage } from '@tactus/notify';
+import {
+  buildPipelineView,
+  formatMessage,
+  UnknownPipelineEnsemble,
+} from '@tactus/notify';
 import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
@@ -36,6 +41,28 @@ export const SetPipelineSectionsInput = z.strictObject({
 });
 export type SetPipelineSectionsInput = z.infer<typeof SetPipelineSectionsInput>;
 
+// Both writes build their response before commit. Even unchanged sections can
+// stop resolving when the org's catalog changes, e.g. a retired select option.
+export async function readPipelineView(
+  tx: DbExecutor,
+  ctx: TimeContext & { orgId: string },
+  {
+    ensembleId,
+    replacing,
+  }: { ensembleId?: string | undefined; replacing?: boolean } = {},
+) {
+  try {
+    return await buildPipelineView(tx, ctx, { ensembleId });
+  } catch (error) {
+    if (error instanceof UnknownPipelineEnsemble) throw new CommandNotFound();
+    if (error instanceof AudienceError)
+      throw new CommandRejected('invalid_audience', {
+        status: replacing ? 422 : 409,
+      });
+    throw error;
+  }
+}
+
 async function lockedSections(tx: CommandTx, orgId: string) {
   // Both commands serialize even on an empty pipeline. Group creation takes the same lock.
   await lockAudiences(tx, orgId);
@@ -62,7 +89,15 @@ export async function installPipelinePresets(
     throw new CommandRejected('too_many_sections');
   const keys = missing.map((p) => p.key);
   const groupIds: string[] = [];
-  if (!missing.length) return { keys, groupIds };
+  const result = async () => ({
+    keys,
+    groupIds,
+    view: await readPipelineView(tx, {
+      ...timeContext(ctx.clock, null),
+      orgId,
+    }),
+  });
+  if (!missing.length) return result();
   const { locale } = await getOrg(tx);
   let order = current.at(-1)?.sortOrder ?? -1;
   for (const { key, expression, emphasis, nameKey } of missing) {
@@ -90,7 +125,7 @@ export async function installPipelinePresets(
     });
   }
   await tx.emit({ type: 'pipeline.presets_installed', keys, groupIds });
-  return { keys, groupIds };
+  return result();
 }
 
 export async function setPipelineSections(
@@ -107,6 +142,14 @@ export async function setPipelineSections(
   const groupIds = sections.map((s) => s.groupId);
   if (new Set(groupIds).size !== groupIds.length)
     throw new CommandRejected('duplicate_group', { status: 422 });
+  const result = async (changed: boolean) => ({
+    changed,
+    view: await readPipelineView(
+      tx,
+      { ...timeContext(ctx.clock, null), orgId },
+      { replacing: true },
+    ),
+  });
   if (
     current.length === sections.length &&
     sections.every(
@@ -114,7 +157,7 @@ export async function setPipelineSections(
         current[i]?.groupId === groupId && current[i].emphasis === emphasis,
     )
   )
-    return { changed: false };
+    return result(false);
   const groups = await tx
     .select({ id: personGroup.id })
     .from(personGroup)
@@ -139,7 +182,7 @@ export async function setPipelineSections(
       }),
     );
   await tx.emit({ type: 'pipeline.sections_changed', groupIds });
-  return { changed: true };
+  return result(true);
 }
 
 export const installPipelinePresetsCommand = defineCommand({

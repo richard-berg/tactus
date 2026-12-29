@@ -18,6 +18,7 @@ export interface AppConfig {
   readonly mail: MailConfig;
   readonly auth: {
     readonly secret: string;
+    readonly edgeSecret?: string;
     readonly clientIpHeader?: string;
     readonly mailFrom: MailAddress;
   };
@@ -87,6 +88,14 @@ const authSecret = z.string().refine((value) => {
   return bytes.length >= 32 && bytes.toString('base64') === value;
 });
 
+// Compare the literal header value. Visible ASCII makes every character one byte.
+// Exclude commas so joined duplicate fields can never match.
+const edgeSecret = z
+  .string()
+  .min(32)
+  .regex(/^[!-~]+$/)
+  .refine((value) => !value.includes(','));
+
 const address = z.email().max(254);
 
 function parseFrom(value: string, domains: readonly string[]): MailAddress {
@@ -145,6 +154,7 @@ export function parseAppConfig(env: Env): AppConfig {
   const database = read(env, 'DATABASE_URL', databaseUrl);
   const origin = read(env, 'TACTUS_APP_ORIGIN', AppOrigin);
   const secret = read(env, 'TACTUS_AUTH_SECRET', authSecret);
+  const edge = read(env, 'TACTUS_EDGE_SECRET', edgeSecret.optional());
   const clientIpHeader = read(
     env,
     'TACTUS_CLIENT_IP_HEADER',
@@ -168,6 +178,7 @@ export function parseAppConfig(env: Env): AppConfig {
     mail,
     auth: {
       secret,
+      ...(edge === undefined ? {} : { edgeSecret: edge }),
       ...(clientIpHeader === undefined ? {} : { clientIpHeader }),
       mailFrom: parseFrom(from, mail.allowedFromDomains),
     },
