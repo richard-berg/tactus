@@ -29,6 +29,7 @@ export type CommitBatchResult = ImportRunCounts['entities'];
 interface RefTarget {
   entityType: string;
   entityId: string;
+  personPrimary: boolean;
 }
 
 function emptyEntityCounts(): ImportEntityCounts {
@@ -48,6 +49,7 @@ async function findRef(
     .select({
       entityType: externalRef.entityType,
       entityId: externalRef.entityId,
+      personPrimary: externalRef.personPrimary,
     })
     .from(externalRef)
     .where(
@@ -120,9 +122,11 @@ async function resolveIdentity(
   keys: readonly ExternalKey[],
 ): Promise<{
   existingId: string | undefined;
+  personPrimary: boolean;
   missing: ExternalKey[];
 }> {
   let existingId: string | undefined;
+  let personPrimary = false;
   const missing: ExternalKey[] = [];
 
   for (const key of keys) {
@@ -144,9 +148,10 @@ async function resolveIdentity(
     }
 
     existingId = target.entityId;
+    if (key === keys[0]) personPrimary = target.personPrimary;
   }
 
-  return { existingId, missing };
+  return { existingId, personPrimary, missing };
 }
 
 async function insertRef(
@@ -165,6 +170,7 @@ async function insertRef(
       sourceId: key.sourceId,
       createdInRunId: runId,
       createdAsAlias: target.createdAsAlias,
+      personPrimary: target.personPrimary,
       externalType: key.type,
       externalId: key.id,
       entityType: target.entityType,
@@ -193,6 +199,38 @@ async function insertRef(
   ) {
     commitConflict();
   }
+}
+
+/** Preserve the key that the administrator reviewed, even if the old
+ * primary was absent in this snapshot. Only the preference changes. */
+async function preferPersonKey(
+  tx: CommandTx,
+  orgId: string,
+  entityId: string,
+  key: ExternalKey,
+) {
+  const person = and(
+    eq(externalRef.orgId, orgId),
+    eq(externalRef.entityType, 'org_person'),
+    eq(externalRef.entityId, entityId),
+  );
+  await tx
+    .update(externalRef)
+    .set({ personPrimary: false })
+    .where(and(person, eq(externalRef.personPrimary, true)));
+  const selected = await tx
+    .update(externalRef)
+    .set({ personPrimary: true })
+    .where(
+      and(
+        person,
+        eq(externalRef.sourceId, key.sourceId),
+        eq(externalRef.externalType, key.type),
+        eq(externalRef.externalId, key.id),
+      ),
+    )
+    .returning({ id: externalRef.id });
+  if (selected.length !== 1) commitConflict();
 }
 
 export async function commitBatch(
@@ -247,7 +285,7 @@ export async function commitBatch(
     const keys = writeKeys(write);
     const entityType = write.writer.entityType;
 
-    const { existingId, missing } = await resolveIdentity(
+    const { existingId, personPrimary, missing } = await resolveIdentity(
       tx,
       orgId,
       sources,
@@ -264,12 +302,25 @@ export async function commitBatch(
     }
 
     for (const key of missing) {
+      const createdAsAlias = write.key !== null && !sameKey(key, write.key);
       await insertRef(tx, ctx, orgId, runId, key, {
-        createdAsAlias: write.key !== null && !sameKey(key, write.key),
+        createdAsAlias,
+        personPrimary:
+          entityType === 'org_person' &&
+          existingId === undefined &&
+          !createdAsAlias,
         entityType,
         entityId,
       });
     }
+
+    if (
+      entityType === 'org_person' &&
+      existingId !== undefined &&
+      !personPrimary &&
+      write.key
+    )
+      await preferPersonKey(tx, orgId, entityId, write.key);
 
     const counts = entities.get(entityType) ?? emptyEntityCounts();
 

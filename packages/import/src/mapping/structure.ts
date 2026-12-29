@@ -17,7 +17,7 @@ import {
   type StageInput,
 } from '../framework/index.ts';
 import { identityKey } from '../identity/index.ts';
-import { fact } from './facts.ts';
+import { catalogKey, fact } from './facts.ts';
 import { required, type MappedPerson, type PeopleResult } from './people.ts';
 import type { MappedSeason, SeasonCalendar } from './seasons.ts';
 
@@ -95,6 +95,8 @@ function parseLabel(label: string, color: string | null) {
 
 interface Voice {
   key: ExternalKey;
+  label: string;
+  fromMonday: boolean;
   color: string | null;
 }
 
@@ -113,11 +115,16 @@ async function voices(
     id: string,
     raw?: string | null,
   ) {
-    const key = { sourceId, type, id };
+    const key = catalogKey(sourceId, type, id);
     const name = identityKey(key);
     const color = HexColor.safeParse(raw);
     if (!entries.has(name))
-      entries.set(name, { key, color: color.data ?? null });
+      entries.set(name, {
+        key,
+        label: id,
+        fromMonday: type === 'monday.voice_part',
+        color: color.data ?? null,
+      });
   }
   if (monday) {
     const title = (
@@ -213,26 +220,28 @@ async function mapSections(
   >();
   const conflicts = new Set<string>();
   const names = new Map<string, string>();
-  const entries = [...(await voices(input, data))].map(({ key, color }) => {
-    const subject = { label: key.id, color };
-    const id = identityKey(key);
-    const saved = input.savedDecision?.(voicePart, id, subject);
-    const fallback = parseLabel(key.id, color);
-    const value = saved ?? fallback;
-    if (value.action === 'section') {
-      const prior = choices.get(value.name);
-      if (
-        saved &&
-        prior?.edited &&
-        canonicalJson(prior.value) !== canonicalJson(value)
-      )
-        conflicts.add(value.name);
-      if (saved || !prior)
-        choices.set(value.name, { value, edited: saved !== undefined });
-      if (key.type === 'monday.voice_part') names.set(key.id, value.name);
-    }
-    return { key, id, subject, saved, fallback };
-  });
+  const entries = [...(await voices(input, data))].map(
+    ({ key, label, fromMonday, color }) => {
+      const subject = { label, color };
+      const id = identityKey(key);
+      const saved = input.savedDecision?.(voicePart, id, subject);
+      const fallback = parseLabel(label, color);
+      const value = saved ?? fallback;
+      if (value.action === 'section') {
+        const prior = choices.get(value.name);
+        if (
+          saved &&
+          prior?.edited &&
+          canonicalJson(prior.value) !== canonicalJson(value)
+        )
+          conflicts.add(value.name);
+        if (saved || !prior)
+          choices.set(value.name, { value, edited: saved !== undefined });
+        if (fromMonday) names.set(label, value.name);
+      }
+      return { key, id, subject, saved, fallback, fromMonday };
+    },
+  );
   // Section names are unique across the whole ensemble, including roots.
   // Check the effective choices after edits on aliases have been resolved.
   const parentConflicts = new Map<string, string>();
@@ -247,11 +256,10 @@ async function mapSections(
   const incompatible = incompatibleParts(data.people, names);
   for (const [
     index,
-    { key, id, subject, saved, fallback },
+    { key, id, subject, saved, fallback, fromMonday },
   ] of entries.entries()) {
     const { label } = subject;
-    const others =
-      key.type === 'monday.voice_part' ? incompatible.get(label) : undefined;
+    const others = fromMonday ? incompatible.get(label) : undefined;
     const selected = saved ?? fallback;
     const conflictingParent =
       selected.action === 'section'
@@ -315,7 +323,7 @@ async function mapSections(
     } else {
       leaf.aliases.push(key);
     }
-    const catalog = key.type === 'monday.voice_part' ? monday : choirgenius;
+    const catalog = fromMonday ? monday : choirgenius;
     catalog.set(label, leaf.key);
   }
   return { monday, choirgenius };

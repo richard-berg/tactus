@@ -24,6 +24,8 @@ export interface IdentityCluster {
   keys: ExternalKey[];
   displayName: string;
   emails: string[];
+  /** Some addresses are absent from all identity proposals. */
+  needsEmailPreview?: true;
   existingEntityId?: string;
   skipped: boolean;
 }
