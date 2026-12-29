@@ -48,7 +48,7 @@ async function check(page: Page, state: string) {
   await expectAccessible(page, 'passkeys-' + state);
 }
 
-test('register, use and remove a discoverable passkey by keyboard', async ({
+test('register, use and retry removing a discoverable passkey by keyboard', async ({
   page,
   problems,
 }) => {
@@ -118,8 +118,28 @@ test('register, use and remove a discoverable passkey by keyboard', async ({
   await expectNoUnlocalizedText(page);
   await page.keyboard.press('Tab');
   await expect(dialog.getByRole('button').last()).toBeFocused();
+  const deletion = '**/api/v1/passkeys/*';
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 503 /,
+  );
+  await page.route(
+    deletion,
+    (route) => route.fulfill({ status: 503, body: '' }),
+    { times: 1 },
+  );
   await page.keyboard.press('Enter');
+  const notice = page.locator('[aria-live="polite"]');
+  await expect(notice).toHaveText(/\S/);
+  await expect(notice).toBeVisible();
+  await expect(page.locator('li').getByText('Laptop')).toBeVisible();
+  await expectNoUnlocalizedText(page);
+
+  await page.locator('li button').press('Enter');
+  const removed = page.waitForResponse(deletion);
+  await dialog.getByRole('button').last().press('Enter');
+  expect((await removed).status()).toBe(204);
   await expect(page.getByText('Laptop')).toHaveCount(0);
+  await expect(notice).toBeEmpty();
   await expectNoUnlocalizedText(page);
   await page.goto(appUrl(path));
   await expect(page.getByText(empty)).toBeVisible();
