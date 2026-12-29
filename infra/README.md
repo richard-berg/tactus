@@ -52,7 +52,7 @@ gcloud secrets versions add "$secret_id" --project="$project_id" --data-file=-
 
 The deployer can write only to this repository and act as the first four service accounts above. Treat that capability as database-equivalent. Its WIF principal uses the project's own numeric ID and the matching GitHub Environment on `main`. Production requires approval. Cloud Run resources and their deployment grants belong to #123.
 
-Every grant must appear in the [golden list](modules/gcp-env/tests/iam.tftest.hcl) and its declaration must appear in the [source check](modules/gcp-bootstrap/tests/contract.tftest.hcl). Keep both environments covered. The negative control adds an API project-wide accessor to the comparison only. The two bootstrap accounts retain #43's project roles for Secret Manager administration (Apply) and metadata viewing (Plan). All runtime access is per secret. The policy fixture for #47 reserves the exact worker import prefix without granting access.
+Every environment grant must appear in the [golden list](modules/gcp-env/tests/iam.tftest.hcl) and its declaration must appear in the [source check](modules/gcp-bootstrap/tests/contract.tftest.hcl). Keep both environments covered. The negative control adds an API project-wide accessor to the comparison only. The two bootstrap accounts retain #43's project roles for Secret Manager administration (Apply) and metadata viewing (Plan). All runtime access in the roots is per secret. The [offline import IAM proposal](#offline-import-iam) has its own golden comparison and no callers.
 
 After authorized rollout, link the successful staging and production deployment runs and a second no-change plan in the PR. Review effective IAM for basic roles and verify `gcloud iam service-accounts keys list --managed-by=user --iam-account="$email" --project="$project_id"` is empty for each Tactus identity. Use an operator-approved temporary manual job on `main` to confirm staging can impersonate only its own deployer, production impersonation returns `PERMISSION_DENIED`, and a job without an environment cannot exchange its token. Keep tokens and credentials out of the record.
 
@@ -105,9 +105,39 @@ Coordinate a maintenance window for role rotation. Drain callers, update the mat
 - Before #83, demonstrate restricted emergency access, audited approval and revocation and provider alerts (#125). Test synthetic canaries against provider and server logs for credentials, parameters, statements and failed row values. Provider coverage and retention remain unverified.
 - Prove locked nightly dump retention and a successful isolated restore including per-tenant counts (#48). Record available PITR and test within its window if supported. Resolve control gaps with the operator before importing real data.
 
+## Edge
+
+The [Worker and SPA configuration](../apps/edge/README.md) is for offline review (#148). No infrastructure root provisions the edge routes, DNS records, secret or grants. The Cloud Run environment leaves the optional origin lock and client IP trust unset. Deployment and activation need separate review. Verify the trusted Worker before enabling the API lock, then verify direct access is blocked before trusting its client IP header.
+
+## Alerts
+
+**Offline proposal (#125).** No root calls [alerts](modules/alerts). All three GCP policies are disabled. The [mock plans](modules/alerts/tests/contract.tftest.hcl) compare the complete filters for both projects. They use a synthetic channel per project, a 300-second notification rate limit and 1,800-second auto-close. The [synthetic cases](modules/alerts/tests/matches.tftest.hcl) check patterns only. Cloud Logging evaluation, the #48 channel, Secret Manager audit coverage and all four Neon alerts remain unverified. No email is sent.
+
+The operator approved one offline [audit declaration](modules/alerts/audit.tf). It grants no access. Both mock plans check the selected project's `secretmanager.googleapis.com` settings for exactly `DATA_READ` and `ADMIN_READ` with no exempt principals. The [source check](../scripts/infra-policy.test.ts) permits this exact declaration only in that file and rejects calls to the module. Applying the module would manage the service's audit settings even with all alert policies disabled.
+
+| Policy | Expected activity after rollout | First response |
+| --- | --- | --- |
+| `iam-policy-changed` | Manual policy and role changes. The project's `tactus-tofu` Apply account is excluded. | Compare actor, target and grant or revocation against the reviewed PR and approved plan. Investigate unexplained access immediately. |
+| `identity-or-key-changed` | Key creation or upload and WIF pool changes always alert, including Apply. Creating, deleting or enabling an account alerts outside Apply. | Inspect key ownership, pool trust, impersonation and recent uses. Contain unauthorized access and review downstream credentials. |
+| `secret-accessed-unexpectedly` | Manual reads, missing attribution and any reader or target outside the reviewed pairs. | Verify the workload and target version privately. Check associated sessions, contain the caller and coordinate [rotation](#rotating-credentials) if exposed. |
+| `db-connect-unexpected-principal` (pending) | Unverified workload or source, wrong environment and emergency sessions. | Match the connection to the approved workload or temporary access record. Verify revocation and session termination. |
+| `db-login-unexpected-role` (pending) | Unknown and privileged logins, including bootstrap and owner access. | Check who authorized the session, role scope and expiry. Review subsequent actions. |
+| `db-auth-failed` (pending) | Every failed authentication, including stale credentials. | Check recent rotations and source. Investigate repeated failures and any subsequent success. |
+| `neon-admin-changed` (pending) | Project, branch, restore, role, credential, membership and access changes including emergency grants and revocations. | Compare against approval and the intended project and branch. Check affected identities and restored copies. |
+
+The secret alert filter suppresses notifications only for the 15 [reviewed reader and secret pairs](modules/gcp-env/tests/iam.tftest.hcl) in the selected project. These reads remain in scope for auditing. Both the account email and the full version path must match. The proposal recognizes the project's ID or number and a positive version number or `latest`. Unfamiliar paths can cause extra alerts. No exceptions cover backup or drill jobs (#48), deployer reads of `edge-secret` (#148), import credentials or R2. Review exact workloads, targets and environments before adding any. A compromised approved identity can still perform expected operations silently. Review every Apply plan and correlate approvals with audit history.
+
+### Evidence required before real imports
+
+1. Before authorizing rollout, compare the authoritative declaration with existing and inherited audit settings in both projects. Preserve other coverage, including any additional log levels. Stop for operator review if the proposal would reduce coverage. Verify effective Secret Manager data and admin read logging with no exempt principals, log routing, exclusions, retention and viewer permissions.
+2. Verify Neon authentication and administration sources independently on the selected plan. A secret read cannot prove a connection. Require attribution for direct sessions, failures and emergency grants through revocation. Confirm project, branch, workload, actor, role, operation, result and time. Verify each mapping for `tactus_app`, `tactus_worker` and `tactus_migrator`. Require evidence and separate review for maintenance, backup or staging drill exclusions. Owner and emergency use must always alert.
+3. Measure source latency, retention, permissions and costs, including log ingestion, storage, export and notification costs against the combined $10 monthly development budget. Escalate missing coverage and any upgrade to the operator before #83. Keep real data out until gaps are resolved.
+4. Review a separate change for the verified sources, both environment roots, policy enablement and each project's #48 email channel. Keep the address out of Git. With authorization, test only synthetic staging data and temporary identities. Exercise manual IAM grants and revocations, identity and WIF alerts, an operator secret read, direct verified-TLS access, a failed login, owner access, temporary emergency access through expiry or revocation and a disposable branch change. Verify delivery within minutes and reconstruct each event from the audit trail even when emails are rate limited. Check approved deploys and nightly backups for noise.
+5. Test redaction at the source and destination with synthetic canaries. Record policy, environment, event and arrival timestamps and any gaps on the rollout PR. Keep attribution in restricted evidence. Never forward raw logs, statements, parameters, row values, credentials or connection strings. For suspected exposure, start the [ADR-017 breach-notification process](../docs/technical-design.md#adr-017-data-classification-and-gdpr-baseline-revised-2026-10-10) and preserve the incident timeline. Confirm the operator's 72-hour runbook is available before rollout.
+
 ## R2 and import credentials
 
-The [R2 module](modules/r2) is for offline review only (#47). No root calls it. Both `gcp-env.r2_secret_containers` and `gcp-runtime.r2_enabled` default to false. The [container tests](modules/gcp-env/tests/iam.tftest.hcl) plan four empty secrets with one `us-east1` replica and labels `tactus-env=<env>` and `tactus-purpose=r2`. All existing grants stay unchanged. No R2 token, secret version, new IAM role or deployment workflow is configured.
+The [R2 module](modules/r2) is for offline review only (#47). No root calls it. Both `gcp-env.r2_secret_containers` and `gcp-runtime.r2_enabled` default to false. The [container tests](modules/gcp-env/tests/iam.tftest.hcl) plan four empty secrets with one `us-east1` replica and labels `tactus-env=<env>` and `tactus-purpose=r2`. All existing grants stay unchanged. No root provisions R2 access, import roles or secret versions. Deployment remains disabled.
 
 For each of `staging` and `production`, the [mock plans](modules/r2/tests/contract.tftest.hcl) cover private `tactus-<env>-imports` (fetched sources and previews) and `tactus-<env>-media` (member files). Cloudflare 5.28.1 spells the ENAM location hint `enam`. It applies at first creation and does not guarantee placement. Verify the actual locations before use. Disable `r2.dev` on both. Keep custom domains and CORS absent. Abort incomplete multipart uploads after seven days. Tenant purge owns deletion of completed objects. Both production buckets have `prevent_destroy`.
 
@@ -122,9 +152,19 @@ After approval the operator mints two application tokens per environment by hand
 | `tactus-<env>-api` | `tactus-<env>-media` | `r2-api-access-key-id`, `r2-api-secret-access-key` | `tactus-api` |
 | `tactus-<env>-worker` | `tactus-<env>-media`, `tactus-<env>-imports` | `r2-worker-access-key-id`, `r2-worker-secret-access-key` | `tactus-worker` |
 
-Import credentials are separate from those R2 key pairs. The proposed worker `roles/secretmanager.secretAccessor` and API `tactusImportSecretWriter` grants both require the exact condition `resource.name.startsWith("projects/<projectNumber>/secrets/tactus-import-")` using that project's number. Limit the writer to `secretmanager.versions.add`, `secretmanager.secrets.get` and `secretmanager.secrets.delete`. The API must never read credential values. The worker must never create or delete them.
+### Offline import IAM
 
-**Decision outstanding.** Verify whether Google evaluates `secretmanager.secrets.create` against the new secret name. The proposed API `tactusSecretCreator` contains only this permission. Apply the same condition if supported. If creation requires project-wide access, stop for explicit operator review. No create grant or policy exception is included here.
+The [import IAM proposal](modules/import-iam/iam.tf) covers import credentials separately from R2 keys. No root or intermediate module calls it. The [source policy](../scripts/infra-policy.test.ts) pins the exact declarations and rejects calls. The [mock plans](modules/import-iam/tests/contract.tftest.hcl) compare both custom roles and every rendered grant for staging and production.
+
+| Principal | Role | Intended access |
+| --- | --- | --- |
+| `tactus-worker` | `roles/secretmanager.secretAccessor` | Read import credential versions |
+| `tactus-api` | `tactusImportSecretWriter` | `secretmanager.versions.add`, `secretmanager.secrets.get`, `secretmanager.secrets.delete` |
+| `tactus-api` | `tactusSecretCreator` | `secretmanager.secrets.create` |
+
+All three grants require `resource.name.startsWith("projects/<projectNumber>/secrets/tactus-import-")`. The selected project's verified number must be recorded in `environments.json` and match the lookup for its project ID. Neither number is recorded yet. The API can get metadata only through the writer's get permission. It must never read credential values. The worker must never create or delete credentials.
+
+**Creation remains unverified.** Mocks check the rendered condition only. Before any rollout, obtain operator approval for separate verification of how Google evaluates creation. Prove the API can create a synthetic secret under the prefix and cannot create one outside it. If the new name is unavailable during authorization or the check fails, keep the proposal disconnected and return to the operator. There is no unconditional create fallback.
 
 ### Future provisioning and rotation
 
@@ -160,6 +200,54 @@ CloudWatch groups events by the [SES configuration set auto-tag](https://docs.aw
 3. Only after authorization, have the operator mint the sender key outside OpenTofu. Deliver both values directly into the environment’s `ses-access-key-id` and `ses-secret-access-key` secret versions, keeping values out of files, output, arguments, logs and state. For rotation, mint a replacement, update both versions together, redeploy and verify consumers, then revoke the old key.
 4. Before enabling runtime mail, require an operator check using the operator’s mailbox and a synthetic staging org. Verify platform and org DKIM, SPF, DMARC, tenant and configuration set selection, the minimal SendEmail permissions for raw messages, and rejection of a foreign From domain. Keep addresses and message content out of evidence.
 
+## Deploys
+
+**Offline proposal for #45.** No application deployment or database bootstrap workflow is enabled. The [release checks](../scripts/deploy-release.ts) read local files and supplied observations only. They cannot verify GitHub approvals, attestations, project ownership or live state themselves. The checked-in inventory deliberately blocks both deployment targets. `infra/deploy.sh` is for OpenTofu only.
+
+### First release
+
+1. Complete the [runtime review](#runtime), verify the bootstrap outputs, account permissions, health endpoint and the environment's `runtime.apiUrl` with the operator. Resolve the first trusted image and initial traffic sequence before activation. Never send application secrets to a placeholder. Provide the verified HTTPS origin as `APPROVED_API_URL` in the matching protected Environment. Keep database URLs in Secret Manager.
+2. Require an exact `true` in the repository variable `TACTUS_STAGING_ENABLED` or `TACTUS_PRODUCTION_ENABLED` before entering the corresponding deployment or bootstrap job. Both default off. Limit jobs to reviewed `main`, serialize changes per environment and require operator approval in production. Production deployment also needs successful staging of this exact build. Keep disabled jobs out of environments and away from credentials.
+3. Once the operator has provisioned the database and seeded verified-TLS URLs, use the future manual `db-bootstrap` in that environment for initial setup and after role credential rotation. Wait for `tactus-db-bootstrap` and verify posture before retrying a blocked migration. Only the in-environment jobs connect to Neon. A missing database stops deployment. Never create or upgrade one during a release.
+
+### Validating the release
+
+Run `pnpm exec vitest run scripts/deploy-release.test.ts` with synthetic archives and service observations. The proposed caller runs `node scripts/deploy-release.ts <gate> <app-image-directory>` from a trusted checkout. Use the GitHub job context, `CHECKOUT_SHA` from that checkout, a fresh `MAIN_SHA` from the repository and `IMAGE_DIGEST` from the build job. Stop on any nonzero exit. Never use artifact-supplied metadata for those values.
+
+| Gate | Inputs and handoff |
+| --- | --- |
+| `build` | After the unprivileged build, Syft and Grype policy gate, retain the compact JSON output independently as `BUILD_RECORD`. It binds the run, attempt, full SHA, manifest digest, archive and SBOM hashes. Upload only the three [build files](../.github/actions/build-image/action.yml) as `app-image`. |
+| `attest` | Download this run's artifact and compare it with `BUILD_RECORD`. Attest provenance and SBOM for the checked manifest digest. Pass the record as `ATTEST_RECORD` only on success. |
+| `target` | Recheck the artifact and records before WIF. Take `ATTEST_RESULT` from the job result. For production also require `STAGING_RESULT` and the successful staging job's `STAGING_RECORD`. Use the returned environment, project, region, deployer and digest-qualified image. |
+| `promote` | Recheck current `main`. Pass `MIGRATE_EXECUTION` and `DEPLOYED_REVISION` from this job's operations and `SMOKE_STARTED_MS` from the runner just before the probe. Supply the [allowlisted observations](../scripts/deploy-release.test.ts) on stdin. Never include raw provider output, environment variables or credentials. |
+
+Copy the archive preserving digests. Verify the exact registry image, update the migration and bootstrap jobs, then wait for `tactus-migrate`. Posture, migration and both coverage checks must succeed. Deploy the API with no traffic, the full SHA as `TACTUS_RELEASE` and the returned tag. Verify that the tag points to the created revision. Probe its exact health URL without redirects, up to five tries five seconds apart. Require HTTP 200, only `{"status":"ok"}` and one lowercase UUIDv7 `X-Request-Id`. The [API](../apps/api/src/app.ts) generates a fresh [timestamped ID](../packages/db/src/uuid.ts) for each request. The check assumes synchronized API and runner clocks. If its timestamp falls outside the interval from probe start through validation, investigate clock skew and repeat the probe. Re-read the service, revision and traffic after the probe. A failed or stale check leaves traffic unchanged.
+
+After validation, move traffic to the checked tag and verify the live revision. Retain the newest three release tags. Update the worker to the same image and release even at zero instances. Preserve API scale-to-zero and the configured worker count. Only then report staging success and forward `BUILD_RECORD` as `STAGING_RECORD`. Compare the digest in both job summaries. The revision identifies the API deployment and the migration execution ID identifies the corresponding database check. Keep provider diagnostics and settings out of the summary.
+
+### Rollback
+
+Pause further releases and check for operations in progress. With operator approval, identify the last healthy revision from this environment's successful run, verify its digest and compatibility with the current schema, and confirm project, region and current traffic. In the authorized deployment job, restore traffic by immutable revision ID using `gcloud run services update-traffic tactus-api --project="$project_id" --region="$region" --to-revisions="$previous=100"`. Verify the live split and health again. A tag may have moved. If there is no compatible revision, stop and agree on recovery with the operator.
+
+Traffic rollback leaves jobs and workers unchanged. Check which versions actually ran. Restore a changed worker to the compatible digest and release through the reviewed process while preserving its instance count. Review the job images before any further execution. **Do not reverse migrations.** Use expand/contract compatibility and ship a reviewed fix or revert through current `main` and staging. Never reuse stale approvals or replay an older artifact as a new build.
+
+## PR previews
+
+**Offline proposal (#46).** No root calls [preview](modules/preview). The [mock plans](modules/preview/tests/contract.tftest.hcl) use the staging inventory, a synthetic project number and a synthetic image digest. No preview workflow, database, credential, deployment or public endpoint is enabled. Activation requires a separate operator decision.
+
+The proposed public service `tactus-preview` runs in `tactus-staging-518404/us-east1`. It scales from zero to three instances across revisions, with one CPU, 512 Mi and idle CPU throttling. An independently reviewed placeholder image pinned by digest in the separate `tactus-preview` repository gets all untagged traffic on a named revision. There are no environment variables, mounts, secret references or VPC attachment. A future release process would own the image, client metadata and traffic.
+
+| Principal | Proposed access |
+| --- | --- |
+| `allUsers` | Invoke only the preview service in this proposal. The separate API proposal remains unchanged. |
+| `tactus-preview-runtime` | No roles. Assume untrusted code can obtain its own identity token. Check inherited and effective access before rollout. |
+| GitHub Environment `preview` | Impersonate only `tactus-preview-deployer` through staging's GitHub Actions pool, subject to the existing repository, owner and `main` checks. |
+| `tactus-preview-deployer` | Write only to the preview repository, act as the preview runtime and use the [conditional developer role](modules/preview/iam.tf) in staging. |
+
+The Cloud Run condition uses equality for the single service. The broader service prefix in #46 would also match sibling names. Jobs must start with `tactus-preview-` in the same project and region. **Creation remains unverified.** Confirm how Cloud Run evaluates resource names for job creation and subsequent operations. Stop if it cannot enforce the boundary. There is no unconditional grant or fallback job. Verify the initial placeholder deployment sequence, tagged traffic isolation, service cap and later reconciliation without exposing revision credentials in plans or state. The immutable Docker repository requests deletion after 14 days. Verify actual cleanup of tagged versions and retention of the placeholder before rollout.
+
+The intended flow is synthetic only. A future trusted workflow on `main` would accept successful same-repository PR builds, deploy a tagged revision and reset its own isolated Neon branch on every update. Exclude forks and keep external mail disabled. Review the proposed eight-preview cap against the Neon branch limit and cleanup every six hours before enabling any automation.
+
 ## Offline checks
 
 Use Linux, Node from `.nvmrc` and the OpenTofu version in `.opentofu-version`. Run `pnpm infra:check` from the repository root. It requires `tofu` on PATH. It checks recursive formatting, reviewed locks, backend-disabled initialization, validation and plan-only provider mocks. No cloud credentials are required. Registry downloads still need a network unless `INFRA_PROVIDER_MIRROR` points to an absolute path containing verified provider packages. The checker discards ambient cloud environment variables and gives the CLI a temporary home and data directory. Use a network-disabled guest with a verified local mirror for untrusted changes.
@@ -168,7 +256,7 @@ Run `pnpm exec vitest run scripts/infra-` for the inventory, source policy, work
 
 The source policy checks each deployment root’s GCS bucket against its project ID in `environments.json` and requires the exact prefix in the layout table. The operator’s first initialization uses these settings directly. Keep `bucket` and `prefix` as the only backend arguments. Review new roots and any change to the state locations alongside the Plan grants and deployment checks.
 
-Use the repository checker for bootstrap mocks. It runs the plans in a temporary copy, substituting the recorded project number into each static root mock when available. The checked-in tests use a synthetic fallback before bootstrap. The source inventory and deployment inputs stay unchanged.
+Use the repository checker for bootstrap mocks. It runs the plans in a temporary copy, substituting the recorded project number into each static root mock when available. The checked-in tests use a synthetic fallback before bootstrap. For import IAM only, the checker supplies a separate temporary inventory with two distinct synthetic numbers and matching mock lookups. Each plan also rejects the other project's number. The source inventory and deployment inputs stay unchanged.
 
 Every root and module has a lock. For an approved update, follow the seven-day release delay, verify publisher signatures and regenerate each affected lock from the registry, for example
 
@@ -232,6 +320,10 @@ All six environments are restricted to `main`. WIF checks numeric repository and
 | preview | Reserved for previews. No additional secrets here. |
 
 Scope both infrastructure zone tokens to `jointactus.com` only (#151). Review [R2 token handling](#r2-and-import-credentials) separately before any activation.
+
+### PR previews (inactive)
+
+The [API preview mail page](../apps/api/README.md#preview-mail-inactive) is available only to a separately configured disposable preview. No workflow here provisions the preview table or enables the transport. Any future activation needs a dedicated synthetic database and preview-only setup after migration. The API rechecks evaluation status, synthetic slugs and restricted storage on startup, sends and reads. Anyone with the preview URL could read synthetic login codes. Keep this workflow separate from staging and production.
 
 ### Proposed deployment workflow (inactive)
 
