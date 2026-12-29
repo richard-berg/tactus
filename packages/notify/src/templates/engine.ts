@@ -251,7 +251,7 @@ class MeteredFor extends ForTag {
   override *render(
     ctx: Context,
     emitter: Emitter,
-  ): Generator<unknown, void | string, Template[]> {
+  ): ReturnType<ForTag['render']> {
     if (this.#modifiers.length) {
       // Validation restricts collections to list lookups, so this read is
       // side-effect free. Leave scope, continuation and iteration to Liquid.
