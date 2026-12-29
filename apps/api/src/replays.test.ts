@@ -235,6 +235,23 @@ dbTest(
       );
     });
     const eventRule = await f.rule(relative);
+    const productionRule = await f.rule(start, {
+      audience: {
+        version: 1,
+        root: {
+          kind: 'or',
+          of: [
+            { kind: 'people', ids: [ids[1]] },
+            {
+              kind: 'attended',
+              event: eventId,
+              values: { categories: ['present'] },
+            },
+          ],
+        },
+      },
+    });
+    const productionTarget = { ...productionRule, subject: production };
     const targets = [
       await f.schedule(),
       await f.rule(recurring, {
@@ -251,7 +268,7 @@ dbTest(
         },
       }),
       { ...eventRule, subject: event },
-      { ...(await f.rule(start)), subject: production },
+      productionTarget,
     ];
     const ctx = context(ORG_A, instant);
     const runner = createJobRunner({
@@ -333,6 +350,16 @@ dbTest(
     expect(reminders).toHaveBeenCalledTimes(3);
     for (const call of [...reports.mock.calls, ...reminders.mock.calls])
       expect(call[4].tokens).toBe(notify.inertTokenMinter);
+    // The alto always qualifies. The linked person joins only at the mark's recorded instant.
+    expect(
+      await f.replay(
+        productionTarget,
+        later.subtract({ microseconds: 1 }).toString(),
+      ),
+    ).toMatchObject({ recipientCount: 1 });
+    expect(await f.replay(productionTarget, later.toString())).toMatchObject({
+      recipientCount: 2,
+    });
     // Tighten the current rule. Its scheduled notifications count at T but
     // remain invisible even one microsecond earlier. Captures never count.
     const path = 'reminder-rules/' + eventRule.id;
