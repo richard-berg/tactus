@@ -30,6 +30,7 @@ export interface IdentityCluster {
   displayName: string;
   /** Name on the preferred contact row when it differs from the identity. */
   contactName?: string;
+  /** Profile-valid addresses in contact order, deduplicated after validation. */
   emails: string[];
   /** Some addresses are absent from all identity proposals. */
   needsEmailPreview?: true;
@@ -51,10 +52,10 @@ export function normalizeEmail(raw: string): string | null {
   return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u.test(address) ? address : null;
 }
 
-/** Matching accepts plausible addresses, including some that cannot become
- * the person's profile address. Keep contact displays and writes in sync. */
-export function isProfileEmail(address: string) {
-  return ProfileFields.shape.email.safeParse(address).success;
+/** Match keys may fold Unicode into ASCII. Only the source spelling can
+ * establish that an address is usable as a profile contact. */
+export function profileEmail(raw: string) {
+  return ProfileFields.shape.email.safeParse(raw).data;
 }
 
 export function normalizeName(

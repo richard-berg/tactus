@@ -14,6 +14,7 @@ import type {
 } from '@tactus/domain';
 import type { ObjectStore } from '@tactus/object-store';
 import type { z } from 'zod';
+import type { LeaveValue } from '../leave-value.ts';
 import type { SnapshotReader } from './snapshot.ts';
 
 export type { EntityWriter, PlannedWrite } from '@tactus/commands';
@@ -50,7 +51,7 @@ export interface ReviewKind<P, V> {
   readOnly?: boolean;
   /** Tenant references carried inside a valid answer, resolved before accepting an HTTP batch. */
   sourceIds?(value: V): readonly string[];
-  /** Some choices must cover the exact keys in this review item's default. */
+  /** Restrict submissions to the choices available on this review item. */
   valueFor?: (defaultValue: unknown, proposal: unknown) => z.ZodType<V>;
   /** A stale choice with identity consequences needs explicit review. */
   reopenOnChange?(value: unknown): boolean;
@@ -73,6 +74,7 @@ export interface DecideOptions<P, V> {
 export interface StageInput {
   orgId: string;
   org: Readonly<{ name: string; timeZone: string }>;
+  readonly leaveValue?: LeaveValue;
   /** Frozen across preview, decision changes and every commit retry. */
   importedAt: Temporal.Instant;
   preset: ProfilePreset;

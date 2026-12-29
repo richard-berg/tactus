@@ -29,7 +29,7 @@ export const statusLabel = {
 
 const rule = z.strictObject({
   enabled: z.boolean(),
-  label: z.string().trim().min(1),
+  label: z.string().regex(/\S/),
 });
 export const partialOverride = {
   kind: 'rosters.partial_override',
@@ -47,7 +47,9 @@ export const rsvpValues = {
 
 export const attendanceValues = {
   kind: 'attendance.values',
-  proposal: preset,
+  proposal: preset.extend({
+    conflictingLeaveValue: AttendanceValueName.optional(),
+  }),
   value: z
     .strictObject({
       defs: z.array(CreateAttendanceValueDefInput.strict()).min(1),

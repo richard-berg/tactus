@@ -864,6 +864,30 @@ describe('events and time', () => {
     expect(resolved.startsAt.toString()).toBe('2027-03-01T00:00:00.123456Z');
   });
 
+  test('only an omitted call can inherit a stored time that fits the new schedule', async () => {
+    const zone = () => Promise.resolve('UTC');
+    const timing = EventTiming.parse(timed(1));
+    const call = Temporal.Instant.from('2027-02-28T23:30:00Z');
+    const late = Temporal.Instant.from('2027-03-01T00:30:00Z');
+    expect((await resolveTiming(timing, zone)).callAt).toBeNull();
+    expect((await resolveTiming(timing, zone, call)).callAt?.equals(call)).toBe(
+      true,
+    );
+    expect((await resolveTiming(timing, zone, late)).callAt).toBeNull();
+    const explicit = (callAt: string | null) =>
+      resolveTiming({ ...timed(1), allDay: false, callAt }, zone, call);
+    expect((await explicit(null)).callAt).toBeNull();
+    await expect(explicit(late.toString())).rejects.toMatchObject({
+      code: 'invalid_call_time',
+    });
+    const allDay = {
+      allDay: true,
+      startDate: '2027-03-01',
+      endDate: '2027-03-01',
+    } as const;
+    expect((await resolveTiming(allDay, zone, call)).callAt).toBeNull();
+  });
+
   dbTest(
     'a timed event in Europe/London round-trips its instants, zone, and call time exactly',
     async ({ freshDb }) => {

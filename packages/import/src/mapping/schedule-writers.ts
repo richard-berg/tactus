@@ -124,11 +124,13 @@ export const scheduleWriters: readonly EntityWriter<unknown>[] = [
         return { id: eventId, outcome: 'created' };
       }
       const { status, ...fields } = input;
-      const result = await updateEvent(tx, ctx, {
-        eventId: existingId,
-        ...fields,
-        ...ids,
-      });
+      // CG supplies the event's times but has no call time.
+      const result = await updateEvent(
+        tx,
+        ctx,
+        { eventId: existingId, ...fields, ...ids },
+        { preserveCallAt: true },
+      );
       // An absent cancellation flag does not restore a cancelled event.
       if (
         status !== undefined &&
