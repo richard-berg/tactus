@@ -855,6 +855,10 @@
     "defaultMessage": "Label",
     "description": "Import review field for label."
   },
+  "import.review.leave-conflict": {
+    "defaultMessage": "The import conflicts with your choir’s leave value “{name}”. To keep that setting, rename the imported value under {options}. Under {entries}, update any fields that use its old name, then save the decision.",
+    "description": "A local leave value conflicts with an imported attendance option. The options and entries placeholders name the two groups of fields below."
+  },
   "import.review.legacy-person": {
     "defaultMessage": "Linking is unavailable in this older preview.",
     "description": "A proposal without a key cannot be linked."

@@ -514,6 +514,13 @@ const messages = defineMessages({
     defaultMessage: 'Attendance values',
     description: 'Attendance grid value mapping.',
   },
+  leaveConflict: {
+    id: 'import.review.leave-conflict',
+    defaultMessage:
+      'The import conflicts with your choir’s leave value “{name}”. To keep that setting, rename the imported value under {options}. Under {entries}, update any fields that use its old name, then save the decision.',
+    description:
+      'A local leave value conflicts with an imported attendance option. The options and entries placeholders name the two groups of fields below.',
+  },
   skipped: {
     id: 'import.review.skipped',
     defaultMessage: 'Skipped entries',

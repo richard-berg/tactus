@@ -820,6 +820,58 @@ test('generic editors use schema widgets and replay shows stored choices and res
   await inspect(page, 'reset');
 });
 
+test('a leave conflict explains how to keep the local setting and save a renamed attendance option and grid entry', async ({
+  page,
+}) => {
+  const item = reviews().find((row) => row.kind === 'attendance.values');
+  if (
+    item?.proposal.kind !== 'attendance.values' ||
+    item.defaultValue.kind !== 'attendance.values'
+  )
+    throw new Error('Missing attendance fixture');
+  // The choir uses “Absent” for excused leave, but the import counts it as an absence.
+  item.blocking = true;
+  item.status = 'pending';
+  item.proposal.value.conflictingLeaveValue = 'Absent';
+  const state = await open(page, 'values', [item]);
+  const attendance = card(page, 'Attendance values');
+  await expect(attendance).toContainText('Mapping preset · Generic');
+  await expect(attendance).toContainText(
+    'The import conflicts with your choir’s leave value “Absent”. To keep that setting, rename the imported value under Attendance options. Under Grid entries, update any fields that use its old name, then save the decision.',
+  );
+  await inspect(page, 'leave-conflict');
+  const name = 'Imported absence';
+  await attendance.getByRole('textbox', { name: 'Name' }).last().fill(name);
+  await attendance.getByLabel('Grid value 0', { exact: true }).fill(name);
+  state.holdMapping = true;
+  await button(attendance, 'Save decision').click();
+  await expect.poll(() => state.batches.length).toBe(1);
+  const { defs, map } = item.defaultValue.value;
+  expect(state.batches[0]).toEqual([
+    {
+      reviewItemId: item.id,
+      value: {
+        kind: 'attendance.values',
+        value: {
+          defs: [defs[0], { ...defs[1], name }],
+          map: { ...map, 0: name },
+        },
+      },
+    },
+  ]);
+  item.blocking = false;
+  delete item.proposal.value.conflictingLeaveValue;
+  state.holdMapping = false;
+  state.runs = [preview(state.reviews)];
+  await page.clock.fastForward(2100);
+  await expect(attendance).toContainText('Decided');
+  await expect(attendance).not.toContainText('leave value');
+  await expect(
+    attendance.getByLabel('Grid value 0', { exact: true }),
+  ).toHaveValue(name);
+  await inspect(page, 'leave-resolved');
+});
+
 test('unfamiliar kinds are read-only except for accepting the supplied default', async ({
   page,
 }) => {

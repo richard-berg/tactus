@@ -105,14 +105,32 @@ function Proposal({ proposal }: { proposal: ReviewItem['proposal'] }) {
       );
     case 'schedule.weight_rules':
     case 'attendance.values':
-    case 'rsvp.values':
+    case 'rsvp.values': {
+      const leaveValue =
+        proposal.kind === 'attendance.values' &&
+        proposal.value.conflictingLeaveValue;
       return (
-        <p className="text-muted">
-          <FormattedMessage {...m.preset} />
-          {separator}
-          <FormattedMessage {...m[proposal.value.preset]} />
-        </p>
+        <>
+          <p className="text-muted">
+            <FormattedMessage {...m.preset} />
+            {separator}
+            <FormattedMessage {...m[proposal.value.preset]} />
+          </p>
+          {leaveValue && (
+            <p className="text-warning">
+              <FormattedMessage
+                {...r.leaveConflict}
+                values={{
+                  name: <Data>{leaveValue}</Data>,
+                  options: <FormattedMessage {...r.defs} />,
+                  entries: <FormattedMessage {...r.map} />,
+                }}
+              />
+            </p>
+          )}
+        </>
       );
+    }
     case 'schedule.unplaced_events':
       return (
         <p>
