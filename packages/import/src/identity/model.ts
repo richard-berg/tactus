@@ -1,4 +1,4 @@
-import { ExternalKey } from '@tactus/domain';
+import { ExternalKey, IsoDate } from '@tactus/domain';
 import { z } from 'zod';
 import { subjectKey } from '../framework/canonical.ts';
 import { ImportError } from '../framework/import-error.ts';
@@ -15,6 +15,8 @@ export const PersonCandidate = z.strictObject({
   precedence: z.number().int(),
   /** Contact precedence can differ from the preferred source for names. */
   emailPrecedence: z.int().optional(),
+  /** On equal contact precedence, prefer a more recent dated row. */
+  contactDate: IsoDate.optional(),
 });
 export type PersonCandidate = z.infer<typeof PersonCandidate>;
 
@@ -23,6 +25,8 @@ export interface IdentityCluster {
   primaryKey: ExternalKey;
   keys: ExternalKey[];
   displayName: string;
+  /** Name on the preferred contact row when it differs from the identity. */
+  contactName?: string;
   emails: string[];
   /** Some addresses are absent from all identity proposals. */
   needsEmailPreview?: true;
