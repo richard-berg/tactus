@@ -24,3 +24,4 @@ export * from './tasks.ts';
 export * from './scheduling.ts';
 export * from './reports/pre-rehearsal.ts';
 export * from './reports/pipeline.ts';
+export * from './reports/debrief.ts';

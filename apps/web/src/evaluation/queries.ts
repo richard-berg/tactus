@@ -10,17 +10,14 @@ import {
 } from '@tanstack/react-query';
 import { z } from 'zod';
 import { isProblem, type ApiClient } from '../app/health.ts';
+import { allPages } from '../app/pagination.ts';
 import {
   AccessDenied,
   isForbidden,
   membershipQuery,
   orgQueryKey,
 } from '../org/queries.ts';
-import {
-  allPages,
-  type EventSummary,
-  type Production,
-} from '../schedule/queries.ts';
+import type { EventSummary, Production } from '../schedule/queries.ts';
 
 export type Capture = components['schemas']['CapturedMail'];
 export type Summary = components['schemas']['CapturedMailSummary'];
@@ -53,7 +50,9 @@ export function outboxSearch(search: Record<string, unknown>): Filters {
   };
 }
 
-const options = { gcTime: 0, retry: false } as const;
+// An offline hint must neither queue a write for a later session or time
+// selection nor pause the refresh after the API accepts it.
+const options = { gcTime: 0, retry: false, networkMode: 'always' } as const;
 
 export class EvaluationError extends Error {
   readonly problem;
@@ -80,8 +79,6 @@ function refresh(client: QueryClient, filters: QueryFilters) {
 function writeOptions(api: ApiClient, orgId: string, client: QueryClient) {
   return {
     ...options,
-    // Never queue a write for a later session or time selection.
-    networkMode: 'always',
     async onError(error: Error) {
       const mail = { queryKey: orgQueryKey(orgId, 'evaluation') };
       const membership = membershipQuery(api, orgId);

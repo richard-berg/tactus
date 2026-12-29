@@ -13,7 +13,13 @@ import { useSession } from '../auth/session.ts';
 import { I18nProvider } from '../i18n/I18nProvider.tsx';
 import { resolveLocale, SUPPORTED_LOCALES } from '../i18n/locale.ts';
 import { PSEUDO_LOCALE } from '../i18n/pseudo.ts';
-import { OrgContext, useOrgCapabilities, useOrg } from '../org/index.ts';
+import { allows } from '../org/access.ts';
+import {
+  OrgContext,
+  useOrgCapabilities,
+  useOrg,
+  useOrgMembership,
+} from '../org/index.ts';
 import {
   isForbidden,
   MembershipUnavailable,
@@ -195,9 +201,14 @@ export function Shell({
   const match = useMatches({ select: (matches) => matches.at(-1) });
   const active = match?.context;
   const capabilities = useOrgCapabilities();
+  const { productionAttendance } = useOrgMembership();
   const allowed =
     !(active && 'requiredCapability' in active) ||
-    capabilities.has(active.requiredCapability);
+    allows(
+      active.requiredCapability,
+      (c) => capabilities.has(c),
+      productionAttendance,
+    );
   useEffect(() => {
     rememberOrg(slug);
   }, [slug]);

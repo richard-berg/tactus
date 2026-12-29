@@ -375,6 +375,9 @@
           "displayName": {
             "type": "string"
           },
+          "productionAttendance": {
+            "type": "boolean"
+          },
           "capabilities": {
             "type": "array",
             "items": {
@@ -2239,6 +2242,219 @@
         },
         "required": ["asOf", "event", "sections", "rows", "totals", "lists"]
       },
+      "AttendanceReportEventsPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendanceReportEvent"
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["items", "nextCursor", "asOf"]
+      },
+      "AttendanceReportEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "productionName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "startsAt",
+          "endsAt",
+          "timeZone",
+          "productionName"
+        ]
+      },
+      "AttendancePolicyEnsemblesPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendancePolicyEnsemble"
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["items", "nextCursor", "asOf"]
+      },
+      "AttendancePolicyEnsemble": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id", "name", "isDefault"]
+      },
+      "AttendancePolicy": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ensembleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["production", "season", "rolling_window"]
+          },
+          "windowDays": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 366
+          },
+          "atRiskThreshold": {
+            "type": ["string", "null"],
+            "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+          },
+          "atRiskCountsProjected": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "threshold": {
+                  "type": "string",
+                  "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "guidance": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "required": ["threshold", "name", "guidance"]
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "id",
+          "ensembleId",
+          "name",
+          "scope",
+          "windowDays",
+          "atRiskThreshold",
+          "atRiskCountsProjected",
+          "steps"
+        ]
+      },
+      "AttendancePolicyInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["production", "season", "rolling_window"]
+          },
+          "windowDays": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 366
+          },
+          "atRiskThreshold": {
+            "type": ["string", "null"],
+            "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+          },
+          "atRiskCountsProjected": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "threshold": {
+                  "type": "string",
+                  "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "guidance": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "required": ["threshold", "name", "guidance"]
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "name",
+          "scope",
+          "windowDays",
+          "atRiskThreshold",
+          "atRiskCountsProjected",
+          "steps"
+        ],
+        "additionalProperties": false
+      },
       "PipelineView": {
         "type": "object",
         "properties": {
@@ -2367,6 +2583,456 @@
           }
         },
         "required": ["asOf", "current", "next", "sections"]
+      },
+      "RehearsalDebrief": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "event": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string"
+              },
+              "startsAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "endsAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "timeZone": {
+                "type": "string"
+              },
+              "productionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "productionName": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "string",
+                "pattern": "^\\d+(\\.\\d+)?$"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "startsAt",
+              "endsAt",
+              "timeZone",
+              "productionId",
+              "productionName",
+              "weight"
+            ]
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["production", "season", "rolling_window"]
+              },
+              "productionId": {
+                "type": ["string", "null"],
+                "format": "uuid"
+              },
+              "seasonId": {
+                "type": ["string", "null"],
+                "format": "uuid"
+              },
+              "windowDays": {
+                "type": ["integer", "null"]
+              }
+            },
+            "required": ["kind", "productionId", "seasonId", "windowDays"]
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "abbreviation": {
+                  "type": ["string", "null"]
+                },
+                "color": {
+                  "type": ["string", "null"],
+                  "pattern": "^#[0-9a-f]{6}$"
+                }
+              },
+              "required": ["sectionId", "name", "abbreviation", "color"]
+            }
+          },
+          "tonight": {
+            "type": "object",
+            "properties": {
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": ["attended", "absent", "excused", "flagged"]
+                    },
+                    "attendanceValueDefId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["key", "kind", "attendanceValueDefId", "label"]
+                }
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "required": ["sectionId", "counts"]
+                }
+              },
+              "totals": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "required": ["columns", "rows", "totals"]
+          },
+          "absenceNotice": {
+            "type": ["string", "null"]
+          },
+          "absences": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "orgPersonId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["marked", "awol"]
+                },
+                "unmarked": {
+                  "type": "boolean"
+                },
+                "points": {
+                  "type": "string",
+                  "pattern": "^\\d+(\\.\\d+)?$"
+                },
+                "pointsAfter": {
+                  "type": "string",
+                  "pattern": "^\\d+(\\.\\d+)?$"
+                },
+                "step": {
+                  "type": ["object", "null"],
+                  "properties": {
+                    "position": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "isHighest": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["position", "name"]
+                }
+              },
+              "required": [
+                "orgPersonId",
+                "displayName",
+                "sectionId",
+                "kind",
+                "unmarked",
+                "points",
+                "pointsAfter",
+                "step"
+              ]
+            }
+          },
+          "guidance": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                },
+                "name": {
+                  "type": "string"
+                },
+                "isHighest": {
+                  "type": "boolean"
+                },
+                "guidance": {
+                  "type": "string"
+                }
+              },
+              "required": ["position", "name", "guidance"]
+            }
+          },
+          "hasUnmarked": {
+            "type": "boolean"
+          },
+          "flagged": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attendanceValueDefId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "people": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "orgPersonId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "displayName": {
+                        "type": "string"
+                      },
+                      "sectionId": {
+                        "type": ["string", "null"],
+                        "format": "uuid"
+                      }
+                    },
+                    "required": ["orgPersonId", "displayName", "sectionId"]
+                  }
+                }
+              },
+              "required": ["attendanceValueDefId", "name", "people"]
+            }
+          },
+          "unexpectedMarks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "orgPersonId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "valueName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "orgPersonId",
+                "displayName",
+                "sectionId",
+                "valueName"
+              ]
+            }
+          },
+          "production": {
+            "type": "object",
+            "properties": {
+              "spanStart": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "spanEnd": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    },
+                    "onRoster": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "atRisk": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": ["sectionId", "onRoster", "atRisk"]
+                }
+              },
+              "onRosterTotal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "candidates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "atRisk": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    },
+                    "pointsTotal": {
+                      "type": "string",
+                      "pattern": "^\\d+(\\.\\d+)?$"
+                    },
+                    "pointsSoFar": {
+                      "type": "string",
+                      "pattern": "^\\d+(\\.\\d+)?$"
+                    },
+                    "flaggedCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "step": {
+                      "type": ["object", "null"],
+                      "properties": {
+                        "position": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "isHighest": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["position", "name"]
+                    }
+                  },
+                  "required": [
+                    "orgPersonId",
+                    "displayName",
+                    "sectionId",
+                    "pointsTotal",
+                    "pointsSoFar",
+                    "flaggedCount",
+                    "step"
+                  ]
+                }
+              },
+              "atRiskThreshold": {
+                "type": ["string", "null"],
+                "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+              },
+              "atRiskCountsProjected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "spanStart",
+              "spanEnd",
+              "rows",
+              "onRosterTotal",
+              "candidates",
+              "atRisk",
+              "atRiskThreshold",
+              "atRiskCountsProjected"
+            ]
+          }
+        },
+        "required": [
+          "asOf",
+          "event",
+          "scope",
+          "sections",
+          "tonight",
+          "absenceNotice",
+          "absences",
+          "guidance",
+          "hasUnmarked",
+          "flagged",
+          "unexpectedMarks",
+          "production"
+        ]
       },
       "ReminderRule": {
         "type": "object",
@@ -5621,6 +6287,318 @@
         }
       }
     },
+    "/api/v1/orgs/{orgId}/reports/attendance-events": {
+      "get": {
+        "tags": ["reports"],
+        "operationId": "listAttendanceReportEvents",
+        "summary": "List counted events readable by the attendance team",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor from the previous page."
+            },
+            "required": false,
+            "description": "Opaque cursor from the previous page.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["past", "upcoming"]
+            },
+            "required": false,
+            "name": "period",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event choices in ID order. Defaults to past events. Upcoming includes in-progress events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceReportEventsPage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/ensembles": {
+      "get": {
+        "operationId": "listAttendancePolicyEnsembles",
+        "tags": ["attendance"],
+        "summary": "List ensembles for policy configuration",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor from the previous page."
+            },
+            "required": false,
+            "description": "Opaque cursor from the previous page.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ensembles in the current organization, in ID order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendancePolicyEnsemblesPage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy": {
+      "get": {
+        "tags": ["attendance"],
+        "operationId": "getAttendancePolicy",
+        "summary": "Read the attendance ladder for an ensemble",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "ensembleId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attendance policy, or null if not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "policy": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AttendancePolicy"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["policy"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["attendance"],
+        "operationId": "putAttendancePolicy",
+        "summary": "Create or replace an ensemble’s attendance ladder",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "ensembleId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttendancePolicyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Configured attendance policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "policy": {
+                      "$ref": "#/components/schemas/AttendancePolicy"
+                    }
+                  },
+                  "required": ["policy"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{orgId}/reports/pipeline": {
       "get": {
         "tags": ["reports"],
@@ -5824,6 +6802,87 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PipelineView"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/rehearsal-debrief": {
+      "get": {
+        "tags": ["reports"],
+        "operationId": "getRehearsalDebrief",
+        "summary": "Read attendance and policy guidance for a selected or recently ended event",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "eventId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+            },
+            "required": false,
+            "name": "atRiskThreshold",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false,
+            "name": "countProjected",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rehearsal attendance and production risk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RehearsalDebrief"
                 }
               }
             }

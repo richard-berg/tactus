@@ -61,10 +61,13 @@ import { registerOrgs } from './routes/orgs.ts';
 import { registerRosters } from './routes/rosters.ts';
 import { registerSchedule } from './routes/schedule.ts';
 import { registerPeople } from './routes/people.ts';
+import { registerAttendanceEvents } from './routes/attendance-events.ts';
+import { registerAttendancePolicy } from './routes/attendance-policy.ts';
 import { registerPipeline } from './routes/pipeline.ts';
 import { registerReplays } from './routes/replays.ts';
 import { registerReports } from './routes/reports.ts';
 import { registerPreRehearsal } from './routes/pre-rehearsal.ts';
+import { registerRehearsalDebrief } from './routes/rehearsal-debrief.ts';
 import { productReports } from './reports.ts';
 import { registerEvaluation } from './routes/evaluation.ts';
 import { orgContext } from './org.ts';
@@ -204,7 +207,10 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   registerReports(app, reports);
   registerReplays(app, deps, reports);
   registerPreRehearsal(app);
+  registerAttendanceEvents(app);
+  registerAttendancePolicy(app);
   registerPipeline(app);
+  registerRehearsalDebrief(app);
   registerReminderRules(app);
   registerMessageTemplates(app, deps, secret);
 

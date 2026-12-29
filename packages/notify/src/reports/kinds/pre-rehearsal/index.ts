@@ -1,10 +1,8 @@
 import { z } from 'zod';
 import { formatMessage } from '../../../templates/engine.ts';
-import type {
-  ReportKind,
-  ReportPermissions,
-  ReportSubject,
-} from '../../registry.ts';
+import type { ReportKind } from '../../registry.ts';
+import { canViewAttendanceReport } from '../attendance.ts';
+export { canViewAttendanceReport as canViewPreRehearsal } from '../attendance.ts';
 import { buildPreRehearsalDashboard } from './build.ts';
 import { catalog, template, templateData } from './template.ts';
 export {
@@ -16,16 +14,6 @@ const parameters = z.strictObject({
   eventTypeIds: z.array(z.uuid()).nullable().default(null),
 });
 
-export async function canViewPreRehearsal(
-  permissions: ReportPermissions,
-  subject: ReportSubject,
-) {
-  return (
-    subject?.type === 'event' &&
-    permissions.can('attendance:read', { kind: 'event', eventId: subject.id })
-  );
-}
-
 export const preRehearsalReportKind: ReportKind<z.infer<typeof parameters>> = {
   kind: 'pre_rehearsal',
   parameters,
@@ -33,7 +21,7 @@ export const preRehearsalReportKind: ReportKind<z.infer<typeof parameters>> = {
   urgency: 'normal',
   catalog,
   template,
-  canView: canViewPreRehearsal,
+  canView: canViewAttendanceReport,
   async plan(ctx, tx, { eventTypeIds }, firesAt) {
     const dashboard = await buildPreRehearsalDashboard(tx, ctx, {
       schedule: { eventTypeIds, firesAt },

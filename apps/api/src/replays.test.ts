@@ -16,7 +16,11 @@ import {
 } from '@tactus/commands';
 import { createJobRunner } from '@tactus/commands/jobs';
 import { encodeInstant, schema, uuidv7 } from '@tactus/db';
-import type { OutboundMail, ReminderTrigger } from '@tactus/domain';
+import {
+  RehearsalDebrief,
+  type OutboundMail,
+  type ReminderTrigger,
+} from '@tactus/domain';
 import * as notify from '@tactus/notify';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { dbTest, type FreshDb } from '@tactus/test-db';
@@ -35,18 +39,23 @@ import {
   ORG_B_EVENTS,
   ORG_B_PEOPLE,
   ORG_B_PRODUCTIONS,
+  POLICY_EVENTS,
   seedAuditions,
   seedCustomFields,
+  seedDebriefCanaries,
   seedLeave,
   seedOrgs,
   SYNTHETIC_NOW,
 } from '@tactus/test-db/fixtures';
 import { afterEach, expect, vi } from 'vitest';
 import { z } from 'zod';
+import { createApp } from './app.ts';
 import { setupWithDb } from './fixtures/app.ts';
+import { registerAuthFixture } from './fixtures/auth.ts';
 import { counts } from './fixtures/counts.ts';
 import { ADMIN, MEMBER, orgRequest, seedOrgLogins } from './fixtures/org.ts';
 import { problemTypeUri } from './problems.ts';
+import { productReports } from './reports.ts';
 
 afterEach(() => vi.restoreAllMocks());
 const instant = Temporal.Instant.from('2026-03-03T23:30:00Z');
@@ -388,6 +397,83 @@ dbTest(
       await f.replay(target, instant.subtract({ microseconds: 1 }).toString()),
     ).toMatchObject({ recipientCount: 2, suppressed: { leave: 0, cap: 0 } });
     expect(f.mail.sent).toEqual([]);
+  },
+);
+
+dbTest(
+  'debrief replays capture the historical totals for authorized recipients only',
+  async ({ freshDb }) => {
+    const db = await seedOrgLogins(freshDb);
+    const notes = [
+      canary('rsvp'),
+      canary('mark'),
+      canary('reason'),
+      canary('audition'),
+    ] as const;
+    await seedDebriefCanaries(db, notes);
+    const { deps, mail, logs } = setupWithDb(freshDb);
+    const app = createApp({ ...deps, reports: productReports() });
+    registerAuthFixture(app, deps);
+    const admin = await orgRequest(app, { personId: ADMIN, orgId: ORG_A });
+    const created = await admin('report-schedules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Synthetic debrief',
+        kind: 'rehearsal_debrief',
+        active: false,
+        cadence,
+        recipients: [
+          {
+            kind: 'audience',
+            expression: {
+              version: 1,
+              root: { kind: 'people', ids: ids.slice(0, 2) },
+            },
+          },
+        ],
+      }),
+    });
+    expect(created.status).toBe(201);
+    const { id } = z.object({ id: z.uuid() }).parse(await created.json());
+    // The rehearsal has ended, but its marks were recorded two days later.
+    const asOf = '2026-10-09T03:00:00Z';
+    const path = 'reports/rehearsal-debrief';
+    const historical = await admin(path, { headers: { 'Tactus-As-Of': asOf } });
+    const report = RehearsalDebrief.parse(await historical.json());
+    expect(report.event.id).toBe(POLICY_EVENTS.marked.r1);
+    const current = await admin(path + '?eventId=' + report.event.id);
+    expect(
+      RehearsalDebrief.parse(await current.json()).tonight.totals,
+    ).not.toEqual(report.tonight.totals);
+    const replay = await admin(
+      'replays',
+      post({ kind: 'report_schedule', id }, asOf),
+    );
+    expect(replay.status).toBe(200);
+    const { capturedMailIds } = result
+      .extend({ capturedMailIds: z.tuple([z.uuid()]) })
+      .parse(await replay.json());
+    const captured = await admin('captured-mail/' + capturedMailIds[0]);
+    expect(captured.status).toBe(200);
+    const body: unknown = await captured.json();
+    const { columns, totals } = report.tonight;
+    expectNoCanaries([body, logs.text()], notes);
+    expect(body).toMatchObject({
+      origin: 'report',
+      originId: id,
+      reason: 'replay',
+      asOf,
+      intendedRecipients: ['linked@example.test'],
+    });
+    const { subject, textBody } = z
+      .object({ subject: z.string(), textBody: z.string() })
+      .parse(body);
+    expect(subject).toContain(report.event.title);
+    expect(textBody).toContain(
+      'Total | ' + columns.map(({ key }) => totals[key]).join(' | '),
+    );
+    expect(mail.sent).toEqual([]);
   },
 );
 

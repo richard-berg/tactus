@@ -2,6 +2,7 @@ import { FixedClock, timeContext } from '@tactus/clock';
 import {
   addMailAllowlistEntryCommand,
   approveLeaveCommand,
+  configureAttendancePolicyCommand,
   createEventCommand,
   createMessageTemplateCommand,
   createReminderRuleCommand,
@@ -15,11 +16,20 @@ import {
   updateSeasonCommand,
 } from '@tactus/commands';
 import { generateOrg, seedSyntheticOrgs } from '@tactus/synthetic';
-import { Pool } from 'pg';
-import { DEFAULT_POLICY_BINDINGS, POLICY_KINDS } from '@tactus/domain';
+import { Client, Pool } from 'pg';
+import {
+  ATTENDANCE_POLICY_PRESETS,
+  DEFAULT_POLICY_BINDINGS,
+  POLICY_KINDS,
+} from '@tactus/domain';
 import {
   ORG_A,
   ORG_B,
+  ORG_A_ATTENDANCE_VALUES,
+  POLICY_ENSEMBLE,
+  POLICY_EVENTS,
+  POLICY_PEOPLE,
+  seedDebriefCanaries,
   SYNTHETIC_NOW,
   SYNTHETIC_ORGS,
   SYNTHETIC_ORG_SETTINGS,
@@ -133,6 +143,7 @@ export async function seed(migratorUrl: string, appUrl: string) {
       orgId,
     );
   }
+  await seedReports(migratorUrl, appUrl);
   await seedChorale(migratorUrl, appUrl);
 }
 
@@ -148,6 +159,54 @@ async function seedFullAllowlist(pool: Pool) {
     await runCommand(pool, ctx, addMailAllowlistEntryCommand, {
       address: 'op' + String(i) + '@test.example',
     });
+  }
+}
+
+export const reportCanaries = [
+  'PRIVATE_RSVP',
+  'PRIVATE_MARK',
+  'PRIVATE_REASON',
+  'PRIVATE_AUDITION',
+] as const;
+
+// Exercise the same production-event, roster, leave and audition scenarios
+// as the in-process API tests. Keep the existing accounts and org slugs.
+async function seedReports(migratorUrl: string, appUrl: string) {
+  const client = new Client({ connectionString: migratorUrl });
+  await client.connect();
+  try {
+    await seedDebriefCanaries(client, reportCanaries);
+  } finally {
+    await client.end();
+  }
+  const pool = new Pool({ connectionString: appUrl });
+  try {
+    const context = {
+      ...timeContext(new FixedClock(SYNTHETIC_NOW), null),
+      orgId: ORG_A,
+      actor: { kind: 'person', id: operator.id },
+      requestId: '01920000-0000-7000-8000-000000001370',
+      source: 'admin',
+    } as const;
+    // The second rehearsal has a flagged value, two types of absence,
+    // a missing mark, a reached step, and a mark outside the roster.
+    for (const [orgPersonId, attendanceValueDefId] of [
+      [POLICY_PEOPLE.soprano1, ORG_A_ATTENDANCE_VALUES.late],
+      [POLICY_PEOPLE.soprano3, ORG_A_ATTENDANCE_VALUES.absent],
+    ] as const) {
+      await runCommand(pool, context, recordAttendanceCommand, {
+        orgPersonId,
+        attendanceValueDefId,
+        eventId: POLICY_EVENTS.marked.r2,
+        source: 'admin',
+      });
+    }
+    await runCommand(pool, context, configureAttendancePolicyCommand, {
+      ...ATTENDANCE_POLICY_PRESETS.cantori,
+      ensembleId: POLICY_ENSEMBLE,
+    });
+  } finally {
+    await pool.end();
   }
 }
 

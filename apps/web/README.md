@@ -56,7 +56,7 @@ The shell remembers only the slug in `localStorage['tactus:lastOrgSlug']`. Sign-
 Import the shell hooks from `src/org/index.ts`. They throw outside the organization layout.
 
 - `useOrg()` returns `{ id, slug, name, status, locale, timeZone }`. Format dates with the UI locale from `useIntl()` (person, then organization, then browser). Pass `useOrg().timeZone` explicitly to `formatInstant()`.
-- `useOrgMembership()` returns `{ orgPersonId, displayName }` for the signed-in person.
+- `useOrgMembership()` returns the signed-in person’s `orgPersonId` and `displayName` with the optional `productionAttendance` navigation hint.
 - `useOrgCapabilities()` returns a read-only set of organization-wide capabilities. `useCan(capability)` checks a single one.
 
 Every organization query uses `queryKey: orgQueryKey(orgId, ...parts)`. This starts with `['org', orgId]`, so a switch can safely keep another organization's data in memory without reusing it (ADR-006). A source test permits just three global keys, `['session']`, `['me', 'orgs']` and `['health']`. Sign-out clears the entire cache.
@@ -107,6 +107,21 @@ The latest season to start in the organization’s zone stays selected through g
 - The event’s date and time use its own zone. Call time appears first when provided, followed by the scheduled start and end. A viewer in a different device zone also sees their local times, including the date when it differs. Aliases such as `US/Eastern` and `America/New_York` count as the same zone. Distinct zones still show both times when their offsets happen to match. During a repeated hour, the event time includes its zone abbreviation and the viewer time includes its UTC offset, even for a call time.
 - All-day events show the inclusive local dates in the event’s zone. They stay on those dates for every viewer. Text labels accompany event colors, and cancelled entries stay visible with a strike through the title and time.
 
+## Reports and attendance policy
+
+| Path | Permission | Use |
+|---|---|---|
+| `/o/$orgSlug/reports/debrief` | `attendance:read` on the event | Review the latest counted rehearsal, absences, guidance, flagged marks and the production outlook. Changing the threshold and projected absences affects only this report. |
+| `/o/$orgSlug/reports/pre-rehearsal` | `attendance:read` on the event | See expected attendance by section and named response lists for the next or ongoing event. |
+| `/o/$orgSlug/reports/pipeline` | Both `rosters:read` and `auditions:read` on the org | Compare the current and next productions. Admins with `admin:write` can install missing presets and move groups up or down. |
+| `/o/$orgSlug/settings/attendance-policy` | `admin:write` on the org | Choose an ensemble, set the scope and at-risk settings and edit up to ten steps. The Cantori preset fills a draft. Save policy applies it. |
+
+Both attendance reports accept `?event=<UUID>` and show the event’s local date and time. The picker loads all pages of authorized counted events, showing the most recently ended first for debriefs and the earliest start first for upcoming events. Refocusing the window rechecks access to both the picker and the selected event. Group-scoped attendance readers can see every section. The browser presents server counts and exact point strings. Reports exclude email addresses, notes and reasons for leave. Guidance appears as plain text.
+
+If a saved pipeline group becomes invalid, the page explains how an administrator can [replace the section list](../api/README.md#next-production-pipeline) with valid groups. The app leaves the saved list intact. Pipeline and policy writes are never queued for replay on reconnect.
+
+Time travel refetches each view. The policy editor and pipeline actions become read-only. The editor hides a ladder before its first recorded configuration and shows its current definition thereafter. Historical debriefs always apply the current policy to the attendance visible at the selected instant. The [Playwright cases](e2e/reports.e2e.ts) capture desktop and mobile screenshots for all four pages and a rejected ladder step.
+
 ## Production roster and attendance
 
 Open a production from Schedule to see its [roster](../../docs/screenshots/rosters/roster-1280-light.png) with `rosters:read` or [attendance](../../docs/screenshots/rosters/attendance-1280-light.png) with `attendance:read`. Production and event detail links work for an assigned production manager even without organization-wide schedule access. Both the production page and direct roster and attendance routes use the access flags returned by the production detail API. Profiles show active productions to viewers with roster access for that person. The [mobile roster](../../docs/screenshots/rosters/roster-390-dark.png) groups people by their effective section for this production, then by family name. Each chip names the organization’s roster state. Expand a date count to see event overrides or open **Off the roster** to see the remaining people.
@@ -123,7 +138,7 @@ The [mobile attendance table](../../docs/screenshots/rosters/attendance-390-dark
 
 1. Write the page in `src/routes/`. Use `<PageHeading org={useOrg().name} />` to focus the heading and set the localized browser title. Define request options with `queryOptions()` like `src/org/queries.ts`.
 2. In `src/router.tsx`, create the route under `pages`, set `staticData.title` to the page message descriptor and add the route to `pages.addChildren()`. For restricted screens set `beforeLoad: requireCapability('admin:write')` with the appropriate capability.
-3. In `src/shell/nav.ts`, add a unique kebab-case `id`, the full `to` path under `/o/$orgSlug`, the label message, `requires` (the same capability or `null`), `group` (`main` or `admin`) and numeric `order`. Only register working screens.
+3. In `src/shell/nav.ts`, add a unique kebab-case `id`, the full `to` path under `/o/$orgSlug`, the label message, `requires` (the same capability or `null`), `group` (`main`, `reports` or `admin`) and numeric `order`. Only register working screens.
 4. Cover the page in Playwright with axe, keyboard, pseudo-locale, CSP and reflow checks. See `e2e/organizations.e2e.ts` and `e2e/pages.e2e.ts`.
 
 For a notice, add `{ id, order, Component }` to `shellBanners` in `src/shell/banners.ts`. The component runs inside the organization layout and returns `null` when inactive. The Notices region disappears when empty.
@@ -166,7 +181,7 @@ CI's `e2e` job uploads `test-results/` as an artifact.
 
 ## Content security policy
 
-The browser imports `OrgSlug` from `@tactus/domain/org-slug` and the season helpers from `@tactus/domain/seasons`. Loading the full domain entry point initializes unrelated object schemas, which triggers Zod's dynamic code probe under Trusted Types. Type-only imports can still use `@tactus/domain`. The non-modal Radix menus avoid the inline style tag used for scroll locking.
+The browser imports `OrgSlug` from `@tactus/domain/org-slug`, the season helpers from `@tactus/domain/seasons` and policy settings from `@tactus/domain/attendance-policy-settings`. Loading the full domain entry point initializes unrelated object schemas, which triggers Zod's dynamic code probe under Trusted Types. Type-only imports can still use `@tactus/domain`. The non-modal Radix menus avoid the inline style tag used for scroll locking.
 
 [security-headers.ts](security-headers.ts) defines the production policy. Vite emits `dist/_headers` for static delivery. End-to-end tests run the production build through `vite preview` with the same headers. Trusted Types and `style-src 'self'` are enforced there. The development server omits the policy because hot reload injects inline scripts.
 

@@ -2,6 +2,8 @@ import { z } from '@hono/zod-openapi';
 import { dataClassOf, schema } from '@tactus/db';
 import { expect, test } from 'vitest';
 import { field, fieldSources } from './fields.ts';
+import { AttendanceReportEventsPage } from './routes/attendance-events.ts';
+import { AttendancePolicyEnsemblesPage } from './routes/attendance-policy.ts';
 import { RosterView, AttendanceGrid } from './routes/rosters.ts';
 import { PeoplePage, PersonDetail } from './routes/people.ts';
 import {
@@ -57,8 +59,10 @@ test('every people response field declares directory sources or gated personal s
   ).toEqual(['.unmapped', '.leaked', '.personal.notes']);
 });
 
-test('schedule responses contain only directory fields', () => {
+test('schedule and attendance picker responses contain only directory fields', () => {
   for (const type of [
+    AttendanceReportEventsPage,
+    AttendancePolicyEnsemblesPage,
     RosterView,
     AttendanceGrid,
     SeasonsPage,

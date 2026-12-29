@@ -249,47 +249,53 @@ test.each([404, 503, 200])(
   },
 );
 
-test('a successful replay replaces a pending initial read of the same filtered outbox', async () => {
-  const client = new QueryClient();
-  const held = Promise.withResolvers<Response>();
-  const reads: Request[] = [];
-  const api = createApiClient({
-    baseUrl,
-    fetch: (request) => {
-      if (request.method === 'POST')
-        return Promise.resolve(Response.json({ capturedMailIds: [id] }));
-      reads.push(request);
-      if (reads.length === 1) return held.promise;
-      return Promise.resolve(
-        Response.json({ items: [{ id }], nextCursor: null }),
-      );
-    },
-  });
-  const list = new InfiniteQueryObserver(
-    client,
-    outboxQuery(api, ORG_A, { reason: 'replay', originId: id }),
-  );
-  const unsubscribe = list.subscribe(() => undefined);
-  try {
-    expect(reads).toHaveLength(1);
-    const run = new MutationObserver(
-      client,
-      replayMutation(api, ORG_A, client),
-    );
-    await run.mutate({
-      target: { kind: 'reminder_rule', id },
-      asOf: at.toString(),
+test.each([true, false])(
+  'a successful replay replaces the pending filtered outbox read (browser online: %s)',
+  async (online) => {
+    const client = new QueryClient();
+    const held = Promise.withResolvers<Response>();
+    const reads: Request[] = [];
+    const api = createApiClient({
+      baseUrl,
+      fetch: (request) => {
+        if (request.method === 'POST')
+          return Promise.resolve(Response.json({ capturedMailIds: [id] }));
+        reads.push(request);
+        if (reads.length === 1) return held.promise;
+        return Promise.resolve(
+          Response.json({ items: [{ id }], nextCursor: null }),
+        );
+      },
     });
-    expect(reads[0]?.signal.aborted).toBe(true);
-    expect(reads).toHaveLength(2);
-    expect(reads[1]?.url).toBe(reads[0]?.url);
-    expect(list.getCurrentResult().data?.pages[0]?.items).toEqual([{ id }]);
-  } finally {
-    held.resolve(Response.json({ items: [], nextCursor: null }));
-    unsubscribe();
-    client.clear();
-  }
-});
+    const list = new InfiniteQueryObserver(
+      client,
+      outboxQuery(api, ORG_A, { reason: 'replay', originId: id }),
+    );
+    const unsubscribe = list.subscribe(() => undefined);
+    const previous = onlineManager.isOnline();
+    try {
+      expect(reads).toHaveLength(1);
+      onlineManager.setOnline(online);
+      const run = new MutationObserver(
+        client,
+        replayMutation(api, ORG_A, client),
+      );
+      await run.mutate({
+        target: { kind: 'reminder_rule', id },
+        asOf: at.toString(),
+      });
+      expect(reads[0]?.signal.aborted).toBe(true);
+      expect(reads).toHaveLength(2);
+      expect(reads[1]?.url).toBe(reads[0]?.url);
+      expect(list.getCurrentResult().data?.pages[0]?.items).toEqual([{ id }]);
+    } finally {
+      held.resolve(Response.json({ items: [], nextCursor: null }));
+      unsubscribe();
+      client.clear();
+      onlineManager.setOnline(previous);
+    }
+  },
+);
 
 test('an offline replay cannot run on reconnect after the tab exits time travel', async () => {
   const client = new QueryClient();
