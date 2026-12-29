@@ -1,20 +1,29 @@
 import { createApiClient } from '@tactus/api-client';
 import { Temporal } from '@tactus/clock';
 import { ORG_A, ORG_B } from '@tactus/test-db/fixtures';
-import { QueryClient } from '@tanstack/react-query';
+import {
+  MutationObserver,
+  onlineManager,
+  QueryClient,
+  QueryObserver,
+} from '@tanstack/react-query';
 import { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { IntlProvider } from 'react-intl';
 import { expect, test } from 'vitest';
-import { OrgContext } from '../org/index.ts';
-import { AccessDenied } from '../org/queries.ts';
+import { OrgContext, orgQueryKey } from '../org/index.ts';
+import { AccessDenied, membershipQuery } from '../org/queries.ts';
 import { navItems, visibleNavItems } from '../shell/nav.ts';
+import { timeTravelMiddleware } from '../time-travel/middleware.ts';
+import { createTimeTravelState } from '../time-travel/state.ts';
 import { Message } from './Mail.tsx';
 import { ReplayResult, SubjectOptions } from './Replay.tsx';
 import {
+  allowlistMutation,
   captureQuery,
   outboxQuery,
   outboxSearch,
+  replayMutation,
   subjectsQuery,
   targetsQuery,
   type Capture,
@@ -144,6 +153,79 @@ test('a missing capture and a denied capture take different routes', async () =>
     );
   await expect(request(403)).rejects.toBeInstanceOf(AccessDenied);
   await expect(request(404)).resolves.toBeNull();
+});
+
+test('a forbidden removal drops only that org’s mail and capabilities before rechecking membership', async () => {
+  const client = new QueryClient();
+  const access = orgQueryKey(ORG_A, 'membership');
+  const entries = orgQueryKey(ORG_A, 'evaluation', 'allowlist');
+  const other = orgQueryKey(ORG_B, 'evaluation', 'allowlist');
+  client.setQueryData(access, { capabilities: ['admin:read', 'admin:write'] });
+  client.setQueryData(entries, [id]);
+  client.setQueryData(other, [id]);
+  const checks: unknown[] = [];
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      if (request.method === 'DELETE')
+        return Promise.resolve(Response.json({}, { status: 403 }));
+      checks.push(client.getQueryData(access), client.getQueryData(entries));
+      return Promise.resolve(
+        Response.json({ org: { id: ORG_A }, capabilities: [] }),
+      );
+    },
+  });
+  const observer = new QueryObserver(client, membershipQuery(api, ORG_A));
+  const unsubscribe = observer.subscribe(() => undefined);
+  try {
+    const change = new MutationObserver(
+      client,
+      allowlistMutation(api, ORG_A, client),
+    );
+    await expect(
+      change.mutate({ mailAllowlistEntryId: id }),
+    ).rejects.toBeInstanceOf(AccessDenied);
+    expect(checks).toEqual([undefined, undefined]);
+    expect(client.getQueryData(access)).toMatchObject({ capabilities: [] });
+    expect(client.getQueryData(other)).toEqual([id]);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('an offline replay cannot run on reconnect after the tab exits time travel', async () => {
+  const client = new QueryClient();
+  const state = createTimeTravelState(null);
+  state.set(ORG_A, at);
+  const attempts: boolean[] = [];
+  const api = createApiClient({
+    baseUrl,
+    fetch: () => {
+      attempts.push(onlineManager.isOnline());
+      return Promise.reject(new TypeError('Offline'));
+    },
+  });
+  api.use(timeTravelMiddleware(state));
+  const run = new MutationObserver(client, replayMutation(api, ORG_A, client));
+  const online = onlineManager.isOnline();
+  client.mount();
+  try {
+    onlineManager.setOnline(false);
+    await expect(
+      run.mutate({
+        target: { kind: 'reminder_rule', id },
+        asOf: at.toString(),
+      }),
+    ).rejects.toThrow('Offline');
+    run.reset();
+    state.clear(ORG_A);
+    onlineManager.setOnline(true);
+    await client.resumePausedMutations();
+    expect(attempts).toEqual([false]);
+  } finally {
+    client.unmount();
+    onlineManager.setOnline(online);
+  }
 });
 
 test('the event picker centers a 400 day window on the replay and follows cursors in both pickers', async () => {

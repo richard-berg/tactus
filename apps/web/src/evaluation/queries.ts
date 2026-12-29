@@ -1,10 +1,20 @@
 import type { components } from '@tactus/api-client';
 import { Temporal } from '@tactus/clock';
 import { EVENT_WINDOW_HOURS } from '@tactus/domain/seasons';
-import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
+import {
+  infiniteQueryOptions,
+  mutationOptions,
+  queryOptions,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { z } from 'zod';
 import { isProblem, type ApiClient } from '../app/health.ts';
-import { AccessDenied, orgQueryKey } from '../org/queries.ts';
+import {
+  AccessDenied,
+  isForbidden,
+  membershipQuery,
+  orgQueryKey,
+} from '../org/queries.ts';
 import {
   allPages,
   type EventSummary,
@@ -55,6 +65,67 @@ export class EvaluationError extends Error {
 function failed(status: number, error: unknown): never {
   if (status === 403) throw new AccessDenied();
   throw new EvaluationError(error);
+}
+
+function writeOptions(api: ApiClient, orgId: string, client: QueryClient) {
+  return {
+    ...options,
+    // Never queue a write for a later session or time selection.
+    networkMode: 'always',
+    onError(error: Error) {
+      if (!isForbidden(error)) return;
+      // Reset removes the old capabilities while the shell rechecks access,
+      // even if the replay dialog closed before the refusal arrived.
+      client.removeQueries({ queryKey: orgQueryKey(orgId, 'evaluation') });
+      return client.resetQueries(membershipQuery(api, orgId));
+    },
+  } as const;
+}
+
+type Change =
+  { address: string; note?: string } | { mailAllowlistEntryId: string };
+
+export function allowlistMutation(
+  api: ApiClient,
+  orgId: string,
+  client: QueryClient,
+) {
+  return mutationOptions({
+    ...writeOptions(api, orgId, client),
+    mutationFn: async (body: Change) => {
+      const { response, error } =
+        'mailAllowlistEntryId' in body
+          ? await api.DELETE(
+              '/api/v1/orgs/{orgId}/mail-allowlist/{mailAllowlistEntryId}',
+              { params: { path: { orgId, ...body } } },
+            )
+          : await api.POST('/api/v1/orgs/{orgId}/mail-allowlist', {
+              params: { path: { orgId } },
+              body,
+            });
+      if (!response.ok) failed(response.status, error);
+      return response.status;
+    },
+  });
+}
+
+export function replayMutation(
+  api: ApiClient,
+  orgId: string,
+  client: QueryClient,
+) {
+  return mutationOptions({
+    ...writeOptions(api, orgId, client),
+    mutationFn: async (body: components['schemas']['ReplayRequest']) => {
+      const { data, error, response } = await api.POST(
+        '/api/v1/orgs/{orgId}/replays',
+        { params: { path: { orgId } }, body },
+      );
+      return data ?? failed(response.status, error);
+    },
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: orgQueryKey(orgId, 'evaluation') }),
+  });
 }
 
 export function outboxQuery(api: ApiClient, orgId: string, filters: Filters) {

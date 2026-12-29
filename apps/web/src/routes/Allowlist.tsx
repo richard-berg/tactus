@@ -5,6 +5,7 @@ import { useApi } from '../app/context.ts';
 import { Button } from '../components/ui/button.tsx';
 import { allowlist } from '../evaluation/messages.ts';
 import {
+  allowlistMutation,
   allowlistQuery,
   EvaluationError,
   type Entry,
@@ -21,8 +22,6 @@ import { PageHeading } from '../shell/PageHeading.tsx';
 import { CommandButton, useReadOnly } from '../time-travel/index.ts';
 
 const added: MessageDescriptor = allowlist.added;
-type Change =
-  { address: string; note?: string } | { mailAllowlistEntryId: string };
 
 export function Allowlist() {
   const api = useApi();
@@ -37,24 +36,7 @@ export function Allowlist() {
   const [note, setNote] = useState('');
   const [removing, setRemoving] = useState<Entry>();
   const change = useMutation({
-    gcTime: 0,
-    networkMode: 'always',
-    mutationFn: async (body: Change) => {
-      const { response, error } =
-        'mailAllowlistEntryId' in body
-          ? await api.DELETE(
-              '/api/v1/orgs/{orgId}/mail-allowlist/{mailAllowlistEntryId}',
-              {
-                params: { path: { orgId, ...body } },
-              },
-            )
-          : await api.POST('/api/v1/orgs/{orgId}/mail-allowlist', {
-              params: { path: { orgId } },
-              body,
-            });
-      if (!response.ok) throw new EvaluationError(error);
-      return response.status;
-    },
+    ...allowlistMutation(api, orgId, client),
     onSuccess: async (status) => {
       if (status !== 204) {
         setAddress('');

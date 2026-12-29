@@ -3,11 +3,13 @@ import { ORG_A } from '@tactus/test-db/fixtures';
 import { z } from 'zod';
 import {
   appUrl,
+  denyAccess,
   expect,
   expectAccessible,
   expectNoHorizontalScroll,
   expectNoUnlocalizedText,
   pseudoUrl,
+  setCapabilities,
   test,
 } from './fixtures.ts';
 import { messagesTo } from './mail.ts';
@@ -552,6 +554,51 @@ test('time-travel replay requires the right subject and only the command omits t
     expect(others.some((req) => req.path.endsWith('/' + path))).toBe(true);
   expect(others.every((req) => req.header === asOf)).toBe(true);
 });
+
+for (const action of ['add address', 'replay']) {
+  test(
+    'revoking admin access during submission hides data and controls for ' +
+      action,
+    async ({ page, problems }) => {
+      await signIn(page);
+      const replay = action === 'replay';
+      await page.goto(appUrl(replay ? outbox : allowlist));
+      const main = page.locator('main');
+      const personal = replay ? 'Synthetic report' : 'op@example.test';
+      await expect(main).toContainText(personal);
+      if (replay) {
+        await button(page, 'Replay a run').click();
+        const dialog = page.getByRole('dialog');
+        await dialog
+          .getByRole('combobox', { name: 'Kind' })
+          .selectOption('reminder_rule');
+        await dialog
+          .getByRole('combobox', { name: 'Target' })
+          .selectOption({ label: 'Weekly update (inactive)' });
+        await past(page);
+      } else {
+        await page.getByLabel('Email address').fill(address);
+      }
+      await setCapabilities(page, []);
+      await denyAccess(
+        page,
+        problems,
+        replay ? '**/replays' : '**/mail-allowlist',
+      );
+      const recheck = page.waitForResponse('**/api/v1/orgs/*/me');
+      await button(page, replay ? 'Replay' : 'Add address').click();
+      expect((await recheck).status()).toBe(200);
+      await expect(page.locator('h1')).toHaveText(
+        "You don't have access to this page",
+      );
+      await expect(main).not.toContainText(personal);
+      await expect(main.locator('button, input, dialog')).toHaveCount(0);
+      await expect(
+        page.locator('nav a[href*="/admin/evaluation/"]'),
+      ).toHaveCount(0);
+    },
+  );
+}
 
 test('members cannot navigate to or read evaluation data or replay a run', async ({
   page,

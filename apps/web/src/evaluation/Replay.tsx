@@ -1,4 +1,3 @@
-import type { components } from '@tactus/api-client';
 import { Temporal } from '@tactus/clock';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -7,12 +6,12 @@ import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi, useClock } from '../app/context.ts';
 import { Button } from '../components/ui/button.tsx';
 import { formatInstant } from '../format/index.ts';
-import { orgQueryKey, useOrg } from '../org/index.ts';
+import { useOrg } from '../org/index.ts';
 import { formatDateRange } from '../schedule/Events.tsx';
 import { AsOfPicker, useTimeTravel } from '../time-travel/index.ts';
 import { replay } from './messages.ts';
 import {
-  EvaluationError,
+  replayMutation,
   subjectsQuery,
   targetsQuery,
   type Result,
@@ -70,20 +69,7 @@ function ReplayForm({ close }: { close: () => void }) {
       clock.now().round({ smallestUnit: 'minute', roundingMode: 'floor' }),
   );
   const [instant, setInstant] = useState<Temporal.Instant | null>(initial);
-  const run = useMutation({
-    gcTime: 0,
-    networkMode: 'always',
-    mutationFn: async (body: components['schemas']['ReplayRequest']) => {
-      const { data, error } = await api.POST('/api/v1/orgs/{orgId}/replays', {
-        params: { path: { orgId } },
-        body,
-      });
-      if (!data) throw new EvaluationError(error);
-      return data;
-    },
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: orgQueryKey(orgId, 'evaluation') }),
-  });
+  const run = useMutation(replayMutation(api, orgId, client));
   const targets = useQuery(targetsQuery(api, orgId, kind));
   const selected = targets.data?.find((item) => item.id === id);
   const type = selected?.subject ?? null;
