@@ -510,3 +510,44 @@ test('namespace aliases and filtered lists remain usable in scalar output', asyn
     'Jo 1 2 A,B A',
   );
 });
+
+test('filter arguments cannot stringify records or lists of records', () => {
+  for (const [body, path] of [
+    ["{{ '' | append:recipient }}", 'recipient'],
+    ["{{ 'test' | replace:'test', recipient }}", 'recipient'],
+    ["{{ 'test' | replace:production.season, 'x' }}", 'production.season'],
+    ["{{ '' | append:production.events }}", 'production.events'],
+    [
+      "{% assign records = production.events %}{% echo 'x' | prepend:records %}",
+      'records',
+    ],
+    ["{{ production.events | map:'title' | join:recipient }}", 'recipient'],
+    [
+      "{{ 'test' | truncatewords:1, production.events[0] }}",
+      'production.events.0',
+    ],
+    ["{% for e in production.events %}{{ 'x' | remove:e }}{% endfor %}", 'e'],
+  ] as const) {
+    expect(issues(body), body).toMatchObject([{ code: 'unknown_field', path }]);
+  }
+});
+
+test('split returns scalar items for indexing, iteration and string filters', async () => {
+  const split = "{% assign names = recipient.first_name | split:' ' %}";
+  const source =
+    split +
+    "{{ names[0] }} {% for n in names %}{{ n | upcase }} {% endfor %}{{ '' | append:names }}";
+  expect(
+    (await renderTemplate(compile(source), person('Jo Lee'), opts)).text,
+  ).toBe('Jo JO LEE JoLee');
+  expect(issues(split + '{{ names[0].secret }}')[0]?.code).toBe(
+    'unknown_field',
+  );
+  expect(
+    issues(split + '{% for n in names %}{{ n.secret }}{% endfor %}')[0]?.code,
+  ).toBe('unknown_field');
+  const fallback = compile(
+    '{% assign x = nil | default: recipient %}{{ x.first_name }}',
+  );
+  expect((await renderTemplate(fallback, person('Jo'), opts)).text).toBe('Jo');
+});

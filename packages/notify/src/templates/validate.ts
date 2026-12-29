@@ -133,7 +133,13 @@ export function parsePart(
         if (token) {
           const argument = inspect(token, scope);
           firstArg ??= argument;
-          if (filter.name === 'split' && containsObject(argument))
+          // default can return its argument as an alias. Property filters
+          // check their keys below, and where compares its second argument.
+          // Scalar arguments must never stringify a record or list of records.
+          if (
+            containsObject(argument) &&
+            !['default', 'map', 'sort', 'where'].includes(filter.name)
+          )
             objectIssue(token);
         }
       }
@@ -160,7 +166,7 @@ export function parsePart(
         // or return them unchanged (e.g. truncate on short input).
         if (containsObject(result) && !['size', 't'].includes(filter.name))
           objectIssue();
-        result = {};
+        result = filter.name === 'split' ? { item: {} } : {};
       }
     }
     if (
