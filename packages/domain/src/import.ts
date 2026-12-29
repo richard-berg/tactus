@@ -71,11 +71,26 @@ const count = z
   .nonnegative({ error: 'Invalid count' });
 
 /**
- * JSON storage contract for connector configuration and review payloads.
+ * Raw JSON contract for connector configuration and review payloads.
  * Connector and review-kind schemas validate their specific shapes.
  */
 export const ImportJson = z.json();
 export type ImportJson = z.infer<typeof ImportJson>;
+
+function hasStorableText(value: ImportJson): boolean {
+  if (typeof value === 'string')
+    return !value.includes('\0') && value.isWellFormed();
+  if (value === null || typeof value !== 'object') return true;
+  if (Array.isArray(value)) return value.every(hasStorableText);
+  return Object.entries(value).every(
+    ([key, entry]) => hasStorableText(key) && hasStorableText(entry),
+  );
+}
+
+/** PostgreSQL jsonb rejects NUL and unpaired surrogates in keys and values. */
+export const StorableImportJson = ImportJson.refine(hasStorableText, {
+  error: 'Invalid import text',
+});
 
 /** Directory data only. Credentials belong in the SecretStore. */
 export type ImportSourceConfig = Record<string, ImportJson>;

@@ -1,8 +1,8 @@
 import { schema, uuidv7 } from '@tactus/db';
 import {
-  ImportJson,
   RecordImportDecisionsInput,
   ResetImportDecisionsInput,
+  StorableImportJson,
 } from '@tactus/domain';
 import { and, eq, inArray, or } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
@@ -73,7 +73,7 @@ export const recordImportDecisionsCommand = defineCommand({
           ? registered(defaultValue)
           : registered;
       const parsed = schema?.safeParse(decisions[index]?.value);
-      const value = ImportJson.safeParse(parsed?.data);
+      const value = StorableImportJson.safeParse(parsed?.data);
       if (!parsed?.success || !value.success)
         throw new CommandRejected('invalid_value', {
           status: 422,

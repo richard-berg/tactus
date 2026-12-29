@@ -4,6 +4,7 @@ import * as commands from '@tactus/commands';
 import { createJobRunner } from '@tactus/commands/jobs';
 import { systemActor } from '@tactus/commands/system';
 import { schema, sensitiveColumns, uuidv7 } from '@tactus/db';
+import { ImportJson } from '@tactus/domain';
 import { GuardError, type GuardErrorCode } from '@tactus/http-guard';
 import { createMemoryObjectStore } from '@tactus/object-store/testing';
 import { createLogger, redactionPolicy } from '@tactus/observability';
@@ -429,6 +430,93 @@ dbTest(
         { actor_purpose: 'import.commit' },
       ]),
     );
+  },
+);
+
+dbTest(
+  'decision batches reject text that jsonb cannot store after the kind parses it',
+  async ({ freshDb }) => {
+    const marker = canary('decision');
+    const kind = {
+      ...fakeClassification,
+      value: ImportJson.transform((value) =>
+        value === marker ? marker + '\0' : value,
+      ),
+    };
+    const stage = defineStage({
+      name: 'fake.labels',
+      after: [],
+      kinds: [kind],
+      run(input) {
+        for (const key of ['a', 'b']) {
+          input.decide(kind, {
+            subjectKey: key,
+            subject: key,
+            proposal: { label: key },
+            defaultValue: key,
+            blocking: true,
+            sortKey: key,
+          });
+        }
+        return Promise.resolve({ writes: [] });
+      },
+    });
+    const f = await fixture(freshDb, { stages: [stage] });
+    await f.ready();
+    const { runId } = await f.start();
+    await f.drain();
+    const [first, second] = await f.query(
+      'select id from import_review_item order by subject_key',
+    );
+    const record = (value: unknown) =>
+      f.execute(commands.recordImportDecisionsCommand, {
+        runId,
+        decisions: [
+          { reviewItemId: first?.id, value: '𝄞' },
+          { reviewItemId: second?.id, value },
+        ],
+      });
+    for (const invalid of [
+      marker, // The kind adds a NUL to this otherwise valid input.
+      marker + '\0',
+      { labels: [marker + '\ud800'] },
+      [{ label: marker + '\udc00' }],
+      { labels: [{ [marker + '\0']: true }] },
+      [{ [marker + '\ud800']: false }],
+    ]) {
+      const error = await record(invalid).catch((error: unknown) => error);
+      expectNoCanaries([error, f.logs.text()], [marker]);
+      expect(error).toBeInstanceOf(commands.CommandRejected);
+      expect(error).toMatchObject({
+        code: 'invalid_value',
+        status: 422,
+        problemDetails: { index: 1 },
+      });
+    }
+    expect(await f.query('select id from import_decision')).toEqual([]);
+    expect(await f.query('select status from import_review_item')).toEqual([
+      { status: 'pending' },
+      { status: 'pending' },
+    ]);
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'awaiting_review',
+    });
+    expect(
+      await f.query(
+        "select id from domain_event where type='import.decisions_recorded'",
+      ),
+    ).toEqual([]);
+    expect(
+      await f.query(
+        "select id from graphile_worker.jobs where task_identifier='import.map'",
+      ),
+    ).toEqual([]);
+
+    const value = { labels: [{ '🎵': '𝄢' }] };
+    await record(value);
+    expect(
+      await f.query('select value from import_decision order by subject_key'),
+    ).toEqual([{ value: '𝄞' }, { value }]);
   },
 );
 
