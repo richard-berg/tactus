@@ -18,6 +18,7 @@ ENV TURBO_TELEMETRY_DISABLED=1 pnpm_config_store_dir=/pnpm/store pnpm_config_cac
 # line here and in `prod` (scripts/dockerfile.test.ts checks).
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml /repo/
 COPY apps/api/package.json /repo/apps/api/
+COPY apps/edge/package.json /repo/apps/edge/
 COPY apps/web/package.json /repo/apps/web/
 COPY packages/api-client/package.json /repo/packages/api-client/
 COPY packages/audience/package.json /repo/packages/audience/
@@ -50,6 +51,7 @@ ARG IMAGE_ROOTS
 ENV pnpm_config_store_dir=/pnpm/store pnpm_config_cache_dir=/pnpm/cache
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml /repo/
 COPY apps/api/package.json /repo/apps/api/
+COPY apps/edge/package.json /repo/apps/edge/
 COPY apps/web/package.json /repo/apps/web/
 COPY packages/api-client/package.json /repo/packages/api-client/
 COPY packages/audience/package.json /repo/packages/audience/
