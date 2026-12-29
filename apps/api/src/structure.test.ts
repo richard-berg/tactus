@@ -11,11 +11,13 @@ function undocumentedRoutes(app: ReturnType<typeof setup>['app']) {
     'GET /api/v1/openapi.json',
     'GET /api/docs',
     'GET /api/docs/assets/{file}',
+    // #124 is HTML, registered only after the preview mail safety checks.
+    'GET /dev/mail',
   ]);
   for (const { where } of specOperations(openApiDocument(app)))
     covered.add(where);
   return app.routes
-    .filter(({ method, path }) => method !== 'ALL' && path.startsWith('/api/'))
+    .filter(({ method }) => method !== 'ALL')
     .map(({ method, path }) => `${method} ${path.replace(/:(\w+)/g, '{$1}')}`)
     .filter((route) => !covered.has(route));
 }
@@ -84,10 +86,12 @@ describe('module-level state', () => {
       .filter(({ text }) => /new\s+SystemClock\b/.test(text))
       .map(({ file }) => file);
     // instrument.ts runs before main.ts, and logs its own fatal record (#50).
-    // The standalone migration job (#45) injects its clock into runMigrate and the logger.
+    // Each standalone database CLI (#45, #48, #49) is also a composition root.
     expect(found.sort()).toEqual([
       'bin/db-bootstrap.ts',
+      'bin/dev-mail-setup.ts',
       'bin/migrate.ts',
+      'bin/verify-restore.ts',
       'instrument.ts',
       'main.ts',
       'worker.ts',

@@ -26,7 +26,9 @@ export interface SmtpConfig {
 }
 
 export type MailConfig =
-  ({ provider: 'ses' } & SesConfig) | ({ provider: 'smtp' } & SmtpConfig);
+  | ({ provider: 'ses' } & SesConfig)
+  | ({ provider: 'smtp' } & SmtpConfig)
+  | { provider: 'dev'; allowedFromDomains: string[] };
 
 const domain = z
   .string()
@@ -105,13 +107,26 @@ export function parseMailConfig(
     (value === undefined ? {} : { [key]: value }) as Partial<Record<K, V>>;
 
   const provider = read('TACTUS_MAIL_PROVIDER');
-  if (provider !== 'ses' && provider !== 'smtp') {
+  if (
+    provider !== 'ses' &&
+    provider !== 'smtp' &&
+    !(provider === 'dev' && read('TACTUS_ENV') === 'preview')
+  ) {
     throw new MailConfigError('TACTUS_MAIL_PROVIDER');
   }
   const allowedFromDomains = (read('TACTUS_MAIL_FROM_DOMAINS') ?? '')
     .split(',')
     .map((part) => part.trim())
     .filter((part) => part !== '');
+
+  if (provider === 'dev') {
+    return {
+      provider,
+      ...check(z.object({ allowedFromDomains: domains }), {
+        allowedFromDomains,
+      }),
+    };
+  }
 
   if (provider === 'ses') {
     const config = checkSesConfig({
