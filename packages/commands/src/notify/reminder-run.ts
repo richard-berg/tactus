@@ -6,6 +6,7 @@ import {
   cappedReminderRecipients,
   commitPlannedEmails,
   findOccurrences,
+  type Occurrence,
   type ReminderRuleRow,
   type TickWindow,
 } from '@tactus/notify';
@@ -17,7 +18,7 @@ import { CommandForbidden } from '../errors.ts';
 import { reminderEmail } from './planned-email.ts';
 import { lockReminderRule } from './reminder-rule.ts';
 
-const r = schema.reminderRun;
+const { reminderRun: r, reminderSkip: skip } = schema;
 const worker = {
   scope: 'org',
   system: ['job.notify.org_tick'],
@@ -45,7 +46,11 @@ export const RecordReminderFailureInput = occurrence.extend({
   errorKind: z.literal('plan_error'),
 });
 
-// Check by key, never by timestamp. Distinct subjects can fire together,
+function skipKey({ key, firesAt }: Pick<Occurrence, 'key' | 'firesAt'>) {
+  return key + '@' + firesAt.toString();
+}
+
+// Check runs by key. Distinct subjects can fire together,
 // and the same subject can be rescheduled.
 export async function pendingOccurrences(
   tx: DbExecutor,
@@ -54,13 +59,15 @@ export async function pendingOccurrences(
 ) {
   const { orgId, updatedAt, skippedThrough } = rule;
   let after = updatedAt.subtract({ microseconds: 1 });
-  for (const at of [window.after, skippedThrough])
+  const recurring = rule.trigger.kind === 'recurring';
+  for (const at of [window.after, recurring ? skippedThrough : null])
     if (at && Temporal.Instant.compare(at, after) > 0) after = at;
   const candidates = await findOccurrences(tx, { orgId }, rule, {
     after,
     upTo: window.upTo,
   });
   if (!candidates.length) return [];
+  const keys = sql.param(candidates.map((o) => o.key));
   const existing = await tx
     .select({ key: r.occurrenceKey })
     .from(r)
@@ -68,11 +75,26 @@ export async function pendingOccurrences(
       and(
         eq(r.orgId, orgId),
         eq(r.ruleId, rule.id),
-        sql`${r.occurrenceKey}=any(${sql.param(candidates.map((o) => o.key))}::text[])`,
+        sql`${r.occurrenceKey}=any(${keys}::text[])`,
       ),
     );
   const done = new Set(existing.map((row) => row.key));
-  return candidates.filter((o) => !done.has(o.key));
+  const pending = candidates.filter((o) => !done.has(o.key));
+  if (recurring || !pending.length) return pending;
+  // A skip applies only to the missed time. A moved subject may still run
+  // if it never ran before. Different subjects can appear out of order.
+  const skips = await tx
+    .select({ key: skip.occurrenceKey, firesAt: skip.firesAt })
+    .from(skip)
+    .where(
+      and(
+        eq(skip.orgId, orgId),
+        eq(skip.ruleId, rule.id),
+        sql`${skip.occurrenceKey}=any(${keys}::text[])`,
+      ),
+    );
+  const skipped = new Set(skips.map(skipKey));
+  return pending.filter((o) => !skipped.has(skipKey(o)));
 }
 
 async function record(
@@ -114,6 +136,7 @@ async function record(
     rule,
     items.map((i) => i.orgPersonId),
     ctx.now,
+    'commit',
   );
   const eligible = items.filter((i) => !capped.has(i.orgPersonId));
   const recipientCount = eligible.length;
@@ -186,10 +209,25 @@ export const skipReminderOccurrencesCommand = defineCommand({
     });
     const last = stale.at(-1);
     if (!last) return 0;
-    await tx
-      .update(schema.reminderRule)
-      .set({ skippedThrough: last.firesAt })
-      .where(where);
+    if (rule.trigger.kind === 'recurring') {
+      await tx
+        .update(schema.reminderRule)
+        .set({ skippedThrough: last.firesAt })
+        .where(where);
+    } else {
+      // Keep even a long outage within the PostgreSQL parameter limit.
+      for (let start = 0; start < stale.length; start += 1000) {
+        await tx.insert(skip).values(
+          stale.slice(start, start + 1000).map(({ key, firesAt }) => ({
+            orgId: rule.orgId,
+            id: uuidv7(ctx.clock),
+            ruleId,
+            occurrenceKey: key,
+            firesAt,
+          })),
+        );
+      }
+    }
     await tx.emit({
       type: 'reminder_rule.skipped',
       ruleId,

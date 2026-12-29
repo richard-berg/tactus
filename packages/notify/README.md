@@ -170,8 +170,12 @@ rule removes its runs and leaves the originating rule ID on inbox items.
 
 Cancelled events and productions never fire. The org tick considers active
 rules in the same 60-minute window as reports, from the latest edit onward.
-It warns on missed occurrences and skips them. A unique key prevents another
-run after a reschedule, a retry or a concurrent tick. A revision check discards
+It warns once per missed occurrence. Weekly rules advance a local schedule's
+cutoff. Relative rules record the subject key and missed fire time in
+`reminder_skip` so even a later insertion with an earlier fire time gets
+counted. A skipped subject can still run if it moves to a future time.
+A unique key prevents another run after a reschedule, a retry or a concurrent
+tick. A revision check discards
 work invalidated by an edit. The worker commits notifications, deliveries,
 jobs and the completed run together. Empty runs record `nothing_to_send`.
 Planning errors produce a terminal `failed` run with a fixed error code.
@@ -190,8 +194,10 @@ from midnight to the next midnight and any overlap with the subject event's
 each person's notifications for that rule in
 `(firesAt - capDays × 24 hours, firesAt]`. The default cap is one per day.
 The worker rechecks the cap under the rule lock at commit to account for
-other delayed or simultaneous runs. Each distinct recipient gets one inbox
-item, even with no address. Runs store suppression and missing-address counts.
+other delayed or simultaneous runs. This check includes visible commits
+with later timestamps because command clocks freeze before lock acquisition.
+Each distinct recipient gets one inbox item, even with no address. Runs
+store suppression and missing-address counts.
 Position holders supply Reply-To. There are no staff copies. Normal and low
 urgency are allowed, and account security is reserved for the system.
 The same evaluation and live delivery gates apply as for reports.

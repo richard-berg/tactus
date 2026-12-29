@@ -167,6 +167,10 @@ export const deleteReminderRuleCommand = defineCommand({
     await tx
       .delete(run)
       .where(and(eq(run.orgId, orgId), eq(run.ruleId, ruleId)));
+    const skip = schema.reminderSkip;
+    await tx
+      .delete(skip)
+      .where(and(eq(skip.orgId, orgId), eq(skip.ruleId, ruleId)));
     await tx.delete(r).where(where);
     await tx.emit({ type: 'reminder_rule.deleted', ruleId: rule.id });
   },

@@ -433,3 +433,22 @@ export const reminderRun = tenantTable(
     ),
   ],
 );
+
+// Relative triggers can acquire new subjects before any previous skip.
+// Keep each missed fire distinct from a run, including after a reschedule.
+export const reminderSkip = tenantTable(
+  'reminder_skip',
+  {
+    ruleId: dataClass('directory', uuid('rule_id').notNull()),
+    occurrenceKey: dataClass('directory', text('occurrence_key').notNull()),
+    firesAt: dataClass('directory', instant('fires_at').notNull()),
+  },
+  (t) => [
+    tenantForeignKey(t, { columns: [t.ruleId], foreignTable: reminderRule }),
+    tenantUniqueIndex(t, 'reminder_skip_uq').on(
+      t.ruleId,
+      t.occurrenceKey,
+      t.firesAt,
+    ),
+  ],
+);

@@ -3,8 +3,11 @@ import {
   createMessageTemplateCommand,
   createReminderRuleCommand,
   runCommand,
+  runReminderRuleCommand,
+  deleteReminderRuleCommand,
   withReadTransaction,
 } from '@tactus/commands';
+import { systemActor } from '@tactus/commands/system';
 import { schema, uuidv7 } from '@tactus/db';
 import type { ReminderTrigger } from '@tactus/domain';
 import {
@@ -424,7 +427,7 @@ dbTest(
       offsetMinutes: -2880,
       eventTypeIds: [ORG_A_EVENT_TYPES.board],
     };
-    await create('New events', trigger);
+    const rule = await create('New events', trigger);
     const add = (start: Temporal.Instant, createdAt: Temporal.Instant) => {
       const id = uuidv7(new FixedClock(createdAt));
       return asTenant(
@@ -448,7 +451,7 @@ dbTest(
     };
     await tick(firesAt.subtract({ minutes: 31 }));
     const due = await add(first, firesAt.subtract({ minutes: 30 }));
-    await add(first.subtract({ hours: 2 }), firesAt);
+    const missed = await add(first.subtract({ hours: 2 }), firesAt);
     await tick(firesAt.add({ minutes: 1 }));
     await tick(firesAt.add({ minutes: 2 }));
     expect(await readRuns()).toMatchObject([
@@ -458,6 +461,32 @@ dbTest(
     expect(capture.records()).toContainEqual(
       expect.objectContaining({ skipped: 1 }),
     );
+    // An even earlier occurrence appears after the first skip decision.
+    await add(
+      first.subtract({ hours: 2, minutes: 29 }),
+      firesAt.add({ minutes: 3 }),
+    );
+    await tick(firesAt.add({ minutes: 4 }), true);
+    await tick(firesAt.add({ minutes: 5 }));
+    expect(capture.text().match(/stale reminders skipped/g)).toHaveLength(2);
+    expect(await readRuns()).toHaveLength(1);
+    // A skipped subject can still run when moved to a future time.
+    await asTenant(f.client, ORG_A, () =>
+      f.client.query(
+        'update event set starts_at=$1,ends_at=$2 where org_id=$3 and id=$4',
+        [
+          first.add({ minutes: 10 }).toString(),
+          first.add({ hours: 1 }).toString(),
+          ORG_A,
+          missed,
+        ],
+      ),
+    );
+    await tick(firesAt.add({ minutes: 10 }));
+    expect((await readRuns()).map((r) => r.subjectId)).toEqual([due, missed]);
+    await runCommand(f.pool, f.ctx, deleteReminderRuleCommand, {
+      ruleId: rule.id,
+    });
   },
 );
 
@@ -488,5 +517,60 @@ dbTest(
       (await f.read()).notifications.some((r) => r.originId === broken.id),
     ).toBe(false);
     expect(capture.text().match(/reminder planning failed/g)).toHaveLength(1);
+  },
+);
+
+dbTest(
+  'invariant 22: a delayed commit sees the winning notification even when its own clock froze earlier',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, occurrences, replay, readRuns } = await setup(f);
+    const rule = await create('Reversed command clocks', event, {
+      audience: { version: 1, root: { kind: 'people', ids: [ids[1]] } },
+    });
+    const t = first.subtract({ hours: 24 });
+    await asTenant(f.client, ORG_A, () =>
+      f.client.query(
+        'update event set starts_at=$1,ends_at=$2 where org_id=$3 and id=$4',
+        [
+          first.subtract({ minutes: 1 }).toString(),
+          first.add({ hours: 1 }).toString(),
+          ORG_A,
+          ORG_A_EVENTS.winter.rehearsal2,
+        ],
+      ),
+    );
+    const due = await occurrences(rule, t.subtract({ minutes: 2 }), t);
+    expect(due).toHaveLength(2);
+    // Both plans predate the first commit. Run the later timestamped command
+    // first, simulating acquisition of the rule lock in reverse arrival order.
+    const [delayed, winner] = await Promise.all(
+      due.map(async (occurrence) => ({
+        ruleId: rule.id,
+        revision: rule.revision,
+        occurrence: { ...occurrence, firesAt: occurrence.firesAt.toString() },
+        plan: await replay(rule, occurrence.firesAt),
+      })),
+    );
+    const commit = (at: Temporal.Instant, input: unknown) =>
+      runCommand(
+        f.pool,
+        {
+          ...f.ctx,
+          ...timeContext(new FixedClock(at), null),
+          actor: systemActor('job.notify.org_tick'),
+        },
+        runReminderRuleCommand,
+        input,
+      );
+    expect(await commit(t.add({ milliseconds: 1 }), winner)).toBe(true);
+    expect(await commit(t, delayed)).toBe(true);
+    expect(await readRuns()).toMatchObject([
+      { recipientCount: 0, suppressedCap: 1 },
+      { recipientCount: 1, suppressedCap: 0 },
+    ]);
+    expect((await f.read()).notifications).toHaveLength(1);
+    expect(await f.jobs()).toHaveLength(1);
+    expect((await replay(rule, t)).planned).toHaveLength(1);
   },
 );

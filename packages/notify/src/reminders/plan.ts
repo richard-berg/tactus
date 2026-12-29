@@ -142,6 +142,7 @@ export async function cappedReminderRecipients(
   rule: ReminderRuleRow,
   ids: string[],
   at: Temporal.Instant,
+  phase: 'plan' | 'commit' = 'plan',
 ) {
   if (!ids.length) return new Set<string>();
   const rows = await tx
@@ -154,7 +155,9 @@ export async function cappedReminderRecipients(
         eq(n.originId, rule.id),
         inArray(n.recipientOrgPersonId, ids),
         gt(n.createdAt, at.subtract({ hours: 24 * rule.capDays })),
-        lte(n.createdAt, at),
+        // A command freezes its wall clock before taking the rule lock.
+        // A competing winner can already be committed with a later timestamp.
+        phase === 'plan' ? lte(n.createdAt, at) : undefined,
       ),
     )
     .groupBy(n.recipientOrgPersonId)
