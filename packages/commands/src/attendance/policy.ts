@@ -1,7 +1,5 @@
-// The attendance policy (#62): `attendance_policy.configure`, which sets an ensemble's escalation
-// ladder, and `evaluateAttendancePolicy()`, the one definition of every attendance-policy number. The
-// debrief (#63) and the reports only present it. The evaluator reads as of `ctx.clock`, never writes,
-// and never selects a note or a leave reason.
+// Configure an ensemble's escalation ladder and translate policy read errors for commands (#62).
+// The evaluator in @tactus/db also supplies the rehearsal debrief (#63).
 import type { Clock, TimeTravel } from '@tactus/clock';
 import {
   evaluateAttendancePolicy as readPolicy,
@@ -19,7 +17,7 @@ import {
   type AttendancePolicy,
   type PolicyEvaluation,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
@@ -177,8 +175,8 @@ export type ReadTx = DbExecutor;
  * the scope is the production, with no steps and no at-risk threshold. `override` replaces the
  * ladder's at-risk settings (R4). Run it inside `withReadTransaction()`.
  *
- * A cancelled, standalone, or non-tracking anchor is `event_not_counted`; an anchor the org can't see
- * is `CommandNotFound`.
+ * A cancelled, standalone, or non-tracking anchor is `event_not_counted`, as is one starting at
+ * or after its production's cancellation. An anchor the org can't see is `CommandNotFound`.
  */
 export async function evaluateAttendancePolicy(
   tx: ReadTx,

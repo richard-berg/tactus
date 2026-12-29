@@ -66,7 +66,7 @@ resource "google_cloud_run_v2_service" "api" {
         value = "Tactus <login@${local.project.mailDomain}>"
       }
       dynamic "env" {
-        for_each = merge(local.application_secrets, { TACTUS_AUTH_SECRET = "auth-secret" })
+        for_each = merge(local.application_secrets, local.r2_secrets.api, { TACTUS_AUTH_SECRET = "auth-secret" })
         content {
           name = env.key
           value_source {
@@ -110,7 +110,7 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
       }
 
       dynamic "env" {
-        for_each = local.application
+        for_each = local.worker_env
         content {
           name  = env.key
           value = env.value
@@ -121,7 +121,7 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
         value = var.bootstrap_emails
       }
       dynamic "env" {
-        for_each = merge(local.application_secrets, { DATABASE_URL_WORKER = "db-worker-url" })
+        for_each = merge(local.application_secrets, local.r2_secrets.worker, { DATABASE_URL_WORKER = "db-worker-url" })
         content {
           name = env.key
           value_source {

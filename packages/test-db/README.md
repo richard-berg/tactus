@@ -10,6 +10,8 @@ For a whole org's worth of data, written through the command layer, use the synt
 
 Import `startTestStack()` from `@tactus/test-db/stack` for a new migrated cluster with `appUrl`, `migratorUrl`, and an async `stop()` to await in a finally block. Use `withTestMigrator(migratorUrl, async (db, schema) => …)` for synthetic fixtures. It sets `tactus.now` and closes the connection after the transaction.
 
+For tests that deliberately change cluster-wide role attributes or memberships, `startCluster()` from the same entry point returns a disposable cluster's `config` and `stop()`. Always stop it during cleanup. Changing roles in the shared Vitest cluster would affect other test files even with separate database clones.
+
 ## Opt in
 
 Add it as a devDependency (`"@tactus/test-db": "workspace:*"`), then give the package its own `vitest.config.ts` and drop `--config ../../vitest.config.ts` from its `test` script:

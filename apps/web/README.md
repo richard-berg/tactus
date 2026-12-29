@@ -90,6 +90,18 @@ Both attendance reports accept `?event=<UUID>` and show the event’s local date
 
 Time travel refetches each view. The policy editor and pipeline actions become read-only. The editor hides a ladder before its first recorded configuration and shows its current definition thereafter. Historical debriefs always apply the current policy to the attendance visible at the selected instant. The [Playwright cases](e2e/reports.e2e.ts) capture desktop and mobile screenshots for all four pages and a rejected ladder step.
 
+## Production roster and attendance
+
+Open a production from Schedule to see its [roster](../../docs/screenshots/rosters/roster-1280-light.png) with `rosters:read` or [attendance](../../docs/screenshots/rosters/attendance-1280-light.png) with `attendance:read`. Production and event detail links work for an assigned production manager even without organization-wide schedule access. Both the production page and direct roster and attendance routes use the access flags returned by the production detail API. Profiles show active productions to viewers with roster access for that person. The [mobile roster](../../docs/screenshots/rosters/roster-390-dark.png) groups people by their effective section for this production, then by family name. Each chip names the organization’s roster state. Expand a date count to see event overrides or open **Off the roster** to see the remaining people.
+
+The [mobile attendance table](../../docs/screenshots/rosters/attendance-390-dark.png) scrolls in its own labelled region. Press Tab to focus it and use the arrow keys to scroll. The [event headings and names stay in view](../../docs/screenshots/rosters/attendance-scrolled-390-dark.png). The caption gives the production and as-of date. Column headers identify events in their local zones, group headers span sections and row headers identify people. Each cell’s accessible name includes the person, event and full values.
+
+- RSVP records intent. **Y**, **N**, **?**, **P** and **V** stand for yes, no, maybe, partial and virtual.
+- Attendance uses the first three characters of the organization’s value. The abbreviation title and legend give its full name. A leave mark includes **(leave)**.
+- **Unmarked** means a person who was on the roster when a tracked event started has no mark when it ends. If the production was cancelled, only events that started before cancellation can show this flag. Later roster changes affect the displayed category but leave that expectation intact. This counts as an absence under R3. The table shows no score.
+- Off-roster cells are muted. Once an event starts, screen readers announce the roster status with its as-of date and time. Someone who left after rehearsal can be off that roster and still have an **Unmarked** flag for a rehearsal they were expected to attend. Cancelled dates show a dash. Upcoming dates and events without attendance tracking show only RSVPs. A pre-recorded mark, including leave, becomes visible in the grid when the event starts.
+- Time travel hides later marks and replies. Imported RSVPs remain visible at every instant. The grid includes people with visible responses even when they have no roster entry. Neither RSVP notes nor attendance notes are included.
+
 ## Adding a screen
 
 1. Write the page in `src/routes/`. Use `<PageHeading org={useOrg().name} />` to focus the heading and set the localized browser title. Define request options with `queryOptions()` like `src/org/queries.ts`.
