@@ -2,8 +2,13 @@
 // as tactus_app. The environment is checked here; worker.ts supplies the clock, logger, and jobs.
 import { EventEmitter } from 'node:events';
 import type { Clock } from '@tactus/clock';
-import type { CronHandler, TaskHandler } from '@tactus/commands';
+import type {
+  CronHandler,
+  TaskHandler,
+  NotificationSender,
+} from '@tactus/commands';
 import { createJobRunner } from '@tactus/commands/jobs';
+import type { NotifyConfig, ReportKindRegistry } from '@tactus/notify';
 import { checkRolePosture, type RoleKey } from '@tactus/db';
 import type { Logger, Message } from '@tactus/observability';
 import { run, runOnce, type WorkerEvents } from 'graphile-worker';
@@ -24,6 +29,9 @@ const Concurrency = z
   .default(5);
 
 export interface WorkerOptions {
+  reports?: ReportKindRegistry;
+  notifyConfig?: NotifyConfig;
+  sendNotification?: NotificationSender;
   env: Readonly<Record<string, string | undefined>>;
   /** The command line after the script: nothing, or `--once`. */
   args: readonly string[];
@@ -166,7 +174,12 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
       return fail('the database role posture check failed', { problems });
     }
     const jobs = createJobRunner({
+      ...(options.reports && { reports: options.reports }),
+      ...(options.notifyConfig && { notifyConfig: options.notifyConfig }),
       pool: app,
+      ...(options.sendNotification && {
+        sendNotification: options.sendNotification,
+      }),
       clock,
       log,
       taskHandlers,

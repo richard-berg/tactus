@@ -4,10 +4,15 @@ import * as Sentry from '@sentry/node';
 import { SystemClock, type Clock } from '@tactus/clock';
 import { checkRolePosture, schema, sensitiveColumns } from '@tactus/db';
 import { createGuardedClient } from '@tactus/http-guard';
-import { createMailProvider, platformOnly } from '@tactus/mail';
+import {
+  createMailProvider,
+  createOrgMailer,
+  platformOnly,
+} from '@tactus/mail';
 import { redactionPolicy, type Logger } from '@tactus/observability';
 import { createSentryReporter } from '@tactus/observability/sentry';
 import { Pool } from 'pg';
+import { productReports } from './reports.ts';
 import { createApp } from './app.ts';
 import { ConfigError, parseAppConfig } from './config.ts';
 import { createAppLogger } from './logging.ts';
@@ -81,11 +86,14 @@ export async function startApi(
     });
 
     const app = createApp({
+      reports: productReports(),
       clock,
       logger,
       pool,
       mail: platformOnly(mail),
+      orgMailer: createOrgMailer({ provider: mail, logger }),
       appOrigin: config.appOrigin,
+      notifyMailDomain: config.notifyMailDomain,
       auth: config.auth,
       ...(Sentry.isInitialized()
         ? { errorReporter: createSentryReporter() }

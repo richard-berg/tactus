@@ -32,6 +32,7 @@ import { participationCases } from '../testing/participation.ts';
 import {
   addPerson,
   administerOrg,
+  manageTemplates,
   editPerson,
   manageDirectory,
   managePerson,
@@ -167,9 +168,32 @@ test('every product command has its expected capability and target or an explici
     'commit_run',
     'cancel_run',
   ].map((name) => 'import.' + name);
-  for (const type of importAdmins)
+  const reportConfiguration = [
+    'report_schedule.create',
+    'report_schedule.update',
+    'report_schedule.delete',
+    'pipeline.install_presets',
+    'pipeline.set_sections',
+  ];
+  for (const type of [...importAdmins, ...reportConfiguration])
     expect(registered(type), type).toMatchObject({
       authorize: administerOrg,
+      scope: 'org',
+      system: [],
+    });
+  const templates = [
+    'reminder_preset.install',
+    'reminder_rule.create',
+    'reminder_rule.update',
+    'reminder_rule.delete',
+    'message_template.create',
+    'message_template.update',
+    'message_template.delete',
+    'message_template.test_send',
+  ];
+  for (const type of templates)
+    expect(registered(type), type).toMatchObject({
+      authorize: manageTemplates,
       system: [],
     });
   const accountPolicies = [
@@ -195,6 +219,15 @@ test('every product command has its expected capability and target or an explici
     'import.record_progress': ['job.import.fetch'],
     'import.mark_fetched': ['job.import.fetch'],
     'import.record_source_check': ['job.import.check_source'],
+    'notify.fan_out_ticks': ['job.notify.tick'],
+    'reminder_rule.run': ['job.notify.org_tick'],
+    'reminder_rule.record_failure': ['job.notify.org_tick'],
+    'reminder_rule.skip': ['job.notify.org_tick'],
+    'report_schedule.run': ['job.notify.org_tick'],
+    'report_schedule.record_failure': ['job.notify.org_tick'],
+    'report_schedule.skip': ['job.notify.org_tick'],
+    'notification_delivery.send': ['job.notify.deliver_email'],
+    'notification_delivery.fail': ['job.notify.deliver_email'],
     'audience.refresh_all': ['job.audience.refresh_all'],
     'audience.refresh_org': ['job.audience.refresh_org'],
     'import.commit_batch': ['import.commit'],
@@ -215,6 +248,8 @@ test('every product command has its expected capability and target or an explici
       ...Object.keys(participationCases),
       ...accountPolicies,
       ...importAdmins,
+      ...templates,
+      ...reportConfiguration,
       ...anonymousPlatform,
       ...Object.keys(systemOnly),
     ].sort(),

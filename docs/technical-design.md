@@ -163,6 +163,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **API (interview, 2026-11-01):** the API addresses an org by its UUID, `/api/v1/orgs/{orgId}/…`. Slugs are for web URLs only.
 
 ## ADR-005 Jobs: graphile-worker (Postgres-backed)
+- **Built (2026-12-29, #139).** One notification cron fans out one tenant job per org per minute. The job runs the registered due-finders.
 - **Jobs are enqueued in the same transaction as the data change** that triggers them. "Update RSVP + enqueue reminder + write audit row + queue webhook" commits or rolls back as one unit. No outbox relay is needed.
 - Built-in cron runs reminder rules, digests, and reports.
 - **Production:** a dedicated, always-on worker process.
@@ -255,6 +256,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - Rejected: hosted identity services (Clerk, Auth0), because self-hosting must not depend on them.
 - **Interview (2026-11-01, #71):**
   - Better Auth is wrapped as our own `/api/v1` operations. Its tables live in `public` and are audited like every other table.
+  - **Passkeys (2026-12-29, #141).** Better Auth uses the hostname of `TACTUS_APP_ORIGIN` as `rpID` and checks the full configured origin. A fresh session is required to add a passkey. Registration requires a resident key and prefers user verification. Sign-in is usernameless and omits `allowCredentials`. The plugin verifies single-use challenges and updates the stored signature counter.
   - Its internal system-clock reads are a documented library exception to the `Clock` rule (ADR-024).
   - **Phase 0 accounts** are limited to the addresses in the `TACTUS_BOOTSTRAP_EMAILS` deployment setting.
   - Login codes are sent inline, in the request. The response-timing difference between known and unknown addresses is an accepted Phase 0 gap (ADR-029).
@@ -690,6 +692,7 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
     - **Trigger:** `tactus_audit()`, `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW` on every table in `public`. It's `SECURITY DEFINER`, owned by the migrator, with `search_path = ''` and every name schema-qualified, and `EXECUTE` is revoked from `PUBLIC`. It skips no-op updates. Each table's custom migration (`<table>_rls_audit` or `<table>_audit`) adds it, plus an `audit_no_truncate` trigger, since `TRUNCATE` skips row triggers.
     - **A row records** the table, the row's `id`, the operation, the whole old and new rows as `jsonb`, the changed columns (sorted, on update), the actor kind and ID, the request ID, the login role, the transaction ID (`pg_current_xact_id()`), its order within the transaction (`xact_seq`), and `recorded_at`. Its ID is a UUIDv7 from `tactus_uuidv7()`, which matches `uuidv7()`.
     - **Decision 1, store everything:** audit rows hold `sensitive` values, so `old_row` and `new_row` are classified `sensitive` and never logged. RLS isolates tenants but doesn't decide which history a user may see, so **every reader of the audit tables must filter by each column's data class and per-field visibility**. That filtering, and every purge path's deletion of audit rows, are later tasks.
+      - **First verification exception (2026-12-29, #142).** When an anonymous API request changes only `person.email_verified` from false to true, both audit snapshots use per-event pseudonyms for non-null `login_email` and `email`. The event ID and a distinct prefix for each field identify these unchanged values within the event. The app still receives the real login. The trigger preserves the event, every other field and all existing history. Other person writes, including provisioning and contact edits, retain whole snapshots.
     - **Decision 2, the app's clock:** `recorded_at` and the ID's timestamp come from `tactus.now`, which `setSessionContext()` sets from the injected `Clock` (ADR-024). The trigger never reads the database clock and accepts only `encodeInstant()`'s canonical UTC form (interview, 2026-11): a plain cast would accept `now`, which reads the database clock. `migrate()` sets `tactus.now` from its own clock for each run (interview, 2026-11).
     - **Decision 3, source is a link:** there's no source column. The domain event (#28) carries `rsvp` / `form` / `admin` / `automation` / `self` / `import` / `system` (the last three added in the interview, 2026-11-01) and joins to audit rows on the transaction ID.
     - **Decision 4, fail closed:** a write raises `P0001` if `tactus.now` is missing or malformed, or if the actor is unset and the login role isn't the migrator. Migrator writes may have no actor. Interview outcomes (2026-11): public, unauthenticated requests use an explicit `anonymous` actor kind, with no actor ID and a required request ID; `request_id` is a `uuid`, and a malformed one fails. The error messages never include values.
@@ -722,6 +725,8 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
   - **Write limits.** The adapter must reject unmapped models, person creation or deletion, and any update that touches another `person` column, including email or name changes. All other domain writes still require commands. The bootstrap worker runs `person.create` as the `system` actor with purpose `job.auth.bootstrap_people`.
   - **Transaction.** `withAuthScope()` checks out one pool client, begins a transaction and calls `setSessionContext()` on that client before any adapter access. It sets `orgId: null`, the request actor, `requestId: ctx.requestId` and `now: wallClock.now()` from the injected wall clock. Code requests, code verification and session lookup (including refresh) use `anonymous`. Sign-out uses the signed-in person.
   - **Lifetime.** Every adapter call must use the transaction client bound to the active request by `AsyncLocalStorage`. Calls outside that scope or after it ends must throw, with no fallback to the pool. Commit on success. On failure, roll back both the data and the audit rows and rethrow. In `finally`, invalidate the scope and release the client on both paths.
+  - **Passkeys (#141).** In the same scope the plugin may register and remove only the signed-in person's `auth_passkey` rows. Anonymous sign-in can advance only the verified credential's counter and create a session for its owner. Both ceremonies use the plugin's expiring challenge rows in `auth_verification`.
+  - **Email code identifiers (2026-12-29, #142).** The adapter maps Better Auth's in-memory address identifier to `sign-in-otp:` followed by the hex HMAC-SHA256 of the normalized login. HKDF-SHA256 derives the 32-byte key from `TACTUS_AUTH_SECRET` with empty salt and info `tactus sign-in otp`, separate from rate limits. The identifier remains personal. The trigger records each insert and delete, including attempts and rotations. Existing history, first-verification reservations and WebAuthn challenge handles are unchanged.
   - **Tests required for #71** (with `freshDb` and a `FixedClock`)
     - Cover all four tables with `checkAuditCoverage()`. For sign-in, refresh and sign-out, check the audit actor, person ID when signed in, `request_id` against `X-Request-Id` and `recorded_at` against the injected clock. Assert a null org, no `runCommand()` call and no `domain_event` row.
     - Test adapter calls outside the scope and each forbidden write directly, including an update mixing `email_verified` with another field. Check that an unmapped model also throws.
@@ -855,6 +860,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
     | Tuesday nags | A reminder rule on unanswered RSVPs |
     | Consistency report | Dropped |
 
+  - **Welcome timing (2026-12-29, #140).** Tactus counts back from the next production's first event. Python counted back 14 days from the current concert. Compare both dates when [choosing the offset](../packages/notify/README.md#reminder-presets).
   - **Pipeline (interview, 2026-11-01):** the audiences keep the Python reports' definitions. Returners are people sitting out the current production and back for the next; auditionees are those accepted for the current season. Phase 0 has no API for editing groups: the presets are installed by a command, and editing them comes in Phase 1.
 
 - **Time travel ("pretend now"):**
@@ -930,6 +936,13 @@ Entities are in [domain-model.md](domain-model.md) §3 and §12.
 - **Imports** bring in concrete events only; they don't try to detect series.
 
 ## ADR-026 Notification model (accepted 2026-10-11)
+
+**Built (2026-12-29, #69).** Reminders check approved leave on the org-local fire day and during the subject event (R9). Rules allow normal or low urgency and cap each recipient at 1–10 notifications in a rolling 1–365 day window. The default is one per day. Staff receive no copies.
+
+**Built (2026-12-29, #139).** A notification tick catches up the last hour. Report planning runs read-only at the scheduled instant. Access uses the current wall clock at both planning and delivery.
+
+**Built (2026-12-29, #68).** Phase 0 records inbox items and delivers only email. There are no domain-event sources yet. Until position aliases ship, Reply-To lists up to five active holders. Preferences, one-click unsubscribe and open tracking (#88) must ship before any org goes live. Both `org.go_live` and delivery use `liveMailReadiness()`. A live org can currently receive only account and security notifications. Every message still goes through the org mail gate.
+
 This covers everything except list mail, which follows ADR-023's per-list delivery options. Entities are in [domain-model.md](domain-model.md) §11.
 
 - **Channels:** the in-app inbox always gets the notification; push and email depend on preferences; SMS comes later.
@@ -962,6 +975,7 @@ This covers everything except list mail, which follows ADR-023's per-list delive
   - Org-authored templates use **sandboxed Liquid (LiquidJS)**. Each trigger has a typed catalog of merge fields, and fields classed `sensitive` are never in it.
   - Previews render against a real recipient, and test sends go to the author.
   - Built-in system notifications use templates owned by the code.
+  - **Built (2026-12-29, #67).** [@tactus/notify](../packages/notify/README.md) renders org-authored Markdown with raw HTML disabled. LiquidJS uses strict variables and filters, own properties only, Liquid truthiness, empty globals and no partials, relative references or file reads. Each part allows 20,000 source characters, 100 ms and 1,000,000 allocation units. The `date_local` filter formats catalog instants with Temporal. Only code-owned templates can use `t` for ICU messages or supply HTML.
   - **Rendering (interview, 2026-11-01):** Liquid renders Markdown, which markdown-it turns into HTML with raw HTML off. Strings owned by the code are ICU messages (`intl-messageformat`), reached through a `t` filter.
 - **Sender identity:**
   - From: `"<Org> via Tactus" <notify@<org>.jointactus.com>`, sent through the transactional configuration set (ADR-012).

@@ -1,5 +1,5 @@
 import { FixedClock, Temporal } from '@tactus/clock';
-import type { CommandTx } from '@tactus/commands';
+import type { CommandTx, NotificationSender } from '@tactus/commands';
 import { decodeInstant, getOrgLifecycle, schema, uuidv7 } from '@tactus/db';
 import {
   CAPTURED_MAIL_ORIGINS,
@@ -43,12 +43,21 @@ export interface OrgMailer {
     tx: CommandTx,
     ctx: OrgMailContext,
     mail: OutboundMail,
+    /** A caller can further restrict delivery after the gate has locked its inputs. */
+    checkAccess?: () => Promise<boolean>,
   ): Promise<OrgMailOutcome>;
 }
 
 export class MailGateError extends AppError<'mail gate refused the message'> {
   constructor() {
     super('mail gate refused the message');
+  }
+}
+
+/** The caller denied access before any capture or provider call. */
+class RecipientExcluded extends AppError<'mail recipient excluded'> {
+  constructor() {
+    super('mail recipient excluded');
   }
 }
 
@@ -173,6 +182,7 @@ async function prepare(
   tx: CommandTx,
   context: OrgMailContext,
   mail: OutboundMail,
+  checkAccess?: () => Promise<boolean>,
 ) {
   const ctx = Context.parse(context);
   if (mail.origin.kind !== 'org' || mail.origin.orgId !== ctx.orgId)
@@ -192,6 +202,9 @@ async function prepare(
     .where(eq(t.orgId, ctx.orgId))
     // Keep an admin's removal from committing between partition and delivery.
     .for('share');
+  // A grant can expire while waiting for any allowlist row. Check access
+  // under these locks before writing a capture or resolving the provider.
+  if (checkAccess && !(await checkAccess())) return null;
   const {
     send: sentTo,
     capture: capturedTo,
@@ -222,19 +235,24 @@ export function createOrgMailer({
   provider,
   logger,
 }: {
-  provider: MailProvider;
+  /** Resolve the transport only if the gate permits at least one recipient. */
+  provider: MailProvider | (() => MailProvider);
   logger: Logger;
 }): OrgMailer {
+  const getProvider =
+    typeof provider === 'function' ? provider : () => provider;
   return {
-    async send(tx, ctx, input) {
+    async send(tx, ctx, input, checkAccess) {
       const mail = validated(input);
       // Zod diagnostics and database errors can quote the message or its addresses.
+      const prepared = await prepare(tx, ctx, mail, checkAccess).catch(() => {
+        throw new MailGateError();
+      });
+      if (!prepared) throw new RecipientExcluded();
       const { orgId, origin, reason, sentTo, capturedTo, capturedMailId } =
-        await prepare(tx, ctx, mail).catch(() => {
-          throw new MailGateError();
-        });
+        prepared;
       const send = sentTo.length
-        ? await provider.send(filtered(mail, sentTo))
+        ? await getProvider().send(filtered(mail, sentTo))
         : null;
       logger.info(
         {
@@ -248,5 +266,42 @@ export function createOrgMailer({
       );
       return { sentTo, capturedTo, capturedMailId, send };
     },
+  };
+}
+
+/** The job layer receives only a gated sender and closed error codes. */
+export function notificationSender(mailer: OrgMailer): NotificationSender {
+  return async (tx, ctx, mail, checkReportAccess) => {
+    if (ctx.origin === 'report' && !checkReportAccess)
+      return { status: 'excluded' };
+    try {
+      const { sentTo, send, capturedMailId } = await mailer.send(
+        tx,
+        ctx,
+        mail,
+        checkReportAccess,
+      );
+      if (sentTo.length && send) return { status: 'sent', send };
+      if (!sentTo.length && capturedMailId)
+        return { status: 'captured', capturedMailId };
+      throw new MailGateError();
+    } catch (error) {
+      if (error instanceof RecipientExcluded) return { status: 'excluded' };
+      if (error instanceof MailGateError)
+        return { status: 'failed', errorKind: 'gate_error', errorCode: null };
+      if (error instanceof MailSendError)
+        return {
+          status: 'failed',
+          errorKind: error.retryable
+            ? 'provider_retryable'
+            : 'provider_rejected',
+          errorCode: error.code,
+        };
+      return {
+        status: 'failed',
+        errorKind: 'provider_rejected',
+        errorCode: null,
+      };
+    }
   };
 }

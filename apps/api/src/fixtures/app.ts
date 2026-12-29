@@ -2,6 +2,7 @@
 // Never mounted in the production app or the committed spec.
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import {
+  reportPermissions,
   CommandConflictError,
   CommandForbidden,
   CommandInputError,
@@ -11,6 +12,8 @@ import {
   CommandWithoutEventError,
   TimeTravelActiveError,
 } from '@tactus/commands';
+import { createReportKindRegistry } from '@tactus/notify';
+import { rsvpListReportKind } from '@tactus/notify/testing';
 import { FixedClock, Temporal } from '@tactus/clock';
 import { createLogger, redactionPolicy } from '@tactus/observability';
 import { captureLogs } from '@tactus/observability/testing';
@@ -25,6 +28,7 @@ export const SCRIPT_BREAKOUT = '</script><script>alert(1)</script>';
 export const ORIGIN = 'http://tactus.test';
 
 import { randomBytes } from 'node:crypto';
+import { createOrgMailer } from '@tactus/mail';
 import { createRecordingMailProvider } from '@tactus/mail/testing';
 import { SYNTHETIC_NOW } from '@tactus/test-db/fixtures';
 import type { Pool } from 'pg';
@@ -37,6 +41,9 @@ function buildFixture(
   clock: FixedClock,
   mail = createRecordingMailProvider(),
   appOrigin = 'https://tactus.test',
+  notifications: Pick<AppDeps, 'notifyMailDomain'> = {
+    notifyMailDomain: 'mail.example.test',
+  },
 ) {
   const logs = captureLogs();
   const logger = createLogger({
@@ -50,11 +57,14 @@ function buildFixture(
   });
 
   const deps = {
+    reports: createReportKindRegistry([rsvpListReportKind], reportPermissions),
     clock,
     logger,
     pool,
     mail,
+    orgMailer: createOrgMailer({ provider: mail, logger }),
     appOrigin,
+    ...notifications,
     auth: {
       secret: randomBytes(32).toString('hex'),
       mailFrom: {
@@ -85,6 +95,7 @@ export function setupWithDb(
   freshDb: { appPool(): Pool },
   mail = createRecordingMailProvider(),
   appOrigin = 'https://tactus.test',
+  notifications?: Pick<AppDeps, 'notifyMailDomain'>,
 ) {
   const pool = freshDb.appPool();
   const fixture = buildFixture(
@@ -92,6 +103,7 @@ export function setupWithDb(
     new FixedClock(SYNTHETIC_NOW),
     mail,
     appOrigin,
+    notifications,
   );
   registerAuthFixture(fixture.app, fixture.deps);
   return { ...fixture, pool };

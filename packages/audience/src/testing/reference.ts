@@ -380,6 +380,12 @@ export const referenceEvaluate: (
           if (!('kind' in scope) && !contains(scope, event.startsAt)) continue;
           const type = eventType(event.eventTypeId);
           if (!type.tracksAttendance) continue;
+          if (
+            production.state === 'cancelled' &&
+            (production.cancelledAt === null ||
+              cmp(event.startsAt, production.cancelledAt) >= 0)
+          )
+            continue;
 
           const mark = visibleMark(event.id, at);
           if (!mark && (cmp(event.endsAt, at) > 0 || !onRoster(event)))

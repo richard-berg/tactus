@@ -1,4 +1,31 @@
-import { ORG_A } from '@tactus/test-db/fixtures';
+import {
+  runCommand,
+  createMessageTemplateCommand,
+  createReminderRuleCommand,
+  installPipelinePresetsCommand,
+  withReadTransaction,
+} from '@tactus/commands';
+import { buildPipelineView } from '@tactus/notify';
+import { Temporal } from '@tactus/clock';
+import { setupReports } from './fixtures/reports.ts';
+import { schema, sensitiveColumns, uuidv7 } from '@tactus/db';
+import { TEMPLATE_KINDS } from '@tactus/domain';
+import { commitPlannedEmails } from '@tactus/notify';
+import { AppError } from '@tactus/observability';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import {
+  setupNotifications,
+  plantReminderCanaries,
+} from './fixtures/notifications.ts';
+import {
+  asTenant,
+  ORG_A,
+  ORG_B,
+  ORG_A_PEOPLE,
+  seedAuditions,
+  seedLeave,
+} from '@tactus/test-db/fixtures';
 import { dbTest } from '@tactus/test-db';
 import { setupGate } from './fixtures/evaluation.ts';
 // Invariant 10 for the mail transports (#66): what a message carries reaches no log line and no
@@ -267,5 +294,283 @@ dbTest(
     ]);
     expectNoCanaries(rows, [c.toName, c.tag]);
     expectNoCanaries(logs.text(), canaries);
+  },
+);
+
+// The gate depends on commands, which depend on observability. Keep this
+// scenario with the other mail sinks to avoid reversing that dependency.
+dbTest(
+  'invariant 10: unexpected notification fields reject the entire batch before its first write',
+  async ({ freshDb }) => {
+    const {
+      plan,
+      run,
+      ctx,
+      runInfo,
+      read,
+      jobs,
+      captured,
+      provider,
+      logs,
+      workerLogs,
+    } = await setupNotifications(freshDb);
+    const first = await plan(0);
+    const second = await plan(1);
+    const mail = second.mail;
+    if (!mail) throw new Error('Missing synthetic email');
+    const privateNote = canary('private-note');
+    const source = { address: 'member@example.org', privateNote };
+    // Catch inside the command so a rollback cannot hide a write for the valid first item.
+    await run(async (tx) => {
+      for (const invalid of [
+        { ...mail, to: [source] },
+        { ...mail, from: source },
+        { ...mail, replyTo: [source] },
+        { ...mail, [privateNote]: privateNote },
+        { ...mail, headers: { ...mail.headers, [privateNote]: privateNote } },
+      ]) {
+        const error: unknown = await commitPlannedEmails(tx, ctx, runInfo, [
+          first,
+          { ...second, mail: invalid },
+        ]).catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(AppError);
+        expect(error).toMatchObject({ message: 'Invalid notification plan' });
+        expectNoCanaries(error, [privateNote]);
+      }
+    });
+    expect(await read()).toEqual({
+      notifications: [],
+      deliveries: [],
+      events: [],
+    });
+    expect(await jobs()).toEqual([]);
+    expect(await captured()).toEqual([]);
+    expect(provider.sent).toEqual([]);
+    expectNoCanaries([logs.text(), workerLogs.text()], [privateNote]);
+  },
+);
+
+dbTest(
+  'invariant 10: notification email, stored inbox and delivery, capture, provider and logs omit sensitive columns',
+  async ({ freshDb }) => {
+    for (const orgId of [ORG_A, ORG_B]) {
+      const fixture = await setupNotifications(freshDb, orgId);
+      const {
+        plan,
+        commit,
+        attempt,
+        jobs,
+        read,
+        provider,
+        client,
+        ctx,
+        captured,
+        logs,
+        workerLogs,
+      } = fixture;
+      const db = drizzle({ client });
+      const planted: string[] = [];
+      const tables = [schema.orgPerson, schema.event, schema.production];
+      expect(
+        sensitiveColumns({
+          orgPerson: schema.orgPerson,
+          event: schema.event,
+          production: schema.production,
+        }).map((c) => c.name),
+      ).toEqual(['custom', 'custom', 'custom']);
+      await asTenant(client, orgId, async () => {
+        for (const table of tables) {
+          const secret = canary('custom');
+          planted.push(secret);
+          const source = await db
+            .update(table)
+            .set({ custom: { note: secret } })
+            .where(eq(table.orgId, orgId))
+            .returning({ custom: table.custom });
+          expect(source.length).toBeGreaterThan(0);
+          for (const row of source)
+            expect(row.custom).toEqual({ note: secret });
+        }
+      });
+      for (const kind of TEMPLATE_KINDS) {
+        const item = await plan(0, 'account_security', kind);
+        expect(item.mail?.text).toContain('Lin');
+        expect(item.mail?.text).toContain('Synthetic');
+        await commit([item], false, uuidv7(ctx.clock));
+      }
+      for (const job of await jobs()) await attempt(job);
+      const rows = await read();
+      const captures = await captured(orgId);
+      expect(rows.notifications).toHaveLength(TEMPLATE_KINDS.length);
+      expect(rows.deliveries.map((d) => d.status)).toEqual(
+        TEMPLATE_KINDS.map(() => (orgId === ORG_A ? 'captured' : 'sent')),
+      );
+      expect(captures).toHaveLength(
+        orgId === ORG_A ? TEMPLATE_KINDS.length : 0,
+      );
+      expect(provider.sent).toHaveLength(
+        orgId === ORG_B ? TEMPLATE_KINDS.length : 0,
+      );
+      expect(workerLogs.records()).toHaveLength(TEMPLATE_KINDS.length);
+      if (orgId === ORG_A) {
+        const reports = await setupReports(fixture);
+        await reports.create('Canary report');
+        const [payload] = await reports.tick();
+        await reports.execute('notify.org_tick', payload);
+        for (const job of await jobs())
+          await reports.execute(job.task_identifier, job.payload);
+        const runs = await reports.readRuns();
+        expect(runs).toMatchObject([{ outcome: 'sent', recipientCount: 1 }]);
+        const all = await captured(orgId);
+        expect(all).toHaveLength(TEMPLATE_KINDS.length + 1);
+        expectNoCanaries(
+          [runs, await read(), all, reports.capture.text(), logs.text()],
+          planted,
+        );
+      }
+      expect(logs.records()).toHaveLength(
+        TEMPLATE_KINDS.length + (orgId === ORG_A ? 1 : 0),
+      );
+      expectNoCanaries(
+        [
+          rows,
+          captures,
+          provider.sent.map((s) => s.mail),
+          workerLogs.text(),
+          logs.text(),
+        ],
+        planted,
+      );
+    }
+  },
+);
+
+dbTest(
+  'invariant 10: pre-rehearsal planning, inbox, evaluation capture and logs omit RSVP and attendance notes and leave reasons',
+  async ({ freshDb }) => {
+    const fixture = await setupNotifications(freshDb);
+    const { client, jobs, read, captured, logs, provider } = fixture;
+    const reports = await setupReports(fixture);
+    await seedLeave(client);
+    const planted = [
+      canary('rsvp-note'),
+      canary('attendance-note'),
+      canary('leave-reason'),
+    ];
+    await asTenant(client, ORG_A, async () => {
+      await client.query('update rsvp set note=$1 where org_id=$2', [
+        planted[0],
+        ORG_A,
+      ]);
+      await client.query(
+        'update attendance set attendance_note=$1 where org_id=$2',
+        [planted[1], ORG_A],
+      );
+      await client.query('update leave set leave_reason=$1 where org_id=$2', [
+        planted[2],
+        ORG_A,
+      ]);
+    });
+    await reports.create('Expected attendance', {
+      kind: 'pre_rehearsal',
+      cadence: { weekdays: [1], time: '14:00' },
+    });
+    const now = Temporal.Instant.from('2026-11-16T19:01:00Z');
+    const [payload] = await reports.tick(now);
+    await reports.execute('notify.org_tick', payload, now);
+    for (const job of await jobs())
+      await reports.execute(job.task_identifier, job.payload, now);
+    const runs = await reports.readRuns();
+    expect(runs).toMatchObject([{ outcome: 'sent', recipientCount: 1 }]);
+    const all = await captured(ORG_A);
+    expect(all).toHaveLength(1);
+    expect(JSON.stringify(all)).toContain('Lin Linked');
+    expect(JSON.stringify(all)).toContain('Excused');
+    expect(provider.sent).toHaveLength(0);
+    expectNoCanaries(
+      [runs, await read(), all, reports.capture.text(), logs.text()],
+      planted,
+    );
+  },
+);
+
+dbTest(
+  'invariant 10: pipeline, reminder runs, inbox, sent and captured mail and logs omit sensitive fields',
+  async ({ freshDb }) => {
+    const fixture = await setupNotifications(freshDb);
+    const { client, pool, ctx, logs, jobs, read, captured, provider } = fixture;
+    const reports = await setupReports(fixture);
+    await seedLeave(client);
+    await seedAuditions(client);
+    const planted = await plantReminderCanaries(client);
+    await runCommand(pool, ctx, installPipelinePresetsCommand, {});
+    const view = await withReadTransaction(pool, ctx, (tx) =>
+      buildPipelineView(tx, ctx),
+    );
+    expect(view.sections).toHaveLength(5);
+    const { templateId } = await runCommand(
+      pool,
+      ctx,
+      createMessageTemplateCommand,
+      {
+        name: 'Synthetic reminder',
+        kind: 'recurring',
+        subject: 'Hello {{ recipient.first_name }}',
+        body: '{{ context_production.name }}',
+      },
+    );
+    await runCommand(pool, ctx, createReminderRuleCommand, {
+      name: 'Synthetic reminder',
+      templateId,
+      trigger: {
+        kind: 'recurring',
+        cadence: { weekdays: [5], time: '09:00' },
+        contextProduction: { kind: 'current' },
+      },
+      audience: {
+        version: 1,
+        root: {
+          kind: 'people',
+          ids: ORG_A_PEOPLE.slice(0, 2).map((p) => p.id),
+        },
+      },
+    });
+    await fixture.allow('alto@example.test');
+    await reports.create('Synthetic pipeline', {
+      kind: 'pipeline',
+      cadence: { weekdays: [5], time: '09:00' },
+    });
+    const now = Temporal.Instant.from('2026-11-20T14:01:00Z');
+    const [payload] = await reports.tick(now);
+    await reports.execute('notify.org_tick', payload, now);
+    for (const job of await jobs())
+      await reports.execute(job.task_identifier, job.payload, now);
+    const runs = await reports.readRuns();
+    expect(runs).toMatchObject([{ outcome: 'sent', recipientCount: 1 }]);
+    const all = await captured(ORG_A);
+    const reminders = await withReadTransaction(pool, ctx, (tx) =>
+      tx.select().from(schema.reminderRun),
+    );
+    expect(reminders).toMatchObject([{ outcome: 'sent', recipientCount: 2 }]);
+    expect(all).toHaveLength(2);
+    expect(all.find((row) => row.origin === 'reminder')?.subject).toBe(
+      'Hello Lin',
+    );
+    expect(JSON.stringify(all)).toContain('Tenor Synthetic');
+    expect(provider.sent).toHaveLength(1);
+    expect(provider.sent[0]?.mail.subject).toBe('Hello Al');
+    expectNoCanaries(
+      [
+        view,
+        runs,
+        reminders,
+        provider.sent[0]?.mail,
+        await read(),
+        all,
+        reports.capture.text(),
+        logs.text(),
+      ],
+      planted,
+    );
   },
 );

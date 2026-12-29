@@ -1,4 +1,6 @@
-import type { Problem } from '@tactus/api-client';
+import { startAuthentication } from '@simplewebauthn/browser';
+import { cancelled } from './passkey-prompt.ts';
+import type { components, Problem } from '@tactus/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSearch } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
@@ -14,7 +16,10 @@ import { sessionQuery } from './session.ts';
 const sentMessage: MessageDescriptor = messages.sent;
 
 type Failure =
-  'offline' | 'invalid' | { problem: Problem; retryAfter: string | null };
+  | 'offline'
+  | 'invalid'
+  | 'failed'
+  | { problem: Problem; retryAfter: string | null };
 
 export function SignIn({ email }: { email?: string }) {
   const api = useApi();
@@ -26,7 +31,9 @@ export function SignIn({ email }: { email?: string }) {
   const codeStep = email !== undefined;
   const [value, setValue] = useState('');
   const [failure, setFailure] = useState<Failure>();
-  const [pending, setPending] = useState<'send' | 'verify' | 'resend'>();
+  const [pending, setPending] = useState<
+    'send' | 'verify' | 'resend' | 'passkey'
+  >();
   const field = useRef<HTMLInputElement>(null);
   const busy = pending !== undefined;
 
@@ -42,6 +49,45 @@ export function SignIn({ email }: { email?: string }) {
             },
     );
     field.current?.focus();
+  }
+
+  async function signedIn(data: components['schemas']['SessionInfo']) {
+    signIn.setAddress(undefined);
+    queryClient.clear();
+    queryClient.setQueryData(sessionQuery(api).queryKey, data);
+    await router.navigate({ href: safeNext(next), replace: true });
+  }
+
+  async function passkey() {
+    if (busy) return;
+    setPending('passkey');
+    setFailure(undefined);
+    try {
+      const options = await api.POST('/api/v1/auth/passkey/options');
+      if (!options.data) {
+        fail(options.error, options.response);
+        return;
+      }
+      const response = await startAuthentication({
+        optionsJSON: options.data,
+      }).catch((error: unknown) => {
+        if (!cancelled(error)) setFailure('failed');
+        return null;
+      });
+      if (!response) return;
+      const result = await api.POST('/api/v1/auth/passkey/verify', {
+        body: { response },
+      });
+      if (!result.data) {
+        fail(result.error, result.response);
+        return;
+      }
+      await signedIn(result.data);
+    } catch {
+      fail(undefined);
+    } finally {
+      setPending(undefined);
+    }
   }
 
   async function submit(resend = false) {
@@ -79,10 +125,7 @@ export function SignIn({ email }: { email?: string }) {
         fail(error, response);
         return;
       }
-      signIn.setAddress(undefined);
-      queryClient.clear();
-      queryClient.setQueryData(sessionQuery(api).queryKey, data);
-      await router.navigate({ href: safeNext(next), replace: true });
+      await signedIn(data);
     } catch {
       fail(undefined);
     } finally {
@@ -171,6 +214,19 @@ export function SignIn({ email }: { email?: string }) {
                 : messages.send)}
         />
       </Button>
+      {!codeStep && typeof PublicKeyCredential !== 'undefined' && (
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => void passkey()}
+        >
+          <FormattedMessage
+            {...(pending === 'passkey'
+              ? messages.verifying
+              : messages.usePasskey)}
+          />
+        </Button>
+      )}
       {codeStep && (
         <>
           <Button

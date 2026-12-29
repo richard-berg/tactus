@@ -36,8 +36,12 @@ export const rsvp = tenantTable(
     note: dataClass('personal', text('note')),
     /** `import` rows have no history: time travel shows them at every instant (X1). */
     source: dataClass('directory', text('source').notNull()),
-    /** When the person answered. The latest wins. */
+    /** Last write, including note edits. Determines visibility and which write wins. */
     recordedAt: dataClass('directory', instant('recorded_at').notNull()),
+    /** When the current answer was first given, and whether it came from an import (#185).
+     * Without separate answer history these default to recorded_at and source = 'import'. */
+    answerChangedAt: dataClass('directory', instant('answer_changed_at')),
+    answerImported: dataClass('directory', boolean('answer_imported')),
   },
   (t) => [
     tenantForeignKey(t, { columns: [t.orgPersonId], foreignTable: orgPerson }),

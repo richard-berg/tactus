@@ -2,7 +2,7 @@ import { isIPv4, isIPv6, SocketAddress } from 'node:net';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { Context } from 'hono';
 import type { AppEnv } from '../context.ts';
-import { problem } from '../problems.ts';
+import { enforceHourlyLimit } from '../rate-limit/http.ts';
 import type { RateLimiter, RateLimitPolicy } from '../rate-limit/index.ts';
 
 const hourly = (name: string, capacity: number): RateLimitPolicy => ({
@@ -56,8 +56,8 @@ function clientIp(c: Context<AppEnv>, header?: string) {
 
 export type AuthLimit = (
   c: Context<AppEnv>,
-  policy: typeof authLimits.requestEmailCode,
-  email: string,
+  policy: { ip: RateLimitPolicy; address?: RateLimitPolicy },
+  email?: string,
 ) => ReturnType<typeof limitSignIn>;
 
 export async function limitSignIn(
@@ -65,28 +65,19 @@ export async function limitSignIn(
   limiter: RateLimiter,
   header: string | undefined,
   policy: { ip: RateLimitPolicy; address?: RateLimitPolicy },
-  email: string,
+  email?: string,
 ) {
   // Charge the IP first to bound bucket creation for arbitrary email inputs.
   const checks: [RateLimitPolicy, string][] = [
     [policy.ip, clientIp(c, header)],
   ];
-  if (policy.address) checks.push([policy.address, email]);
+  if (policy.address) {
+    if (!email) throw new Error('missing address for rate limit');
+    checks.push([policy.address, email]);
+  }
   for (const [rule, subject] of checks) {
-    const decision = await limiter.consume(rule, subject);
-    if (decision.allowed) continue;
-    const retry = String(decision.retryAfterSeconds);
-    const name = '"' + rule.name + '"';
-    c.header('Retry-After', retry);
-    c.header(
-      'RateLimit-Policy',
-      name + ';q=' + String(decision.limit) + ';w=3600',
-    );
-    c.header(
-      'RateLimit',
-      name + ';a=' + String(decision.remaining) + ';w=' + retry,
-    );
-    return problem(c, 'rate-limited');
+    const denied = await enforceHourlyLimit(c, limiter, rule, subject);
+    if (denied) return denied;
   }
   return undefined;
 }

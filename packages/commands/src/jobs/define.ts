@@ -1,7 +1,12 @@
 // Task handlers and cron items (#156, ADR-005): what runs a job. graphile-worker is loaded only by
 // runner.ts, so defining a handler doesn't load it.
 import { Temporal, type Clock } from '@tactus/clock';
-import { isSystemPurpose, type Actor } from '@tactus/db';
+import { isSystemPurpose, type Actor, type DbExecutor } from '@tactus/db';
+import type {
+  NotifyConfig,
+  PlanContext,
+  ReportKindRegistry,
+} from '@tactus/notify';
 import type { EventSource } from '@tactus/domain';
 import type { Logger } from '@tactus/observability';
 import { parseCronItems } from 'graphile-worker';
@@ -10,6 +15,13 @@ import type { CommandDefinition } from '../define.ts';
 import { TASK_NAME_PATTERN, type TaskDefinition } from '../jobs.ts';
 
 export interface JobContext {
+  readonly reports?: ReportKindRegistry;
+  readonly notifyConfig?: NotifyConfig;
+  /** Only notify.org_tick receives a pinned, read-only transaction in its own org. */
+  readonly read?: <T>(
+    instant: Temporal.Instant,
+    fn: (tx: DbExecutor, ctx: PlanContext) => Promise<T>,
+  ) => Promise<T>;
   /** The task name. */
   readonly task: string;
   readonly jobId: string;

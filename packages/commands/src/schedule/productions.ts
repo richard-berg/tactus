@@ -229,7 +229,13 @@ export async function transitionProduction(
   if (result.direction === 'backward' && input.backward !== true) {
     throw new CommandRejected('backward_not_confirmed', { status: 409 });
   }
-  await tx.update(production).set({ state: input.to }).where(where);
+  await tx
+    .update(production)
+    .set({
+      state: input.to,
+      cancelledAt: input.to === 'cancelled' ? ctx.now : null,
+    })
+    .where(where);
   await tx.emit({
     type: 'production.state_changed',
     productionId: current.id,
