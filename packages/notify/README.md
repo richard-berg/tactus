@@ -149,11 +149,19 @@ records `sent`, both provider and message IDs, and the wall-clock instant.
 The worker ignores completed deliveries. Held and bounced states await
 later channel and feedback processing.
 
-Retryable provider failures roll back the entire send and Graphile retries
-with backoff, up to five attempts. The worker records the queue's attempt
-number on completion. Other errors and exhausted retries become `failed`
-with fixed codes. Delivery is **at least once**. If a provider accepts the
-message and the database commit fails, the retry may send another copy.
+For a provider rejection or a gate error, the worker rolls back the send
+to a savepoint, discarding any capture. It keeps the delivery locked until
+it commits `failed` with a fixed code and emits the completion event.
+
+Retryable provider failures roll back the entire transaction and Graphile
+retries with backoff, up to five attempts. After the last rollback the
+worker runs `notification_delivery.fail` in a separate transaction. A duplicate
+job that acquires the lock between those transactions can try the send
+again while the delivery is still queued. The worker records the queue's
+attempt number on completion.
+
+Delivery is **at least once**. If a provider accepts the message and the
+database commit fails, the retry may send another copy.
 
 ## Reminder rules
 
@@ -246,7 +254,9 @@ facts, including newly inserted rows. Changes to those facts after the check
 cannot retract a message already handed to the sender.
 
 The run's `excludedCount` warns admins of inaccessible recipients without
-revealing their identities.
+revealing their identities. A delivery-time exclusion happens before any
+capture or send, so the worker commits the warning and the failed delivery
+together. A duplicate job leaves the count unchanged.
 A replay uses the same planner with inert tokens and never commits its output.
 A worker commits the run, notifications and jobs together. A planning failure
 records a fixed code and completes the occurrence.

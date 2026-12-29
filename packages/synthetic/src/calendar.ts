@@ -1,4 +1,5 @@
 import { Temporal } from '@tactus/clock';
+import type { OrgShape } from './shape.ts';
 
 /** The wall-clock `time` on `date` in `timeZone`, as an instant. */
 export function wallClock(
@@ -20,4 +21,27 @@ export function firstWeekday(
   weekday: number,
 ): Temporal.PlainDate {
   return date.add({ days: (weekday - date.dayOfWeek + 7) % 7 });
+}
+
+/** The minimum set of weekly rehearsals needed on both sides of the anchor. */
+export function rehearsalWindow(
+  anchor: Temporal.Instant,
+  timeZone: string,
+  { weekday, start, minutes }: OrgShape['rehearsal'],
+) {
+  const today = anchor.toZonedDateTimeISO(timeZone).toPlainDate();
+  let nextDay = firstWeekday(today, weekday);
+  if (!isAfter(wallClock(nextDay, start, timeZone), anchor)) {
+    nextDay = nextDay.add({ weeks: 1 });
+  }
+  let previous = nextDay.subtract({ weeks: 1 });
+  let previousStart = wallClock(previous, start, timeZone);
+  // A skipped weekday can resolve to later today, ahead of the anchor.
+  if (isAfter(previousStart, anchor)) {
+    nextDay = previous;
+    previous = nextDay.subtract({ weeks: 1 });
+    previousStart = wallClock(previous, start, timeZone);
+  }
+  const ongoing = isAfter(previousStart.add({ minutes }), anchor);
+  return { nextDay, previous, ongoing };
 }
