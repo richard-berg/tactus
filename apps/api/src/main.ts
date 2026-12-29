@@ -8,7 +8,6 @@ import {
   defaultImportRegistration,
   importFlagsFromEnv,
 } from '@tactus/import/api';
-import { secretWriterFromEnv } from '@tactus/secrets';
 import {
   createMailProvider,
   createOrgMailer,
@@ -16,6 +15,7 @@ import {
 } from '@tactus/mail';
 import { redactionPolicy, type Logger } from '@tactus/observability';
 import { createSentryReporter } from '@tactus/observability/sentry';
+import { secretWriterFromEnv } from '@tactus/secrets';
 import { Pool } from 'pg';
 import { productReports } from './reports.ts';
 import { createApp } from './app.ts';
@@ -45,6 +45,25 @@ export function createApiImports(env: Env) {
   }
 }
 
+function openPool(
+  connectionString: string,
+  logger: Logger,
+  max?: number,
+): Pool {
+  const pool = new Pool({
+    connectionString,
+    ...(max === undefined ? {} : { max }),
+  });
+  pool.on('connect', (client) => {
+    client.on('error', () => {
+      logger.error('database connection failed');
+    });
+  });
+  // The client listener above also handles idle connection errors.
+  pool.on('error', () => undefined);
+  return pool;
+}
+
 export async function startApi(
   env: Env,
   clock: Clock,
@@ -59,13 +78,14 @@ export async function startApi(
   }
 
   let pool: Pool | undefined;
+  let capturePool: Pool | undefined;
   let mail: ReturnType<typeof createMailProvider> | undefined;
 
   async function dispose(): Promise<void> {
     try {
       mail?.close?.();
     } finally {
-      await pool?.end();
+      await Promise.all([pool?.end(), capturePool?.end()]);
     }
   }
 
@@ -73,15 +93,7 @@ export async function startApi(
   try {
     const config = parseAppConfig(env);
     const imports = createApiImports(env);
-    pool = new Pool({ connectionString: config.databaseUrl });
-
-    pool.on('connect', (client) => {
-      client.on('error', () => {
-        logger.error('database connection failed');
-      });
-    });
-    // The client listener above also handles idle connection errors.
-    pool.on('error', () => undefined);
+    pool = openPool(config.databaseUrl, logger);
 
     const client = await pool.connect();
     try {
@@ -94,17 +106,42 @@ export async function startApi(
       client.release();
     }
 
-    const guarded = createGuardedClient({
-      timeoutMs: 15000,
-      maxResponseBytes: 1048576,
-      maxRedirects: 0,
-      userAgent: 'Tactus Mail',
-    });
-    mail = createMailProvider(config.mail, {
-      clock,
-      logger,
-      fetch: (request) => guarded.fetch(request),
-    });
+    let preview: typeof import('./dev-mail/index.ts') | undefined;
+    if (config.mail.provider === 'dev') {
+      if (config.env !== 'preview')
+        throw new ConfigError('TACTUS_MAIL_PROVIDER');
+      preview = await import('./dev-mail/index.ts');
+      try {
+        await preview.checkDevMail(
+          { config, pool },
+          config.auth.mailFrom.address,
+        );
+      } catch {
+        logger.fatal('Preview mail safety check failed');
+        return undefined;
+      }
+      // Each sign-in holds an auth connection while awaiting its send. Keep
+      // one independent writer so concurrent requests cannot exhaust the pool.
+      capturePool = openPool(config.databaseUrl, logger, 1);
+      mail = preview.createDevMailProvider({
+        config,
+        pool: capturePool,
+        clock,
+        logger,
+      });
+    } else {
+      const guarded = createGuardedClient({
+        timeoutMs: 15000,
+        maxResponseBytes: 1048576,
+        maxRedirects: 0,
+        userAgent: 'Tactus Mail',
+      });
+      mail = createMailProvider(config.mail, {
+        clock,
+        logger,
+        fetch: (request) => guarded.fetch(request),
+      });
+    }
 
     const app = createApp({
       reports: productReports(),
@@ -122,6 +159,7 @@ export async function startApi(
         : {}),
     });
 
+    preview?.registerDevMail(app, { config, pool });
     const server = await startServer(app, { port });
     listening = true;
 

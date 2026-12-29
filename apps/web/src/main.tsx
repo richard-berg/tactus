@@ -14,6 +14,7 @@ import {
 } from './auth/session.ts';
 import { safeNext } from './auth/input.ts';
 import { AppProviders } from './app/AppProviders.tsx';
+import { ErrorBoundary } from './app/ErrorBoundary.tsx';
 import {
   requestedLocale,
   resolveLocale,
@@ -29,6 +30,25 @@ import { timeTravelMiddleware } from './time-travel/middleware.ts';
 import { TimeTravelContext } from './time-travel/hooks.ts';
 import './styles.css';
 
+// No SDK in a normal build, even when served on one of the hosted domains.
+let reportError: ((error: unknown) => void) | undefined;
+if (
+  import.meta.env.PROD &&
+  import.meta.env.VITE_TACTUS_BROWSER_SENTRY_ENABLED === 'true'
+) {
+  try {
+    const sentry = await import('./sentry.ts');
+    const options = sentry.browserSentryConfig(
+      window.location.hostname,
+      import.meta.env.VITE_TACTUS_RELEASE,
+    );
+    sentry.initBrowserSentry(options);
+    if (options.enabled) reportError = sentry.captureBrowserError;
+  } catch {
+    // Failure to load optional reporting must not prevent the SPA from starting.
+  }
+}
+
 const supported: string[] = [
   ...SUPPORTED_LOCALES,
   ...(pseudoMessages === null ? [] : [PSEUDO_LOCALE]),
@@ -36,10 +56,15 @@ const supported: string[] = [
 const locale =
   requestedLocale(window.location.search, supported) ??
   resolveLocale({ browser: navigator.languages, supported });
+const messages =
+  locale === PSEUDO_LOCALE && pseudoMessages !== null
+    ? pseudoMessages
+    : englishMessages;
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('index.html has no #root');
-const app = createRoot(root);
+// React also calls this for errors caught by the router's inner boundaries.
+const app = createRoot(root, reportError ? { onCaughtError: reportError } : {});
 
 const queryClient = new QueryClient({
   queryCache: new QueryCache({
@@ -168,20 +193,18 @@ focusManager.setEventListener((onFocus) => {
 
 app.render(
   <StrictMode>
-    <AppProviders
-      clock={new SystemClock()}
-      api={context.api}
-      queryClient={context.queryClient}
-      locale={locale}
-      messages={
-        locale === PSEUDO_LOCALE && pseudoMessages !== null
-          ? pseudoMessages
-          : englishMessages
-      }
-    >
-      <TimeTravelContext value={timeTravel}>
-        <RouterProvider router={router} />
-      </TimeTravelContext>
-    </AppProviders>
+    <ErrorBoundary locale={locale} messages={messages}>
+      <AppProviders
+        clock={new SystemClock()}
+        api={context.api}
+        queryClient={context.queryClient}
+        locale={locale}
+        messages={messages}
+      >
+        <TimeTravelContext value={timeTravel}>
+          <RouterProvider router={router} />
+        </TimeTravelContext>
+      </AppProviders>
+    </ErrorBoundary>
   </StrictMode>,
 );

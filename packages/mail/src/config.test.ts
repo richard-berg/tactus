@@ -25,6 +25,59 @@ const SMTP = {
 };
 
 describe('parseMailConfig', () => {
+  test('dev requires preview and valid sender domains, and reads no network credentials', () => {
+    const env = {
+      TACTUS_ENV: 'preview',
+      TACTUS_MAIL_PROVIDER: 'dev',
+      TACTUS_MAIL_FROM_DOMAINS: 'MAIL.example.test',
+    };
+    for (const key of [...Object.keys(SES), ...Object.keys(SMTP)]) {
+      if (/^TACTUS_(SES|SMTP)_/.test(key))
+        Object.defineProperty(env, key, {
+          get() {
+            throw new Error('unexpected transport configuration');
+          },
+        });
+    }
+    const parsed = parseMailConfig(env);
+    expect(parsed).toEqual({
+      provider: 'dev',
+      allowedFromDomains: ['mail.example.test'],
+    });
+    // The worker and real-send CLI cannot fall through to SMTP.
+    expect(() => createMailProvider(parsed, testDeps().deps)).toThrow(
+      MailConfigError,
+    );
+    for (const value of [undefined, '', 'not a domain']) {
+      expect(() =>
+        parseMailConfig({ ...env, TACTUS_MAIL_FROM_DOMAINS: value }),
+      ).toThrow(
+        expect.objectContaining({
+          details: { variable: 'TACTUS_MAIL_FROM_DOMAINS' },
+        }) as Error,
+      );
+    }
+  });
+
+  test.each([
+    undefined,
+    '',
+    'local',
+    'staging',
+    'production',
+    'Preview',
+    'preview ',
+  ])('refuses dev with TACTUS_ENV=%j', (TACTUS_ENV) => {
+    expect(() =>
+      parseMailConfig({ TACTUS_ENV, TACTUS_MAIL_PROVIDER: 'dev' }),
+    ).toThrow(
+      expect.objectContaining({
+        name: 'MailConfigError',
+        details: { variable: 'TACTUS_MAIL_PROVIDER' },
+      }) as Error,
+    );
+  });
+
   test('accepts a full SES set', () => {
     expect(parseMailConfig(SES)).toEqual({
       provider: 'ses',
