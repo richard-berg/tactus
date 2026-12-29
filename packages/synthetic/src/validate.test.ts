@@ -1,4 +1,5 @@
 import { Temporal } from '@tactus/clock';
+import { seasonRange } from '@tactus/domain';
 import { canary } from '@tactus/observability/testing';
 import { expect, test } from 'vitest';
 import { generateOrg } from './generate.ts';
@@ -85,6 +86,40 @@ const cases: [string, string, (org: SyntheticOrg, secret: string) => string][] =
           name: secret,
         });
         return row.id;
+      },
+    ],
+    [
+      'eventSeason',
+      'event',
+      (org, secret) => {
+        const row = at(
+          org.rows.event.filter(
+            (e) =>
+              e.productionId === org.handles.nextSeasonProduction &&
+              e.title === 'Concert',
+          ),
+        );
+        row.startsAt = row.startsAt.add({ hours: 24 * 365 });
+        row.endsAt = row.endsAt.add({ hours: 24 * 365 });
+        row.title = secret;
+        return row.id;
+      },
+    ],
+    [
+      'productionCollision',
+      'event',
+      (org, secret) => {
+        const row = byId(org.rows.event, org.handles.pastRehearsal);
+        const other = at(
+          org.rows.production.filter((p) => p.id !== row.productionId),
+        );
+        org.rows.event.push({
+          ...row,
+          id: OTHER,
+          productionId: other.id,
+          title: secret,
+        });
+        return OTHER;
       },
     ],
     [
@@ -269,7 +304,9 @@ const cases: [string, string, (org: SyntheticOrg, secret: string) => string][] =
     ],
     ...(
       [
+        ['production', 'cancelledAt'],
         ['rsvp', 'recordedAt'],
+        ['rsvp', 'answerChangedAt'],
         ['audition', 'inquiredAt'],
         ['leave', 'approvedAt'],
         ['leave', 'endedAt'],
@@ -359,4 +396,23 @@ test('a missing handle is reported', () => {
   const org = generateOrg({ seed: 'broken' });
   org.handles.alum = OTHER;
   expect(validateSyntheticOrg(org)).toContain(`handles: orgPerson ${OTHER}`);
+});
+
+test('the entire gig must fit in its season, including its end at the exclusive boundary', () => {
+  const org = generateOrg({ seed: 'gig-season' });
+  const next = byId(org.rows.season, org.handles.nextSeason);
+  const gig = at(
+    org.rows.event.filter(
+      (e) =>
+        e.productionId !== null &&
+        e.title === 'Gig' &&
+        byId(org.rows.production, e.productionId).seasonId === next.id,
+    ),
+  );
+  const { to } = seasonRange(next, org.shape.timeZone);
+  gig.startsAt = to.subtract({ hours: 2 });
+  gig.endsAt = to;
+  expect(validateSyntheticOrg(org)).toEqual([]);
+  gig.endsAt = to.add({ nanoseconds: 1 });
+  expect(validateSyntheticOrg(org)).toContain(`eventSeason: event ${gig.id}`);
 });

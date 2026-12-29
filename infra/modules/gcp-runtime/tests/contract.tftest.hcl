@@ -14,7 +14,7 @@ run "staging_defaults" {
   }
 
   assert {
-    condition     = !var.mail_enabled && !var.sentry_enabled && var.monday_import_orgs == "" && local.exact_env
+    condition     = !var.mail_enabled && !var.sentry_enabled && !var.r2_enabled && var.monday_import_orgs == "" && local.exact_env
     error_message = "Only the required settings and latest secret references may be present."
   }
 
@@ -76,9 +76,12 @@ run "staging_sentry" {
   command = plan
 
   variables {
-    env                = "staging"
-    mail_enabled       = false
-    sentry_enabled     = true
+    env            = "staging"
+    mail_enabled   = false
+    sentry_enabled = true
+    # Recording the account in inventory must not enable storage.
+    r2_enabled         = false
+    r2_account_id      = "01010101010101010101010101010101"
     ses_region         = "eu-central-1"
     monday_import_orgs = "01920000-0000-7000-8000-000000007f02"
   }
@@ -114,7 +117,7 @@ run "production_defaults" {
   }
 
   assert {
-    condition     = !var.mail_enabled && !var.sentry_enabled && var.monday_import_orgs == "" && local.exact_env
+    condition     = !var.mail_enabled && !var.sentry_enabled && !var.r2_enabled && var.monday_import_orgs == "" && local.exact_env
     error_message = "Only the required settings and latest secret references may be present."
   }
 
@@ -176,9 +179,12 @@ run "production_sentry" {
   command = plan
 
   variables {
-    env                = "production"
-    mail_enabled       = false
-    sentry_enabled     = true
+    env            = "production"
+    mail_enabled   = false
+    sentry_enabled = true
+    # Recording the account in inventory must not enable storage.
+    r2_enabled         = false
+    r2_account_id      = "01010101010101010101010101010101"
     ses_region         = "eu-central-1"
     monday_import_orgs = "01920000-0000-7000-8000-000000007f02"
   }
@@ -204,6 +210,71 @@ run "production_mail_sentry" {
     condition     = local.exact_env
     error_message = "Check every program's literal values, secret IDs and versions for these gates."
   }
+}
+
+run "staging_r2" {
+  command = plan
+
+  variables {
+    env           = "staging"
+    r2_enabled    = true
+    r2_account_id = "01010101010101010101010101010101"
+  }
+
+  assert {
+    condition     = local.exact_env
+    error_message = "Each service gets its own key pair. Only the worker gets the imports bucket. Neither job gets storage settings."
+  }
+}
+
+run "production_r2" {
+  command = plan
+
+  variables {
+    env           = "production"
+    r2_enabled    = true
+    r2_account_id = "01010101010101010101010101010101"
+  }
+
+  assert {
+    condition     = local.exact_env
+    error_message = "Each service gets its own key pair. Only the worker gets the imports bucket. Neither job gets storage settings."
+  }
+}
+
+run "production_r2_mail_sentry" {
+  command = plan
+
+  variables {
+    env            = "production"
+    r2_enabled     = true
+    r2_account_id  = "01010101010101010101010101010101"
+    mail_enabled   = true
+    ses_region     = "us-east-1"
+    sentry_enabled = true
+  }
+
+  assert {
+    condition     = local.exact_env
+    error_message = "Storage, mail and Sentry must compose without replacing each other's settings."
+  }
+}
+
+run "no_r2_without_an_account" {
+  command = plan
+  variables {
+    r2_enabled = true
+  }
+  expect_failures = [var.r2_account_id]
+}
+
+run "reject_endpoint_in_place_of_account" {
+  command = plan
+  variables {
+    r2_enabled    = true
+    r2_account_id = "example.invalid/"
+  }
+  expect_failures = [var.r2_account_id]
 }
 
 run "programs_and_probes" {

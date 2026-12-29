@@ -1187,6 +1187,50 @@ dbTest(
 );
 
 dbTest(
+  'source labels and nested configuration reject invalid PostgreSQL text before storage',
+  async ({ freshDb }) => {
+    const registration = defaultImportRegistration(
+      importFlagsFromEnv({ TACTUS_MONDAY_IMPORT_ORGS: ORG_A }),
+    );
+    const { send } = await fixture(freshDb, registration);
+    await send('profile', 'PUT', profile);
+    const source = {
+      connector: 'monday',
+      label: '  𝄞  ',
+      config: { workspaceId: '1', columns: { voicePart: '𝄢' } },
+    };
+    async function reject(path: string, method: 'POST' | 'PATCH') {
+      for (const suffix of ['\0', '\ud800', '\udc00']) {
+        const invalid = token + suffix;
+        for (const [field, patch] of [
+          ['label', { label: invalid }],
+          [
+            'config',
+            { config: { ...source.config, columns: { voicePart: invalid } } },
+          ],
+        ] as const) {
+          const body = method === 'POST' ? { ...source, ...patch } : patch;
+          const problem = await send(path, method, body, 422);
+          expect(ProblemSchema.parse(problem).errors?.[0]?.pointer).toBe(
+            '/body/' + field,
+          );
+        }
+      }
+    }
+    await reject('sources', 'POST');
+    const saved = await send<components['schemas']['ImportSource.monday']>(
+      'sources',
+      'POST',
+      source,
+      201,
+    );
+    expect(saved).toMatchObject({ label: '𝄞', config: source.config });
+    await reject('sources/' + saved.id, 'PATCH');
+    expect(await send('sources')).toEqual({ items: [saved] });
+  },
+);
+
+dbTest(
   'Monday configuration uses the registered schema and keeps credentials private for eligible orgs',
   async ({ freshDb }) => {
     const registration = defaultImportRegistration(
@@ -1484,6 +1528,21 @@ dbTest(
         value: { action: 'group', name: 'Synthetic group' },
       } satisfies components['schemas']['ImportDecisionValue'],
     };
+    for (const suffix of ['\0', '\ud800', '\udc00']) {
+      const badName = { ...rename.value.value, name: token + suffix };
+      expect(
+        await f.send(
+          path + '/decisions',
+          'POST',
+          {
+            decisions: [
+              { ...rename, value: { ...rename.value, value: badName } },
+            ],
+          },
+          422,
+        ),
+      ).toMatchObject({ code: 'invalid_value', details: { index: 0 } });
+    }
     const invalid = await f.send(
       path + '/decisions',
       'POST',

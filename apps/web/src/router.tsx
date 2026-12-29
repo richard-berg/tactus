@@ -20,6 +20,10 @@ import { History } from './features/import/History.tsx';
 import { RunPage } from './features/import/RunPage.tsx';
 import { m as imports } from './features/import/messages.ts';
 import { Schedule } from './routes/Schedule.tsx';
+import { RosterPage } from './routes/RosterPage.tsx';
+import { AttendancePage } from './routes/AttendancePage.tsx';
+import { rosters } from './rosters/messages.ts';
+import { requireProductionCapability } from './schedule/ProductionAccess.tsx';
 import { ProductionPage } from './routes/ProductionPage.tsx';
 import { EventPage } from './routes/EventPage.tsx';
 import { schedule } from './schedule/messages.ts';
@@ -193,15 +197,28 @@ const scheduleRoute = createRoute({
 const productionRoute = createRoute({
   getParentRoute: () => pages,
   path: 'productions/$productionId',
-  beforeLoad: requireCapability('schedule:read'),
-  component: ProductionPage,
+  component: requireProductionCapability('schedule:read', ProductionPage),
   staticData: { title: schedule.production },
+});
+
+const rosterRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'productions/$productionId/roster',
+  component: requireProductionCapability('rosters:read', RosterPage),
+  staticData: { title: rosters.roster },
+});
+const attendanceRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'productions/$productionId/attendance',
+  component: requireProductionCapability('attendance:read', AttendancePage),
+  staticData: { title: rosters.attendance },
 });
 
 const eventRoute = createRoute({
   getParentRoute: () => pages,
   path: 'events/$eventId',
-  beforeLoad: requireCapability('schedule:read'),
+  // EventPage gates rendering on the event-specific server check.
+  // Assigned production managers may lack organization-wide schedule access.
   component: EventPage,
   staticData: { title: schedule.event },
 });
@@ -318,6 +335,8 @@ export const routeTree = rootRoute.addChildren([
         personRoute,
         scheduleRoute,
         productionRoute,
+        rosterRoute,
+        attendanceRoute,
         eventRoute,
         importRoute.addChildren([
           importIndex,
