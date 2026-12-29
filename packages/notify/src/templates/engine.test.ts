@@ -1,5 +1,6 @@
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
-import { expect, test } from 'vitest';
+import MarkdownIt from 'markdown-it';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { CATALOGS, projectMergeData } from './catalogs/index.ts';
 import {
   compileSystemTemplate,
@@ -175,6 +176,71 @@ test('nested loops are bounded', async () => {
     renderTemplate(compile(source), data, opts),
   ).rejects.toBeInstanceOf(TemplateRenderError);
 }, 1000);
+
+// Keep CPU scheduling from deciding whether the allocation or time limit wins.
+function freezeRenderTimer() {
+  vi.useFakeTimers({ toFake: ['performance'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+test('Markdown and expanded HTML share the body allocation limit', async () => {
+  freezeRenderTimer();
+  const t = compile(first);
+  const plain = 'a'.repeat(150_000);
+  expect((await renderTemplate(t, person(plain), opts)).html).toBe(
+    '<p>' + plain + '</p>\n',
+  );
+  // Quotes expand to &quot;. Each part fits separately, but the two
+  // strings together exceed the budget even before parser allocations.
+  await expect(
+    renderTemplate(t, person('"'.repeat(150_000)), opts),
+  ).rejects.toMatchObject({ code: 'too_large' });
+});
+
+test.each([
+  ['line indexes', '\n'.repeat(15_000)],
+  ['list tokens', '- Song\n'.repeat(1000)],
+  ['inline tokens', '**Song** '.repeat(1500)],
+])(
+  'Markdown %s count against the budget before HTML serialization',
+  async (_, block) => {
+    freezeRenderTimer();
+    const t = compile(
+      '{% for e in production.events %}' + block + '{% endfor %}',
+    );
+    const events = Array.from({ length: 12 }, () => ({ title: 'Song' }));
+    const render = vi.spyOn(MarkdownIt.Renderer.prototype, 'render');
+    onTestFinished(() => {
+      render.mockRestore();
+    });
+    await expect(
+      renderTemplate(t, { production: { events } }, opts),
+    ).rejects.toMatchObject({ code: 'too_large' });
+    expect(render).not.toHaveBeenCalled();
+  },
+);
+
+test('the body deadline still applies when Markdown finishes rendering HTML', async () => {
+  freezeRenderTimer();
+  const render = vi
+    .spyOn(MarkdownIt.Renderer.prototype, 'render')
+    .mockImplementationOnce(() => {
+      vi.advanceTimersByTime(101);
+      return '<p>Song</p>\n';
+    });
+  onTestFinished(() => {
+    render.mockRestore();
+  });
+  await expect(renderTemplate(compile('Song'), {}, opts)).rejects.toMatchObject(
+    {
+      code: 'too_large',
+      message: 'Template rendering failed',
+    },
+  );
+  expect(render).toHaveBeenCalledOnce();
+});
 
 test('local time respects DST and the optional zone', async () => {
   const t = compile(

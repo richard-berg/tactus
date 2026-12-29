@@ -11,7 +11,7 @@ import {
   toValue,
   type Template,
 } from 'liquidjs';
-import MarkdownIt from 'markdown-it';
+import MarkdownIt, { type StateBlock, type StateInline } from 'markdown-it';
 import en from '../messages/en.json' with { type: 'json' };
 import { project, type MergeFieldCatalog } from './catalogs/define.ts';
 import {
@@ -458,14 +458,50 @@ export function compileSystemTemplate(
   return { mode: 'system', catalog, [compiled]: { subject, text, html } };
 }
 
-function renderMarkdown(text: string) {
+function renderMarkdown(context: Context, text: string) {
   const md = new MarkdownIt('commonmark', {
     html: false,
     linkify: false,
     typographer: false,
   });
   md.validateLink = (url) => /^(?:https?:|mailto:)/i.test(url);
-  return md.render(text);
+
+  // The block parser builds five index arrays over normalized lines before
+  // emitting any tokens. Account for these even for blank lines.
+  md.core.ruler.before('block', 'line_budget', ({ src }) => {
+    for (let i = src.indexOf('\n'); i !== -1; i = src.indexOf('\n', i + 1))
+      context.memoryLimit.use(5);
+    context.renderLimit.check();
+  });
+
+  // A short list item can allocate several tokens, and one run of emphasis
+  // markers can emit many at once. Meter them as they are created, before
+  // post-processing or HTML serialization. Each token has 13 fields plus
+  // slots in the parser's token and metadata arrays.
+  function chargeToken() {
+    context.memoryLimit.use(16);
+    context.renderLimit.check();
+  }
+  md.block.State = class extends MarkdownIt.StateBlock {
+    override push(...args: Parameters<StateBlock['push']>) {
+      chargeToken();
+      return super.push(...args);
+    }
+  };
+  md.inline.State = class extends MarkdownIt.StateInline {
+    override push(...args: Parameters<StateInline['push']>) {
+      chargeToken();
+      return super.push(...args);
+    }
+    override pushPending() {
+      chargeToken();
+      return super.pushPending();
+    }
+  };
+  md.core.ruler.push('before_html', () => {
+    context.renderLimit.check();
+  });
+  return charge(context, md.render(text));
 }
 
 export async function renderTemplate(
@@ -484,27 +520,33 @@ export async function renderTemplate(
     const render = async (
       templates: Template[],
       escape: RenderOptions['escape'],
-    ): Promise<string> => {
+    ) => {
       const context = new Context(scope, liquid.options, {}, { liquid });
       context.setRegister('options', {
         locale,
         timeZone: opts.timeZone,
         escape,
       });
-      return String(await liquid.render(templates, context));
+      const output = String(await liquid.render(templates, context));
+      context.renderLimit.check();
+      return { output, context };
     };
     const parts = t[compiled];
-    const subject = (await render(parts.subject, 'plain'))
-      .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
-      .trim();
-    const text = await render(
+    const header = await render(parts.subject, 'plain');
+    const subject =
+      header.output
+        .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
+        .trim()
+        .match(/^.{0,200}/u)?.[0] ?? '';
+    header.context.renderLimit.check();
+    const { output: text, context } = await render(
       parts.text,
       t.mode === 'markdown' ? 'markdown' : 'plain',
     );
     const html = parts.html
-      ? await render(parts.html, 'html')
-      : renderMarkdown(text);
-    return { subject: subject.match(/^.{0,200}/u)?.[0] ?? '', text, html };
+      ? (await render(parts.html, 'html')).output
+      : renderMarkdown(context, text);
+    return { subject, text, html };
   } catch (error) {
     // Liquid errors include the template and may include member data. Never attach a cause.
     if (error instanceof UndefinedVariableError)
