@@ -9,11 +9,25 @@ The React SPA (ADR-010). It's served from the same host as the API, so it calls 
 | `dev` | Vite dev server. `/api` is proxied to `TACTUS_API_ORIGIN` (default `http://127.0.0.1:8080`). |
 | `build` | Typechecks, then writes `dist/`. |
 | `preview` | Serves `dist/` with the same proxy. |
-| `test` | Vitest (node environment: pure modules and server rendering). |
+| `test` | Vitest runs pure modules and server rendering in Node, with jsdom for the browser reporting and root boundary tests. |
 | `test:e2e` | Builds, then runs Playwright. Once: `pnpm --filter @tactus/web exec playwright install --with-deps chromium`. |
 | `i18n:extract` | Regenerates `src/i18n/messages/en.json`. |
 
 Only `VITE_TACTUS_*` variables reach the bundle, and none of them may be secret.
+
+## Error reporting
+
+**Browser reporting is disabled by default, including on the hosted domains.** The normal build omits the SDK. The [root boundary](src/app/ErrorBoundary.tsx) still shows the localized generic error page if rendering fails.
+
+An operator-reviewed rollout would need a production build with `VITE_TACTUS_BROWSER_SENTRY_ENABLED=true` and `VITE_TACTUS_RELEASE` set to the full lowercase Git commit SHA. Only `jointactus.com` (production) and `staging.jointactus.com` (staging) can initialize reporting. Other hosts map to local and remain disabled. The build contains only a placeholder DSN. The [Worker tunnel](../edge/README.md#browser-error-tunnel) owns the optional ingest binding. Keep development, previews and Compose disabled. No workflow supplies these settings or uploads source maps here.
+
+When enabled, [the browser SDK](src/sentry.ts) handles global errors, unhandled rejections and React boundary failures. Only sanitized error events can leave through same-origin `POST /api/_sentry`, with cookies, referrers and redirects disabled. The CSP remains unchanged. The SDK uses only linked errors, global handlers and fetch and history breadcrumbs. DOM, input, console, XHR, session tracking, Replay, Feedback and tracing are off.
+
+[The browser redaction policy](src/redaction-policy.ts) uses the shared `redactionPolicy()` from `@tactus/observability/sentry-scrub`. That entry point keeps the Node logger and SDK out of the browser. After scrubbing, reports keep fixed error descriptions, known error types, source positions and limited navigation and fetch data. Organization slugs, unknown paths, query strings, fragments, user identity, request details, arbitrary messages and attachments are omitted or replaced. Reviewed organization page names and UUIDs can remain in paths.
+
+After changing sensitive columns, run `pnpm generate:sensitive-keys` at the repository root and commit [the generated list](src/generated/sensitive-keys.json). Only the development script imports `@tactus/db`. It reads schema metadata and writes each distinct TypeScript property and SQL column name pair once. The script tests check for drift, and the web tests check redaction and the policy bundle.
+
+`@sentry/browser` 10.78.2 (MIT) supplies the browser handlers and envelope transport and matches the Node SDK version. The dev dependency `jsdom` (MIT) lets [the privacy test](src/sentry.test.ts) exercise the real SDK with synthetic canaries and in-memory Fetch and console substitutes. The same probes expose the canaries with the SDK defaults. [Production bundle tests](src/sentry-build.test.ts) check both build variants without serving either one.
 
 ## Composition root
 
