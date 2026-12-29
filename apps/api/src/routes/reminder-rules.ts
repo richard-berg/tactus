@@ -168,7 +168,7 @@ const runs = createOrgRoute({
 
 type Read = Pick<CommandTx, 'query'>;
 const show = rule.strip();
-async function requireRule(db: Read, orgId: string, ruleId: string) {
+export async function requireRule(db: Read, orgId: string, ruleId: string) {
   const row = await db.query.reminderRule.findFirst({
     where: (r, { and, eq }) => and(eq(r.orgId, orgId), eq(r.id, ruleId)),
   });

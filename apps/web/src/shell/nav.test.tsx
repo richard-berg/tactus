@@ -51,3 +51,18 @@ test('registry has unique kebab-case IDs and only org destinations', () => {
     expect(item.to).toMatch(/^\/o\/\$orgSlug(?:\/|$)/);
   }
 });
+
+test('report navigation keeps event, combined pipeline and org administration grants separate', () => {
+  const links = (grants: Capability[], production = false) =>
+    visibleNavItems(navItems, (c) => grants.includes(c), production)
+      .filter((item) => item.group !== 'main')
+      .map((item) => item.id);
+  expect(links(['rosters:read'])).toEqual([]);
+  expect(links(['auditions:read'])).toEqual([]);
+  expect(links([], true)).toEqual(['debrief', 'pre-rehearsal']);
+  expect(links(['attendance:read'])).toEqual(['debrief', 'pre-rehearsal']);
+  expect(links(['admin:write', 'rosters:read', 'auditions:read'])).toEqual([
+    'pipeline',
+    'attendance-policy',
+  ]);
+});

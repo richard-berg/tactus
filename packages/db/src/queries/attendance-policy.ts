@@ -7,13 +7,14 @@
 // a caller's column expression passed as `at` can't be captured by an inner alias.
 import type { TimeTravel } from '@tactus/clock';
 import {
-  addDecimals,
+  normalizeAttendancePolicy,
   type AbsenceRounding,
   type AttendancePolicy,
   type EscalationScope,
 } from '@tactus/domain';
 import { asc, and, eq, is, SQL, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../facts.ts';
+import { domainEvent } from '../schema/domain-event.ts';
 import { rsvp } from '../schema/attendance.ts';
 import {
   escalationLadder,
@@ -238,14 +239,24 @@ export function policyScores(opts: Parameters<typeof policyFacts>[0]): SQL {
       or (pf_fact.expected and pf_fact.phase = 'past'))`;
 }
 
-/** `'3.00'` as `'3'`, so a stored threshold reads back as it was written. */
-const normalized = (value: string) => addDecimals(value, '0');
-
 /** The ensemble's ladder in the current tenant with its steps, or null. */
 export async function getAttendancePolicy(
   db: DbExecutor,
   ensembleId: string,
+  timeTravel: TimeTravel | null = null,
 ): Promise<AttendancePolicy | null> {
+  // The first configuration establishes when a ladder exists. As with other
+  // definitions, keep the current steps after creation. No audit snapshots
+  // or historical content are needed. Imported definitions without a known
+  // creation event stay visible.
+  const visible =
+    timeTravel &&
+    sql`coalesce((
+    select min(${domainEvent.occurredAt}) from ${domainEvent}
+    where ${domainEvent.orgId} = ${escalationLadder.orgId}
+      and ${domainEvent.type} = 'attendance_policy.configured'
+      and ${domainEvent.payload}->>'ladderId' = ${escalationLadder.id}::text
+  ) <= ${instantOf(timeTravel.instant)}, true)`;
   // One statement, so a concurrent replacement can't mix two ladders' rows.
   const rows = await db
     .select({ ladder: escalationLadder, step: escalationStep })
@@ -261,32 +272,30 @@ export async function getAttendancePolicy(
       and(
         eq(escalationLadder.orgId, sql`public.tactus_org_id()`),
         eq(escalationLadder.ensembleId, ensembleId),
+        visible ?? undefined,
       ),
     )
     .orderBy(asc(escalationStep.position));
   const ladder = rows[0]?.ladder;
   if (!ladder) return null;
-  return {
+  return normalizeAttendancePolicy({
     id: ladder.id,
     ensembleId: ladder.ensembleId,
     name: ladder.name,
     scope: ladder.scope as EscalationScope,
     windowDays: ladder.windowDays,
-    atRiskThreshold:
-      ladder.atRiskThreshold === null
-        ? null
-        : normalized(ladder.atRiskThreshold),
+    atRiskThreshold: ladder.atRiskThreshold,
     atRiskCountsProjected: ladder.atRiskCountsProjected,
     steps: rows.flatMap(({ step }) =>
       step === null
         ? []
         : [
             {
-              threshold: normalized(step.threshold),
+              threshold: step.threshold,
               name: step.name,
               guidance: step.guidance,
             },
           ],
     ),
-  };
+  });
 }

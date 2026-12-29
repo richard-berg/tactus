@@ -27,6 +27,7 @@
     "@tactus/import-monday": "workspace:*",
     "@tactus/mail": "workspace:*",
     "@tactus/notify": "workspace:*",
+    "@tactus/object-store": "workspace:*",
     "@tactus/observability": "workspace:*",
     "@tactus/secrets": "workspace:*",
     "better-auth": "^1.7.31",
@@ -40,7 +41,6 @@
   },
   "devDependencies": {
     "@tactus/api-client": "workspace:*",
-    "@tactus/object-store": "workspace:*",
     "@tactus/synthetic": "workspace:*",
     "@tactus/test-db": "workspace:*",
     "@types/pg": "^8.23.1",

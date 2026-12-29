@@ -109,7 +109,7 @@ For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person 
 
 All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-wide `admin:read` grant. Writes require `admin:write` and run as the session actor. Time travel permits reads and blocks changes. Poll a running import every two seconds. During mapping, `GET /runs/{runId}` returns a fresh `progress.mappingId` for each pass, including after decisions are recorded or reset.
 
-**Import jobs are not active in the stock worker.** In both local and hosted deployments the API can enqueue checks and runs, but the [worker entrypoint](src/worker.ts) does not yet register the [import handlers](src/jobs/imports.ts) needed to process them. Configuring the file store or Monday allowlist alone does not activate the handlers.
+**Import jobs are off by default.** Checks and runs stay queued until a worker with [local imports](#local-imports) enabled picks them up. Configuring the API's file store or the Monday allowlist alone leaves the worker disabled. Hosted import processing remains unavailable.
 
 | Method and path | Operation | Result |
 |---|---|---|
@@ -167,6 +167,7 @@ node dist/worker.js --once   # processes the due jobs, then exits
 | `DATABASE_URL_WORKER` | A `postgres://` URL logging in as `tactus_worker`, for graphile-worker |
 | `DATABASE_URL` | A `postgres://` URL logging in as `tactus_app`, for commands |
 | `TACTUS_WORKER_CONCURRENCY` | Jobs run at once, 1 to 32; default 5 |
+| `TACTUS_IMPORT_WORKER` | Omit or set to `off` to leave import jobs queued. Only `local` enables the [import handlers](#local-imports). |
 | `TACTUS_MONDAY_IMPORT_ORGS` | Comma-separated org UUIDs for the [Monday connector](../../packages/import-monday/README.md). An absent or blank value disables it. This setting alone does not register jobs. |
 
 - It exits 1, with a literal message, on a bad startup setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
@@ -176,6 +177,23 @@ node dist/worker.js --once   # processes the due jobs, then exits
 - graphile-worker's log lines reach the output with their level and scope only, never their text.
 - At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
 - [`src/worker.ts`](src/worker.ts) creates the clock, logger and notification sender. [`src/run-worker.ts`](src/run-worker.ts) starts the job runner. Only they may import `@tactus/commands/jobs`.
+
+### Local imports
+
+The [worker](src/run-worker.ts) registers all five [import handlers](src/jobs/imports.ts) alongside its existing tasks only when `TACTUS_IMPORT_WORKER=local` and `TACTUS_ENV=local` are explicit. Both worker modes use the normal `tactus_app` pool for commands. Invalid local settings stop startup before either pool opens. Leave this feature off in Compose, previews and hosted environments.
+
+Use a dedicated local development process, isolated Postgres and Garage instances, and synthetic data only. Check for pending jobs before opting in. The worker can immediately process previously queued work, including commits and cleanup. **Local storage does not isolate connector traffic.** Connectors use the production [guarded HTTPS client](../../packages/http-guard/README.md) and can reach external services. Use the [worker test](src/worker-imports.test.ts) for an offline exercise with a synthetic ChoirGenius site.
+
+| Input | Required local setting |
+|---|---|
+| Process | Leave `NODE_ENV` unset or set it to `development` or `test`. The worker rejects Cloud Run environments (`K_SERVICE` or `CLOUD_RUN_JOB`) and any `PG*` or `AWS_*` overrides. |
+| `DATABASE_URL`, `DATABASE_URL_WORKER` | Use the [bootstrap URL format](../../packages/db/README.md#database-bootstrap-49) with the corresponding roles above, passwords, literal host `127.0.0.1`, the same port and database, and no query parameters. |
+| `TACTUS_SECRET_STORE`, `TACTUS_SECRETS_DIR`, `TACTUS_SECRETS_KEY` | Share the API's [file store](../../packages/secrets/README.md#file). Set `file`, an absolute path to a private directory (mode 0700, no symlink) and a 32-byte key encoded as base64 or base64url. The worker receives only a reader. |
+| `TACTUS_S3_ENDPOINT`, `TACTUS_S3_REGION` | Use the literal Garage S3 origin `http://127.0.0.1:<port>` and region `garage`. Use the S3 port, typically 3900. |
+| `TACTUS_S3_BUCKET_IMPORTS` | Use the dedicated bucket `tactus-imports`. The [object store](../../packages/object-store/README.md#configuration) also accepts `TACTUS_S3_IMPORTS_BUCKET` with that value. |
+| `TACTUS_S3_ACCESS_KEY_ID`, `TACTUS_S3_SECRET_ACCESS_KEY` | Use a local Garage key with read/write access to the imports bucket. Supply `GK` followed by 24 lowercase hex digits and a separate 64-digit lowercase hex secret. |
+
+Keep configuration outside the repository. After changing the Monday allowlist, restart both the API and worker. To stop receiving import jobs, restart the worker with `TACTUS_IMPORT_WORKER=off`. Pending jobs remain in the queue.
 
 ### Clock exceptions
 
@@ -210,7 +228,26 @@ interface RequestContext extends TimeContext {
 }
 ```
 
-## Pre-rehearsal dashboard
+## Attendance policy
+
+Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy`. Unknown and foreign ensembles return the same 404.
+
+| Operation | Current org permission | Result |
+|---|---|---|
+| `GET` (`getAttendancePolicy`) | `attendance:read` | `{ policy }` with ordered steps, or `{ policy: null }` for an ensemble without a ladder |
+| `PUT` (`putAttendancePolicy`) | `admin:write` | Configures the whole ladder with `attendance_policy.configure` and returns `{ policy }` |
+
+`PUT` accepts `AttendancePolicyInput`. Thresholds are exact decimal strings. Both operations return normalized thresholds, so `"0003.50"` reads back as `"3.5"`. Use a null at-risk threshold to disable the at-risk list. Only rolling windows take a day count. The body may contain zero to ten steps. Shape errors return 422 `validation-failed`. Rule violations return 422 `command-rejected` with a stable code and a zero-based `details.stepIndex` for a non-increasing threshold. A write with `Tactus-As-Of` returns 409.
+
+The policy GET uses the first `attendance_policy.configured` event to hide a ladder before creation. Later reads use its current definition, including after edits. Definitions without a recorded creation event remain visible. As in ADR-024, historical reports apply the current policy to the attendance facts visible at the selected instant. Reads never reconstruct past steps from the audit log.
+
+`GET /api/v1/orgs/{orgId}/ensembles` (`listAttendancePolicyEnsembles`) requires `admin:write` and returns [ID-ordered pages](#read-conventions) of `id`, `name` and `isDefault`, including ensembles without productions. The editor loads all pages and places the default ensemble first.
+
+## Attendance reports
+
+`GET /api/v1/orgs/{orgId}/reports/attendance-events` (`listAttendanceReportEvents`) returns [ID-ordered pages](#read-conventions) of counted events. The default `period=past` includes events ending at or before the requested instant. `period=upcoming` includes events still in progress. The picker loads all pages before sorting past events by `endsAt` descending or upcoming events by `startsAt` ascending. An org attendance reader sees all eligible productions. A production manager sees only authorized productions. Membership includes the optional `productionAttendance` navigation hint for a production-only reader, leaving the list of org capabilities unchanged. Each report still checks the selected event.
+
+`GET /api/v1/orgs/{orgId}/reports/rehearsal-debrief` (`getRehearsalDebrief`) shows attendance by section, absences, flagged and unexpected marks, policy guidance and production risk. The optional `isHighest` flag on each step identifies the final step in the configured ladder. An expected absence without a policy score appears only in the counts. The localized `absenceNotice` explains this when applicable and is otherwise `null`. Supply an `eventId` UUID or default to the latest counted event ending by the read instant. The optional positive decimal `atRiskThreshold` and `countProjected` (`true` or `false`) override risk settings. `Tactus-As-Of` applies to event selection and visible marks and responses. Current `attendance:read` access to the event allows the whole report, including for group-scoped section leaders. It omits addresses, notes and leave reasons.
 
 `GET /api/v1/orgs/{orgId}/reports/pre-rehearsal` (`getPreRehearsalDashboard`) returns expected attendance by section and named response lists. Pass an optional `eventId` UUID to select an event. By default it shows the earliest eligible event that has not ended. It honors `Tactus-As-Of` for event selection, RSVPs and marks, with current `attendance:read` access checked on that event. Group-scoped section leaders see all sections. No notes, leave reasons or addresses are returned.
 
@@ -257,6 +294,25 @@ Session and org checks still run first. A header on a non-org operation or a bad
 Read and render with `ctx.clock`. Every request or report reading RSVPs or attendance applies `timeTravelFilter(table, ctx.timeTravel)` from `@tactus/db`. Imported RSVPs remain visible. Use `ctx.wallClock` for authorization, expiry, rate limits, IDs, log time and `tactus.now`.
 
 GET and HEAD proceed to validation. POST reads must explicitly opt in with `'x-tactus-time-travel-read': true` in `createOrgRoute()`. HTTP write attempts, commands and writes inside read-only transactions return 409 `time-travel-read-only`. Pass the complete request time context through `commandContext()` and use `orgRead()` for tenant reads.
+
+### Replay one scheduled run
+
+With current `admin:write`, call `POST /api/v1/orgs/{orgId}/replays` (`replayScheduledRun`) without `Tactus-As-Of`. The header makes this command return 409. For example, to replay an event reminder, send
+
+```json
+{
+  "target": {
+    "kind": "reminder_rule",
+    "id": "01920000-0000-7000-8000-000000007f01",
+    "subject": { "type": "event", "id": "01920000-0000-7000-8000-000000007f02" }
+  },
+  "asOf": "2026-03-03T23:30:00Z"
+}
+```
+
+Use a `production` subject for a production-start rule. Omit the subject for recurring rules and for `report_schedule` targets. The instant follows the time travel input rules above. It overrides cadence and offset, even on inactive targets. Planning uses the current definition and the requested instant. The API needs the notification sender domain for rendering.
+
+The result gives the canonical UTC `asOf`, ordered `capturedMailIds`, recipient count, missing address count and leave and cap suppressions. Replays skip recipients whose required event list is empty. Only scheduled reminder runs expose the `suppressedEmpty` count. If there is no email to capture, the outcome is `nothing_to_send`. Otherwise it is `captured`. The captured outbox includes these messages immediately, even during time travel. Neither live status nor an allowlist entry can cause delivery.
 
 ## Org routes
 

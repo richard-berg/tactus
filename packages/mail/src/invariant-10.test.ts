@@ -25,6 +25,7 @@ import {
   ORG_A_PEOPLE,
   seedAuditions,
   seedLeave,
+  seedDebriefCanaries,
 } from '@tactus/test-db/fixtures';
 import { dbTest } from '@tactus/test-db';
 import { setupGate } from './fixtures/evaluation.ts';
@@ -570,6 +571,39 @@ dbTest(
         reports.capture.text(),
         logs.text(),
       ],
+      planted,
+    );
+  },
+);
+
+dbTest(
+  'invariant 10: rehearsal debrief inbox, captured mail and logs exclude mark, RSVP, leave and audition text',
+  async ({ freshDb }) => {
+    const fixture = await setupNotifications(freshDb);
+    const { client, jobs, read, captured, logs, provider } = fixture;
+    const reports = await setupReports(fixture);
+    const planted = [
+      canary('rsvp'),
+      canary('mark'),
+      canary('reason'),
+      canary('audition'),
+    ] as const;
+    await seedDebriefCanaries(client, planted);
+    await reports.create('Synthetic debrief', { kind: 'rehearsal_debrief' });
+    const now = Temporal.Instant.from('2026-11-10T03:01:00Z');
+    const [payload] = await reports.tick(now);
+    await reports.execute('notify.org_tick', payload, now);
+    for (const job of await jobs())
+      await reports.execute(job.task_identifier, job.payload, now);
+    const runs = await reports.readRuns();
+    expect(runs).toMatchObject([{ outcome: 'sent', recipientCount: 1 }]);
+    const all = await captured(ORG_A);
+    expect(all).toHaveLength(1);
+    expect(JSON.stringify(all)).toContain('Lin Linked');
+    expect(JSON.stringify(all)).toContain('Rehearsal debrief');
+    expect(provider.sent).toHaveLength(0);
+    expectNoCanaries(
+      [runs, await read(), all, reports.capture.text(), logs.text()],
       planted,
     );
   },

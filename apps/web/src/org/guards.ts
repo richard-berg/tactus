@@ -1,6 +1,6 @@
 import { CancelledError } from '@tanstack/react-query';
 import { OrgSlug } from '@tactus/domain/org-slug';
-import type { Capability } from '@tactus/domain';
+import { allows, type Requirement } from './access.ts';
 import { notFound, redirect } from '@tanstack/react-router';
 import { sessionQuery, type RouterContext } from '../auth/session.ts';
 import { StaleTimeTravelResponse } from '../time-travel/middleware.ts';
@@ -63,9 +63,12 @@ export async function requireOrg({
   return { membership };
 }
 
-export function requireCapability(capability: Capability) {
+export function requireCapability(capability: Requirement) {
   return ({ context }: { context: { membership: OrgMembership } }) => {
-    if (!context.membership.capabilities.includes(capability))
+    const { capabilities, productionAttendance } = context.membership;
+    if (
+      !allows(capability, (c) => capabilities.includes(c), productionAttendance)
+    )
       notFound({ throw: true, data: 'forbidden' });
     return { requiredCapability: capability };
   };
