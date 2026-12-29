@@ -53,6 +53,7 @@ function fixture() {
     'modules/gcp-bootstrap',
     'modules/gcp-env',
     'modules/gcp-runtime',
+    'modules/preview',
     'modules/cloudflare-zone',
     'modules/r2',
     'roots/bootstrap-staging',
@@ -111,6 +112,7 @@ test('initializes without a backend, validates and runs every mock suite', () =>
   const result = run();
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim().split('\n')).toEqual([
+    'mock',
     'mock',
     'mock',
     'mock',

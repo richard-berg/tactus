@@ -105,6 +105,23 @@ Coordinate a maintenance window for role rotation. Drain callers, update the mat
 - Before #83, demonstrate restricted emergency access, audited approval and revocation and provider alerts (#125). Test synthetic canaries against provider and server logs for credentials, parameters, statements and failed row values. Provider coverage and retention remain unverified.
 - Prove locked nightly dump retention and a successful isolated restore including per-tenant counts (#48). Record available PITR and test within its window if supported. Resolve control gaps with the operator before importing real data.
 
+## PR previews
+
+**Offline proposal (#46).** No root calls [preview](modules/preview). The [mock plans](modules/preview/tests/contract.tftest.hcl) use the staging inventory, a synthetic project number and a synthetic image digest. No preview workflow, database, credential, deployment or public endpoint is enabled. Activation requires a separate operator decision.
+
+The proposed public service `tactus-preview` runs in `tactus-staging-518404/us-east1`. It scales from zero to three instances across revisions, with one CPU, 512 Mi and idle CPU throttling. An independently reviewed placeholder image pinned by digest in the separate `tactus-preview` repository gets all untagged traffic on a named revision. There are no environment variables, mounts, secret references or VPC attachment. A future release process would own the image, client metadata and traffic.
+
+| Principal | Proposed access |
+| --- | --- |
+| `allUsers` | Invoke only the preview service in this proposal. The separate API proposal remains unchanged. |
+| `tactus-preview-runtime` | No roles. Assume untrusted code can obtain its own identity token. Check inherited and effective access before rollout. |
+| GitHub Environment `preview` | Impersonate only `tactus-preview-deployer` through staging's GitHub Actions pool, subject to the existing repository, owner and `main` checks. |
+| `tactus-preview-deployer` | Write only to the preview repository, act as the preview runtime and use the [conditional developer role](modules/preview/iam.tf) in staging. |
+
+The Cloud Run condition uses equality for the single service. The broader service prefix in #46 would also match sibling names. Jobs must start with `tactus-preview-` in the same project and region. **Creation remains unverified.** Confirm how Cloud Run evaluates resource names for job creation and subsequent operations. Stop if it cannot enforce the boundary. There is no unconditional grant or fallback job. Verify the initial placeholder deployment sequence, tagged traffic isolation, service cap and later reconciliation without exposing revision credentials in plans or state. The immutable Docker repository requests deletion after 14 days. Verify actual cleanup of tagged versions and retention of the placeholder before rollout.
+
+The intended flow is synthetic only. A future trusted workflow on `main` would accept successful same-repository PR builds, deploy a tagged revision and reset its own isolated Neon branch on every update. Exclude forks and keep external mail disabled. Review the proposed eight-preview cap against the Neon branch limit and cleanup every six hours before enabling any automation.
+
 ## Alerts
 
 **Offline proposal (#125).** No root calls [alerts](modules/alerts). All three GCP policies are disabled. The [mock plans](modules/alerts/tests/contract.tftest.hcl) compare the complete filters for both projects. They use a synthetic channel per project, a 300-second notification rate limit and 1,800-second auto-close. The [synthetic cases](modules/alerts/tests/matches.tftest.hcl) check patterns only. Cloud Logging evaluation, the #48 channel, Secret Manager audit coverage and all four Neon alerts remain unverified. No email is sent.
