@@ -12,6 +12,7 @@ import {
   type StageInput,
 } from '../framework/index.ts';
 import { identityKey } from '../identity/index.ts';
+import { applicantProfileInput, auditionInput } from './audition-inputs.ts';
 import {
   auditionReviews,
   customFields,
@@ -298,7 +299,7 @@ export const auditionsStage = defineStage({
         writes.push({
           op: 'org_person.profile_import',
           key: null,
-          input: profile,
+          input: required(applicantProfileInput.safeParse(profile).data),
           refs: { orgPersonId },
         });
       for (const { row, seasonId, stage, fields } of rows) {
@@ -311,7 +312,7 @@ export const auditionsStage = defineStage({
         writes.push({
           op: 'audition.upsert',
           key: { sourceId: source.id, type: 'monday.audition', id: row.itemId },
-          input: fields,
+          input: required(auditionInput.safeParse(fields).data),
           refs: {
             orgPersonId,
             ensembleId: structure.ensemble,

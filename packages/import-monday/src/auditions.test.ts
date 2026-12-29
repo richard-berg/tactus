@@ -215,6 +215,95 @@ function audition(plan: MappingResult, id: string) {
   );
 }
 
+function setText(item: Item, column: string, value: string) {
+  required(item.column_values.find((v) => v.id === column)).text = value;
+}
+
+for (const [column, max] of [
+  ['bio', 2_000],
+  ['website', 2_000],
+  ['heard', 2_000],
+  ['notes', 10_000],
+] as const) {
+  dbTest(
+    'invariant 10: oversized audition ' +
+      column +
+      ' fails before preview without disclosing the value',
+    async ({ freshDb }) => {
+      const f = await setup(freshDb);
+      const item = f.applicant('10', 'Accepted');
+      const marker = canary(column);
+      setText(item, column, marker.padEnd(max + 1, 'x'));
+      f.board.items = [item];
+      await f.fetch();
+      const failure: unknown = await f.map().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(failure).toMatchObject({
+        code: 'unexpected_response',
+        message: 'Unexpected import source response',
+      });
+      expect(await f.items()).toEqual([]);
+      expect(await f.events()).toEqual([]);
+      expectNoCanaries([failure, f.logs.text()], [marker, f.note, f.token]);
+    },
+  );
+}
+
+dbTest(
+  'preview validates only selected values after saved group and custom field exclusions',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    const kept = f.applicant('10', 'Accepted');
+    const skipped = f.applicant('19', 'Accepted');
+    f.board.items = [kept, skipped];
+    await f.fetch();
+    await f.map();
+    const items = await f.items();
+    await f.review();
+    await f.save([
+      {
+        reviewItemId: review(items, 'auditions.group_season', 'Misc').id,
+        value: { action: 'skip' },
+      },
+      {
+        reviewItemId: review(items, 'auditions.custom_fields', 'default').id,
+        value: { website: { action: 'drop' }, heard_about: { action: 'drop' } },
+      },
+    ]);
+    const first = await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.nextRun(await f.commit(first));
+    await f.wipe();
+
+    const discarded = canary('discarded');
+    setText(skipped, 'notes', discarded.padEnd(10_001, 'x'));
+    setText(skipped, 'bio', discarded.padEnd(2_001, 'x'));
+    setText(kept, 'website', discarded.padEnd(2_001, 'x'));
+    setText(kept, 'heard', discarded.padEnd(2_001, 'x'));
+    const bio = 'b'.repeat(2_000);
+    const notes = f.note.padEnd(10_000, 'x');
+    setText(kept, 'bio', bio);
+    setText(kept, 'notes', notes);
+    await f.fetch();
+    const plan = await f.map();
+    expectNoCanaries([plan, await f.items(), f.logs.text()], [discarded]);
+    await f.review();
+    await f.beginCommit();
+    await f.commit(plan);
+    expect(await f.rows()).toMatchObject([
+      { item: '10', bio, audition_notes: notes, custom: {} },
+    ]);
+    expect(await f.definitions()).toEqual([]);
+    expectNoCanaries(
+      [await f.events(), await f.items(), f.logs.text()],
+      [f.note, discarded],
+    );
+  },
+);
+
 dbTest(
   'invariant 10: reviewed auditions use local dates, distinct person and audition keys, and private notes on commit and replay',
   async ({ freshDb }) => {

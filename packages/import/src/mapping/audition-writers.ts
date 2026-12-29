@@ -11,27 +11,18 @@ import {
   updateOrgPerson,
 } from '@tactus/commands';
 import { schema } from '@tactus/db';
-import {
-  CreateAuditionInput,
-  CreateAuditionStageDefInput,
-  CustomFieldLabel,
-  MAX_CUSTOM_TEXT_LENGTH,
-  ProfileFields,
-} from '@tactus/domain';
+import { CreateAuditionStageDefInput, CustomFieldLabel } from '@tactus/domain';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { defineWriter, type EntityWriter } from '../framework/index.ts';
+import {
+  applicantProfileInput,
+  auditionInput,
+  auditionRefs,
+} from './audition-inputs.ts';
 import { resolve, updated } from './writers.ts';
 
 const { audition, customFieldDef: field, orgPerson } = schema;
-const referenceFields = {
-  orgPersonId: true,
-  ensembleId: true,
-  seasonId: true,
-  auditionStageDefId: true,
-  sectionId: true,
-} as const;
-const auditionRefs = CreateAuditionInput.pick(referenceFields).strict();
 const personRef = z.strictObject({ orgPersonId: z.uuid() });
 const fieldDefinition = z.strictObject({
   key: z.enum(['website', 'heard_about']),
@@ -41,11 +32,6 @@ const fieldDefinition = z.strictObject({
   dataClass: z.literal('personal'),
   visibility: z.literal('admins'),
   memberEditable: z.literal(false),
-});
-const text = z.string().min(1).max(MAX_CUSTOM_TEXT_LENGTH).optional();
-const profile = z.strictObject({
-  bio: ProfileFields.shape.bio,
-  custom: z.strictObject({ website: text, heard_about: text }),
 });
 
 function conflict(): never {
@@ -91,7 +77,7 @@ export const auditionWriters: readonly EntityWriter<unknown>[] = [
     op: 'org_person.profile_import',
     entityType: 'org_person',
     natural: true,
-    input: profile,
+    input: applicantProfileInput,
     async write(tx, ctx, { refs, input }) {
       const { orgPersonId } = resolve(personRef, refs);
       // Protect the read/check/update from an administrator's concurrent edit.
@@ -150,7 +136,7 @@ export const auditionWriters: readonly EntityWriter<unknown>[] = [
   defineWriter({
     op: 'audition.upsert',
     entityType: 'audition',
-    input: CreateAuditionInput.omit(referenceFields).strict(),
+    input: auditionInput,
     async write(tx, ctx, { existingId, input, refs }) {
       const ids = resolve(auditionRefs, refs);
       if (!existingId) {
