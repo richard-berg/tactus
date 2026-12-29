@@ -17,6 +17,7 @@ import {
   normalizeName,
   partition,
   partitionMembers,
+  profileEmail,
   sharedEmail,
   unmatched,
   type IdentityCluster,
@@ -31,6 +32,7 @@ class Member {
   readonly id: string;
   readonly name: ReturnType<typeof normalizeName>;
   readonly emails: string[];
+  readonly profileEmails: string[];
   readonly apart = new Set<Member>();
   inProposal = false;
   group: Member[];
@@ -44,6 +46,9 @@ class Member {
     this.entity = entity;
     this.id = identityKey(person.key);
     this.name = normalizeName(person.displayName);
+    this.profileEmails = person.emails
+      .map(profileEmail)
+      .filter((email) => email !== undefined);
     this.emails = [
       ...new Set(
         person.emails.map(normalizeEmail).filter((value) => value !== null),
@@ -189,6 +194,10 @@ function reviewPair(pair: Pair, review: Reviewer, conflict: boolean) {
   const why = conflict ? 'existing_entities' : reason(pair);
   return review.decide(link, {
     ...options,
+    reopen:
+      conflict &&
+      review.savedDecision?.(link, options.subjectKey, options.subject) ===
+        'same',
     proposal: { ...proposal, reason: why },
     defaultValue: why === 'name' ? 'same' : 'different',
     blocking: true,
@@ -243,7 +252,8 @@ function groupMembers(members: Member[], review: Reviewer) {
   function apply(pair: Pair, proposed = false) {
     const { left, right } = pair;
     if (!proposed && separated(left, right)) return;
-    if (reviewPair(pair, review, differentEntities(left, right)) === 'same') {
+    const conflict = differentEntities(left, right);
+    if (reviewPair(pair, review, conflict) === 'same' && !conflict) {
       join(left, right);
     }
   }
@@ -362,9 +372,9 @@ function makeCluster(
       defaultValue: 'create',
       blocking: false,
     }) === 'skip';
-  const emails = [...new Set(contacts.flatMap((m) => m.emails))];
+  const emails = [...new Set(contacts.flatMap((m) => m.profileEmails))];
   const shown = new Set(
-    ordered.filter((m) => m.inProposal).flatMap((m) => m.emails),
+    ordered.filter((m) => m.inProposal).flatMap((m) => m.profileEmails),
   );
   return {
     clusterId: fingerprint(ordered.map((m) => m.id)),

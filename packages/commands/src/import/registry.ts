@@ -23,7 +23,7 @@ export interface ImportRegistry {
   valueSets?: ReadonlyMap<string, z.ZodType>;
   decisions: ReadonlyMap<
     string,
-    z.ZodType | ((defaultValue: unknown) => z.ZodType)
+    z.ZodType | ((defaultValue: unknown, proposal: unknown) => z.ZodType)
   >;
 }
 

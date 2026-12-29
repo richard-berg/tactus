@@ -128,6 +128,22 @@ test('record schemas normalize text and reject blank required values', () => {
   ).toBe(false);
 });
 
+test('account snapshots trim email spelling without converting the Kelvin sign to ASCII', () => {
+  expect(
+    ChoirGeniusAccount.parse({
+      ...account,
+      displayName: ' \u212Aate Example ',
+      emails: [' \u212Aate@example.test ', 'Kate@example.test'],
+    }),
+  ).toMatchObject({
+    displayName: 'Kate Example',
+    emails: ['\u212Aate@example.test', 'Kate@example.test'],
+  });
+  expect(
+    ChoirGeniusAccount.safeParse({ ...account, emails: ['  '] }).success,
+  ).toBe(false);
+});
+
 test('all ten snapshot kinds have strict schemas', () => {
   expect(Object.keys(ChoirGeniusRecords)).toEqual([
     'choirgenius.account',

@@ -18,11 +18,8 @@ export const ChoirGeniusCredentials = z.strictObject({
 });
 export type ChoirGeniusCredentials = z.infer<typeof ChoirGeniusCredentials>;
 
-const text = z
-  .string()
-  .trim()
-  .normalize('NFC')
-  .min(1, { error: 'Expected nonempty text' });
+const trimmed = z.string().trim().min(1, { error: 'Expected nonempty text' });
+const text = trimmed.normalize('NFC');
 
 const sourceId = z
   .string()
@@ -45,7 +42,8 @@ export const ChoirGeniusAccount = z.strictObject({
   familyName: text.optional(),
   nickname: text.optional(),
   pronouns: text.optional(),
-  emails: z.array(text),
+  // Even NFC can turn a Kelvin sign into ASCII K before profile validation.
+  emails: z.array(trimmed),
   phones: z.array(text),
   address: ChoirGeniusAddress.optional(),
   birthday: IsoDate.optional(),
