@@ -1,19 +1,15 @@
 import { z, type OpenAPIHono } from '@hono/zod-openapi';
 import {
   CommandForbidden,
-  CommandNotFound,
   InstallPipelinePresetsInput,
   SetPipelineSectionsInput,
   installPipelinePresetsCommand,
+  readPipelineView,
   setPipelineSectionsCommand,
   runCommand,
 } from '@tactus/commands';
 import { PipelineView } from '@tactus/domain';
-import {
-  buildPipelineView,
-  canViewPipeline,
-  UnknownPipelineEnsemble,
-} from '@tactus/notify';
+import { canViewPipeline } from '@tactus/notify';
 import type { Context } from 'hono';
 import { commandContext, type AppEnv } from '../context.ts';
 import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
@@ -84,18 +80,6 @@ const set = createOrgRoute({
   },
 });
 
-async function view(c: Context<AppEnv>, ensembleId?: string) {
-  const ctx = requireOrg(c);
-  try {
-    return await orgRead(c, null, (tx) =>
-      buildPipelineView(tx, { ...ctx, orgId: ctx.org.id }, { ensembleId }),
-    );
-  } catch (error) {
-    if (error instanceof UnknownPipelineEnsemble) throw new CommandNotFound();
-    throw error;
-  }
-}
-
 async function writeContext(c: Context<AppEnv>) {
   const ctx = requireOrg(c);
   await ctx.permissions.assert('admin:write');
@@ -104,26 +88,29 @@ async function writeContext(c: Context<AppEnv>) {
 
 export function registerPipeline(app: OpenAPIHono<AppEnv>) {
   app.openapi(get, async (c) => {
-    if (!(await canViewPipeline(requireOrg(c).permissions)))
-      throw new CommandForbidden();
-    return c.json(await view(c, c.req.valid('query').ensembleId), 200);
+    const ctx = requireOrg(c);
+    if (!(await canViewPipeline(ctx.permissions))) throw new CommandForbidden();
+    const view = await orgRead(c, null, (tx) =>
+      readPipelineView(tx, { ...ctx, orgId: ctx.org.id }, c.req.valid('query')),
+    );
+    return c.json(view, 200);
   });
   app.openapi(install, async (c) => {
-    await runCommand(
+    const { view } = await runCommand(
       c.var.pool,
       await writeContext(c),
       installPipelinePresetsCommand,
       c.req.valid('json'),
     );
-    return c.json(await view(c), 200);
+    return c.json(view, 200);
   });
   app.openapi(set, async (c) => {
-    await runCommand(
+    const { view } = await runCommand(
       c.var.pool,
       await writeContext(c),
       setPipelineSectionsCommand,
       c.req.valid('json'),
     );
-    return c.json(await view(c), 200);
+    return c.json(view, 200);
   });
 }
