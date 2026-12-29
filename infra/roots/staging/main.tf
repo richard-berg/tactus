@@ -26,3 +26,23 @@ provider "google" {
   project = local.project.projectId
   region  = local.project.region
 }
+
+module "env" {
+  source = "../../modules/gcp-env"
+
+  env        = "staging"
+  project_id = local.project.projectId
+  region     = local.project.region
+}
+
+output "deployer_service_account" {
+  value = module.env.service_accounts.deployer
+}
+
+output "service_accounts" {
+  value = module.env.service_accounts
+}
+
+output "artifact_repository" {
+  value = module.env.artifact_repository
+}

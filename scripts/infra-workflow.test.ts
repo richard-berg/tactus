@@ -1,9 +1,11 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { isMap, parseDocument } from 'yaml';
+import { findUnpinned } from './check-action-pins.ts';
 
 const ci = parseDocument(readFileSync('.github/workflows/ci.yml', 'utf8'));
-function mapping(...path: string[]): unknown {
+function mapping(...path: (string | number)[]): unknown {
   const node = ci.getIn(path);
   if (!isMap(node)) throw new Error('Missing CI mapping');
   return node.toJSON();
@@ -51,5 +53,227 @@ test('infra installs the pinned CLI and propagates checker failures', () => {
       },
       { run: 'node scripts/infra-check.ts' },
     ],
+  });
+});
+
+const template = readFileSync('infra/infra-apply.yml', 'utf8');
+const document = parseDocument(template);
+
+test('deployment stays inactive pending operator approval and only accepts main after activation', () => {
+  expect(existsSync('.github/workflows/infra-apply.yml')).toBe(false);
+  expect(existsSync('.github/workflows/infra-apply.yaml')).toBe(false);
+  expect(document.errors).toEqual([]);
+  expect(findUnpinned(template)).toEqual([]);
+  expect(template).not.toMatch(/credentials_json|bootstrap|pull_request/i);
+  expect(document.toJS()).toMatchObject({
+    on: {
+      push: { branches: ['main'], paths: ['infra/**'] },
+      workflow_dispatch: null,
+    },
+    permissions: { contents: 'read' },
+    concurrency: { group: 'infra', 'cancel-in-progress': false },
+  });
+});
+
+const firstAttempt =
+  "github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.repository_id == '1413816771' && vars.INFRA_ENABLED == 'true'";
+const current = {
+  name: 'Require the current main commit',
+  env: { GH_TOKEN: '${{ github.token }}' },
+  run: `set -euo pipefail
+head=$(git rev-parse HEAD)
+main=$(gh api repos/tactus-project/tactus/git/ref/heads/main --jq '.object.sha')
+[[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && $head == "$GITHUB_SHA" && $main == "$GITHUB_SHA" ]]
+`,
+};
+
+test('queued commits, mismatched checkouts and failed lookups cannot pass the main check', () => {
+  const sha = 'a'.repeat(40);
+  const newer = 'b'.repeat(40);
+  function check(head: string, main: string, status = '0') {
+    // Run the exact script pinned below, with no access to Git or GitHub.
+    return spawnSync(
+      '/bin/bash',
+      [
+        '-c',
+        `
+      git() { echo "$HEAD_SHA"; }
+      gh() { echo "$MAIN_SHA"; return "$STATUS"; }
+    ` + current.run,
+      ],
+      {
+        env: {
+          PATH: '/nonexistent',
+          GITHUB_SHA: sha,
+          HEAD_SHA: head,
+          MAIN_SHA: main,
+          STATUS: status,
+        },
+      },
+    ).status;
+  }
+  expect(check(sha, sha)).toBe(0);
+  expect(check(sha, newer)).toBe(1);
+  expect(check(newer, sha)).toBe(1);
+  expect(check(newer, newer)).toBe(1);
+  expect(check(sha, '')).toBe(1);
+  expect(check(sha, sha, '1')).toBe(1);
+});
+
+test('identity, approval gates and exact saved-plan handoff are scoped to the three deployment roots', () => {
+  // Resolve YAML aliases and compare complete jobs. New steps, triggers or
+  // permission grants must receive the same review as the deployment script.
+  const checkout: unknown = mapping('jobs', 'infra', 'steps', 0);
+  const setup: unknown = mapping('jobs', 'infra', 'steps', 2);
+  const identity = {
+    id: 'identity',
+    run: String.raw`jq -er --arg project "$PROJECT" --arg account "$ACCOUNT" '
+  .[$project] | "provider=\(.wifProvider)\naccount=\(.[$account])"
+' infra/environments.json >> "$GITHUB_OUTPUT"
+`,
+  };
+  const auth = {
+    id: 'auth',
+    uses: 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77',
+    with: {
+      workload_identity_provider: '${{ steps.identity.outputs.provider }}',
+      service_account: '${{ steps.identity.outputs.account }}',
+      token_format: 'access_token',
+    },
+  };
+  const privileged = {
+    if: firstAttempt,
+    permissions: { contents: 'read', 'id-token': 'write' },
+    'runs-on': 'ubuntu-latest',
+    'timeout-minutes': expect.any(Number) as unknown,
+  };
+  const stateToken = '${{ steps.auth.outputs.access_token }}';
+  const download = (root: string) => ({
+    uses: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
+    with: {
+      name: root + '-${{ github.run_attempt }}',
+      path: '${{ runner.temp }}',
+    },
+  });
+  const apply = (root: string) => ({
+    run: 'bash infra/deploy.sh apply ' + root,
+    env: {
+      STATE_TOKEN: stateToken,
+      PLAN_KEY:
+        root === 'staging'
+          ? '${{ secrets.STAGING_PLAN_KEY }}'
+          : '${{ secrets.PRODUCTION_PLAN_KEY }}',
+      ...(root === 'cloudflare'
+        ? { CLOUDFLARE_API_TOKEN: '${{ secrets.CLOUDFLARE_API_TOKEN }}' }
+        : {}),
+    },
+  });
+  expect(document.toJS()).toEqual({
+    name: 'Infrastructure',
+    on: {
+      push: { branches: ['main'], paths: ['infra/**'] },
+      workflow_dispatch: null,
+    },
+    permissions: { contents: 'read' },
+    concurrency: { group: 'infra', 'cancel-in-progress': false },
+    jobs: {
+      inventory: {
+        if: firstAttempt,
+        'runs-on': 'ubuntu-latest',
+        'timeout-minutes': 10,
+        steps: [
+          checkout,
+          current,
+          { uses: './.github/actions/setup' },
+          { run: 'node scripts/infra-inventory.ts' },
+        ],
+      },
+      plan: {
+        ...privileged,
+        needs: 'inventory',
+        environment: 'infra-plan',
+        strategy: {
+          'fail-fast': false,
+          matrix: {
+            include: [
+              { root: 'staging', project: 'staging', key: 'STAGING_PLAN_KEY' },
+              {
+                root: 'production',
+                project: 'production',
+                key: 'PRODUCTION_PLAN_KEY',
+              },
+              {
+                root: 'cloudflare',
+                project: 'production',
+                key: 'PRODUCTION_PLAN_KEY',
+              },
+            ],
+          },
+        },
+        env: {
+          PROJECT: '${{ matrix.project }}',
+          ACCOUNT: 'tofuPlanServiceAccount',
+        },
+        steps: [
+          checkout,
+          setup,
+          current,
+          identity,
+          auth,
+          {
+            run: 'bash infra/deploy.sh plan "$ROOT"',
+            env: {
+              ROOT: '${{ matrix.root }}',
+              STATE_TOKEN: stateToken,
+              PLAN_KEY: '${{ secrets[matrix.key] }}',
+              CLOUDFLARE_API_TOKEN:
+                "${{ matrix.root == 'cloudflare' && secrets.CLOUDFLARE_API_TOKEN || '' }}",
+            },
+          },
+          {
+            uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
+            with: {
+              name: '${{ matrix.root }}-${{ github.run_attempt }}',
+              path: '${{ runner.temp }}/${{ matrix.root }}.tfplan',
+              'if-no-files-found': 'error',
+              'retention-days': 1,
+            },
+          },
+        ],
+      },
+      'apply-staging': {
+        ...privileged,
+        needs: 'plan',
+        environment: 'infra-staging',
+        env: { PROJECT: 'staging', ACCOUNT: 'tofuServiceAccount' },
+        steps: [
+          checkout,
+          setup,
+          download('staging'),
+          current,
+          identity,
+          auth,
+          apply('staging'),
+        ],
+      },
+      'apply-production': {
+        ...privileged,
+        needs: 'apply-staging',
+        environment: 'infra-production',
+        env: { PROJECT: 'production', ACCOUNT: 'tofuServiceAccount' },
+        steps: [
+          checkout,
+          setup,
+          download('production'),
+          download('cloudflare'),
+          current,
+          identity,
+          auth,
+          apply('production'),
+          current,
+          apply('cloudflare'),
+        ],
+      },
+    },
   });
 });

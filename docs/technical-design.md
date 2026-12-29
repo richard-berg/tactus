@@ -388,7 +388,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 ## ADR-016 Self-host artifact
 - **Docker Compose stack:** app, worker, Postgres, Garage, Caddy. Built from the same images as production.
   - **2026-11, #24:** #49 builds the Compose app and worker from the root `Dockerfile`, the one production uses.
-  - **2026-11, #49** — [The core stack](../deploy/compose/README.md) provisions Postgres and Garage before the API and worker start. Caddy publishes only on loopback. The development override adds Mailpit. CI boots the stack twice on the same volumes for every PR and push to main.
+  - **2026-11, #49** — [The core stack](../deploy/compose/README.md) provisions Postgres and Garage before the API and worker start. Caddy publishes only on loopback. The development override adds Mailpit. Full CI (ADR-020) boots the stack twice on the same volumes.
   - Until the web app exists (#70), Caddy serves a placeholder page (interview, 2026-11-01).
 - **Open defaults for each adapter:** SMTP for mail, S3 API for storage, and Expo push or direct APNs/FCM.
 - CI boots the Compose stack and runs smoke tests on every release, so the self-host exit can't quietly rot.
@@ -475,7 +475,8 @@ Likely attack vectors for this project, most likely first:
     - **Dependency review** fails a PR at `high` severity in any scope, or on a license outside the AGPL-3.0-compatible list in `.github/dependency-review-config.yml`.
     - **Semgrep is advisory (changed 2026-12-23; it was to be required).** It runs weekly (`p/typescript`, `p/security-audit`, `p/github-actions`) and reports to the code-scanning page. Its registry rules aren't versioned, so as a required check an upstream change could block every PR, and ESLint already bans raw HTML in `apps/web`.
 - **Least privilege at runtime:**
-  - Separate service accounts for the API, worker, migrator, and media processor.
+  - **GCP identities (2026-11, #44).** Each environment gives `tactus-api`, `tactus-worker`, `tactus-migrator` and `tactus-db-admin` [per-secret access](../infra/README.md#service-accounts-and-secrets). Database secrets contain full connection URLs. Only the admin job can read all four. The worker uses both application and worker URLs. `tactus-media` has no grants.
+  - `tactus-deployer` can write to that project's image repository and has `actAs` only on those first four service accounts. Treat deployment as database-equivalent. WIF restricts impersonation to `main` in the matching GitHub Environment, with operator approval for production.
   - Database roles:
     - The `app` role owns no tables and doesn't have `BYPASSRLS`, so RLS always applies to it (`FORCE ROW LEVEL SECURITY` on every tenant table).
     - The `migrator` role is used only by the deploy job.
@@ -591,6 +592,7 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
   - **Playwright** for web end-to-end tests. Chromium only in Phase 0; WebKit joins before the member flows (interview, 2026-11-01).
   - **Maestro** (YAML flows) for mobile end-to-end tests.
   - **k6** for load tests.
+  - **CI selection (#205).** Merge groups and pushes to `main` always run full CI. For PRs targeting `main`, the [base revision’s selector](../scripts/select-ci.ts) checks both the PR diff and the proposed merge. Known Markdown, standalone specs and selected local tools can skip the package test shards, Playwright, Compose and image builds. Markdown alone also skips typecheck, lint and format. The required `test` check runs script tests directly for these PRs and checks all four shards (including script tests) for full CI. Tooling mode also runs the [commands structure test](../packages/commands/src/structure.test.ts) because it checks imports in `scripts/`. Infrastructure, migrations, action pins and code scanning run independently. Unknown changes or unavailable diffs run full CI. A failed selector fails `test`.
 - **Issues are self-contained specs:** context links, acceptance criteria that can be tested, and the fixtures to use.
 - **Fixtures:** synthetic (`@tactus/synthetic`, ADR-024), deterministic fictional organizations exercising sections, productions, RSVP histories and lists. Use `tiny` for snapshots and named profiles for scenario coverage.
 - **Every UI PR includes screenshots.** Escalate unsettled product and design choices to the operator.
