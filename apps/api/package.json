@@ -21,6 +21,8 @@
     "@tactus/db": "workspace:*",
     "@tactus/domain": "workspace:*",
     "@tactus/http-guard": "workspace:*",
+    "@tactus/import": "workspace:*",
+    "@tactus/import-monday": "workspace:*",
     "@tactus/mail": "workspace:*",
     "@tactus/observability": "workspace:*",
     "better-auth": "^1.7.31",

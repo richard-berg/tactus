@@ -41,6 +41,21 @@ const TESTING_ENTRY_POINT =
 
 // Flat config replaces a rule's options instead of merging them: a block that sets
 // `no-restricted-syntax` for some files must list every ban that applies to them.
+const MONDAY_IMPORT =
+  'Only the worker import composition root may load the disposable Monday connector (ADR-024).';
+const MONDAY_PATTERN = {
+  regex: '(^|/)import-monday(/|$)',
+  message: MONDAY_IMPORT,
+};
+const MONDAY_IMPORT_BAN = {
+  selector: [
+    'ImportExpression[source.value=/import-monday/]',
+    'ImportExpression > TemplateLiteral > TemplateElement[value.raw=/import-monday/]',
+    "CallExpression[callee.name='require'] > Literal[value=/import-monday/]",
+  ].join(', '),
+  message: MONDAY_IMPORT,
+};
+
 const TESTING_IMPORT_BAN = {
   // The import() forms, by name or by path, quoted or as a template. (`.` is a slash: esquery's
   // regexes can't hold one.)
@@ -133,9 +148,18 @@ export const hardRules = defineConfig(
       // The guarded client's test switches must not reach runtime code (ADR-021).
       'no-restricted-imports': [
         'error',
+        { paths: TESTING_PATHS, patterns: [TESTING_PATTERN, MONDAY_PATTERN] },
+      ],
+      'no-restricted-syntax': ['error', TESTING_IMPORT_BAN, MONDAY_IMPORT_BAN],
+    },
+  },
+  {
+    files: ['apps/api/src/jobs/imports.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
         { paths: TESTING_PATHS, patterns: [TESTING_PATTERN] },
       ],
-      'no-restricted-syntax': ['error', TESTING_IMPORT_BAN],
     },
   },
   INFRASTRUCTURE_MODULES.map(({ files, modules }) => ({
@@ -152,32 +176,43 @@ export const hardRules = defineConfig(
         'error',
         {
           paths: TESTING_PATHS,
-          patterns: [TESTING_PATTERN, OWN_TESTING_PATTERN],
+          patterns: [TESTING_PATTERN, OWN_TESTING_PATTERN, MONDAY_PATTERN],
         },
       ],
       'no-restricted-syntax': [
         'error',
         TESTING_IMPORT_BAN,
         OWN_TESTING_IMPORT_BAN,
+        MONDAY_IMPORT_BAN,
       ],
     },
   },
   {
     files: ['**/*.test.ts', '**/src/fixtures/**'],
-    rules: { 'no-restricted-imports': 'off', 'no-restricted-syntax': 'off' },
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [MONDAY_PATTERN] }],
+      'no-restricted-syntax': ['error', MONDAY_IMPORT_BAN],
+    },
   },
   {
     // Every file ESLint reads there, .js and .mts too: Vite would bundle them.
     files: ['apps/web/**'],
     rules: {
       'no-restricted-properties': ['error', ...RAW_HTML_PROPERTIES],
-      'no-restricted-syntax': ['error', ...RAW_HTML_BANS, TESTING_IMPORT_BAN],
+      'no-restricted-syntax': [
+        'error',
+        ...RAW_HTML_BANS,
+        TESTING_IMPORT_BAN,
+        MONDAY_IMPORT_BAN,
+      ],
     },
   },
   {
     // As above, tests and fixtures may import the testing entry point. None may inject raw HTML.
     files: ['apps/web/**/*.test.ts', 'apps/web/**/src/fixtures/**'],
-    rules: { 'no-restricted-syntax': ['error', ...RAW_HTML_BANS] },
+    rules: {
+      'no-restricted-syntax': ['error', ...RAW_HTML_BANS, MONDAY_IMPORT_BAN],
+    },
   },
   {
     files: ['packages/clock/**'],

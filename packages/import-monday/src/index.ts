@@ -1,0 +1,101 @@
+import { MondayConfig, MondayCredentials, MondayRecords } from '@tactus/domain';
+import {
+  defineConnector,
+  ImportError,
+  type SnapshotWriter,
+} from '@tactus/import';
+import { checkSignal, client, type Context } from './client.ts';
+import { readBoard } from './records.ts';
+
+type Writer = SnapshotWriter<typeof MondayRecords>;
+
+// Never propagate upstream messages, transport errors, JSON fragments,
+// credentials or raw abort reasons across the connector boundary.
+async function guarded(ctx: Context, run: () => Promise<void>) {
+  try {
+    await run();
+  } catch (error) {
+    checkSignal(ctx);
+    if (error instanceof ImportError)
+      throw new ImportError(error.code, { retryable: error.retryable });
+    throw new ImportError('unexpected_response');
+  }
+}
+
+function check(ctx: Context) {
+  return guarded(ctx, async () => {
+    const ws = ctx.config.workspaceId;
+    const { workspaces } = await client(ctx)('Check', { ws });
+    if (workspaces[0].id !== ws) throw new ImportError('unexpected_response');
+  });
+}
+
+// Fail closed if a successful response reflects the personal token in a
+// source value. Walk only the projected records, whose depth is fixed.
+function checkRecord(value: unknown, token: string): void {
+  if (typeof value === 'string' && value.includes(token))
+    throw new ImportError('unexpected_response');
+  if (value !== null && typeof value === 'object') {
+    for (const entry of Object.values(value)) checkRecord(entry, token);
+  }
+}
+
+function fetchMonday(ctx: Context, out: Writer) {
+  return guarded(ctx, async () => {
+    const config = MondayConfig.parse(ctx.config);
+    const query = client(ctx);
+    const seen = new Set<string>();
+    let done = 0;
+    for (let page = 1; ; page++) {
+      const { boards } = await query('Boards', {
+        ws: [config.workspaceId],
+        page,
+      });
+      for (const raw of boards) {
+        if (seen.has(raw.id)) throw new ImportError('unexpected_response');
+        seen.add(raw.id);
+        const { board, readItem } = readBoard(raw, config);
+        if (board.role !== 'other') {
+          const initial = await query('Items', { board: [raw.id], limit: 200 });
+          let items = initial.boards[0].items_page;
+          const cursors = new Set<string>();
+          const ids = new Set<string>();
+          for (let count = 1; ; count++) {
+            for (const item of items.items) {
+              checkSignal(ctx);
+              if (ids.has(item.id))
+                throw new ImportError('unexpected_response');
+              ids.add(item.id);
+              const { kind, record } = readItem(item);
+              checkRecord(record, ctx.credentials.token);
+              await out.write(kind, record);
+            }
+            done += items.items.length;
+            ctx.progress({ phase: 'monday.items', done });
+            if (items.cursor === null) break;
+            if (count >= 100 || cursors.has(items.cursor))
+              throw new ImportError('unexpected_response');
+            cursors.add(items.cursor);
+            items = (
+              await query('MoreItems', { cursor: items.cursor, limit: 200 })
+            ).next_items_page;
+          }
+        }
+        // Include labels seen on items but missing from column settings.
+        checkSignal(ctx);
+        checkRecord(board, ctx.credentials.token);
+        await out.write('monday.board', board);
+      }
+      if (boards.length < 50) return;
+    }
+  });
+}
+
+export const mondayConnector = defineConnector({
+  kind: 'monday',
+  configSchema: MondayConfig,
+  credentialsSchema: MondayCredentials,
+  records: MondayRecords,
+  check,
+  fetch: fetchMonday,
+});

@@ -210,3 +210,39 @@ test('no inline comment lets an unlisted infrastructure SDK through', async () =
     ),
   ).toEqual(['tactus/no-disable', 'tactus/no-raw-http']);
 });
+
+const MONDAY = "import { mondayConnector } from '@tactus/import-monday';";
+test.each([
+  [MONDAY, 'apps/api/src/jobs/imports.ts', []],
+  [TESTING, 'apps/api/src/jobs/imports.ts', ['no-restricted-imports']],
+  [MONDAY, 'apps/api/src/main.ts', ['no-restricted-imports']],
+  [MONDAY, 'apps/api/src/routes/import.test.ts', ['no-restricted-imports']],
+  [MONDAY, 'packages/import/src/jobs/index.ts', ['no-restricted-imports']],
+  [
+    "export * from '@tactus/import-monday';",
+    'packages/domain/src/index.ts',
+    ['no-restricted-imports'],
+  ],
+  [
+    "import x from '../../import-monday/src/index.ts';",
+    'packages/http-guard/src/x.ts',
+    ['no-restricted-imports'],
+  ],
+  [
+    "await import('@tactus/import-monday');",
+    'apps/web/src/x.tsx',
+    ['no-restricted-syntax'],
+  ],
+  [
+    'await import(`@tactus/import-monday`);',
+    'apps/web/src/x.test.ts',
+    ['no-restricted-syntax'],
+  ],
+  [
+    "require('@tactus/import-monday');",
+    'apps/api/src/main.ts',
+    ['no-restricted-syntax'],
+  ],
+])('Monday worker boundary: %j in %s', async (code, filePath, expected) => {
+  expect(await ruleIds(code, filePath)).toEqual(expected);
+});

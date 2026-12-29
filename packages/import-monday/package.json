@@ -1,0 +1,33 @@
+{
+  "name": "@tactus/import-monday",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@tactus/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "vitest run --config ../../vitest.config.ts"
+  },
+  "dependencies": {
+    "@tactus/clock": "workspace:*",
+    "@tactus/domain": "workspace:*",
+    "@tactus/import": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tactus/db": "workspace:*",
+    "@tactus/object-store": "workspace:*",
+    "@tactus/observability": "workspace:*",
+    "@tactus/synthetic": "workspace:*",
+    "@tactus/test-db": "workspace:*",
+    "hono": "^4.13.13"
+  }
+}
