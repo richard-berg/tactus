@@ -45,7 +45,9 @@ function fetchMonday(ctx: Context, out: Writer) {
   return guarded(ctx, async () => {
     const config = MondayConfig.parse(ctx.config);
     const query = client(ctx);
-    const seen = new Set<string>();
+    const boardIds = new Set<string>();
+    // Both item kinds use the source-wide monday.item external identity.
+    const itemIds = new Set<string>();
     let done = 0;
     for (let page = 1; ; page++) {
       const { boards } = await query('Boards', {
@@ -53,21 +55,20 @@ function fetchMonday(ctx: Context, out: Writer) {
         page,
       });
       for (const raw of boards) {
-        if (seen.has(raw.id)) throw new ImportError('unexpected_response');
-        seen.add(raw.id);
+        if (boardIds.has(raw.id)) throw new ImportError('unexpected_response');
+        boardIds.add(raw.id);
         const { board, readItem } = readBoard(raw, config);
         if (board.role !== 'other') {
           rejectReflectedToken(raw.id, ctx.credentials.token);
           const initial = await query('Items', { board: [raw.id], limit: 200 });
           let items = initial.boards[0].items_page;
           const cursors = new Set<string>();
-          const ids = new Set<string>();
           for (let count = 1; ; count++) {
             for (const item of items.items) {
               checkSignal(ctx);
-              if (ids.has(item.id))
+              if (itemIds.has(item.id))
                 throw new ImportError('unexpected_response');
-              ids.add(item.id);
+              itemIds.add(item.id);
               const { kind, record } = readItem(item);
               rejectReflectedToken(record, ctx.credentials.token);
               await out.write(kind, record);

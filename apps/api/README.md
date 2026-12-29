@@ -65,6 +65,7 @@ node dist/worker.js --once   # processes the due jobs, then exits
 | `DATABASE_URL_WORKER` | A `postgres://` URL logging in as `tactus_worker`, for graphile-worker |
 | `DATABASE_URL` | A `postgres://` URL logging in as `tactus_app`, for commands |
 | `TACTUS_WORKER_CONCURRENCY` | Jobs run at once, 1 to 32; default 5 |
+| `TACTUS_MONDAY_IMPORT_ORGS` | Comma-separated org UUIDs for the [Monday connector](../../packages/import-monday/README.md). An absent or blank value disables it. This setting alone does not register jobs. |
 
 - It exits 1, with a literal message, on a bad setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
 - On `SIGTERM` or `SIGINT` it lets running jobs finish, starts no other, and exits 0.

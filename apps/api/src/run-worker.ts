@@ -5,6 +5,7 @@ import type { Clock } from '@tactus/clock';
 import type { CronHandler, TaskHandler } from '@tactus/commands';
 import { createJobRunner } from '@tactus/commands/jobs';
 import { checkRolePosture, type RoleKey } from '@tactus/db';
+import { importFlagsFromEnv } from '@tactus/import';
 import type { Logger, Message } from '@tactus/observability';
 import { run, runOnce, type WorkerEvents } from 'graphile-worker';
 import { Pool } from 'pg';
@@ -40,7 +41,10 @@ export interface WorkerOptions {
 }
 
 /** The settings, or the literal message for the first bad one. */
-function parseSettings({ env, args }: WorkerOptions) {
+export function parseSettings({
+  env,
+  args,
+}: Pick<WorkerOptions, 'env' | 'args'>) {
   if (args.length > 1 || (args.length === 1 && args[0] !== '--once')) {
     return { problem: 'the only argument is --once' } as const;
   }
@@ -67,8 +71,17 @@ function parseSettings({ env, args }: WorkerOptions) {
     return {
       problem: 'TACTUS_BOOTSTRAP_EMAILS contains an invalid entry',
     } as const;
+  let importFlags;
+  try {
+    importFlags = importFlagsFromEnv(env);
+  } catch {
+    return {
+      problem: 'TACTUS_MONDAY_IMPORT_ORGS contains an invalid entry',
+    } as const;
+  }
   return {
     emails,
+    importFlags,
     once: args.length === 1,
     queueUrl: queueUrl.data,
     appUrl: appUrl.data,

@@ -776,3 +776,14 @@ test('invariant 10: a board matching both name patterns fails before notes can b
   ).toBe(false);
   expectNoCanaries([error, f.logs.text()], [note, f.token]);
 });
+
+test('roster and audition boards cannot share a monday.item identity in one fetch', async () => {
+  const f = fixture();
+  const singer = f.scenario.boards[0]?.items[0];
+  const applicant = f.scenario.boards.at(-1)?.items[0];
+  if (!singer || !applicant) throw new Error('Missing synthetic items');
+  applicant.id = singer.id;
+  await expect(f.snapshot()).rejects.toMatchObject({
+    code: 'unexpected_response',
+  });
+});
