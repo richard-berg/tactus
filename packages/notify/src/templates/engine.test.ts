@@ -551,3 +551,71 @@ test('split returns scalar items for indexing, iteration and string filters', as
   );
   expect((await renderTemplate(fallback, person('Jo'), opts)).text).toBe('Jo');
 });
+
+test('default preserves only the selected catalog instant for date_local', async () => {
+  const starts_at = '2026-03-08T07:30:00Z';
+  const event = (call_at: string) => ({
+    event: { starts_at, call_at, time_zone: 'UTC' },
+  });
+  const date = (fallback: string) => {
+    const template = compileTemplate(
+      {
+        subject: 'Reminder',
+        body:
+          '{{ event.call_at | default: ' +
+          fallback +
+          " | date_local: 'time', event.time_zone }}",
+      },
+      CATALOGS.event_relative,
+    );
+    if ('issues' in template) throw new Error('Invalid event template fixture');
+    return template;
+  };
+  const t = date('event.starts_at');
+  expect(
+    (await renderTemplate(t, event('2026-03-08T06:00:00Z'), opts)).text,
+  ).toBe('6:00 AM');
+  expect((await renderTemplate(t, event(''), opts)).text).toBe('7:30 AM');
+  const literal = date("'2026-03-08T07:30:00Z'");
+  await expect(renderTemplate(literal, event(''), opts)).rejects.toBeInstanceOf(
+    TemplateRenderError,
+  );
+  expect((await renderTemplate(literal, event(starts_at), opts)).text).toBe(
+    '7:30 AM',
+  );
+});
+
+test('default keeps mapped instant lists available to indexing, first, last and loop aliases', async () => {
+  const source =
+    "{% assign starts = production.events | map:'starts_at' %}{% assign dates = nil | default:starts %}{{ dates[0] | date_local:'time' }} {{ dates | last | default:now | date_local:'time' }} {% for d in dates %}{{ d | default:now | date_local:'time' }} {% endfor %}";
+  const data = {
+    now: '2026-03-08T08:30:00Z',
+    production: {
+      events: [
+        { starts_at: '2026-03-08T06:30:00Z' },
+        { starts_at: '2026-03-08T07:30:00Z' },
+      ],
+    },
+  };
+  expect((await renderTemplate(compile(source), data, opts)).text).toBe(
+    '1:30 AM 3:30 AM 1:30 AM 3:30 AM ',
+  );
+  const firstOrNow = compile(
+    "{{ production.events | map:'starts_at' | first | default:now | date_local:'time' }}",
+  );
+  expect((await renderTemplate(firstOrNow, data, opts)).text).toBe('1:30 AM');
+  expect(
+    (
+      await renderTemplate(
+        firstOrNow,
+        { ...data, production: { events: [] } },
+        opts,
+      )
+    ).text,
+  ).toBe('4:30 AM');
+  expect(
+    issues(
+      "{% assign starts = production.events | map:'starts_at' %}{{ recipient | default:starts }}",
+    )[0]?.code,
+  ).toBe('unknown_field');
+});

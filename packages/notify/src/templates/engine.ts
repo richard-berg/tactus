@@ -337,7 +337,19 @@ function engine(mode: TemplateMode) {
   ]);
   for (const [name, filter] of Object.entries(liquid.filters)) {
     if (!filters.has(name)) liquid.unregisterFilter(name);
-    else if (typeof filter !== 'function' && filter.raw)
+    else if (name === 'default') {
+      // LiquidJS unboxes the primary Drop before checking emptiness. Keep
+      // a selected instant intact so date_local can verify its provenance.
+      const select = typeof filter === 'function' ? filter : filter.handler;
+      liquid.registerFilter(
+        name,
+        function (value: unknown, ...args: unknown[]): unknown {
+          if (value instanceof CatalogInstant && value.valueOf() !== '')
+            return value;
+          return select.call(this, value, ...args);
+        },
+      );
+    } else if (typeof filter !== 'function' && filter.raw)
       liquid.registerFilter(name, filter.handler);
   }
   liquid.registerFilter('split', split);

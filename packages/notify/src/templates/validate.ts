@@ -160,7 +160,14 @@ export function parsePart(
       } else if (filter.name === 'first' || filter.name === 'last') {
         result = result.item ?? {};
       } else if (filter.name === 'default') {
-        if (firstArg && containsObject(firstArg)) result = firstArg;
+        // A fallback list can be indexed or iterated. Keep a possible
+        // record on either branch subject to the output checks below.
+        if (
+          firstArg &&
+          (containsObject(firstArg) ||
+            (firstArg.item && !containsObject(result)))
+        )
+          result = firstArg;
       } else if (filter.name !== 'raw') {
         // Scalar string filters either coerce records to [object Object]
         // or return them unchanged (e.g. truncate on short input).
