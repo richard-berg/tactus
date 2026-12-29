@@ -13,6 +13,9 @@ export default defineConfig(
       parser: tseslint.parser,
       parserOptions: {
         projectService: true,
+        // Caching a single-run Program per tsconfig exhausts the heap on this whole-tree
+        // pass. Let the project service share parsed files across packages.
+        disallowAutomaticSingleRunInference: true,
         tsconfigRootDir: import.meta.dirname,
       },
     },
