@@ -6,6 +6,7 @@ import {
   EventTitle,
   EventTypeName,
   PROFILE_PRESETS,
+  StorableImportJson,
   Weight,
   type ChoirGeniusEvent,
   type EventTiming,
@@ -195,7 +196,11 @@ async function mapEvents(
     ChoirGeniusRecords,
     'choirgenius.event_type',
   )) {
-    if (names.has(type.typeId)) throw new ImportError('unexpected_response');
+    if (
+      names.has(type.typeId) ||
+      !StorableImportJson.safeParse(type.name).success
+    )
+      throw new ImportError('unexpected_response');
     names.set(type.typeId, type.name);
   }
   const records = [];
@@ -204,6 +209,11 @@ async function mapEvents(
     ChoirGeniusRecords,
     'choirgenius.event',
   )) {
+    if (
+      !EventTitle.safeParse(event.title).success ||
+      !StorableImportJson.safeParse(event.title).success
+    )
+      throw new ImportError('unexpected_response');
     // The event listing can refer to a type missing from both grid filters.
     if (!names.has(event.typeId)) names.set(event.typeId, null);
     records.push(event);
@@ -235,8 +245,7 @@ async function mapEvents(
   const events = new Map<string, MappedEvent>();
   for (const event of records) {
     const { eventKey, typeId, title } = event;
-    if (events.has(eventKey) || !EventTitle.safeParse(title).success)
-      throw new ImportError('unexpected_response');
+    if (events.has(eventKey)) throw new ImportError('unexpected_response');
     const { key: eventTypeKey, productionRole } = required(types.get(typeId));
     const lower = title.toLowerCase();
     events.set(eventKey, {

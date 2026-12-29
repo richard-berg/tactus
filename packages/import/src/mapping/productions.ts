@@ -1,7 +1,16 @@
 import { Temporal } from '@tactus/clock';
-import { IsoDate, ProductionName, type ExternalKey } from '@tactus/domain';
+import {
+  IsoDate,
+  ProductionName,
+  StorableImportJson,
+  type ExternalKey,
+} from '@tactus/domain';
 import { z } from 'zod';
-import type { PlannedWrite, StageInput } from '../framework/index.ts';
+import {
+  ImportError,
+  type PlannedWrite,
+  type StageInput,
+} from '../framework/index.ts';
 import { identityKey } from '../identity/index.ts';
 import { required, type PeopleResult, type RosterBoard } from './people.ts';
 import type { MappedEvent } from './schedule.ts';
@@ -33,16 +42,20 @@ interface ReviewedProduction extends Candidate {
 
 function mondayCycles(sourceId: string, boards: RosterBoard[]): Candidate[] {
   return boards.flatMap(({ boardId, cycles }) =>
-    cycles.map((cycle) => ({
-      key: {
-        sourceId,
-        type: 'monday.cycle',
-        id: boardId + '/' + cycle.columnId,
-      },
-      title: cycle.title,
-      startsOn: cycle.startsOn ?? cycle.endsOn,
-      endsOn: cycle.endsOn,
-    })),
+    cycles.map((cycle) => {
+      if (!StorableImportJson.safeParse(cycle).success)
+        throw new ImportError('unexpected_response');
+      return {
+        key: {
+          sourceId,
+          type: 'monday.cycle',
+          id: boardId + '/' + cycle.columnId,
+        },
+        title: cycle.title,
+        startsOn: cycle.startsOn ?? cycle.endsOn,
+        endsOn: cycle.endsOn,
+      };
+    }),
   );
 }
 
