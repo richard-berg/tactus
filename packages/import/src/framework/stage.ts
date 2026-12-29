@@ -133,6 +133,8 @@ export interface MappingArgs {
   requestId?: string;
   purpose?: 'job.import.map' | 'job.import.commit';
   stages: readonly MapStage[];
+  /** Registered operation to entity table, without executable writers. */
+  entityTypes?: ReadonlyMap<string, string>;
 }
 
 export interface CommitPlanArgs {

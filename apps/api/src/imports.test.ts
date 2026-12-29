@@ -359,6 +359,8 @@ dbTest(
     await drain();
     const preview = await f.send<components['schemas']['ImportRun']>(run);
     expect(preview.status).toBe('awaiting_review');
+    expect(preview.counts.planned?.org_person).toBeGreaterThan(0);
+    expect(preview.counts.planned?.ensemble).toBe(1);
     expect(preview.counts.dropped?.['choirgenius.role']).toBeGreaterThan(0);
     const kind = 'structure.season';
     const seasons = run + '/review-items?kind=' + kind;
@@ -483,8 +485,15 @@ dbTest(
     const run = 'runs/' + started.id;
     const review = run + '/review-items';
     const decisions = run + '/decisions';
+    const preview = async (planned: number) => {
+      const row = await send<components['schemas']['ImportRun']>(run);
+      expect(row.status).toBe('awaiting_review');
+      expect(row.counts.entities).toEqual({});
+      // The two record kinds share one writer. Its aliases create no extra entities.
+      expect(row.counts.planned).toEqual({ synthetic_parent: planned });
+    };
     await drain();
-    expect(await send(run)).toMatchObject({ status: 'awaiting_review' });
+    await preview(2);
     type Item = { id: string; kind: string; status: string };
     const { items } = await send<{ items: Item[] }>(review);
     expect(items).toMatchObject([
@@ -525,7 +534,8 @@ dbTest(
     expect(await send(review)).toEqual({ items, nextCursor: null });
     const [first] = answers;
     if (!first) throw new Error('Missing review item');
-    const submit = () => send(decisions, 'POST', { decisions: [first] }, 202);
+    const submit = (answer: typeof first) =>
+      send(decisions, 'POST', { decisions: [answer] }, 202);
     const mappingIds = new Set<string>();
     const drainRemap = async () => {
       const { progress } = await send<components['schemas']['ImportRun']>(run);
@@ -544,10 +554,12 @@ dbTest(
       ]);
       await drain();
     };
-    await submit();
+    const exclude = { ...first, value: { ...first.value, value: false } };
+    await submit(exclude);
     await drainRemap();
+    await preview(1);
     expect(await send(review + '?status=decided')).toMatchObject({
-      items: [{ decidedValue: first.value }],
+      items: [{ decidedValue: exclude.value }],
     });
     await send(
       decisions + '/reset',
@@ -556,10 +568,11 @@ dbTest(
       202,
     );
     await drainRemap();
+    await preview(2);
     expect(await send(review + '?status=pending')).toMatchObject({
       items: [{ id: first.reviewItemId }],
     });
-    await submit();
+    await submit(first);
     await drainRemap();
     expect(await send(run)).toMatchObject({
       status: 'awaiting_review',
@@ -571,7 +584,9 @@ dbTest(
     });
     await send(run + '/commit', 'POST', undefined, 202);
     await drain();
-    expect(await send(run)).toMatchObject({
+    const committed = await send<components['schemas']['ImportRun']>(run);
+    expect(committed.counts).not.toHaveProperty('planned');
+    expect(committed).toMatchObject({
       status: 'committed',
       finishedAt: SYNTHETIC_NOW.toString(),
       counts: { entities: { synthetic_parent: { created: 2 } } },

@@ -149,6 +149,10 @@ export type ImportReviewCounts = z.infer<typeof ImportReviewCounts>;
 /** Entity table names and registered review kinds are the respective keys. */
 export const ImportRunCounts = z.strictObject({
   entities: z.record(z.string(), ImportEntityCounts),
+  /** Planned writes per entity table. Only commit can report their outcomes. */
+  planned: z
+    .record(z.string().regex(/^[a-z][a-z0-9_]{0,62}$/), count)
+    .optional(),
   reviews: z.record(z.string(), ImportReviewCounts),
   /** Source record counts with no product equivalent, keyed by record kind. */
   dropped: z.record(z.string().regex(/^[a-z]+\.[a-z_]+$/), count).optional(),

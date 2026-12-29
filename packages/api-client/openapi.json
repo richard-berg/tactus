@@ -3642,6 +3642,13 @@
                   "additionalProperties": false
                 }
               },
+              "planned": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
               "reviews": {
                 "type": "object",
                 "additionalProperties": {

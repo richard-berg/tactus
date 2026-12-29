@@ -209,8 +209,9 @@ export async function commitPlan(
     }
 
     const counts = ImportRunCounts.safeParse({
-      ...stored,
       entities: Object.fromEntries(totals),
+      reviews: stored.reviews,
+      ...(stored.dropped && { dropped: stored.dropped }),
     });
 
     if (!counts.success) conflict();

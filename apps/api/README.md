@@ -128,6 +128,8 @@ The default [review kinds](../../packages/import/README.md#map-and-review) cover
 
 Submit related `structure.season` edits together so the final names are unique and dates do not overlap. A ChoirGenius label or subgroup with `proposal.value.invalidName` requires an explicit rename or drop. When present, `counts.dropped` reports source records with no product equivalent, including ChoirGenius roles.
 
+During `awaiting_review`, `getImportRun` reports planned writes by entity type in `counts.planned`. Pending decisions use their defaults until the next mapping pass. An empty object means the plan has no writes. Older previews can omit this field. After commit, `counts.entities` reports created, updated and unchanged totals by entity type.
+
 ## The worker
 
 The same image runs the job worker with a different entrypoint ([ADR-005](../../docs/technical-design.md#adr-005-jobs-graphile-worker-postgres-backed)):

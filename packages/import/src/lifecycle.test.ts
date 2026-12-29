@@ -294,6 +294,7 @@ dbTest(
     });
     await record(identity.id, false);
     await f.drain();
+    expect((await f.row('import_run'))?.counts).toHaveProperty('planned', {});
     const next = await item(kind.kind);
     expect(next.id).not.toEqual(prior.id);
     expect(next.fingerprint).not.toEqual(prior.fingerprint);

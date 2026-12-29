@@ -23,6 +23,8 @@ Remapping preserves a review ID only while the kind, subject key and fingerprint
 
 `runMapping` uses the system purpose `job.import.map` or `job.import.commit`. It replaces review items and counts atomically through `import.record_mapping`. The preview consists of those rows and counts. Each run keeps the org name and time zone from `import.start_run`. For older runs, the first successful mapping pins these settings under the run lock. Later org edits apply to subsequent runs. Keep the returned plan in trusted worker memory. Recompute after a decision or snapshot change. Its review revision binds it to the saved values and the review content, independently of row order.
 
+The worker supplies `runMapping` with a map from registered operations to entity types. Each planned write contributes one to `counts.planned` for its entity type, regardless of aliases or references. Each mapping pass replaces these totals, including when the new plan is empty. Commit replaces the preview totals with the writers’ actual outcomes in `counts.entities`.
+
 ## Commit and resume
 
 Define a writer with `defineWriter`, an operation name, entity type, input schema and a transaction-level product operation. Use the supplied transaction and context. Apply the existing ID when present and return the entity ID and outcome. For a natural key, declare `natural: true`, upsert on the product's own unique key, and send a null external key without aliases.
