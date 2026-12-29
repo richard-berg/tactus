@@ -1,0 +1,167 @@
+import {
+  compareDecimals,
+  type CreateAttendanceValueDefInput,
+  type ProfilePreset,
+} from '@tactus/domain';
+import type { z } from 'zod';
+import {
+  defineStage,
+  subjectKey,
+  type PlannedWrite,
+  type StageInput,
+} from '../framework/index.ts';
+import { attendanceValues, rsvpValues, skipped } from './attendance-reviews.ts';
+import type { PersonGrid } from './grids.ts';
+import { required } from './people.ts';
+import type { ScheduleResult } from './schedule.ts';
+import type { StructureResult } from './structure.ts';
+
+const defs: CreateAttendanceValueDefInput[] = [
+  { name: 'Present', color: '#3d8b5f', category: 'present', credit: '1.000' },
+  {
+    name: 'Late',
+    color: '#c77d1a',
+    category: 'partial',
+    credit: '0.500',
+    flagInDebrief: true,
+  },
+  { name: 'Partial', color: '#8e5bb5', category: 'partial', credit: '0.500' },
+  { name: 'Absent', color: '#b03a5b', category: 'absent', credit: '0.000' },
+  { name: 'Excused', color: '#6b6b6b', category: 'excused', credit: null },
+];
+
+function presetValues(
+  preset: ProfilePreset,
+): z.infer<typeof attendanceValues.value> {
+  const cantori = preset === 'cantori';
+  return {
+    defs: defs
+      .filter((def) => cantori || def.name !== 'Late')
+      .map((def, i) => ({ flagInDebrief: false, ...def, sortOrder: i + 1 })),
+    map: {
+      '1': 'Present',
+      '0': 'Absent',
+      '0.5': { normal: cantori ? 'Late' : 'Partial', weighted: 'Partial' },
+    },
+  };
+}
+
+function preferences(
+  input: StageInput,
+  sourceId: string,
+  writes: PlannedWrite[],
+) {
+  const shared = {
+    subject: input.preset,
+    proposal: { preset: input.preset },
+    blocking: false,
+    sortKey: 'default',
+  };
+  const answers = input.decide(rsvpValues, {
+    ...shared,
+    subjectKey: subjectKey(sourceId, rsvpValues.kind, 'default'),
+    defaultValue: { '1': 'yes', '0.5': 'maybe', '0': 'no', v: 'virtual' },
+  });
+  const { defs, map } = input.decide(attendanceValues, {
+    ...shared,
+    subjectKey: subjectKey(sourceId, attendanceValues.kind, 'default'),
+    defaultValue: presetValues(input.preset),
+  });
+  const valueKey = (name: string) => ({
+    sourceId,
+    type: 'import.attendance_value',
+    id: name,
+  });
+  for (const [index, def] of defs.entries()) {
+    writes.push({
+      op: 'attendance_value_def.upsert',
+      key: valueKey(def.name),
+      input: { sortOrder: index + 1, flagInDebrief: false, ...def },
+    });
+  }
+  const cantori = input.preset === 'cantori';
+  const partial = Object.values(answers).includes('partial');
+  const excused = defs.find((d) => d.category === 'excused');
+  if (cantori || partial) {
+    writes.push({
+      op: 'org_settings.import',
+      key: { sourceId, type: 'import.org_settings', id: 'default' },
+      input: {
+        ...(partial && { rsvpPartialEnabled: true }),
+        ...(cantori && { absenceRounding: 'floor' }),
+      },
+      ...(cantori &&
+        excused && {
+          refs: { leaveAttendanceValueId: valueKey(excused.name) },
+        }),
+    });
+  }
+  if (cantori) {
+    writes.push({
+      op: 'attendance_policy.import',
+      key: { sourceId, type: 'import.attendance_policy', id: 'default' },
+      input: { preset: input.preset },
+      refs: { ensembleId: input.prior<StructureResult>('structure').ensemble },
+    });
+  }
+  return { answers, map, valueKey };
+}
+
+export const attendanceStage = defineStage({
+  name: 'attendance',
+  after: ['rosters'],
+  kinds: [rsvpValues, attendanceValues, skipped],
+  run(input) {
+    const writes: PlannedWrite[] = [];
+    const cg = input.sources.find((s) => s.connector === 'choirgenius');
+    if (!cg) return Promise.resolve({ writes });
+    const { events } = input.prior<ScheduleResult>('schedule');
+    const grids = input.prior<ReadonlyMap<string, PersonGrid>>('rosters');
+    const { answers, map, valueKey } = preferences(input, cg.id, writes);
+    const counts = { cancelled: 0, untracked: 0 };
+
+    for (const { orgPersonId, forecast, attendance } of grids.values()) {
+      for (const [eventKey, value] of forecast) {
+        writes.push({
+          op: 'rsvp.import',
+          key: null,
+          input: { value: answers[value] },
+          refs: { orgPersonId, eventId: required(events.get(eventKey)).key },
+        });
+      }
+      for (const [eventKey, value] of attendance) {
+        const event = required(events.get(eventKey));
+        if (event.isCancelled || !event.tracksAttendance) {
+          if (event.isCancelled) counts.cancelled++;
+          else counts.untracked++;
+          continue;
+        }
+        const name =
+          value === '0.5'
+            ? map[value][
+                compareDecimals(event.weight, '1') > 0 ? 'weighted' : 'normal'
+              ]
+            : map[value];
+        writes.push({
+          op: 'attendance.import',
+          key: null,
+          input: {},
+          refs: {
+            orgPersonId,
+            eventId: event.key,
+            attendanceValueDefId: valueKey(name),
+          },
+        });
+      }
+    }
+    input.decide(skipped, {
+      subjectKey: subjectKey(cg.id, skipped.kind, 'default'),
+      subject: counts,
+      proposal: counts,
+      defaultValue: counts,
+      blocking: false,
+      sortKey: 'default',
+    });
+    return Promise.resolve({ writes });
+  },
+});

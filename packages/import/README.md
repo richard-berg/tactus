@@ -117,7 +117,7 @@ Only labels and flags, approved dates, names and enumerated choices enter these 
 
 ## Schedule
 
-Register `[...peopleStages, scheduleStage]` with the API and worker and `[...peopleWriters, ...scheduleWriters]` with the worker. The schedule uses the reviewed seasons and default ensemble from `structure`. Downstream stages read `prior<ScheduleResult>('schedule')`. Its `events` map holds the CG record, external keys, approved role, timing and weight override by event key. `productionOf(eventKey)` and `cycleFor(boardId, columnId)` return the included production's external key or `undefined`.
+Register `[...peopleStages, scheduleStage]` with the API and worker and `[...peopleWriters, ...scheduleWriters]` with the worker. The schedule uses the reviewed seasons and default ensemble from `structure`. Downstream stages read `prior<ScheduleResult>('schedule')`. Its `events` map holds the CG record, external keys, approved role, timing, tracking flag, effective weight and weight override by event key. `productionOf(eventKey)` and `cycleFor(boardId, columnId)` return the included production's external key or `undefined`.
 
 | Source and default | Review kind | Administrator choices |
 | --- | --- | --- |
@@ -133,6 +133,23 @@ The mapper converts local wall times to instants in the org's IANA time zone. Ex
 Each production starts confirmed. The writer completes it in the same transaction if every assigned event has ended by the stored import instant. A final date without a timed performance stays current through the full local day. An overnight performance keeps its start date for placement and stays current until its end instant. Replay can advance an existing production but never reopens it. The product derives its span from the imported events.
 
 Bindings use `cg.event_type/<typeId>`, `monday.cycle/<boardId>/<columnId>` or `cg.production/<first performance eventKey>`, and `cg.event/<eventKey>`. Type decisions depend on the CG name, production decisions on the source title and performance dates, and weight rules on the preset. Adding a rehearsal leaves those choices intact.
+
+## Rosters, RSVPs and attendance
+
+For both mappings use `[...peopleStages, scheduleStage, rostersStage, attendanceStage]` and register `[...peopleWriters, ...scheduleWriters, ...rosterWriters, ...attendanceWriters]` in the worker. The six review contracts in `src/mapping/attendance-reviews.ts` depend only on domain schemas and Zod. The roster stage resolves grid rows once, so assigning a row affects both date overrides and the attendance stage.
+
+| Source and default | Review kind | Administrator choices |
+| --- | --- | --- |
+| Monday cycle labels Yes and Partial mean on roster, Maybe means candidate and No means off roster. Use the latest board's colors and order, falling back to the synthetic palette when a color is absent. | `rosters.status_label` | Choose a state name, category and color, or ignore the label. Every unknown label blocks until answered. Duplicate target names and merged rows with contradictory states reopen for review. |
+| A Partial singer's forecast of 0 for a performance in that production makes them off roster for that date only. | `rosters.partial_override` | Disable the rule or select a different source label mapped to an on-roster state. |
+| CG forecast 1, 0.5, 0 and v mean yes, maybe, no and virtual. Blanks and leave, invitation and application codes give no RSVP. | `rsvp.values` | Map each of the four codes. Only an explicit mapping to partial enables Partial RSVPs. |
+| CG attendance 1 and 0 mean Present and Absent. Generic maps 0.5 to Partial. Cantori maps 0.5 to Late for normal events and Partial when the reviewed effective weight exceeds 1. Both have credit 0.5. Only Late is flagged in debriefs. | `attendance.values` | Edit value definitions and the normal and weighted mappings. Names must be unique and every target must exist. |
+| Ambiguous and unmatched grid rows are dropped. A personal proposal lists the row name, cell count and accepted clusters matching its normalized name. | `attendance.unresolved_row` | Explicitly assign a cluster or drop the row. Suggestions never assign a person. A skipped cluster contributes no cells. |
+| Attendance marks on cancelled or untracked events are omitted before commit. | `attendance.skipped` | Read-only counts by reason. A cancelled event counts once even if its type also ignores attendance. |
+
+Each nonblank, accepted Monday status opens one entry at the reviewed season's local start with no end. CG-only productions have no inferred entries. External keys use `monday.status_label` for states, `import.fact` with the person and production or event for roster facts, and `import.attendance_value` for value names. Label and row decisions use their source text as the fingerprint input. The value maps use the profile preset. Personal row names stay out of writes and diagnostics.
+
+Cantori sets absence rounding to `floor`, initializes an empty leave setting to Excused (excluded from scoring) and installs `ATTENDANCE_POLICY_PRESETS.cantori` only when the default ensemble has no policy. The settings and policy keys are `import.org_settings/default` and `import.attendance_policy/default`. RSVP and attendance writes use the natural person and event key and create no external references. Member and admin answers survive imports. Imported answers remain visible at every instant. Imported marks use the event's end, subject to the attendance operation's clamp at the command time.
 
 ## Run lifecycle
 

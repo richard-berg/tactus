@@ -6,6 +6,7 @@ import { CommandForbidden, CommandNotFound } from '../errors.ts';
 import { tenantOf } from '../people/profile.ts';
 
 type HistoryTable =
+  | typeof schema.rosterEntry
   | typeof schema.sectionAssignment
   | typeof schema.groupMembership
   | typeof schema.positionHolder;

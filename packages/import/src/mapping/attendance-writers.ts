@@ -1,0 +1,237 @@
+import {
+  CommandNotFound,
+  configureAttendancePolicy,
+  createAttendanceValueDef,
+  createRosterStateDef,
+  importAttendance,
+  importRsvp,
+  recordRosterHistory,
+  setRosterEventOverride,
+  tenantOf,
+  updateAttendanceValueDef,
+  updateOrgSettings,
+  updateRosterStateDef,
+  type CommandTx,
+  type WriteOutcome,
+} from '@tactus/commands';
+import { getAttendancePolicy, getOrgSettings, schema } from '@tactus/db';
+import {
+  ATTENDANCE_POLICY_PRESETS,
+  CreateAttendanceValueDefInput,
+  CreateRosterStateDefInput,
+  RecordAttendanceInput,
+  RecordRsvpInput,
+  SetRosterStateInput,
+} from '@tactus/domain';
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { defineWriter, type EntityWriter } from '../framework/index.ts';
+import { history, recorded, resolve, updated } from './writers.ts';
+
+const { attendance, ensemble, orgSettings, rosterEventOverride, rsvp } = schema;
+const entryRefs = SetRosterStateInput.omit({ at: true })
+  .extend({ rosterStateDefId: z.uuid() })
+  .strict();
+const personEvent = RecordRsvpInput.pick({
+  orgPersonId: true,
+  eventId: true,
+}).strict();
+const markRefs = RecordAttendanceInput.pick({
+  orgPersonId: true,
+  eventId: true,
+  attendanceValueDefId: true,
+}).strict();
+
+function cell(
+  table: typeof attendance | typeof rsvp | typeof rosterEventOverride,
+  orgId: string,
+  ids: z.infer<typeof personEvent>,
+) {
+  return and(
+    eq(table.orgId, orgId),
+    eq(table.orgPersonId, ids.orgPersonId),
+    eq(table.eventId, ids.eventId),
+  );
+}
+
+export const rosterWriters: readonly EntityWriter<unknown>[] = [
+  defineWriter({
+    op: 'roster_state_def.upsert',
+    entityType: 'roster_state_def',
+    input: CreateRosterStateDefInput.strict(),
+    async write(tx, ctx, { input, existingId }) {
+      if (existingId)
+        return updated(
+          existingId,
+          await updateRosterStateDef(tx, ctx, {
+            rosterStateDefId: existingId,
+            ...input,
+          }),
+        );
+      const { rosterStateDefId } = await createRosterStateDef(tx, ctx, input);
+      return { id: rosterStateDefId, outcome: 'created' };
+    },
+  }),
+  defineWriter({
+    op: 'roster_entry.record',
+    entityType: 'roster_entry',
+    input: history,
+    async write(tx, ctx, { input, refs, existingId }) {
+      const result = await recordRosterHistory(tx, ctx, {
+        ...resolve(entryRefs, refs),
+        ...input,
+        existingId,
+      });
+      return recorded(result.rosterEntryId, existingId, result.unchanged);
+    },
+  }),
+  defineWriter({
+    op: 'roster_override.upsert',
+    entityType: 'roster_event_override',
+    input: z.strictObject({ category: z.literal('off_roster') }),
+    async write(tx, ctx, { input, refs, existingId }) {
+      const ids = resolve(personEvent, refs);
+      const { changed } = await setRosterEventOverride(tx, ctx, {
+        ...ids,
+        ...input,
+      });
+      const [row] = await tx
+        .select({ id: rosterEventOverride.id })
+        .from(rosterEventOverride)
+        .where(cell(rosterEventOverride, tenantOf(ctx), ids));
+      if (!row) throw new CommandNotFound();
+      return recorded(row.id, existingId, changed ? undefined : true);
+    },
+  }),
+];
+
+const settingsRefs = z.strictObject({
+  leaveAttendanceValueId: z.uuid().optional(),
+});
+const policyRefs = z.strictObject({ ensembleId: z.uuid() });
+
+// The command owns arbitration. The worker only translates its outcome into
+// import counts and obtains the row ID required by the batch writer contract.
+async function result(
+  tx: CommandTx,
+  table: typeof rsvp | typeof attendance,
+  where: ReturnType<typeof cell>,
+  existingId: string | undefined,
+  outcome: WriteOutcome,
+) {
+  const [row] = await tx.select({ id: table.id }).from(table).where(where);
+  if (!row) throw new CommandNotFound();
+  return recorded(row.id, existingId, outcome === 'applied' ? undefined : true);
+}
+
+export const attendanceWriters: readonly EntityWriter<unknown>[] = [
+  defineWriter({
+    op: 'attendance_value_def.upsert',
+    entityType: 'attendance_value_def',
+    input: CreateAttendanceValueDefInput.strict(),
+    async write(tx, ctx, { input, existingId }) {
+      if (existingId)
+        return updated(
+          existingId,
+          await updateAttendanceValueDef(tx, ctx, {
+            attendanceValueDefId: existingId,
+            ...input,
+          }),
+        );
+      const { attendanceValueDefId } = await createAttendanceValueDef(
+        tx,
+        ctx,
+        input,
+      );
+      return { id: attendanceValueDefId, outcome: 'created' };
+    },
+  }),
+  defineWriter({
+    op: 'org_settings.import',
+    entityType: 'org_settings',
+    input: z.strictObject({
+      rsvpPartialEnabled: z.literal(true).optional(),
+      absenceRounding: z.literal('floor').optional(),
+    }),
+    async write(tx, ctx, { input, refs }) {
+      const id = tenantOf(ctx);
+      const { leaveAttendanceValueId } = resolve(settingsRefs, refs);
+      if (leaveAttendanceValueId) {
+        // Hold the settings row from the empty-value check through the update.
+        await tx
+          .select({ id: orgSettings.id })
+          .from(orgSettings)
+          .where(eq(orgSettings.orgId, id))
+          .for('no key update');
+        if (!(await getOrgSettings(tx)).leaveAttendanceValueId)
+          return updated(
+            id,
+            await updateOrgSettings(tx, ctx, {
+              ...input,
+              leaveAttendanceValueId,
+            }),
+          );
+      }
+      return updated(id, await updateOrgSettings(tx, ctx, input));
+    },
+  }),
+  defineWriter({
+    op: 'attendance_policy.import',
+    entityType: 'attendance_policy',
+    input: z.strictObject({ preset: z.literal('cantori') }),
+    async write(tx, ctx, { input, refs }) {
+      const { ensembleId } = resolve(policyRefs, refs);
+      // Take the same lock as configureAttendancePolicy before testing for absence.
+      const [found] = await tx
+        .select({ id: ensemble.id })
+        .from(ensemble)
+        .where(
+          and(eq(ensemble.orgId, tenantOf(ctx)), eq(ensemble.id, ensembleId)),
+        )
+        .for('no key update');
+      if (!found) throw new CommandNotFound();
+      const policy = await getAttendancePolicy(tx, ensembleId);
+      if (policy) return { id: policy.id, outcome: 'unchanged' };
+      const { ladderId } = await configureAttendancePolicy(tx, ctx, {
+        ensembleId,
+        ...ATTENDANCE_POLICY_PRESETS[input.preset],
+      });
+      return { id: ladderId, outcome: 'created' };
+    },
+  }),
+  defineWriter({
+    op: 'rsvp.import',
+    entityType: 'rsvp',
+    natural: true,
+    input: RecordRsvpInput.pick({ value: true }).strict(),
+    async write(tx, ctx, { input, refs }) {
+      const ids = resolve(personEvent, refs);
+      const where = cell(rsvp, tenantOf(ctx), ids);
+      const [current] = await tx
+        .select({ id: rsvp.id, source: rsvp.source, value: rsvp.value })
+        .from(rsvp)
+        .where(where);
+      // Retrying a prior batch must not move the original import instant.
+      if (current?.source === 'import' && current.value === input.value)
+        return { id: current.id, outcome: 'unchanged' };
+      const { outcome } = await importRsvp(tx, ctx, { ...ids, ...input });
+      return result(tx, rsvp, where, current?.id, outcome);
+    },
+  }),
+  defineWriter({
+    op: 'attendance.import',
+    entityType: 'attendance',
+    natural: true,
+    input: z.strictObject({}),
+    async write(tx, ctx, { refs }) {
+      const ids = resolve(markRefs, refs);
+      const where = cell(attendance, tenantOf(ctx), ids);
+      const [current] = await tx
+        .select({ id: attendance.id })
+        .from(attendance)
+        .where(where);
+      const { outcome } = await importAttendance(tx, ctx, ids);
+      return result(tx, attendance, where, current?.id, outcome);
+    },
+  }),
+];

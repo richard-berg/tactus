@@ -54,7 +54,7 @@ const validDuring = z
     ({ from, to }) => to === null || Temporal.Instant.compare(from, to) < 0,
   );
 
-const history = z.strictObject({ validDuring });
+export const history = z.strictObject({ validDuring });
 const person = { orgPersonId: z.uuid() };
 const ensemble = { ensembleId: z.uuid() };
 const sectionRefs = z.strictObject({
@@ -79,7 +79,7 @@ export function resolve<T>(
   return parsed.data;
 }
 
-function recorded(
+export function recorded(
   id: string,
   existingId: string | undefined,
   unchanged?: true,

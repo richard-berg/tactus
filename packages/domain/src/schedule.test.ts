@@ -4,6 +4,7 @@ import {
   allDayRange,
   CreateEventInput,
   effectiveInvitationMode,
+  effectiveWeight,
   EventTiming,
   INVITATION_MODES,
   PRODUCTION_CREATE_STATES,
@@ -83,6 +84,18 @@ describe('invariant 7: productionTransition()', () => {
         expect(PRODUCTION_CREATE_STATES).toContain(to);
       }
     }
+  });
+});
+
+describe('effectiveWeight()', () => {
+  test.each([
+    [null, '1.25'],
+    ['0.00', '0.00'],
+    ['2.00', '2.00'],
+  ])('override %s gives %s', (weightOverride, expected) => {
+    expect(effectiveWeight({ weightOverride }, { defaultWeight: '1.25' })).toBe(
+      expected,
+    );
   });
 });
 

@@ -3,6 +3,7 @@ import {
   ChoirGeniusEventType,
   ChoirGeniusRecords,
   CreateEventTypeInput,
+  effectiveWeight,
   EventTitle,
   EventTypeName,
   PROFILE_PRESETS,
@@ -78,7 +79,12 @@ function mapTypes(
 ) {
   const types = new Map<
     string,
-    { key: ExternalKey; productionRole: ProductionRole }
+    {
+      key: ExternalKey;
+      productionRole: ProductionRole;
+      tracksAttendance: boolean;
+      defaultWeight: string;
+    }
   >();
   const rows = [...names.keys()].sort().map((typeId) => {
     const name = required(names.get(typeId));
@@ -140,7 +146,12 @@ function mapTypes(
       reopen,
       sortKey: typeId,
     });
-    types.set(typeId, { key, productionRole });
+    types.set(typeId, {
+      key,
+      productionRole,
+      tracksAttendance: fields.tracksAttendance,
+      defaultWeight: fields.defaultWeight,
+    });
     writes.push({
       op: 'event_type.upsert',
       key,
@@ -176,6 +187,10 @@ export interface MappedEvent extends ChoirGeniusEvent {
   productionRole: ProductionRole;
   timing: EventTiming;
   weightOverride: string | null;
+  weight: string;
+  tracksAttendance: boolean;
+  /** Effective status for attendance. Leave the source flag alone on schedule writes. */
+  isCancelled: boolean;
 }
 
 export interface ScheduleResult {
@@ -237,16 +252,22 @@ async function mapEvents(
     const { eventKey, typeId, title } = event;
     if (events.has(eventKey) || !EventTitle.safeParse(title).success)
       throw new ImportError('unexpected_response');
-    const { key: eventTypeKey, productionRole } = required(types.get(typeId));
+    const type = required(types.get(typeId));
     const lower = title.toLowerCase();
+    const weightOverride =
+      overrides.find(({ text }) => lower.includes(text))?.weight ?? null;
+    const key = { sourceId, type: 'cg.event', id: eventKey };
     events.set(eventKey, {
       ...event,
-      key: { sourceId, type: 'cg.event', id: eventKey },
-      eventTypeKey,
-      productionRole,
+      key,
+      isCancelled:
+        event.cancelled ?? input.refs.get(key)?.eventCancelled ?? false,
+      eventTypeKey: type.key,
+      productionRole: type.productionRole,
+      tracksAttendance: type.tracksAttendance,
       timing: eventTiming(event, input.org.timeZone),
-      weightOverride:
-        overrides.find(({ text }) => lower.includes(text))?.weight ?? null,
+      weightOverride,
+      weight: effectiveWeight({ weightOverride }, type),
     });
   }
   return events;

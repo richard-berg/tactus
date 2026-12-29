@@ -21,6 +21,9 @@ export {
   type ScheduleResult,
 } from './schedule.ts';
 export { scheduleWriters } from './schedule-writers.ts';
+export { rostersStage } from './rosters.ts';
+export { attendanceStage } from './attendance.ts';
+export { rosterWriters, attendanceWriters } from './attendance-writers.ts';
 
 export const peopleStages: readonly MapStage[] = [
   identityStage(peopleProviders),
