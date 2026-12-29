@@ -1,5 +1,6 @@
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
-import { expect, test } from 'vitest';
+import MarkdownIt from 'markdown-it';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { CATALOGS, projectMergeData } from './catalogs/index.ts';
 import {
   compileSystemTemplate,
@@ -175,6 +176,71 @@ test('nested loops are bounded', async () => {
     renderTemplate(compile(source), data, opts),
   ).rejects.toBeInstanceOf(TemplateRenderError);
 }, 1000);
+
+// Keep CPU scheduling from deciding whether the allocation or time limit wins.
+function freezeRenderTimer() {
+  vi.useFakeTimers({ toFake: ['performance'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+test('Markdown and expanded HTML share the body allocation limit', async () => {
+  freezeRenderTimer();
+  const t = compile(first);
+  const plain = 'a'.repeat(150_000);
+  expect((await renderTemplate(t, person(plain), opts)).html).toBe(
+    '<p>' + plain + '</p>\n',
+  );
+  // Quotes expand to &quot;. Each part fits separately, but the two
+  // strings together exceed the budget even before parser allocations.
+  await expect(
+    renderTemplate(t, person('"'.repeat(150_000)), opts),
+  ).rejects.toMatchObject({ code: 'too_large' });
+});
+
+test.each([
+  ['line indexes', '\n'.repeat(15_000)],
+  ['list tokens', '- Song\n'.repeat(1000)],
+  ['inline tokens', '**Song** '.repeat(1500)],
+])(
+  'Markdown %s count against the budget before HTML serialization',
+  async (_, block) => {
+    freezeRenderTimer();
+    const t = compile(
+      '{% for e in production.events %}' + block + '{% endfor %}',
+    );
+    const events = Array.from({ length: 12 }, () => ({ title: 'Song' }));
+    const render = vi.spyOn(MarkdownIt.Renderer.prototype, 'render');
+    onTestFinished(() => {
+      render.mockRestore();
+    });
+    await expect(
+      renderTemplate(t, { production: { events } }, opts),
+    ).rejects.toMatchObject({ code: 'too_large' });
+    expect(render).not.toHaveBeenCalled();
+  },
+);
+
+test('the body deadline still applies when Markdown finishes rendering HTML', async () => {
+  freezeRenderTimer();
+  const render = vi
+    .spyOn(MarkdownIt.Renderer.prototype, 'render')
+    .mockImplementationOnce(() => {
+      vi.advanceTimersByTime(101);
+      return '<p>Song</p>\n';
+    });
+  onTestFinished(() => {
+    render.mockRestore();
+  });
+  await expect(renderTemplate(compile('Song'), {}, opts)).rejects.toMatchObject(
+    {
+      code: 'too_large',
+      message: 'Template rendering failed',
+    },
+  );
+  expect(render).toHaveBeenCalledOnce();
+});
 
 test('local time respects DST and the optional zone', async () => {
   const t = compile(
@@ -396,6 +462,39 @@ test.each(['url_encode', 'escape'])(
     await expect(result).rejects.toMatchObject({ code: 'too_large' });
   },
 );
+
+test.each([
+  ['upcase', 'ß'],
+  ['downcase', 'İ'],
+  ['capitalize', 'İ'],
+])(
+  'charges Unicode expansion in unused %s assignments',
+  async (filter, letter) => {
+    freezeRenderTimer();
+    // 512,000 input units fit once. Each ß uppercases to SS and each İ
+    // lowercases to i plus a combining dot (except the initial capital).
+    const t = compile(
+      ('{% assign unused = recipient.first_name | ' + filter + ' %}').repeat(
+        32,
+      ),
+    );
+    expect(
+      (await renderTemplate(t, person('a'.repeat(16_000)), opts)).text,
+    ).toBe('');
+    await expect(
+      renderTemplate(t, person(letter.repeat(16_000)), opts),
+    ).rejects.toMatchObject({ code: 'too_large' });
+  },
+);
+
+test('Unicode casing sees the whole text of a mapped list', async () => {
+  const t = compile("{{ production.events | map:'title' | downcase }}");
+  const events = [{ title: 'ΟΣ' }, { title: 'ΟΣ' }];
+  // Only the last sigma is at the end of the joined word.
+  expect((await renderTemplate(t, { production: { events } }, opts)).text).toBe(
+    'οσος',
+  );
+});
 
 test('URL encoding keeps UTF-8 characters across chunk boundaries and uses plus for spaces', async () => {
   const value = 'a'.repeat(4095) + '🎵 %';
