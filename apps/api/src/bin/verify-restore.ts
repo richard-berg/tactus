@@ -21,6 +21,7 @@ import {
 } from '@tactus/observability';
 import { getTableName } from 'drizzle-orm';
 import { escapeIdentifier, type Client, type ClientBase } from 'pg';
+import { z } from 'zod';
 import { databaseConnector, readDatabaseUrl } from './database.ts';
 
 interface Verification {
@@ -47,20 +48,26 @@ interface Table {
   unsupported: boolean;
 }
 
+// ONLY counts one physical table. A child outside public could otherwise
+// disappear from the comparison. The journal must also stand alone.
+const ordinaryTable = `c.relkind = 'r' and not c.relispartition and not exists (
+  select from pg_inherits i where i.inhparent = c.oid or i.inhrelid = c.oid
+)`;
+
 async function inventory(client: ClientBase) {
   // Match checkRlsCoverage's org_id convention, including on older schemas.
   // A restrictive policy can hide rows even with the correct tenant policy.
   // Compare audit counts last so an audited deletion reports the affected table.
   const { rows } = await client.query<Table>(
-    `select c.relname as name, c.relrowsecurity as rls,
+    `select c.relname as name, c.relrowsecurity or c.relforcerowsecurity as rls,
        exists (select from pg_attribute a where a.attrelid = c.oid
                and a.attname = $1 and a.attnum > 0 and not a.attisdropped) as tenant,
-       c.relkind = 'f' or exists (
+       not (${ordinaryTable}) or exists (
          select from pg_policy p where p.polrelid = c.oid
            and not p.polpermissive and p.polcmd in ('*', 'r')
        ) as unsupported
      from pg_class c join pg_namespace n on n.oid = c.relnamespace
-     where n.nspname = 'public' and c.relkind in ('r', 'p', 'f')
+     where n.nspname = 'public' and (c.relkind in ('r', 'p', 'f') or c.relname = 'org')
      order by c.relname = any($2::name[]), c.relname collate "C"`,
     [ORG_ID, Object.values(AUDIT_TABLES)],
   );
@@ -68,6 +75,14 @@ async function inventory(client: ClientBase) {
 }
 
 async function journal(client: ClientBase) {
+  // checkRlsCoverage only inspects public tenant tables. Validate visibility
+  // before reading the journal, including in schema-only mode.
+  const visible = await client.query(
+    `select 1 from pg_class c
+     where c.oid = to_regclass('drizzle.__drizzle_migrations')
+       and ${ordinaryTable} and not c.relrowsecurity and not c.relforcerowsecurity`,
+  );
+  if (!visible.rowCount) return undefined;
   return (
     await client.query<{ hash: string; created_at: string }>(
       'select hash, created_at from drizzle.__drizzle_migrations order by created_at, hash collate "C"',
@@ -150,6 +165,11 @@ async function compare(
 
   const before = await journal(source);
   const after = await journal(restored);
+  if (!before || !after)
+    return {
+      failure: 'restore migration journal check failed' as const,
+      fields: { source: before ? 0 : 1, restored: after ? 0 : 1 },
+    };
   if (!isDeepStrictEqual(before, after))
     return mismatch(
       'drizzle.__drizzle_migrations',
@@ -181,6 +201,17 @@ async function compare(
   const otherIds = hasOrg ? await orgIds(restored) : [];
   if (!isDeepStrictEqual(ids, otherIds))
     return mismatch('org', ids.length, otherIds.length);
+  // An existing but empty root gives us no tenant context in which to
+  // verify any rows. Only databases predating org can skip these counts.
+  if (
+    hasOrg &&
+    (!z.array(z.uuid()).min(1).safeParse(ids).success ||
+      new Set(ids).size !== ids.length)
+  )
+    return {
+      failure: 'restore org enumeration failed' as const,
+      fields: { source: ids.length, restored: otherIds.length },
+    };
 
   const requestId = uuidv7(clock);
   let rows = 0;
@@ -210,9 +241,7 @@ async function compare(
       if (!Number.isSafeInteger(rows)) throw new Error('invalid row total');
     }
   }
-  const skipped = ids.length
-    ? 0
-    : tables.filter((table) => table.tenant).length;
+  const skipped = hasOrg ? 0 : tables.filter((table) => table.tenant).length;
   return { tables: tables.length - skipped, rows, skipped };
 }
 

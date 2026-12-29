@@ -130,6 +130,90 @@ for (const [change, sql, value, extra] of [
 }
 
 restoreTest(
+  'rejects a journal that hides an extra migration under FORCE on either side, even in schema-only mode',
+  async ({ pair }) => {
+    const { source, restored } = pair;
+    await restored.query(
+      'insert into drizzle.__drizzle_migrations (hash, created_at) values ($1, 1)',
+      [secret],
+    );
+    await restored.query(
+      'alter table drizzle.__drizzle_migrations enable row level security',
+    );
+    await restored.query(
+      'alter table drizzle.__drizzle_migrations force row level security',
+    );
+    await restored.query(
+      'create policy hide_extra on drizzle.__drizzle_migrations for select using (created_at <> 1)',
+    );
+    const visible =
+      'select hash, created_at from drizzle.__drizzle_migrations order by id';
+    expect((await restored.query(visible)).rows).toEqual(
+      (await source.query(visible)).rows,
+    );
+    const msg = 'restore migration journal check failed';
+    expect(await verify(pair, 1, true)).toMatchObject([
+      { msg, source: 0, restored: 1 },
+    ]);
+    expect(
+      await verify({ source: restored, restored: source }, 1, true),
+    ).toMatchObject([{ msg, source: 1, restored: 0 }]);
+  },
+);
+
+restoreTest(
+  'rejects a view that returns the same migration rows',
+  async ({ pair }) => {
+    await pair.restored.query(
+      'alter table drizzle.__drizzle_migrations rename to original',
+    );
+    await pair.restored.query(
+      'create view drizzle.__drizzle_migrations as select * from drizzle.original',
+    );
+    expect(await verify(pair, 1, true)).toMatchObject([
+      { msg: 'restore migration journal check failed', source: 0, restored: 1 },
+    ]);
+  },
+);
+
+restoreTest(
+  'rejects a public parent with rows inherited from outside the public inventory',
+  async ({ pair }) => {
+    await pair.restored.query(
+      'create table drizzle.child () inherits (public.synthetic_person)',
+    );
+    await pair.restored.query(
+      'insert into drizzle.child (id, display_name) values ($1, $2)',
+      ['01920000-0000-7000-8000-000000007f02', 'Synthetic Three'],
+    );
+    expect(await verify(pair, 1)).toMatchObject([
+      { msg: 'restore table inventory failed' },
+    ]);
+  },
+);
+
+restoreTest(
+  'refuses partitioned tables even if their public names and audit coverage match',
+  async ({ pair }) => {
+    await pair.restored.query(
+      'alter table public.synthetic_person set schema drizzle',
+    );
+    await pair.restored.query(
+      'create table public.synthetic_person (like drizzle.synthetic_person) partition by hash (id)',
+    );
+    await pair.restored.query(
+      'create trigger audit after insert or update or delete on public.synthetic_person for each row execute function public.tactus_audit()',
+    );
+    await pair.restored.query(
+      'create trigger audit_no_truncate before truncate on public.synthetic_person execute function public.tactus_audit_immutable()',
+    );
+    expect(await verify(pair, 1, true)).toMatchObject([
+      { msg: 'restore table inventory failed' },
+    ]);
+  },
+);
+
+restoreTest(
   'reports the missing global row before the resulting audit difference',
   async ({ pair }) => {
     await withNow(pair.restored, () =>

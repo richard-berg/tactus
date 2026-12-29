@@ -125,13 +125,11 @@ test('omits connection errors even when they include a password and URL', async 
 });
 
 dbTest(
-  'CLI reports skipped tenant tables without org and accepts only --schema-only to omit all counts',
+  'CLI refuses empty org, skips tenants only without org and omits all counts with --schema-only',
   async ({ fileDb, freshDb, tactusTestDb }) => {
     const source = await fileDb.migrator();
     const restored = await freshDb.migrator();
     for (const client of [source, restored]) {
-      // Exercise the pre-#30 case without touching the committed migrations.
-      await client.query('alter table org rename to legacy_root');
       await createSyntheticTables(client);
       await seedSyntheticRows(client);
     }
@@ -167,6 +165,17 @@ dbTest(
 
     const all = Object.values({ ...schema, ...syntheticSchema });
     const skipped = all.filter((table) => tableKind(table) === 'tenant').length;
+    // These tenant rows are invisible without a matching global org ID.
+    await expect(run()).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining(
+        'restore org enumeration failed',
+      ) as unknown,
+      stderr: '',
+    });
+    // Exercise the pre-#30 case without touching the committed migrations.
+    for (const client of [source, restored])
+      await client.query('alter table org rename to legacy_root');
     expect(await run()).toMatchObject({
       msg: 'restore verified',
       tables: all.length - skipped,
