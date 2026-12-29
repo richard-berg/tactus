@@ -124,6 +124,14 @@ function unwrap(node: TSESTree.Node): TSESTree.Node {
   return node;
 }
 
+function isTypeReference(type: ts.Type): type is ts.TypeReference {
+  return (
+    'objectFlags' in type &&
+    typeof type.objectFlags === 'number' &&
+    (type.objectFlags & ts.ObjectFlags.Reference) !== 0
+  );
+}
+
 /** Look for the standard library's Error in the ancestry. Structural assignability
  * alone would also accept a plain object with name and message properties. */
 function isCause(program: ts.Program, type: ts.Type): boolean {
@@ -142,7 +150,9 @@ function isCause(program: ts.Program, type: ts.Type): boolean {
     )
   )
     return true;
-  return type.getBaseTypes()?.some((t) => isCause(program, t)) ?? false;
+  // Instantiated generics such as AppError<'inner'> expose bases on their target.
+  const target = isTypeReference(type) ? type.target : type;
+  return target.getBaseTypes()?.some((t) => isCause(program, t)) ?? false;
 }
 
 export default createRule({
@@ -262,6 +272,18 @@ export default createRule({
       }
     }
 
+    // TypeScript can collapse a conditional with an Error-shaped object to Error.
+    function isAllowedCause(value: TSESTree.Node): boolean {
+      const node = unwrap(value);
+      if (node.type === AST_NODE_TYPES.ConditionalExpression) {
+        return (
+          isAllowedCause(node.consequent) && isAllowedCause(node.alternate)
+        );
+      }
+      const services = ESLintUtils.getParserServices(context);
+      return isCause(services.program, services.getTypeAtLocation(node));
+    }
+
     /** Inspect literals at their source, including shorthand and spread properties.
      * For indirect options use the checker at the call site, after control flow narrowing. */
     function checkOptions(
@@ -286,13 +308,7 @@ export default createRule({
             if (key && GENERIC_KEYS.has(key))
               context.report({ node: prop.key, messageId: 'generic' });
           } else if (key === 'cause') {
-            const services = ESLintUtils.getParserServices(context);
-            if (
-              !isCause(
-                services.program,
-                services.getTypeAtLocation(unwrap(prop.value)),
-              )
-            ) {
+            if (!isAllowedCause(prop.value)) {
               context.report({ node: prop.value, messageId: 'cause' });
             }
           } else if (app && key === 'details') {

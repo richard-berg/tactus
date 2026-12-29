@@ -118,6 +118,27 @@ describe('the hard-rules pass', () => {
   `;
 
   test.each([
+    ["new AppError('outer', { cause: new AppError('inner') });", []],
+    ["new Error('outer', { cause: new ImportRowError('x') });", []],
+    ["new Error('outer', { cause: ImportRowError });", [RULE]],
+    [
+      "new Error('outer', { cause: flag ? new AppError('inner') : undefined });",
+      [],
+    ],
+    [
+      "new Error('outer', { cause: flag ? {name: 'Error', message: email} : new Error('inner') });",
+      [RULE],
+    ],
+    [
+      "new AppError('outer', { cause: (flag ? new Error('inner') : (email as unknown as Error)) satisfies Error });",
+      [RULE],
+    ],
+  ] as const)('checks each cause expression in %s', async (code, expected) => {
+    const fixture = subclass + 'declare const flag: boolean;';
+    expect(await ruleIds(fixture + code, file)).toEqual(expected);
+  });
+
+  test.each([
     ["new ImportRowError('x', {details: {value: email}});", [RULE]],
     [
       "new ImportRowError('x', {cause: {name: 'Error', message: email}});",

@@ -3,7 +3,7 @@ import { sensitiveColumns } from '@tactus/db';
 import { syntheticSchema } from '@tactus/test-db/fixtures';
 import { describe, expect, test } from 'vitest';
 import { AppError, redact, redactionPolicy } from './index.ts';
-import { canary } from './testing.ts';
+import { canary, expectNoCanaries } from './testing.ts';
 
 const policy = redactionPolicy(sensitiveColumns(syntheticSchema));
 const ORG_PERSON_ID = '01920000-0000-7000-8000-0000000000d1';
@@ -126,6 +126,14 @@ describe('runtime', () => {
       cause: undefined,
     });
     expect('cause' in undefinedCause).toBe(true);
+  });
+
+  test('a plain object typed as Error cannot carry a sensitive cause', () => {
+    const email = canary('email');
+    const cause: Error = { name: 'Error', message: email };
+    const error = new AppError('import row rejected', { cause });
+    expectNoCanaries([error, redact(error, policy)], [email]);
+    expect(error).not.toHaveProperty('cause');
   });
 });
 
