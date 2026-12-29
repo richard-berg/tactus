@@ -78,7 +78,7 @@ export const unresolvedRow = {
   kind: 'attendance.unresolved_row',
   proposal: z.strictObject({
     rowName: ChoirGeniusGridRow.shape.rowName,
-    resolution: z.enum(['ambiguous', 'no_account']),
+    resolution: ChoirGeniusGridRow.shape.resolution,
     cellCount: z.int().nonnegative(),
     matches: z.array(
       z.strictObject({ clusterKey: ExternalKey, displayName: z.string() }),

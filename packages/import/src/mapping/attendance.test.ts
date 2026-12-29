@@ -643,3 +643,271 @@ dbTest(
     });
   },
 );
+
+type Cell = '1' | '0';
+async function gridSnapshot(
+  f: Fixture,
+  rows: { forecast: Cell; mark: Cell }[],
+  ambiguous = false,
+) {
+  const writer = f.snapshot.writer(f.cgId, ChoirGeniusRecords);
+  const date = '2026-10-31';
+  for (const [i, name] of ['Rehearsal', 'Social Event'].entries()) {
+    await writer.write('choirgenius.event_type', {
+      typeId: String(i + 1),
+      name,
+    });
+  }
+  for (const eventKey of ['1', '2', '3']) {
+    await writer.write('choirgenius.event', {
+      eventKey,
+      typeId: eventKey === '3' ? '2' : '1',
+      title: 'Event ' + eventKey,
+      date,
+      derived: false,
+      cancelled: eventKey === '2',
+      startsAt: date + 'T13:00:00',
+      endsAt: date + 'T16:00:00',
+    });
+  }
+  for (const [index, { forecast, mark }] of rows.entries()) {
+    const accountId = String(index + 1);
+    const rowName = ambiguous ? 'Shared Name' : 'Singer ' + accountId;
+    const row = {
+      rowKey: fingerprint(rowName),
+      ...(!ambiguous && { accountId }),
+    };
+    await writer.write('choirgenius.account', {
+      accountId,
+      displayName: rowName,
+      emails: ['shared@example.test'],
+      phones: [],
+      roles: [],
+      labels: [],
+      subgroups: [],
+    });
+    // The connector gives two people sharing a display name the same rowKey.
+    if (!ambiguous || index === 0)
+      await writer.write('choirgenius.grid_row', {
+        ...row,
+        rowName,
+        resolution: ambiguous ? 'ambiguous' : 'resolved',
+      });
+    await writer.write('choirgenius.forecast', {
+      ...row,
+      eventKey: '1',
+      value: forecast,
+    });
+    await writer.write('choirgenius.attendance', {
+      ...row,
+      eventKey: '1',
+      value: mark,
+    });
+    for (const eventKey of ['2', '3']) {
+      await writer.write('choirgenius.attendance', {
+        ...row,
+        eventKey,
+        value: index ? '0' : '1',
+      });
+    }
+  }
+  await writer.close();
+}
+
+dbTest(
+  'merged accounts expose conflicting forecasts and marks for review, ignoring untracked and cancelled marks',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, mapping);
+    const first = { forecast: '1', mark: '1' } as const;
+    await gridSnapshot(f, [first, first]);
+    await f.map();
+    const item = async (kind: string) =>
+      required((await f.items()).find((i) => i.kind === kind));
+    await f.review();
+    await f.save([
+      { reviewItemId: (await item('identity.shared_email')).id, value: 'same' },
+    ]);
+    await f.map();
+    await f.review();
+    const keys = ['1', '2'].map((id) => ({
+      sourceId: f.cgId,
+      type: 'cg.account',
+      id,
+    }));
+    await f.save([
+      { reviewItemId: (await item('identity.partition')).id, value: [keys] },
+    ]);
+    const consistent = await f.map();
+    expect(
+      consistent.counts.reviews['attendance.unresolved_row'],
+    ).toBeUndefined();
+    expect((await review(f, 'attendance.skipped')).proposal).toEqual({
+      cancelled: 2,
+      untracked: 2,
+    });
+    expect(
+      consistent.writes.filter((w) => w.op === 'attendance.import'),
+    ).toHaveLength(1);
+    expect(
+      consistent.writes.filter((w) => w.op === 'rsvp.import'),
+    ).toHaveLength(1);
+
+    for (const second of [
+      { forecast: '0', mark: '1' },
+      { forecast: '1', mark: '0' },
+    ] as const) {
+      await gridSnapshot(f, [first, second]);
+      const blocked = await f.map();
+      expect(blocked.counts.reviews['attendance.unresolved_row']?.pending).toBe(
+        2,
+      );
+      expect(blocked.writes.filter((w) => w.key === null)).toEqual([]);
+      await expect(f.commit(blocked)).rejects.toMatchObject({
+        code: 'commit_conflict',
+      });
+    }
+    const conflicts = (await f.items()).filter(
+      (r) => r.kind === 'attendance.unresolved_row',
+    );
+    for (const row of conflicts) {
+      expect(row).toMatchObject({
+        blocking: true,
+        proposal: { conflict: true, resolution: 'resolved' },
+      });
+    }
+    await f.review();
+    const keep = { action: 'assign', clusterKey: required(keys[0]) };
+    await f.save(
+      conflicts.map(({ id }) => ({ reviewItemId: id, value: keep })),
+    );
+    expect(
+      (await f.map()).counts.reviews['attendance.unresolved_row']?.pending,
+    ).toBe(2);
+    await f.review();
+    await f.save([
+      {
+        reviewItemId: (
+          await review(f, 'attendance.unresolved_row', fingerprint('Singer 1'))
+        ).id,
+        value: { action: 'drop' },
+      },
+      {
+        reviewItemId: (
+          await review(f, 'attendance.unresolved_row', fingerprint('Singer 2'))
+        ).id,
+        value: keep,
+      },
+    ]);
+    const corrected = await f.map();
+    expect(
+      corrected.writes.filter((w) => w.op === 'attendance.import'),
+    ).toMatchObject([
+      {
+        refs: { orgPersonId: keys[0], attendanceValueDefId: { id: 'Absent' } },
+      },
+    ]);
+    await f.review();
+    await f.beginCommit();
+    expect((await f.commit(corrected)).entities.attendance?.created).toBe(1);
+  },
+);
+
+dbTest(
+  'contradictory cells under one ambiguous row key are reviewable and cannot be guessed on assignment',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, mapping);
+    await gridSnapshot(
+      f,
+      [
+        { forecast: '1', mark: '1' },
+        { forecast: '0', mark: '0' },
+      ],
+      true,
+    );
+    const plan = await f.map();
+    const row = await review(
+      f,
+      'attendance.unresolved_row',
+      fingerprint('Shared Name'),
+    );
+    expect(row).toMatchObject({
+      status: 'defaulted',
+      defaultValue: { action: 'drop' },
+      proposal: { resolution: 'ambiguous', conflict: true, cellCount: 8 },
+    });
+    expect(plan.writes.filter((w) => w.key === null)).toEqual([]);
+    await f.review();
+    await f.save([
+      {
+        reviewItemId: row.id,
+        value: {
+          action: 'assign',
+          clusterKey: { sourceId: f.cgId, type: 'cg.account', id: '1' },
+        },
+      },
+    ]);
+    const invalid = await f.map();
+    expect(invalid.counts.reviews['attendance.unresolved_row']?.pending).toBe(
+      1,
+    );
+    expect(invalid.writes.filter((w) => w.key === null)).toEqual([]);
+    await f.review();
+    await f.save([{ reviewItemId: row.id, value: { action: 'drop' } }]);
+    expect((await f.map()).writes).toEqual(plan.writes);
+  },
+);
+
+dbTest(
+  'retrying the same mark before and after event end preserves its initial clamp and emits only once',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, mapping);
+    await gridSnapshot(f, [{ forecast: '1', mark: '1' }]);
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    const first = Temporal.Instant.from('2026-10-31T18:00:00Z');
+    const now = vi.spyOn(f.clock, 'now').mockReturnValue(first);
+    try {
+      expect((await f.commit(plan)).entities.attendance?.created).toBe(1);
+      for (const minutes of [5, 125]) {
+        now.mockReturnValue(first.add({ minutes }));
+        expect((await f.commit(plan)).entities.attendance).toEqual({
+          created: 0,
+          updated: 0,
+          unchanged: 1,
+        });
+      }
+    } finally {
+      now.mockRestore();
+    }
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    await asTenant(client, ORG_A, async () => {
+      const [mark] = await db
+        .select({ at: attendance.recordedAt, end: event.endsAt })
+        .from(attendance)
+        .innerJoin(
+          event,
+          and(
+            eq(event.orgId, attendance.orgId),
+            eq(event.id, attendance.eventId),
+          ),
+        )
+        .where(eq(attendance.orgId, ORG_A));
+      expect(mark?.end.toString()).toBe('2026-10-31T20:00:00Z');
+      expect(mark?.at.equals(first)).toBe(true);
+      const { domainEvent } = schema;
+      expect(
+        await db
+          .select({ type: domainEvent.type })
+          .from(domainEvent)
+          .where(
+            and(
+              eq(domainEvent.orgId, ORG_A),
+              eq(domainEvent.type, 'attendance.recorded'),
+            ),
+          ),
+      ).toHaveLength(1);
+    });
+  },
+);

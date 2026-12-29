@@ -120,7 +120,14 @@ export const attendanceStage = defineStage({
     const { answers, map, valueKey } = preferences(input, cg.id, writes);
     const counts = { cancelled: 0, untracked: 0 };
 
-    for (const { orgPersonId, forecast, attendance } of grids.values()) {
+    for (const {
+      orgPersonId,
+      forecast,
+      attendance,
+      skipped,
+    } of grids.values()) {
+      counts.cancelled += skipped.cancelled;
+      counts.untracked += skipped.untracked;
       for (const [eventKey, value] of forecast) {
         writes.push({
           op: 'rsvp.import',
@@ -131,11 +138,6 @@ export const attendanceStage = defineStage({
       }
       for (const [eventKey, value] of attendance) {
         const event = required(events.get(eventKey));
-        if (event.isCancelled || !event.tracksAttendance) {
-          if (event.isCancelled) counts.cancelled++;
-          else counts.untracked++;
-          continue;
-        }
         const name =
           value === '0.5'
             ? map[value][

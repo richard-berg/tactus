@@ -227,9 +227,20 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
       const ids = resolve(markRefs, refs);
       const where = cell(attendance, tenantOf(ctx), ids);
       const [current] = await tx
-        .select({ id: attendance.id })
+        .select({
+          id: attendance.id,
+          source: attendance.source,
+          valueId: attendance.attendanceValueDefId,
+        })
         .from(attendance)
         .where(where);
+      // A first write before the event ends was clamped to its command time.
+      // A retry must preserve that instant, even after the event has ended.
+      if (
+        current?.source === 'import' &&
+        current.valueId === ids.attendanceValueDefId
+      )
+        return { id: current.id, outcome: 'unchanged' };
       const { outcome } = await importAttendance(tx, ctx, ids);
       return result(tx, attendance, where, current?.id, outcome);
     },
