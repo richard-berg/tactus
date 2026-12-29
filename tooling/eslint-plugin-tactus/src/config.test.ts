@@ -30,6 +30,9 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
     beforeAll(async () => {
       await offRules('packages/domain/src/index.ts');
       await eslint.lintText('', { filePath: 'packages/audience/src/index.ts' });
+      await eslint.lintText('', {
+        filePath: 'packages/http-guard/src/client.ts',
+      });
     }, 60_000);
 
     test.each([
@@ -63,7 +66,6 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
         false,
       ],
     ])('%s in %s is reported: %s', async (code, filePath, reported) => {
-      // The package's typed project needs a real file, so lint without type information.
       const results = await new ESLint({
         cwd: root,
         overrideConfigFile: 'eslint.hard-rules.config.js',
