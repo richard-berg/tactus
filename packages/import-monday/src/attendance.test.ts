@@ -156,29 +156,31 @@ async function fixture(freshDb: FreshDb, secondLabel = 'Yes') {
   });
   const token = canary('token');
   const password = canary('password');
-  const cg = fakeCg({ schedule, password });
-  const grids = f.snapshot.writer(f.cgId, ChoirGeniusRecords);
-  await choirGeniusConnector.fetch(
-    { ...cg.ctx, clock: f.clock, log, progress: () => {} },
-    grids,
-  );
-  await grids.close();
-  const fake = fakeMonday(monday, { clock: f.clock, token });
-  const boards = f.snapshot.writer(f.mondayId, MondayRecords);
-  await mondayConnector.fetch(
-    {
-      config: f.config,
-      credentials: { token },
-      signal: new AbortController().signal,
-      clock: f.clock,
-      http: fake.http,
-      log,
-      sleep: () => Promise.resolve(),
-      progress: () => {},
-    },
-    boards,
-  );
-  await boards.close();
+  async function fetchSources() {
+    const cg = fakeCg({ schedule, password });
+    const grids = f.snapshot.writer(f.cgId, ChoirGeniusRecords);
+    await choirGeniusConnector.fetch(
+      { ...cg.ctx, clock: f.clock, log, progress: () => {} },
+      grids,
+    );
+    await grids.close();
+    const fake = fakeMonday(monday, { clock: f.clock, token });
+    const boards = f.snapshot.writer(f.mondayId, MondayRecords);
+    await mondayConnector.fetch(
+      {
+        config: f.config,
+        credentials: { token },
+        signal: new AbortController().signal,
+        clock: f.clock,
+        http: fake.http,
+        log,
+        sleep: () => Promise.resolve(),
+        progress: () => {},
+      },
+      boards,
+    );
+    await boards.close();
+  }
 
   return {
     f,
@@ -190,13 +192,15 @@ async function fixture(freshDb: FreshDb, secondLabel = 'Yes') {
     token,
     password,
     logs,
+    fetchSources,
   };
 }
 
 dbTest(
   'a partial override preserves the exact nonblank Monday label selected by the admin',
   async ({ freshDb }) => {
-    const { f, account } = await fixture(freshDb, 'Partial ');
+    const { f, account, fetchSources } = await fixture(freshDb, 'Partial ');
+    await fetchSources();
     const initial = await f.map();
     expect(writes(initial, 'roster_override.upsert')).toMatchObject([
       { refs: { orgPersonId: { id: account(0).uid } } },
@@ -237,6 +241,115 @@ dbTest(
 );
 
 dbTest(
+  'a unique CG match on replay respects a saved drop and reopens a different assignment before writing cells or a Partial override',
+  async ({ freshDb }) => {
+    const { f, account, ambiguous, schedule, fetchSources } =
+      await fixture(freshDb);
+    const partial = account(0).whole_name;
+    const dropped = account(1).whole_name;
+    account(7).whole_name = partial;
+    account(8).whole_name = dropped;
+    await fetchSources();
+    await f.map();
+    const kind = 'attendance.unresolved_row';
+    const row = async (name: string) =>
+      required(
+        (await f.items()).find(
+          (r) => r.kind === kind && r.fingerprint === fingerprint(name),
+        ),
+      );
+    const person = (i: number) => ({
+      sourceId: f.cgId,
+      type: 'cg.account',
+      id: account(i).uid,
+    });
+    const assigned = await row(partial);
+    expect(assigned.proposal).toMatchObject({ resolution: 'ambiguous' });
+    expect((await row(dropped)).proposal).toMatchObject({
+      resolution: 'ambiguous',
+    });
+    await f.review();
+    await f.save([
+      ...(await f.items())
+        .filter((r) => r.status === 'pending')
+        .map((r) => ({ reviewItemId: r.id, value: r.defaultValue })),
+      {
+        reviewItemId: assigned.id,
+        value: { action: 'assign', clusterKey: person(7) },
+      },
+      { reviewItemId: (await row(dropped)).id, value: { action: 'drop' } },
+      {
+        reviewItemId: (await row(ambiguous)).id,
+        value: { action: 'assign', clusterKey: person(4) },
+      },
+    ]);
+    const first = await f.map();
+    expect(
+      writes(first, 'rsvp.import').some(
+        (w) => w.refs?.orgPersonId?.id === account(7).uid,
+      ),
+    ).toBe(true);
+    await f.review();
+    await f.beginCommit();
+    await f.nextRun(await f.commit(first));
+    await f.wipe();
+
+    // The two ambiguous row names survive. A third row changes its name and key.
+    account(7).whole_name = 'Renamed Singer';
+    account(8).whole_name = 'Other Singer';
+    const renamed = 'Renamed Guest';
+    const marks = schedule.grids.attendance;
+    marks.set(renamed, required(marks.get(ambiguous)));
+    marks.delete(ambiguous);
+    await fetchSources();
+    const replay = await f.map();
+    expect(writes(replay, 'roster_override.upsert')).toEqual([]);
+    for (const op of ['rsvp.import', 'attendance.import'])
+      expect(writes(replay, op)).toMatchObject([
+        { refs: { orgPersonId: person(6) } },
+      ]);
+    const conflict = await row(partial);
+    expect(conflict).toMatchObject({
+      subjectKey: assigned.subjectKey,
+      blocking: true,
+      status: 'pending',
+      proposal: {
+        resolution: 'resolved',
+        conflict: true,
+        matches: [{ clusterKey: person(0) }],
+      },
+    });
+    expect(await row(dropped)).toMatchObject({
+      status: 'decided',
+      proposal: { resolution: 'resolved' },
+    });
+    expect(await row(renamed)).toMatchObject({
+      status: 'defaulted',
+      defaultValue: { action: 'drop' },
+    });
+    await f.review();
+    await expect(f.beginCommit()).rejects.toMatchObject({
+      code: 'review_pending',
+    });
+    await f.save([
+      {
+        reviewItemId: conflict.id,
+        value: { action: 'assign', clusterKey: person(0) },
+      },
+    ]);
+    const fixed = await f.map();
+    expect(writes(fixed, 'roster_override.upsert')).toMatchObject([
+      { refs: { orgPersonId: person(0) } },
+    ]);
+    await f.review();
+    await f.beginCommit();
+    expect(
+      (await f.commit(fixed)).entities.roster_event_override?.created,
+    ).toBe(1);
+  },
+);
+
+dbTest(
   'rendered Monday cycles and CG grids share identity decisions, per-date overrides and replay-safe facts',
   async ({ freshDb }) => {
     const {
@@ -249,7 +362,9 @@ dbTest(
       token,
       password,
       logs,
+      fetchSources,
     } = await fixture(freshDb);
+    await fetchSources();
     const initial = await f.map();
     expect(await f.map()).toEqual(initial);
     const items = await f.items();
