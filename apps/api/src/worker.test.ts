@@ -12,6 +12,7 @@ import {
   SYNTHETIC_ACTOR,
   SYNTHETIC_REQUEST_ID,
 } from '@tactus/test-db/fixtures';
+import { runTaskListOnce } from 'graphile-worker';
 import { describe, expect } from 'vitest';
 
 const WORKER = fileURLToPath(new URL('worker.ts', import.meta.url));
@@ -463,6 +464,287 @@ dbTest(
     expect((await exited).code).toBe(0);
   },
 );
+
+describe('permanently failed jobs', () => {
+  const expiredJob = async (freshDb: FreshDb) => {
+    const worker = await freshDb.worker();
+    await worker.query(`select graphile_worker.add_job('synthetic.failed')`);
+    await worker.query(
+      `update graphile_worker._private_jobs set attempts = max_attempts,
+              run_at = '2020-01-01T00:00:00Z', updated_at = '2020-01-01T00:00:00Z'`,
+    );
+    return worker;
+  };
+
+  const schedule = async (freshDb: FreshDb) => {
+    const worker = await freshDb.worker();
+    await worker.query(
+      `select graphile_worker.add_job('worker.dead_jobs', $1::json)`,
+      [
+        JSON.stringify({
+          _cron: { ts: '2026-11-01T03:15:00Z', backfilled: true },
+        }),
+      ],
+    );
+  };
+
+  dbTest(
+    'reports just task and ID across batches, deleting only unlocked failures older than 30 days',
+    async ({ freshDb }) => {
+      const worker = await freshDb.worker();
+      const marker = canary('dead-job');
+      // The fixture worker's clock is fixed at November 1 at noon UTC.
+      const cutoff = '2026-10-02T12:00:00Z';
+      const { rows } = await worker.query<{ id: string }>(
+        `select (graphile_worker.add_job('synthetic.failed', $1::json,
+           queue_name => $2, job_key => $2 || i, flags => array[$2],
+           max_attempts => 2)).id
+         from generate_series(1, 106) as i`,
+        [JSON.stringify({ note: marker }), marker],
+      );
+      const ids = rows.map(({ id }) => id);
+      const [pending, retrying, running, exact, recent, manual] = ids;
+      await worker.query(
+        `update graphile_worker._private_jobs
+         set attempts = case when id = $1 then 0 when id = $2 then 1 else max_attempts end,
+             locked_at = case when id = $3 then $7::timestamptz end,
+             locked_by = case when id = $3 then $8 end,
+             run_at = case when id = $4 then $7::timestamptz
+                           when id = $5 then $7::timestamptz + interval '1 microsecond'
+                           else $7::timestamptz - interval '1 microsecond' end,
+             updated_at = case when id = $6 then $7::timestamptz
+                               else $7::timestamptz - interval '1 day' end,
+             last_error = $8`,
+        [pending, retrying, running, exact, recent, manual, cutoff, marker],
+      );
+      await schedule(freshDb);
+      const { code, output, messages } = await start(FIXTURE, env(freshDb), [
+        '--once',
+      ]).exited;
+      expectNoCanaries([output, messages], [marker]);
+      expect(code).toBe(0);
+      expect(messages).toEqual([]);
+      expect(
+        records(output).filter(
+          (row) => row['msg'] === 'job permanently failed',
+        ),
+      ).toEqual(
+        ids.slice(3).map((jobId) => ({
+          time: '2026-11-01T12:00:00Z',
+          level: 'warn',
+          msg: 'job permanently failed',
+          task: 'synthetic.failed',
+          jobId,
+        })),
+      );
+      expect(
+        (await worker.query('select id from graphile_worker.jobs order by id'))
+          .rows,
+      ).toEqual(ids.slice(0, 6).map((id) => ({ id })));
+    },
+  );
+
+  dbTest(
+    'reusing keys leaves expired failures eligible and preserves replacements and recent failures',
+    async ({ freshDb }) => {
+      const worker = await freshDb.worker();
+      const modes = ['replace', 'preserve_run_at', 'unsafe_dedupe'];
+      const { rows: original } = await worker.query<{ id: string }>(
+        `select (graphile_worker.add_job('synthetic.ping', $1::json,
+                 max_attempts => 1, job_key => k)).id
+         from unnest($2::text[]) as k`,
+        [
+          JSON.stringify({
+            orgId: ORG_A,
+            actor: { kind: 'person', id: SYNTHETIC_ACTOR },
+            requestId: SYNTHETIC_REQUEST_ID,
+            payload: { wait: false },
+          }),
+          [...modes, 'recent'],
+        ],
+      );
+      const failure = canary('failed-attempt');
+      const failed = await start(
+        FIXTURE,
+        { ...env(freshDb), TEST_JOB_FAILURE: failure },
+        ['--once'],
+      ).exited;
+      expectNoCanaries([failed.output, failed.messages], [failure]);
+      expect(failed.code).toBe(0);
+      expect(failed.messages).toHaveLength(4);
+
+      // Simulate the passage of time after the final attempt. The fourth job
+      // has an old updated_at too, but its last attempt just failed.
+      await worker.query(
+        `update graphile_worker._private_jobs
+         set updated_at = '2026-09-01T00:00:00Z',
+             run_at = case when key = 'recent' then '2026-11-01T12:00:00Z'::timestamptz
+                           else '2026-09-02T00:00:00Z'::timestamptz end`,
+      );
+      // Graphile bumps updated_at even on permanently failed rows.
+      for (const mode of [...modes, 'unsafe_dedupe']) {
+        await worker.query(
+          `select (graphile_worker.add_job('synthetic.replacement',
+                   job_key => $1, job_key_mode => $1)).id`,
+          [mode],
+        );
+      }
+      await schedule(freshDb);
+      const { code, output } = await start(FIXTURE, env(freshDb), ['--once'])
+        .exited;
+      expectNoCanaries([output], [failure]);
+      expect(code).toBe(0);
+      expect(
+        records(output)
+          .filter((row) => row['msg'] === 'job permanently failed')
+          .map((row) => row['jobId']),
+      ).toEqual(original.map(({ id }) => id));
+      const { rows } = await worker.query(
+        `select task_identifier as task, key, attempts from graphile_worker.jobs order by id`,
+      );
+      expect(rows).toEqual([
+        { task: 'synthetic.ping', key: 'recent', attempts: 1 },
+        { task: 'synthetic.replacement', key: 'replace', attempts: 0 },
+        { task: 'synthetic.replacement', key: 'preserve_run_at', attempts: 0 },
+      ]);
+    },
+  );
+
+  dbTest(
+    'repeated unsafe_dedupe cannot extend retention after a stale final attempt',
+    async ({ freshDb }) => {
+      const worker = await freshDb.worker();
+      await worker.query(
+        `select graphile_worker.add_job('synthetic.failed', max_attempts => 1,
+                 job_key => 'interrupted', run_at => now() - interval '1 day')`,
+      );
+      // The worker died after claiming its only attempt. Let Graphile reset the lock.
+      await worker.query(
+        `update graphile_worker._private_jobs set attempts = 1,
+                locked_at = now() - interval '5 hours', locked_by = 'synthetic.worker'`,
+      );
+      const client = await freshDb.workerPool().connect();
+      try {
+        await runTaskListOnce(
+          { noHandleSignals: true },
+          { 'synthetic.failed': () => Promise.resolve() },
+          client,
+        ).promise;
+      } finally {
+        client.release();
+      }
+      const { rows } = await worker.query(
+        `select locked_at, locked_by, last_error, run_at > created_at as advanced
+         from graphile_worker.jobs`,
+      );
+      expect(rows).toEqual([
+        { locked_at: null, locked_by: null, last_error: null, advanced: true },
+      ]);
+
+      // Age the recovery past the fixture clock's cutoff, then reuse the same key twice.
+      await worker.query(
+        `update graphile_worker._private_jobs
+         set run_at = '2026-09-01T00:00:00Z', updated_at = '2026-09-01T00:00:00Z'`,
+      );
+      for (let i = 0; i < 2; i++) {
+        await worker.query(
+          `select graphile_worker.add_job('synthetic.replacement',
+                   job_key => 'interrupted', job_key_mode => 'unsafe_dedupe')`,
+        );
+      }
+      await schedule(freshDb);
+      const { code, output } = await start(FIXTURE, env(freshDb), ['--once'])
+        .exited;
+      expect(code).toBe(0);
+      expect(records(output)).toContainEqual(
+        expect.objectContaining({
+          msg: 'job permanently failed',
+          task: 'synthetic.failed',
+        }),
+      );
+      expect(
+        (await worker.query('select id from graphile_worker.jobs')).rows,
+      ).toEqual([]);
+    },
+  );
+
+  dbTest(
+    'a concurrent retry survives cleanup and Graphile retries the maintenance job',
+    async ({ freshDb }) => {
+      const worker = await expiredJob(freshDb);
+      await schedule(freshDb);
+      await worker.query('begin');
+      let running: ReturnType<typeof start> | undefined;
+      try {
+        await worker.query(
+          `select id from graphile_worker.reschedule_jobs(
+            array(select id from graphile_worker.jobs where task_identifier = 'synthetic.failed'),
+            attempts => 0)`,
+        );
+        running = start(FIXTURE, env(freshDb), ['--once']);
+        const blocked = async () =>
+          (
+            await worker.query(
+              'select 1 from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))',
+            )
+          ).rowCount;
+        await expect.poll(blocked, { timeout: 20_000 }).toBe(1);
+        await worker.query('commit');
+        const { code, messages } = await running.exited;
+        expect(code).toBe(0);
+        expect(messages).toEqual([
+          { message: 'job failed', jobId: expect.any(String) as unknown },
+        ]);
+        expect(
+          (
+            await worker.query(
+              'select task_identifier, attempts from graphile_worker.jobs order by id',
+            )
+          ).rows,
+        ).toEqual([
+          { task_identifier: 'synthetic.failed', attempts: 0 },
+          { task_identifier: 'worker.dead_jobs', attempts: 1 },
+        ]);
+      } finally {
+        if (running?.child.exitCode === null) running.child.kill('SIGKILL');
+        await worker.query('rollback');
+      }
+    },
+  );
+
+  dbTest(
+    'the production worker backfills the daily cleanup at 03:15 UTC',
+    async ({ freshDb }) => {
+      const worker = await expiredJob(freshDb);
+      await worker.query(
+        `insert into graphile_worker._private_known_crontabs (identifier, known_since)
+         values ('worker.dead_jobs', now() - interval '2 days')`,
+      );
+      const { child, exited } = start(WORKER, env(freshDb));
+      try {
+        const remaining = async () =>
+          (
+            await worker.query(
+              `select id from graphile_worker.jobs where task_identifier = 'synthetic.failed'`,
+            )
+          ).rowCount;
+        await expect.poll(remaining, { timeout: 20_000 }).toBe(0);
+        child.kill('SIGTERM');
+        expect((await exited).code).toBe(0);
+        expect(
+          (
+            await worker.query(
+              `select (last_execution at time zone 'UTC')::time as scheduled
+         from graphile_worker._private_known_crontabs where identifier = 'worker.dead_jobs'`,
+            )
+          ).rows,
+        ).toEqual([{ scheduled: '03:15:00' }]);
+      } finally {
+        if (child.exitCode === null) child.kill('SIGKILL');
+      }
+    },
+  );
+});
 
 describe('startup', () => {
   const refuses = async (

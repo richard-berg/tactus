@@ -13,6 +13,7 @@ import {
   authBootstrapCron,
   parseBootstrapEmails,
 } from './jobs/auth-bootstrap.ts';
+import { deadJobsCron } from './jobs/dead-jobs.ts';
 
 const DatabaseUrl = z.string().regex(/^postgres(ql)?:\/\/./);
 const Concurrency = z
@@ -169,9 +170,13 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
       clock,
       log,
       taskHandlers,
-      cronHandlers: settings.emails.length
-        ? [...cronHandlers, authBootstrapCron(settings.emails, app)]
-        : cronHandlers,
+      cronHandlers: [
+        ...cronHandlers,
+        deadJobsCron(queue, log),
+        ...(settings.emails.length
+          ? [authBootstrapCron(settings.emails, app)]
+          : []),
+      ],
       onCronError: () =>
         options.reportFailure?.('failed to schedule cron jobs'),
     });
