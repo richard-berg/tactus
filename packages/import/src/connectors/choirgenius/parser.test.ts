@@ -138,6 +138,28 @@ test('account projection keeps structured fields and omits blank cells', () => {
   );
 });
 
+test('primary and mailto addresses keep their source spelling for profile validation', () => {
+  const [account] = parseAccountPage(
+    page([{ ...row(), primary_email: ' \u212Aate@example.test ' }]),
+  ).accounts;
+  if (!account) throw new Error('Missing synthetic account');
+  const profile = parseProfile(
+    field(
+      'Contact:',
+      item('<a href="mailto:\u212Aim@example.test">Other</a>') +
+        item('<a href="mailto:Kate@example.test">Alternate</a>'),
+    ),
+  );
+  expect(withProfile(account.record, profile)).toMatchObject({
+    displayName: 'Café Example',
+    emails: [
+      '\u212Aate@example.test',
+      '\u212Aim@example.test',
+      'Kate@example.test',
+    ],
+  });
+});
+
 test('blocked and roleless accounts survive empty placeholder pairs', () => {
   const result = parseAccountPage(
     page([
