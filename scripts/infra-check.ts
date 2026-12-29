@@ -31,6 +31,7 @@ const deployment =
   '4f217ae91d48c265b3aff24a6287be40cc85ae05d3aee6b3a4f17b6e78a9a607';
 const ses = '249ad3361dffeca3968127ac497c279cbe959a9b2baa52993f431578615afd97';
 const locks = new Map([
+  ['modules/backups', google],
   ['modules/ses', ses],
   ['modules/gcp-bootstrap', google],
   ['modules/gcp-env', google],
