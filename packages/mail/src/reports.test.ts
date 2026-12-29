@@ -1,16 +1,27 @@
-import { reportPermissions, withReadTransaction } from '@tactus/commands';
+import { Temporal } from '@tactus/clock';
+import {
+  createGroupCommand,
+  reportPermissions,
+  runCommand,
+  setPipelineSectionsCommand,
+  updateCustomFieldCommand,
+  withReadTransaction,
+} from '@tactus/commands';
 import { uuidv7 } from '@tactus/db';
 import { dbTest } from '@tactus/test-db';
 import {
   asTenant,
   ORG_A,
   ORG_B,
+  ORG_A_CUSTOM_FIELDS,
+  ORG_A_GROUPS,
   ORG_A_PEOPLE,
   ORG_A_EVENTS,
   ORG_A_POSITIONS,
   ORG_A_PRODUCTIONS,
   PERSON_UNLINKED,
   PERSON_LINKED,
+  seedCustomFields,
   withNow,
   ORG_B_PEOPLE,
 } from '@tactus/test-db/fixtures';
@@ -148,6 +159,56 @@ dbTest(
     expect(capture.text()).not.toContain('synthetic-private-error');
     expect(capture.text().match(/report planning failed/g)).toHaveLength(1);
     expect(capture.text().match(/stale reports skipped/g)).toHaveLength(1);
+  },
+);
+
+dbTest(
+  'a stale pipeline section records a failed occurrence without sending a partial report',
+  async ({ freshDb }) => {
+    const fixture = await setupNotifications(freshDb);
+    const { pool, ctx, client } = fixture;
+    const { create, tick, execute, readRuns, capture } =
+      await setupReports(fixture);
+    await seedCustomFields(client);
+    const field = ORG_A_CUSTOM_FIELDS.voiceRange;
+    const name = 'Synthetic high voices';
+    const { groupId } = await runCommand(pool, ctx, createGroupCommand, {
+      name,
+      kind: 'expression',
+      expression: {
+        version: 1,
+        root: { kind: 'customField', field, test: { op: 'eq', value: 'high' } },
+      },
+    });
+    await runCommand(pool, ctx, setPipelineSectionsCommand, {
+      sections: [
+        { groupId: ORG_A_GROUPS.socialEmails, emphasis: 'info' },
+        { groupId, emphasis: 'action' },
+      ],
+    });
+    const schedule = await create('Synthetic pipeline', {
+      kind: 'pipeline',
+      cadence: { weekdays: [5], time: '09:00' },
+    });
+    await runCommand(pool, ctx, updateCustomFieldCommand, {
+      fieldId: field,
+      retireOptions: ['high'],
+    });
+    const now = Temporal.Instant.from('2026-11-20T14:01:00Z');
+    const [payload] = await tick(now);
+    await execute('notify.org_tick', payload, now);
+    expect(await readRuns()).toMatchObject([
+      {
+        scheduleId: schedule.id,
+        outcome: 'failed',
+        errorKind: 'plan_error',
+        recipientCount: 0,
+      },
+    ]);
+    expect((await fixture.read()).notifications).toEqual([]);
+    expect(await fixture.jobs()).toEqual([]);
+    expect(capture.text()).toContain('report planning failed');
+    expect(capture.text()).not.toContain(name);
   },
 );
 
