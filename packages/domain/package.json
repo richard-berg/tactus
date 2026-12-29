@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./import-wizard": {
+      "@tactus/source": "./src/import-wizard.ts",
+      "types": "./dist/import-wizard.d.ts",
+      "default": "./dist/import-wizard.js"
+    },
     "./seasons": {
       "@tactus/source": "./src/seasons.ts",
       "types": "./dist/seasons.d.ts",

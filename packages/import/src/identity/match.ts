@@ -496,11 +496,6 @@ function makeCluster(
   const ordered = part.sort(compare);
   const contacts = orderedContacts(primary, ordered);
   const contactName = contacts[0]?.person.displayName;
-  const datedContacts = contacts.flatMap(({ person, emails }) =>
-    person.contactDate
-      ? [{ date: person.contactDate, displayName: person.displayName, emails }]
-      : [],
-  );
   const keys = ordered.map((m) => m.person.key);
   const emails = [...new Set(contacts.flatMap((m) => m.emails))];
   const shown = new Set(
@@ -513,7 +508,6 @@ function makeCluster(
     displayName: primary.person.displayName,
     ...(contactName &&
       contactName !== primary.person.displayName && { contactName }),
-    ...(datedContacts.length > 0 && { datedContacts }),
     emails,
     ...(emails.some((email) => !shown.has(email)) && {
       needsEmailPreview: true,

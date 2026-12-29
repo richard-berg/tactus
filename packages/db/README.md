@@ -260,6 +260,8 @@ The app role locks retained rows with cascading references and rejects a wipe th
 
 Only the history step needs owner privileges. The app can execute `tactus_purge_org_history(uuid, text[])` directly, so the function independently checks the tenant and locks the evaluation org. It deletes domain events first, then audit history for tables outside the keep list, including the audit of its own event deletion. The guard allows only a migrator row delete on `audit_log` matching both the tenant and the transaction-local `tactus.purge_org` marker, which the function clears before returning. A migrator login can also set the marker directly. This role already owns the tables and can disable triggers. Keep migrator credentials out of the app.
 
+For [wipe and re-import](../import/README.md#wipe-and-re-import) (#52), the commit job retains one original event. The function identifies the tenant’s single active, committing wipe replay with no `wiped_at`. It verifies that exactly one `import.run_started` matches and that the run and event were inserted in the same transaction. A failed check rolls back the wipe. The function accepts no event IDs from the caller. All other prior events and all `domain_event` audit rows are purged under the normal wipe policy. The retained `import_run` audit still identifies the starting transaction.
+
 ## Audit trail
 
 Every insert, update, and delete of a row in `public` writes one append-only audit row in the same transaction ([ADR-022](../../docs/technical-design.md#adr-022-time-axis-and-change-history-accepted-2026-10-10), invariants 39 and 40; #27). Triggers catch every write, whatever code path made it.

@@ -57,7 +57,7 @@ The shared client adds `Tactus-As-Of` in RFC 3339 form to organization requests.
 
 Only replay is exempt because it carries its own instant in the command body. Add an exemption to `TIME_TRAVEL_EXEMPT` in `src/time-travel/middleware.ts` only for an explicitly approved API contract that requires an independent instant. Use the lowercase HTTP method and exact OpenAPI path template, and test the header and echo behavior. An exemption never authorizes a write.
 
-Import the hooks and controls from `src/time-travel/index.ts`. Use `useAsOfClock()` to render data relative to now. Keep session expiry, timers and picker limits on the wall clock from `useClock()`. Every command control must use `useReadOnly()` and every command button must use `CommandButton`, which disables the action and explains why. The API still checks permissions at wall time and rejects writes during time travel.
+Import the hooks and controls from `src/time-travel/index.ts`. Use `useAsOfClock()` to render data relative to now. Keep session expiry, timers and picker limits on the wall clock from `useClock()`. Every command control must use `useReadOnly()` and every command button must use `CommandButton`, which disables the action and explains why. Wrap related controls in `CommandGroup` to share one visible explanation. Each button still points to that text with `aria-describedby`. The API still checks permissions at wall time and rejects writes during time travel.
 
 ## People
 
@@ -88,6 +88,14 @@ The [mobile attendance table](../../docs/screenshots/rosters/attendance-390-dark
 - **Unmarked** means a person who was on the roster when a tracked event started has no mark when it ends. If the production was cancelled, only events that started before cancellation can show this flag. Later roster changes affect the displayed category but leave that expectation intact. This counts as an absence under R3. The table shows no score.
 - Off-roster cells are muted. Once an event starts, screen readers announce the roster status with its as-of date and time. Someone who left after rehearsal can be off that roster and still have an **Unmarked** flag for a rehearsal they were expected to attend. Cancelled dates show a dash. Upcoming dates and events without attendance tracking show only RSVPs. A pre-recorded mark, including leave, becomes visible in the grid when the event starts.
 - Time travel hides later marks and replies. Imported RSVPs remain visible at every instant. The grid includes people with visible responses even when they have no roster entry. Neither RSVP notes nor attendance notes are included.
+
+## Import wizard
+
+The **Import** entry under Administration requires `admin:write`. The route `/o/$orgSlug/admin/import` opens source setup if the profile or sources are missing, resumes an active run, or opens history. The server enables each connector per organization. The browser validates the site origin and determines active and cancellable states with the shared `@tactus/domain/import-wizard` module.
+
+Source settings and credentials are submitted separately. The credential form shows the destination and sends the displayed ChoirGenius site as `expectedBaseUrl`. If another admin changed that site, reload the source and verify the new destination before entering credentials again. A credentials PUT clears the uncontrolled fields before waiting for the response. A successful save queues a connection check. The client uses a direct request so Query never stores its variables. The [Playwright fixtures](e2e/fixtures/imports.ts) intercept every API request. Only the test build records whether a synthetic credential marker ever reached a query or mutation cache.
+
+The run and review pages share `runQuery()` in [features/import](src/features/import/queries.ts). It polls active runs every two seconds while visible. The preview shows planned counts and outstanding decisions. The review landing page lists pending, decided and suggested counts by kind. Review editors can refresh the same query after decisions trigger another mapping pass. Committed runs show final outcomes. Only an evaluation organization with a committed run offers a wipe from history. The server checks the exact typed slug and eligibility again before starting a replay.
 
 ## Adding a screen
 
