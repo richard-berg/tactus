@@ -24,32 +24,32 @@ async function main(): Promise<void> {
     clock,
     policy: redactionPolicy(sensitiveColumns(schema)),
   });
-  // A worker with no email jobs needs no mail configuration or SMTP connections.
+  // Capture-only deliveries need no mail configuration. Share only the transport.
   let provider: ReturnType<typeof createMailProvider> | undefined;
-  const sendNotification = notificationSender({
-    async send(tx, ctx, mail) {
-      if (!provider) {
-        const guarded = createGuardedClient({
-          timeoutMs: 15000,
-          maxResponseBytes: 1048576,
-          maxRedirects: 0,
-          userAgent: 'Tactus Mail',
-        });
-        try {
-          provider = createMailProvider(parseMailConfig(process.env), {
-            clock,
-            logger: log,
-            fetch: (request) => guarded.fetch(request),
-          });
-        } catch (error) {
-          if (error instanceof MailConfigError)
-            throw new MailSendError('config');
-          throw error;
-        }
-      }
-      return createOrgMailer({ provider, logger: log }).send(tx, ctx, mail);
-    },
-  });
+  function getProvider() {
+    if (provider) return provider;
+    try {
+      const config = parseMailConfig(process.env);
+      const guarded = createGuardedClient({
+        timeoutMs: 15000,
+        maxResponseBytes: 1048576,
+        maxRedirects: 0,
+        userAgent: 'Tactus Mail',
+      });
+      provider = createMailProvider(config, {
+        clock,
+        logger: log,
+        fetch: (request) => guarded.fetch(request),
+      });
+      return provider;
+    } catch (error) {
+      if (error instanceof MailConfigError) throw new MailSendError('config');
+      throw error;
+    }
+  }
+  const sendNotification = notificationSender(
+    createOrgMailer({ provider: getProvider, logger: log }),
+  );
   try {
     process.exitCode = await runWorker({
       sendNotification,

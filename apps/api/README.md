@@ -78,12 +78,13 @@ node dist/worker.js --once   # processes the due jobs, then exits
 | `DATABASE_URL` | A `postgres://` URL logging in as `tactus_app`, for commands |
 | `TACTUS_WORKER_CONCURRENCY` | Jobs run at once, 1 to 32; default 5 |
 
-- It exits 1, with a literal message, on a bad setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
+- It exits 1, with a literal message, on a bad startup setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
+- `notify.deliver_email` reads the [mail settings](../../packages/mail/README.md#environment-variables) when the evaluation gate first permits a send. Missing or invalid settings fail that delivery with `provider_rejected` and code `config`. Captured deliveries need no provider settings.
 - On `SIGTERM` or `SIGINT` it lets running jobs finish, starts no other, and exits 0.
 - `--once` is for the testbed and Cloud Run jobs. It schedules **no cron items**: graphile-worker does that only in a long-running worker. It also doesn't free a job that a killed worker left locked; a long-running worker does, after 4 hours.
 - graphile-worker's log lines reach the output with their level and scope only, never their text.
 - At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
-- [`src/worker.ts`](src/worker.ts) creates the clock and logger; [`src/run-worker.ts`](src/run-worker.ts) does the rest. Only they may import `@tactus/commands/jobs`.
+- [`src/worker.ts`](src/worker.ts) creates the clock, logger and notification sender. [`src/run-worker.ts`](src/run-worker.ts) starts the job runner. Only they may import `@tactus/commands/jobs`.
 
 ### Clock exceptions
 

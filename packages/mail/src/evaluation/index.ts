@@ -222,9 +222,12 @@ export function createOrgMailer({
   provider,
   logger,
 }: {
-  provider: MailProvider;
+  /** Resolve the transport only if the gate permits at least one recipient. */
+  provider: MailProvider | (() => MailProvider);
   logger: Logger;
 }): OrgMailer {
+  const getProvider =
+    typeof provider === 'function' ? provider : () => provider;
   return {
     async send(tx, ctx, input) {
       const mail = validated(input);
@@ -234,7 +237,7 @@ export function createOrgMailer({
           throw new MailGateError();
         });
       const send = sentTo.length
-        ? await provider.send(filtered(mail, sentTo))
+        ? await getProvider().send(filtered(mail, sentTo))
         : null;
       logger.info(
         {
