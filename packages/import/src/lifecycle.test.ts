@@ -700,6 +700,7 @@ dbTest(
       [[key('a')]],
       [[key('a'), key('b')], [mixedCase]],
       [[key('a'), key('b')], [key('x')]],
+      [[{ ...mixedCase, ['__proto__']: password }], [key('b'), key('c')]],
     ]) {
       await expect(record(invalid)).rejects.toMatchObject({
         code: 'invalid_value',
