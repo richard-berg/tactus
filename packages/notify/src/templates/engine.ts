@@ -104,6 +104,15 @@ function scalarText(input: unknown): string {
   throw new TemplateRenderError('unknown_field');
 }
 
+// Liquid concatenates scalar lists without separators before changing case.
+// Count those units without allocating a second copy of the joined string.
+function textLength(value: unknown): number {
+  if (!Array.isArray(value)) return scalarText(value).length;
+  let length = 0;
+  for (const item of value) length += textLength(item);
+  return length;
+}
+
 function charge(context: Context, text: string): string {
   context.memoryLimit.use(text.length);
   context.renderLimit.check();
@@ -370,7 +379,23 @@ function engine(mode: TemplateMode) {
   ]);
   for (const [name, filter] of Object.entries(liquid.filters)) {
     if (!filters.has(name)) liquid.unregisterFilter(name);
-    else if (name === 'map' || name === 'sort') {
+    else if (
+      name === 'upcase' ||
+      name === 'downcase' ||
+      name === 'capitalize'
+    ) {
+      // Liquid charges input length. Keep its whole-string Unicode casing
+      // and account for any expansion, including in unused assignments.
+      const apply = typeof filter === 'function' ? filter : filter.handler;
+      liquid.registerFilter(name, function (value: unknown) {
+        const result: unknown = apply.call(this, value);
+        if (typeof result !== 'string') throw new TemplateRenderError('syntax');
+        const growth = result.length - textLength(value);
+        if (growth > 0) this.context.memoryLimit.use(growth);
+        this.context.renderLimit.check();
+        return result;
+      });
+    } else if (name === 'map' || name === 'sort') {
       const apply = typeof filter === 'function' ? filter : filter.handler;
       liquid.registerFilter(
         name,

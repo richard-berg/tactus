@@ -463,6 +463,39 @@ test.each(['url_encode', 'escape'])(
   },
 );
 
+test.each([
+  ['upcase', 'ß'],
+  ['downcase', 'İ'],
+  ['capitalize', 'İ'],
+])(
+  'charges Unicode expansion in unused %s assignments',
+  async (filter, letter) => {
+    freezeRenderTimer();
+    // 512,000 input units fit once. Each ß uppercases to SS and each İ
+    // lowercases to i plus a combining dot (except the initial capital).
+    const t = compile(
+      ('{% assign unused = recipient.first_name | ' + filter + ' %}').repeat(
+        32,
+      ),
+    );
+    expect(
+      (await renderTemplate(t, person('a'.repeat(16_000)), opts)).text,
+    ).toBe('');
+    await expect(
+      renderTemplate(t, person(letter.repeat(16_000)), opts),
+    ).rejects.toMatchObject({ code: 'too_large' });
+  },
+);
+
+test('Unicode casing sees the whole text of a mapped list', async () => {
+  const t = compile("{{ production.events | map:'title' | downcase }}");
+  const events = [{ title: 'ΟΣ' }, { title: 'ΟΣ' }];
+  // Only the last sigma is at the end of the joined word.
+  expect((await renderTemplate(t, { production: { events } }, opts)).text).toBe(
+    'οσος',
+  );
+});
+
 test('URL encoding keeps UTF-8 characters across chunk boundaries and uses plus for spaces', async () => {
   const value = 'a'.repeat(4095) + '🎵 %';
   const t = compile(
