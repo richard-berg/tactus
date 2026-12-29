@@ -23,6 +23,9 @@ const content = {
 export const REQUEST_BUILDERS: Readonly<
   Record<string, RequestBuilder<keyof typeof schema>>
 > = {
+  listEvents: () => ({
+    query: { from: '2026-09-01T00:00:00Z', to: '2027-09-01T00:00:00Z' },
+  }),
   listPeople: () => ({ query: { limit: '5' } }),
   installPipelinePresets: () => ({ body: {} }),
   setPipelineSections: (ids) => ({

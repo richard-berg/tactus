@@ -1,3 +1,4 @@
+import { schedule } from '../schedule/messages.ts';
 import { people } from '../people/messages.ts';
 import type { Capability } from '@tactus/domain';
 import type { MessageDescriptor } from 'react-intl';
@@ -28,6 +29,14 @@ export const navItems: readonly NavItem[] = [
     requires: 'people:read',
     group: 'main',
     order: 10,
+  },
+  {
+    id: 'schedule',
+    to: '/o/$orgSlug/schedule',
+    label: schedule.title,
+    requires: 'schedule:read',
+    group: 'main',
+    order: 20,
   },
 ];
 
