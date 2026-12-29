@@ -102,7 +102,13 @@ export async function runCommand<I, O, E extends { type: string }>(
   ctx: CommandContext,
   command: CommandDefinition<string, I, O, E>,
   input: unknown,
-  options: { events?: z.ZodType<E>; signal?: AbortSignal | undefined } = {},
+  options: {
+    events?: z.ZodType<E>;
+    signal?: AbortSignal | undefined;
+    templateTestMail?: NonNullable<HandlerContext['templateTestMail']>;
+    job?: NonNullable<HandlerContext['job']>;
+    reports?: NonNullable<HandlerContext['reports']>;
+  } = {},
 ): Promise<O> {
   // 1. Invariant 16: before parsing, connecting, or reading the clock.
   if (ctx.timeTravel !== null) throw new TimeTravelActiveError();
@@ -138,6 +144,11 @@ export async function runCommand<I, O, E extends { type: string }>(
     orgId: ctx.orgId,
     source: ctx.source,
     ...(ctx.imports === undefined ? {} : { imports: ctx.imports }),
+    ...(options.templateTestMail && {
+      templateTestMail: options.templateTestMail,
+    }),
+    ...(options.job && { job: options.job }),
+    ...(options.reports && { reports: options.reports }),
     clock: new FixedClock(now),
     now,
   };

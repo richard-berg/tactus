@@ -14,12 +14,31 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `GET /api/docs` | No | Swagger UI, sandboxed (see below) |
 | `POST /api/v1/auth/email-code` | Yes (`requestEmailCode`) | Request an email code |
 | `POST /api/v1/auth/email-code/verify` | Yes (`verifyEmailCode`) | Exchange a code for a session |
+| `POST /api/v1/passkeys/registration-options` | Yes (`startPasskeyRegistration`) | Get WebAuthn creation options |
+| `POST /api/v1/passkeys` | Yes (`finishPasskeyRegistration`) | Verify a passkey and save its optional label |
+| `GET /api/v1/passkeys` | Yes (`listPasskeys`) | List the signed-in person's passkeys |
+| `DELETE /api/v1/passkeys/{passkeyId}` | Yes (`deletePasskey`) | Remove an owned passkey |
+| `POST /api/v1/auth/passkey/options` | Yes (`startPasskeySignIn`) | Get a usernameless WebAuthn challenge |
+| `POST /api/v1/auth/passkey/verify` | Yes (`finishPasskeySignIn`) | Verify an assertion and issue the session |
 | `GET /api/v1/session` | Yes (`getSession`) | Read the person and session |
 | `DELETE /api/v1/session` | Yes (`signOut`) | Sign out and clear the cookie |
 | `GET /api/v1/me/orgs` | Yes (`listMyOrgs`) | List my accessible orgs by name |
 | `GET /api/v1/orgs/{orgId}/me` | Yes (`getMyOrgMembership`) | My OrgPerson ID, display name, org summary and sorted org-wide capabilities |
 | `GET /api/v1/orgs/{orgId}/people` | Yes (`listPeople`) | Directory with active sections |
 | `GET /api/v1/orgs/{orgId}/people/{orgPersonId}` | Yes (`getPerson`) | Profile, section history, current groups and positions |
+| `GET /api/v1/orgs/{orgId}/seasons` | Yes (`listSeasons`) | Seasons with inclusive local dates |
+| `GET /api/v1/orgs/{orgId}/productions` | Yes (`listProductions`) | Production summaries, optionally filtered by `seasonId` |
+| `GET /api/v1/orgs/{orgId}/productions/{productionId}` | Yes (`getProduction`) | Production with events ordered by start and ID |
+| `GET /api/v1/orgs/{orgId}/events` | Yes (`listEvents`) | Events overlapping a time window |
+| `GET /api/v1/orgs/{orgId}/events/{eventId}` | Yes (`getEvent`) | Event, parent production and last schedule change |
+| `GET /api/v1/orgs/{orgId}/message-templates` | Yes (`listMessageTemplates`) | Up to 500 templates by name |
+| `GET /api/v1/orgs/{orgId}/message-templates/{templateId}` | Yes (`getMessageTemplate`) | Read one template |
+| `POST /api/v1/orgs/{orgId}/message-templates` | Yes (`createMessageTemplate`) | Create a template |
+| `PUT /api/v1/orgs/{orgId}/message-templates/{templateId}` | Yes (`updateMessageTemplate`) | Replace the name, subject and body |
+| `DELETE /api/v1/orgs/{orgId}/message-templates/{templateId}` | Yes (`deleteMessageTemplate`) | Delete a template |
+| `GET /api/v1/orgs/{orgId}/message-template-catalogs` | Yes (`listMergeFieldCatalogs`) | Sorted merge fields for autocomplete |
+| `POST /api/v1/orgs/{orgId}/message-templates/preview` | Yes (`previewMessageTemplate`) | Render a saved template or draft |
+| `POST /api/v1/orgs/{orgId}/message-templates/test-send` | Yes (`testSendMessageTemplate`) | Test by email to yourself |
 | Anything else | No | A 404 `not-found` problem, for any method. There's no 405. |
 
 The app serves the full `/api/v1` path itself, so local, self-host, preview, and production URLs match. The spec has no `servers` entry; a client's `baseUrl` is just the origin.
@@ -33,7 +52,7 @@ The app serves the full `/api/v1` path itself, so local, self-host, preview, and
 - It reads `PORT`, an integer from 1 to 65535 that defaults to 8080, and exits 1 with a clear message if `PORT` is invalid.
 - It serves the app with `@hono/node-server`. On `SIGTERM` or `SIGINT` it stops accepting connections, lets in-flight requests finish, and exits 0.
 
-`createApp({ clock, logger, pool, appOrigin, auth, mail, errorReporter? })` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock` and call them in process with `app.request()` or `app.fetch()`. The socket test uses the guarded test client on the server’s loopback port. `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
+`createApp({ clock, logger, pool, appOrigin, auth, mail, orgMailer, errorReporter? })` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock` and call them in process with `app.request()` or `app.fetch()`. The socket test uses the guarded test client on the server’s loopback port. `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
 
 ## Configuration
 
@@ -43,11 +62,17 @@ Leave `TACTUS_CLIENT_IP_HEADER` unset to use the socket address. Set it to one f
 
 ## Authentication
 
-Only the four auth and session operations expose Better Auth. Send JSON with `email` to request a code. Within the rate limits, the response is an empty 202 for known and unknown addresses and for mail delivery failures. Only a provisioned login receives mail. Inline mail can still affect timing. Set `TACTUS_BOOTSTRAP_EMAILS` on the long-running worker to a comma-separated list. Every five minutes, `auth.bootstrap_people` provisions missing people through `person.create`. An absent or blank list disables provisioning. Remove an address from the list before deprovisioning its login.
+The auth and session operations wrap Better Auth. Send JSON with `email` to request a code. Within the rate limits, the response is an empty 202 for known and unknown addresses and for mail delivery failures. Only a provisioned login receives mail. Inline mail can still affect timing. Set `TACTUS_BOOTSTRAP_EMAILS` on the long-running worker to a comma-separated list. Every five minutes, `auth.bootstrap_people` provisions missing people through `person.create`. An absent or blank list disables provisioning. Remove an address from the list before deprovisioning its login.
+
+The [passkey routes](src/routes/passkeys.ts) use Better Auth's passkey plugin for registration, verification and session creation. Return the signed HttpOnly challenge cookie with the response within five minutes. Verification consumes the challenge even on ordinary failures. Send the browser's WebAuthn JSON as `response` with an optional registration `name` of up to 60 characters. The request body limit is 16 KiB. Registration requires a session created within the last 24 hours. The API decodes the attestation with `@simplewebauthn/server` before plugin verification and accepts only `fmt: none` with an empty statement. This keeps verification offline. Rejected attestation objects also consume their signed challenge. On a 401, sign in again before requesting new options. No email or credential list is needed to start sign-in. Both sign-in operations have separate 30-per-hour IP budgets.
+
+Expired challenges cannot be used. A bounded cleanup job for abandoned challenges remains follow-up work.
 
 [Sign-in policies](src/auth/limits.ts) charge the IP and normalized email before account lookup. Requests allow a burst of 20 per IP and 5 per email. Verification allows 30 per IP and 10 per email. Each refills continuously at that many tokens per hour. All instances share Postgres buckets. Rotating `TACTUS_AUTH_SECRET` changes their HMAC keys and starts fresh budgets.
 
 Verify with `email` and a six-digit `code`. A new code replaces the old one. The code expires after ten minutes or five wrong attempts. Success and session lookup return the person and session. The signed `__Host-tactus_session` cookie lasts 30 days, uses Secure, HttpOnly and SameSite=Lax, and has path `/` and no Domain. Local HTTP uses `tactus_session` without Secure. Sign-out returns 204 even without a session.
+
+The adapter stores email codes under a keyed identifier derived from the normalized login. Apply migration `0089_first_verification_audit` before switching all API instances to this format. Avoid running mixed versions or secrets. Users with an outstanding code must request another after the switch or after rotating `TACTUS_AUTH_SECRET`. The new adapter ignores legacy identifiers. Updating or deleting those rows would copy the original address into a new audit snapshot, so this change leaves them and existing audit history untouched. Keep the migration in place and fix forward. Reverting the adapter would resume writing plaintext identifiers and could accept an unexpired legacy code.
 
 For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person with a login and pass the app and person ID to [`sessionCookieFor(app, personId)`](src/fixtures/auth.ts). Use its return value as the Cookie header. The fixture never registers an HTTP sign-in shortcut.
 
@@ -67,12 +92,13 @@ node dist/worker.js --once   # processes the due jobs, then exits
 | `TACTUS_WORKER_CONCURRENCY` | Jobs run at once, 1 to 32; default 5 |
 | `TACTUS_MONDAY_IMPORT_ORGS` | Comma-separated org UUIDs for the [Monday connector](../../packages/import-monday/README.md). An absent or blank value disables it. This setting alone does not register jobs. |
 
-- It exits 1, with a literal message, on a bad setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
+- It exits 1, with a literal message, on a bad startup setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
+- `notify.deliver_email` reads the [mail settings](../../packages/mail/README.md#environment-variables) when the evaluation gate first permits a send. Missing or invalid settings fail that delivery with `provider_rejected` and code `config`. Captured deliveries need no provider settings.
 - On `SIGTERM` or `SIGINT` it lets running jobs finish, starts no other, and exits 0.
 - `--once` is for the testbed and Cloud Run jobs. It schedules **no cron items**: graphile-worker does that only in a long-running worker. It also doesn't free a job that a killed worker left locked; a long-running worker does, after 4 hours.
 - graphile-worker's log lines reach the output with their level and scope only, never their text.
 - At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
-- [`src/worker.ts`](src/worker.ts) creates the clock and logger; [`src/run-worker.ts`](src/run-worker.ts) does the rest. Only they may import `@tactus/commands/jobs`.
+- [`src/worker.ts`](src/worker.ts) creates the clock, logger and notification sender. [`src/run-worker.ts`](src/run-worker.ts) starts the job runner. Only they may import `@tactus/commands/jobs`.
 
 ### Clock exceptions
 
@@ -106,6 +132,37 @@ interface RequestContext extends TimeContext {
   readonly log: Logger; // bound to requestId and, when authorized, asOf
 }
 ```
+
+## Pre-rehearsal dashboard
+
+`GET /api/v1/orgs/{orgId}/reports/pre-rehearsal` (`getPreRehearsalDashboard`) returns expected attendance by section and named response lists. Pass an optional `eventId` UUID to select an event. By default it shows the earliest eligible event that has not ended. It honors `Tactus-As-Of` for event selection, RSVPs and marks, with current `attendance:read` access checked on that event. Group-scoped section leaders see all sections. No notes, leave reasons or addresses are returned.
+
+A missing or foreign event, or no default event, returns 404. A cancelled, standalone or non-tracking event returns 422 at `/query/eventId`.
+
+## Next-production pipeline
+
+All three operations under `/api/v1/orgs/{orgId}/reports/pipeline` return
+a `PipelineView` with nullable current and next production summaries
+and all configured groups in order, including empty groups. Each group's
+live members follow the section tree depth first, with direct members
+before child sections and unassigned members last. Within a section,
+members sort by family name, given name and person ID.
+
+- `GET` (`getPipelineView`) accepts optional `ensembleId` and honors
+  `Tactus-As-Of`. It requires current org-wide `rosters:read` and
+  `auditions:read`. Member section IDs use the next production when
+  available, falling back to the current production.
+- `POST /presets` (`installPipelinePresets`) accepts `{}` for all five
+  presets or `{"keys":["returners"]}` to select specific presets. Installed
+  keys are skipped.
+- `PUT /sections` (`setPipelineSections`) replaces the list with up to 20
+  entries in `sections`, each containing a `groupId` and an `emphasis` of
+  `action` or `info`. An empty array clears the list.
+
+Both writes require `admin:write` and return 409 during time travel.
+Missing and foreign ensemble or group IDs return 404. Schedule creation
+and replacement also return 404 for unknown or foreign pipeline ensemble
+IDs and pre-rehearsal event type IDs.
 
 ## Time travel
 
@@ -155,13 +212,61 @@ Use the target rules in [domain model §5](../../docs/domain-model.md#5-groups-p
 1. Take one `asOf = ctx.clock.now()` for a browsing response. Include its RFC 3339 string in the body. Select current facts with `activeAt(validDuring, asOf)` and apply `timeTravelFilter(table, ctx.timeTravel)` to RSVP and attendance reads. Definitions retain their current names and colors. Authorization always uses wall time.
 2. Omit history starting after `asOf`. An end after that instant appears as `to: null`. A fact ending exactly at the instant is historical, and one starting there is current.
 3. Use [PageQuery, pageSchema and page](src/pagination.ts) for `?cursor=&limit=`. The limit defaults to 100 and accepts 1–500. In the current org, read up to `limit + 1` rows in ascending UUIDv7 ID order strictly after the decoded cursor. Return `{ items, nextCursor, asOf }`. The opaque cursor encodes the last returned UUID in base64url, or is null on the last page. An invalid cursor yields 422 at `/query/cursor`. Clients load each page sequentially and sort locally.
-4. Select explicit columns. Declare their sources beside the [response schema](src/routes/people.ts) and check every mapping against `dataClassOf` in the [schema test](src/people.test.ts). Exclude sensitive columns. Until per-field visibility exists, only `admin:read` holders receive personal columns, grouped under `personal`. Everyone else receives `personal: null`.
+4. Select explicit columns. Declare their sources beside the [response schema](src/routes/people.ts) and check every mapping against `dataClassOf` in the [schema test](src/fields.test.ts). Exclude sensitive columns. Until per-field visibility exists, only `admin:read` holders receive personal columns, grouped under `personal`. Everyone else receives `personal: null`.
 5. Return the uniform 404 for foreign resource IDs in paths and queries. Missing capabilities yield 403 `forbidden`.
 6. Register each resource parameter in [PARAM_RESOURCES](src/cross-tenant/resources.ts) and each query or body builder in [REQUEST_BUILDERS](src/cross-tenant/requests.ts).
 
 Both people reads require `people:read`. Callers with `admin:read` can browse everyone. For other callers, compile the org’s current `directory_listing` audience inside the read transaction and apply it before pagination and profile lookup. A missing or unresolvable binding lists nobody. An unlisted person returns the uniform 404. A group-scoped grant covers the directory, while an individual profile also requires the grant on that person (invariant 52). A listed person outside that scope returns 403.
 
 The first directory page also includes `sectionOptions` so a parent with no direct assignments remains selectable. Each option carries `matchingSectionIds` from the canonical `sectionSubtree()` query. These are directory-visible definitions, ordered by default ensemble first, then ensemble name and section sort order. The web client nests children under their parents. Profiles use the org’s copy of the fields and never expose the linked account ID.
+
+All [schedule reads](src/routes/schedule.ts) require `schedule:read`. The production span includes cancelled events. The performance anchor excludes them. A production without events has no span or anchor. Schedule definitions stay current during time travel.
+
+`listEvents` requires RFC 3339 `from` and `to` instants. Its half-open window must be positive and at most 400 days long. An event ending at `from` or starting at `to` falls outside the window. Use `standalone=true` to exclude events that belong to a production.
+
+## Message templates
+
+[Template operations](src/routes/message-templates.ts) require org-wide
+`comms:read` for GET and `comms:write` for every other method. A saved
+template has a name, kind, subject, Markdown body, catalog version and last
+update instant. Create and update return the saved template. Kind is fixed
+at creation. On 422 `command-rejected` with code `invalid_template`,
+`details.issues` gives the part, issue code and one-based line and column
+for each error. Localize by code. Public errors omit compiler paths because
+they can contain author-supplied text. Test sends validate the rendered
+message before capture or delivery. Encoded header words, empty text and
+combined text and HTML over 1 MiB return a part-level error at line 1,
+column 1.
+
+Preview and test send take the same JSON. Set `template` to `{ id }` or
+`{ kind, subject, body }` and `orgPersonId` to the member to render for.
+Pass a top-level `subject` with `type` and `id` for event and production
+templates. Recurring templates accept an optional `contextProductionId`
+instead. Preview opts into POST reads with `x-tactus-time-travel-read`.
+The read transaction renders with the requested instant and visible RSVP.
+Display the returned HTML in a sandboxed iframe with scripts disabled.
+
+Test sends refuse time travel. They go through the org mail gate to the
+signed-in author's OrgPerson email only. Set `TACTUS_NOTIFY_MAIL_DOMAIN`
+to the same base domain as the worker. Allow the resulting sender domain
+`<org-slug>.<TACTUS_NOTIFY_MAIL_DOMAIN>` in `TACTUS_MAIL_FROM_DOMAINS`.
+If the base domain is unset, the API still starts and previews work,
+but test sends fail before capture or delivery. In evaluation a missing
+allowlist entry captures the message. The API returns `sent` or `captured`
+with a nullable capture ID. An absent author address yields 422
+`no_email_address`.
+
+Two limits apply per author per org. Preview uses neither budget.
+
+- The attempt bucket starts with ten tokens and refills continuously at
+  ten per hour. An authorized attempt consumes a token before rendering,
+  even when the template is invalid or delivery fails.
+- At most ten successful test sends may occur in a rolling hour. Evaluation
+  captures count too. A slot reopens exactly one hour after its send.
+
+A 429 response includes `Retry-After` in seconds. If ten attempts fail
+together, the first token refills after 360 seconds. If all ten succeed
+together, the next send must wait 3600 seconds.
 
 ## Request IDs
 
@@ -215,6 +320,7 @@ Every error is an RFC 9457 `application/problem+json` body matching the `Problem
 | Slug | Status | When |
 |---|---|---|
 | `invalid-code` | 400 | The code is wrong, expired, exhausted, unknown or already used |
+| `passkey-failed` | 400 | The passkey or challenge could not be verified |
 | `unauthenticated` | 401 | The request needs a valid session |
 | `cross-site-request` | 403 | An unsafe request with cookies or to a login endpoint lacks a valid same-origin signal or supplies a conflicting one |
 | `malformed-request` | 400 | The body can't be parsed as JSON |

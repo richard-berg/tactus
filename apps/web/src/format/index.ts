@@ -48,3 +48,53 @@ export function formatNumber(
     typeof value === 'string' ? { maximumFractionDigits: 5 } : undefined,
   ).format(value);
 }
+
+export function eventTimeContext(
+  start: Temporal.Instant,
+  eventZone: string,
+  viewerZone: string,
+) {
+  const local = start.toZonedDateTimeISO(eventZone);
+  return {
+    date: local.toPlainDate(),
+    // Compare the same instant in both zones. Aliases are equivalent, but
+    // two distinct zones can have the same offset on the event date.
+    showViewer: !local.equals(start.toZonedDateTimeISO(viewerZone)),
+  };
+}
+
+function repeatedTime(local: Temporal.ZonedDateTime) {
+  // An instant always maps to a valid wall time. Different resolutions
+  // therefore mean this time occurs twice, including for a lone call time.
+  const wall = local.toPlainDateTime();
+  const zone = local.timeZoneId;
+  return !wall
+    .toZonedDateTime(zone, { disambiguation: 'earlier' })
+    .equals(wall.toZonedDateTime(zone, { disambiguation: 'later' }));
+}
+
+/** Include the local date on a rollover and distinguish repeated times at DST fallback. */
+export function formatEventTime(
+  instant: Temporal.Instant,
+  options: {
+    locale: string;
+    timeZone: string;
+    eventDate: Temporal.PlainDate;
+    showZone: boolean;
+  },
+) {
+  const { locale, timeZone, eventDate, showZone } = options;
+  const local = instant.toZonedDateTimeISO(timeZone);
+  const sameDate = local.toPlainDate().equals(eventDate);
+  return instant.toLocaleString(locale, {
+    timeZone,
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(showZone
+      ? { timeZoneName: 'short' }
+      : repeatedTime(local)
+        ? { timeZoneName: 'shortOffset' }
+        : {}),
+    ...(sameDate ? {} : { day: 'numeric', month: 'short', year: 'numeric' }),
+  });
+}

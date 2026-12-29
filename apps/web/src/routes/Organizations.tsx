@@ -4,6 +4,7 @@ import { FormattedMessage, useIntl, type MessageDescriptor } from 'react-intl';
 import { useAsOfClock } from '../time-travel/hooks.ts';
 import { useApi } from '../app/context.ts';
 import { SignOut } from '../auth/SignOut.tsx';
+import { messages as auth } from '../auth/messages.ts';
 import { Button } from '../components/ui/button.tsx';
 import { formatInstant } from '../format/index.ts';
 import { orgsQuery } from '../org/queries.ts';
@@ -13,6 +14,19 @@ import { messages } from '../shell/messages.ts';
 import { PageHeading } from '../shell/PageHeading.tsx';
 import { Standalone } from './RootLayout.tsx';
 
+function AccountActions() {
+  return (
+    <>
+      <Button asChild variant="link">
+        <Link to="/account/passkeys">
+          <FormattedMessage {...auth.passkeys} />
+        </Link>
+      </Button>
+      <SignOut />
+    </>
+  );
+}
+
 export function NoOrganizations() {
   return (
     <div className="mt-10 space-y-6">
@@ -21,7 +35,7 @@ export function NoOrganizations() {
       <p className="text-muted">
         <FormattedMessage {...messages.emptyHint} />
       </p>
-      <SignOut />
+      <AccountActions />
     </div>
   );
 }
@@ -62,7 +76,7 @@ export function OrgPicker() {
           </li>
         ))}
       </ul>
-      <SignOut />
+      <AccountActions />
     </div>
   );
 }

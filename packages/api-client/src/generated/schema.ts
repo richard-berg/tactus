@@ -73,6 +73,92 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/passkeys/registration-options': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Prepare a discoverable passkey for the current person */
+    post: operations['startPasskeyRegistration'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/passkeys': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the current person’s passkeys */
+    get: operations['listPasskeys'];
+    put?: never;
+    /** Verify and save a new passkey */
+    post: operations['finishPasskeyRegistration'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/passkeys/{passkeyId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Remove a passkey from the current account */
+    delete: operations['deletePasskey'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/passkey/options': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Prepare a passkey sign-in without an email address */
+    post: operations['startPasskeySignIn'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/passkey/verify': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Exchange a passkey assertion for a session */
+    post: operations['finishPasskeySignIn'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/me/orgs': {
     parameters: {
       query?: never;
@@ -133,6 +219,91 @@ export interface paths {
     };
     /** Get a person, section history, groups and positions */
     get: operations['getPerson'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/seasons': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List seasons with inclusive local dates */
+    get: operations['listSeasons'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/productions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List productions, optionally filtered by season */
+    get: operations['listProductions'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/productions/{productionId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Show a production and its events */
+    get: operations['getProduction'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List events overlapping [from, to) within a window of at most 400 days */
+    get: operations['listEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/events/{eventId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Show an event with its production and last schedule change */
+    get: operations['getEvent'];
     put?: never;
     post?: never;
     delete?: never;
@@ -210,6 +381,304 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/report-schedules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List report schedules */
+    get: operations['listReportSchedules'];
+    put?: never;
+    /** Schedule a report */
+    post: operations['createReportSchedule'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/report-schedules/{scheduleId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read a report schedule */
+    get: operations['getReportSchedule'];
+    /** Replace a report schedule */
+    put: operations['updateReportSchedule'];
+    post?: never;
+    /** Delete a report schedule and its runs */
+    delete: operations['deleteReportSchedule'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/report-kinds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List registered reports and parameter schemas */
+    get: operations['listReportKinds'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/report-schedules/{scheduleId}/runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List runs, newest occurrence first */
+    get: operations['listReportRuns'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reports/pre-rehearsal': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read expected attendance by section for a selected or upcoming event */
+    get: operations['getPreRehearsalDashboard'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reports/pipeline': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the next-production pipeline */
+    get: operations['getPipelineView'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reports/pipeline/presets': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Append missing pipeline presets */
+    post: operations['installPipelinePresets'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reports/pipeline/sections': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Replace the ordered pipeline sections */
+    put: operations['setPipelineSections'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reminder-rules/presets': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Install a reminder preset as an editable rule and template */
+    post: operations['installReminderPreset'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reminder-rules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List reminder rules */
+    get: operations['listReminderRules'];
+    put?: never;
+    /** Create a reminder rule */
+    post: operations['createReminderRule'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reminder-rules/{ruleId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read a reminder rule */
+    get: operations['getReminderRule'];
+    /** Replace a reminder rule */
+    put: operations['updateReminderRule'];
+    post?: never;
+    /** Delete a reminder rule and its runs */
+    delete: operations['deleteReminderRule'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reminder-rules/{ruleId}/runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List runs, newest occurrence first */
+    get: operations['listReminderRuns'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/message-templates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List up to 500 message templates by name */
+    get: operations['listMessageTemplates'];
+    put?: never;
+    /** Create a message template */
+    post: operations['createMessageTemplate'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/message-templates/{templateId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read a message template */
+    get: operations['getMessageTemplate'];
+    /** Replace a template name and content, keeping its kind */
+    put: operations['updateMessageTemplate'];
+    post?: never;
+    /** Delete a message template */
+    delete: operations['deleteMessageTemplate'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/message-template-catalogs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List merge field catalogs by kind and field path */
+    get: operations['listMergeFieldCatalogs'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/message-templates/preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Preview a saved template or draft for one member */
+    post: operations['previewMessageTemplate'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/message-templates/test-send': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Send a test copy to the signed-in author only */
+    post: operations['testSendMessageTemplate'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -240,6 +709,22 @@ export interface components {
         [key: string]: unknown;
       };
     };
+    TemplateIssue: {
+      /** @enum {string} */
+      part: 'subject' | 'body';
+      /** @enum {string} */
+      code:
+        | 'syntax'
+        | 'unknown_field'
+        | 'dynamic_access'
+        | 'forbidden_tag'
+        | 'unknown_filter'
+        | 'too_large'
+        | 'catalog_version';
+      line: number;
+      column: number;
+      path?: string;
+    };
     Health: {
       /** @enum {string} */
       status: 'ok';
@@ -260,6 +745,59 @@ export interface components {
         /** Format: date-time */
         expiresAt: string;
       };
+    };
+    PasskeyCreationOptions: {
+      rp: {
+        id: string;
+        /** @enum {string} */
+        name: 'Tactus';
+      };
+      user: {
+        id: string;
+        name: string;
+        displayName: string;
+      };
+      challenge: string;
+      pubKeyCredParams: {
+        /** @enum {string} */
+        type: 'public-key';
+        alg: number;
+      }[];
+      timeout: number;
+      excludeCredentials: {
+        /** @enum {string} */
+        type: 'public-key';
+        id: string;
+        transports?: (
+          'ble' | 'cable' | 'hybrid' | 'internal' | 'nfc' | 'smart-card' | 'usb'
+        )[];
+      }[];
+      authenticatorSelection: {
+        /** @enum {string} */
+        residentKey: 'required';
+        /** @enum {boolean} */
+        requireResidentKey: true;
+        /** @enum {string} */
+        userVerification: 'preferred';
+      };
+      /** @enum {string} */
+      attestation: 'none';
+    };
+    PasskeySummary: {
+      /** Format: uuid */
+      id: string;
+      name: string | null;
+      /** Format: date-time */
+      createdAt: string;
+      deviceType: string;
+      backedUp: boolean;
+    };
+    PasskeyRequestOptions: {
+      challenge: string;
+      rpId: string;
+      timeout: number;
+      /** @enum {string} */
+      userVerification: 'preferred';
     };
     OrgSummary: {
       /** Format: uuid */
@@ -395,6 +933,147 @@ export interface components {
         to: string | null;
       }[];
     };
+    SeasonsPage: {
+      items: components['schemas']['Season'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+    };
+    Season: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      /** Format: date */
+      startsOn: string;
+      /** Format: date */
+      endsOn: string;
+    };
+    ProductionsPage: {
+      items: components['schemas']['ProductionSummary'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+    };
+    ProductionSummary: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      /** @enum {string} */
+      state: 'proposed' | 'polling' | 'confirmed' | 'completed' | 'cancelled';
+      /** Format: uuid */
+      seasonId: string;
+      /** Format: uuid */
+      ensembleId: string;
+      span: {
+        /** Format: date-time */
+        from: string;
+        /** Format: date-time */
+        to: string;
+      } | null;
+      /** Format: date-time */
+      anchorAt: string | null;
+      eventCount: number;
+    };
+    ProductionDetail: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      /** @enum {string} */
+      state: 'proposed' | 'polling' | 'confirmed' | 'completed' | 'cancelled';
+      /** Format: uuid */
+      seasonId: string;
+      /** Format: uuid */
+      ensembleId: string;
+      span: {
+        /** Format: date-time */
+        from: string;
+        /** Format: date-time */
+        to: string;
+      } | null;
+      /** Format: date-time */
+      anchorAt: string | null;
+      eventCount: number;
+      /** Format: date-time */
+      asOf: string;
+      events: components['schemas']['EventSummary'][];
+    };
+    EventSummary: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      productionId: string | null;
+      title: string;
+      eventType: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        color: string;
+        tracksAttendance: boolean;
+      };
+      /** @enum {string} */
+      status: 'scheduled' | 'tentative' | 'cancelled';
+      /** Format: date-time */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+      timeZone: string;
+      allDay: boolean;
+      /** Format: date */
+      startDate: string | null;
+      /** Format: date */
+      endDate: string | null;
+      /** Format: date-time */
+      callAt: string | null;
+      location: string | null;
+      public: boolean;
+      weight: string;
+    };
+    EventsPage: {
+      items: components['schemas']['EventSummary'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+    };
+    EventDetail: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      productionId: string | null;
+      title: string;
+      eventType: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        color: string;
+        tracksAttendance: boolean;
+      };
+      /** @enum {string} */
+      status: 'scheduled' | 'tentative' | 'cancelled';
+      /** Format: date-time */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+      timeZone: string;
+      allDay: boolean;
+      /** Format: date */
+      startDate: string | null;
+      /** Format: date */
+      endDate: string | null;
+      /** Format: date-time */
+      callAt: string | null;
+      location: string | null;
+      public: boolean;
+      weight: string;
+      /** Format: date-time */
+      asOf: string;
+      production: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+      } | null;
+      /** Format: date-time */
+      scheduleChangedAt: string | null;
+    };
     MailAllowlistEntry: {
       /** Format: uuid */
       id: string;
@@ -445,6 +1124,464 @@ export interface components {
         [key: string]: string;
       };
       idempotencyKey: string | null;
+    };
+    ReportSchedule: {
+      name: string;
+      kind: string;
+      cadence: {
+        weekdays: number[];
+        time: string;
+      };
+      recipients: (
+        | {
+            /** @enum {string} */
+            kind: 'position';
+            /** Format: uuid */
+            positionId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'audience';
+            expression: {
+              [key: string]: unknown;
+            };
+          }
+      )[];
+      /** Format: uuid */
+      replyToPositionId: string | null;
+      parameters: {
+        [key: string]: unknown;
+      };
+      active: boolean;
+      /** Format: uuid */
+      id: string;
+    };
+    ReportScheduleInput: {
+      name: string;
+      kind: string;
+      cadence: {
+        weekdays: number[];
+        time: string;
+      };
+      recipients: (
+        | {
+            /** @enum {string} */
+            kind: 'position';
+            /** Format: uuid */
+            positionId: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'audience';
+            expression: {
+              [key: string]: unknown;
+            };
+          }
+      )[];
+      /** Format: uuid */
+      replyToPositionId?: string | null;
+      parameters?: {
+        [key: string]: unknown;
+      };
+      active?: boolean;
+    };
+    ReportRun: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      scheduleId: string;
+      /** Format: date-time */
+      firesAt: string;
+      /** Format: date-time */
+      committedAt: string;
+      /** @enum {string} */
+      outcome: 'sent' | 'nothing_to_send' | 'failed';
+      recipientCount: number;
+      /** @enum {string|null} */
+      errorKind: 'plan_error' | 'invalid_parameters' | 'unknown_kind' | null;
+      /** @description Warning when positive. Recipients excluded at planning or delivery because access could not be verified. */
+      excludedCount: number;
+    };
+    PreRehearsalDashboard: {
+      /** Format: date-time */
+      asOf: string;
+      event: {
+        /** Format: uuid */
+        id: string;
+        title: string;
+        /** Format: date-time */
+        startsAt: string;
+        /** Format: date-time */
+        endsAt: string;
+        timeZone: string;
+        /** Format: uuid */
+        productionId: string;
+        productionName: string;
+      };
+      sections: {
+        /** Format: uuid */
+        sectionId: string | null;
+        name: string;
+        abbreviation: string | null;
+        color: string | null;
+      }[];
+      rows: {
+        /** Format: uuid */
+        sectionId: string | null;
+        counts: {
+          confirmed: number;
+          maybe: number;
+          absent: number;
+          excused: number;
+          not_marked: number;
+        };
+      }[];
+      totals: {
+        confirmed: number;
+        maybe: number;
+        absent: number;
+        excused: number;
+        not_marked: number;
+      };
+      lists: {
+        absent: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        partial: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        virtual: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        maybe: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        excused: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        notMarked: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+      };
+    };
+    PipelineView: {
+      /** Format: date-time */
+      asOf: string;
+      current: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        /** Format: date-time */
+        firstEventStartsAt: string | null;
+        /** Format: date-time */
+        performanceStartsAt: string | null;
+        /** Format: uuid */
+        seasonId: string;
+      } | null;
+      next: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        /** Format: date-time */
+        firstEventStartsAt: string | null;
+        /** Format: date-time */
+        performanceStartsAt: string | null;
+        /** Format: uuid */
+        seasonId: string;
+      } | null;
+      sections: {
+        /** Format: uuid */
+        groupId: string;
+        name: string;
+        /** @enum {string} */
+        emphasis: 'action' | 'info';
+        /** @enum {string|null} */
+        presetKey:
+          | 'next_undecided'
+          | 'returners'
+          | 'joining_auditionees'
+          | 'uncommitted_auditionees'
+          | 'departures'
+          | null;
+        members: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+      }[];
+    };
+    ReminderRule: {
+      name: string;
+      trigger:
+        | {
+            /** @enum {string} */
+            kind: 'event_relative';
+            offsetMinutes: number;
+            eventTypeIds: string[] | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'production_start_relative';
+            offsetMinutes: number;
+            /** Format: uuid */
+            ensembleId: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'recurring';
+            cadence: {
+              weekdays: number[];
+              time: string;
+            };
+            /** @default null */
+            contextEventTypeIds: string[] | null;
+            contextProduction:
+              | {
+                  /** @enum {string} */
+                  kind: 'id';
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'current' | 'next';
+                  ensemble?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'previous';
+                  n: number;
+                  ensemble?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'subject' | 'subjectPrevious';
+                }
+              | null;
+          };
+      audience: {
+        [key: string]: unknown;
+      };
+      /** Format: uuid */
+      templateId: string;
+      /**
+       * @default reminders
+       * @enum {string}
+       */
+      category:
+        | 'schedule_changes'
+        | 'reminders'
+        | 'mentions_comments'
+        | 'bulletins'
+        | 'tasks'
+        | 'admin_reports';
+      /**
+       * @default normal
+       * @enum {string}
+       */
+      urgency: 'normal' | 'low';
+      /**
+       * Format: uuid
+       * @default null
+       */
+      replyToPositionId: string | null;
+      /** @default 1 */
+      capCount: number;
+      /** @default 1 */
+      capDays: number;
+      /** @default true */
+      active: boolean;
+      /** Format: uuid */
+      id: string;
+    };
+    MessageTemplate: {
+      name: string;
+      /** @enum {string} */
+      kind: 'event_relative' | 'production_start_relative' | 'recurring';
+      subject: string;
+      body: string;
+      /** Format: uuid */
+      id: string;
+      catalogVersion: number;
+      /** Format: date-time */
+      updatedAt: string;
+    };
+    ReminderRuleInput: {
+      name: string;
+      trigger:
+        | {
+            /** @enum {string} */
+            kind: 'event_relative';
+            offsetMinutes: number;
+            eventTypeIds: string[] | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'production_start_relative';
+            offsetMinutes: number;
+            /** Format: uuid */
+            ensembleId: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'recurring';
+            cadence: {
+              weekdays: number[];
+              time: string;
+            };
+            /** @default null */
+            contextEventTypeIds: string[] | null;
+            contextProduction:
+              | {
+                  /** @enum {string} */
+                  kind: 'id';
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'current' | 'next';
+                  ensemble?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'previous';
+                  n: number;
+                  ensemble?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'subject' | 'subjectPrevious';
+                }
+              | null;
+          };
+      audience: {
+        [key: string]: unknown;
+      };
+      /** Format: uuid */
+      templateId: string;
+      /**
+       * @default reminders
+       * @enum {string}
+       */
+      category:
+        | 'schedule_changes'
+        | 'reminders'
+        | 'mentions_comments'
+        | 'bulletins'
+        | 'tasks'
+        | 'admin_reports';
+      /**
+       * @default normal
+       * @enum {string}
+       */
+      urgency: 'normal' | 'low';
+      /**
+       * Format: uuid
+       * @default null
+       */
+      replyToPositionId: string | null;
+      /** @default 1 */
+      capCount: number;
+      /** @default 1 */
+      capDays: number;
+      /** @default true */
+      active: boolean;
+    };
+    ReminderRun: {
+      occurrenceKey: string;
+      /** Format: date-time */
+      firesAt: string;
+      subject: {
+        /** @enum {string} */
+        type: 'event' | 'production';
+        /** Format: uuid */
+        id: string;
+      } | null;
+      /** @enum {string} */
+      outcome: 'sent' | 'nothing_to_send' | 'failed';
+      recipientCount: number;
+      suppressedLeave: number;
+      suppressedCap: number;
+      suppressedEmpty: number;
+      noAddress: number;
+    };
+    MessageTemplateInput: {
+      name: string;
+      /** @enum {string} */
+      kind: 'event_relative' | 'production_start_relative' | 'recurring';
+      subject: string;
+      body: string;
+    };
+    MergeFieldCatalog: {
+      /** @enum {string} */
+      kind: 'event_relative' | 'production_start_relative' | 'recurring';
+      version: number;
+      fields: {
+        path: string;
+        /** @enum {string} */
+        type: 'string' | 'instant' | 'number' | 'boolean' | 'list';
+        description: string;
+        item?: {
+          path: string;
+          /** @enum {string} */
+          type: 'string' | 'instant' | 'number' | 'boolean' | 'list';
+          description: string;
+        }[];
+        skipRecipientIfEmpty?: boolean;
+      }[];
+    };
+    RenderedPreview: {
+      subject: string;
+      text: string;
+      html: string;
+    };
+    PreviewMessageTemplateInput: {
+      template:
+        | {
+            /** @enum {string} */
+            kind: 'event_relative' | 'production_start_relative' | 'recurring';
+            subject: string;
+            body: string;
+          }
+        | {
+            /** Format: uuid */
+            id: string;
+          };
+      /** Format: uuid */
+      orgPersonId: string;
+      subject?: {
+        /** @enum {string} */
+        type: 'event' | 'production';
+        /** Format: uuid */
+        id: string;
+      };
+      /** Format: uuid */
+      contextProductionId?: string;
     };
   };
   responses: never;
@@ -687,6 +1824,329 @@ export interface operations {
       };
     };
   };
+  startPasskeyRegistration: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description WebAuthn creation options. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PasskeyCreationOptions'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listPasskeys: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Registered passkeys. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['PasskeySummary'][];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  finishPasskeyRegistration: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          response: {
+            /** @enum {string} */
+            type: 'public-key';
+            id: string;
+            rawId: string;
+            /** @enum {string} */
+            authenticatorAttachment?: 'platform' | 'cross-platform';
+            clientExtensionResults: {
+              appid?: boolean;
+              credProps?: {
+                rk?: boolean;
+              };
+              hmacCreateSecret?: boolean;
+            };
+            response: {
+              clientDataJSON: string;
+              attestationObject: string;
+              authenticatorData?: string;
+              transports?: (
+                | 'ble'
+                | 'cable'
+                | 'hybrid'
+                | 'internal'
+                | 'nfc'
+                | 'smart-card'
+                | 'usb'
+              )[];
+              publicKeyAlgorithm?: number;
+              publicKey?: string;
+            };
+          };
+          name?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description The registered passkey. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PasskeySummary'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  deletePasskey: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        passkeyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Passkey removed. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  startPasskeySignIn: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description WebAuthn request options. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PasskeyRequestOptions'];
+        };
+      };
+      /** @description Too many requests */
+      429: {
+        headers: {
+          /** @description Seconds to wait before retrying. */
+          'Retry-After': number;
+          /** @description The affected policy and hourly quota. */
+          'RateLimit-Policy': string;
+          /** @description Available requests and window in seconds. */
+          RateLimit: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  finishPasskeySignIn: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          response: {
+            /** @enum {string} */
+            type: 'public-key';
+            id: string;
+            rawId: string;
+            /** @enum {string} */
+            authenticatorAttachment?: 'platform' | 'cross-platform';
+            clientExtensionResults: {
+              appid?: boolean;
+              credProps?: {
+                rk?: boolean;
+              };
+              hmacCreateSecret?: boolean;
+            };
+            response: {
+              clientDataJSON: string;
+              authenticatorData: string;
+              signature: string;
+              userHandle?: string;
+            };
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description The signed-in person and session. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SessionInfo'];
+        };
+      };
+      /** @description Too many requests */
+      429: {
+        headers: {
+          /** @description Seconds to wait before retrying. */
+          'Retry-After': number;
+          /** @description The affected policy and hourly quota. */
+          'RateLimit-Policy': string;
+          /** @description Available requests and window in seconds. */
+          RateLimit: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   listMyOrgs: {
     parameters: {
       query?: never;
@@ -839,6 +2299,239 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listSeasons: {
+    parameters: {
+      query?: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Seasons in ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SeasonsPage'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listProductions: {
+    parameters: {
+      query?: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
+        seasonId?: string;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Productions in ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProductionsPage'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getProduction: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        productionId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Production with events in start time and ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProductionDetail'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listEvents: {
+    parameters: {
+      query: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
+        from: string;
+        to: string;
+        standalone?: 'true' | 'false';
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Events in ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EventsPage'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getEvent: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        eventId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Event details. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EventDetail'];
         };
       };
       /** @description Client error */
@@ -1083,6 +2776,1274 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CapturedMail'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listReportSchedules: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Schedules. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ReportSchedule'][];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  createReportSchedule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReportScheduleInput'];
+      };
+    };
+    responses: {
+      /** @description Created schedule. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReportSchedule'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getReportSchedule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        scheduleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Schedule. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReportSchedule'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  updateReportSchedule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        scheduleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReportScheduleInput'];
+      };
+    };
+    responses: {
+      /** @description Updated schedule. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReportSchedule'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  deleteReportSchedule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        scheduleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted schedule. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listReportKinds: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Registered kinds. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: {
+              kind: string;
+              parametersSchema: {
+                [key: string]: unknown;
+              };
+            }[];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listReportRuns: {
+    parameters: {
+      query?: {
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        scheduleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Runs. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ReportRun'][];
+            /** Format: uuid */
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getPreRehearsalDashboard: {
+    parameters: {
+      query?: {
+        eventId?: string;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Expected attendance and response lists. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PreRehearsalDashboard'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getPipelineView: {
+    parameters: {
+      query?: {
+        ensembleId?: string;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Productions and ordered live audiences. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PipelineView'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  installPipelinePresets: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          keys?: (
+            | 'next_undecided'
+            | 'returners'
+            | 'joining_auditionees'
+            | 'uncommitted_auditionees'
+            | 'departures'
+          )[];
+        };
+      };
+    };
+    responses: {
+      /** @description Productions and ordered live audiences. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PipelineView'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  setPipelineSections: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          sections: {
+            /** Format: uuid */
+            groupId: string;
+            /** @enum {string} */
+            emphasis: 'action' | 'info';
+          }[];
+        };
+      };
+    };
+    responses: {
+      /** @description Productions and ordered live audiences. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PipelineView'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  installReminderPreset: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json':
+          | {
+              /** @enum {string} */
+              preset: 'unanswered_rsvp_nag';
+              overrides?: {
+                /** Format: uuid */
+                replyToPositionId?: string | null;
+                active?: boolean;
+                cadence?: {
+                  weekdays: number[];
+                  time: string;
+                };
+                contextEventTypeIds?: string[] | null;
+              };
+            }
+          | {
+              /** @enum {string} */
+              preset: 'welcome_new' | 'welcome_returner';
+              overrides?: {
+                /** Format: uuid */
+                replyToPositionId?: string | null;
+                active?: boolean;
+                offsetMinutes?: number;
+                /** Format: uuid */
+                ensembleId?: string | null;
+              };
+            };
+      };
+    };
+    responses: {
+      /** @description Installed preset. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            rule: components['schemas']['ReminderRule'];
+            template: components['schemas']['MessageTemplate'];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listReminderRules: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Rules. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ReminderRule'][];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  createReminderRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReminderRuleInput'];
+      };
+    };
+    responses: {
+      /** @description Created rule. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReminderRule'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getReminderRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Rule. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReminderRule'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  updateReminderRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReminderRuleInput'];
+      };
+    };
+    responses: {
+      /** @description Updated rule. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReminderRule'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  deleteReminderRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted rule. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listReminderRuns: {
+    parameters: {
+      query?: {
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Runs. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ReminderRun'][];
+            /** Format: uuid */
+            nextCursor: string | null;
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listMessageTemplates: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Message templates. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['MessageTemplate'][];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  createMessageTemplate: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MessageTemplateInput'];
+      };
+    };
+    responses: {
+      /** @description Created message template. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MessageTemplate'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getMessageTemplate: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        templateId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Message template. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MessageTemplate'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  updateMessageTemplate: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        templateId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          name: string;
+          subject: string;
+          body: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Updated message template. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MessageTemplate'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  deleteMessageTemplate: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        templateId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted message template. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listMergeFieldCatalogs: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Catalogs for editor autocomplete. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['MergeFieldCatalog'][];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  previewMessageTemplate: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PreviewMessageTemplateInput'];
+      };
+    };
+    responses: {
+      /** @description Rendered message. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RenderedPreview'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  testSendMessageTemplate: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PreviewMessageTemplateInput'];
+      };
+    };
+    responses: {
+      /** @description Sent to the author or captured for evaluation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** @enum {string} */
+            outcome: 'sent' | 'captured';
+            /** Format: uuid */
+            capturedMailId: string | null;
+          };
+        };
+      };
+      /** @description Too many requests */
+      429: {
+        headers: {
+          /** @description Seconds to wait before retrying. */
+          'Retry-After': number;
+          /** @description The affected policy and hourly quota. */
+          'RateLimit-Policy': string;
+          /** @description Available requests and window in seconds. */
+          RateLimit: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
         };
       };
       /** @description Client error */

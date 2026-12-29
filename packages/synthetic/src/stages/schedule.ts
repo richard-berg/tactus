@@ -82,6 +82,7 @@ function builder(ctx: StageContext) {
       seasonId: season.id,
       name,
       state,
+      cancelledAt: null,
       invitationModeOverride: null,
       custom: {},
     };
@@ -358,7 +359,10 @@ export const scheduleStage: GenerationStage = {
         });
         if (!upcoming && ended(row)) {
           production.state = cancelled ? 'cancelled' : 'completed';
-          if (cancelled) row.status = 'cancelled';
+          if (cancelled) {
+            row.status = 'cancelled';
+            production.cancelledAt = row.startsAt.subtract({ hours: 7 * 24 });
+          }
         }
       }
 

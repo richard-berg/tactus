@@ -7,7 +7,7 @@ import type { AbsenceRounding } from '@tactus/domain';
 import { is, SQL, sql, type SQLWrapper } from 'drizzle-orm';
 import { attendance, attendanceValueDef } from '../schema/attendance.ts';
 import { orgSettings } from '../schema/people.ts';
-import { event, eventType } from '../schema/schedule.ts';
+import { event, eventType, production } from '../schema/schedule.ts';
 import { encodeInstant } from '../temporal.ts';
 import { effectiveWeight } from './schedule.ts';
 
@@ -37,10 +37,25 @@ export function weightedCreditSql(
 }
 
 /**
+ * Marks and policy scopes share this cutoff (#185). A cancelled production keeps only events
+ * that started before cancellation. A standalone event has no production cutoff, though policy
+ * scopes separately require a production.
+ */
+export function countsForAttendance(
+  e: { status: SQLWrapper; startsAt: SQLWrapper },
+  t: { tracksAttendance: SQLWrapper },
+  p: { state: SQLWrapper; cancelledAt: SQLWrapper },
+): SQL<boolean> {
+  return sql<boolean>`(${e.status} <> 'cancelled' and ${t.tracksAttendance}
+    and (${p.state} is distinct from 'cancelled'
+      or (${p.cancelledAt} is not null and ${e.startsAt} < ${p.cancelledAt})))`;
+}
+
+/**
  * A parenthesized subquery of the counted marks, one row per mark: `org_person_id`, `event_id`,
  * `attendance_value_def_id`, `category`, `credit`, `weight` (the event's effective weight),
  * `absence_points`, `weighted_credit`, `flag_in_debrief`, `source`, and `recorded_at`. Only marks on
- * non-cancelled events whose type tracks attendance count (decision 6); an expected person with no mark
+ * events passing `countsForAttendance()` count (decision 6). An expected person with no mark
  * isn't here (#62 adds the unmarked absences). `rounding` defaults to the tenant's
  * `org_settings.absence_rounding`.
  */
@@ -60,6 +75,11 @@ export function countedAttendance(
   const rounding =
     opts.rounding ??
     sql`(select s.absence_rounding from ${orgSettings} s where s.org_id = a.org_id)`;
+  const counts = countsForAttendance(
+    { status: sql`e.status`, startsAt: sql`e.starts_at` },
+    { tracksAttendance: sql`t.tracks_attendance` },
+    { state: sql`ca_prod.state`, cancelledAt: sql`ca_prod.cancelled_at` },
+  );
   const credit = sql`d.credit`;
   const tenant =
     opts.orgId === undefined
@@ -75,7 +95,9 @@ export function countedAttendance(
     join ${event} e on e.org_id = a.org_id and e.id = a.event_id
     join ${eventType} t on t.org_id = e.org_id and t.id = e.event_type_id
     join ${attendanceValueDef} d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
-    where e.status <> 'cancelled' and t.tracks_attendance
+    left join ${production} ca_prod on ca_prod.org_id = e.org_id and ca_prod.id = e.production_id
+      ${opts.orgId === undefined ? sql`` : sql`and ca_prod.org_id = ${opts.orgId}`}
+    where ${counts}
       ${tenant}
       ${opts.eventId === undefined ? sql`` : sql`and a.event_id = ${opts.eventId}`}
       ${opts.orgPersonId === undefined ? sql`` : sql`and a.org_person_id = ${opts.orgPersonId}`})`;

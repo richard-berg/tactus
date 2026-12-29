@@ -308,6 +308,7 @@ export async function groupMembers(
     groupId: string;
     now: Temporal.Instant;
     live: boolean;
+    defaultEnsembleId?: string;
   },
 ): Promise<string[]> {
   const { orgId, now } = args;
@@ -320,7 +321,13 @@ export async function groupMembers(
     return evaluateAudience(
       client,
       { version: 1, root: { kind: 'inGroup', group: groupId } },
-      { orgId, now },
+      {
+        orgId,
+        now,
+        ...(args.defaultEnsembleId
+          ? { defaultEnsembleId: args.defaultEnsembleId }
+          : {}),
+      },
     );
   }
   const [group] = await db

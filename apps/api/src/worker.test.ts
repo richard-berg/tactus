@@ -3,15 +3,23 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { FixedClock } from '@tactus/clock';
+import { schema, uuidv7 } from '@tactus/db';
+import { deliverEmailTask } from '@tactus/domain';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
+  asTenant,
   createSyntheticTables,
   ORG_A,
+  ORG_A_PEOPLE,
+  seedOrgs,
   seedSyntheticRows,
   SYNTHETIC_ACTOR,
+  SYNTHETIC_NOW,
   SYNTHETIC_REQUEST_ID,
 } from '@tactus/test-db/fixtures';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { runTaskListOnce } from 'graphile-worker';
 import { describe, expect } from 'vitest';
 
@@ -219,12 +227,147 @@ describe('--once', () => {
   );
 
   dbTest(
-    'with the product registry, which is empty, exits 0',
+    'with the product registry and no queued jobs, exits 0',
     async ({ freshDb }) => {
       const { code, output } = await start(WORKER, env(freshDb), ['--once'])
         .exited;
       expect(code).toBe(0);
       expect(records(output).filter((r) => r['level'] === 'error')).toEqual([]);
+    },
+  );
+
+  dbTest(
+    'without provider settings the worker captures a blocked reminder, fails the allowed send and rejects an unverifiable report',
+    async ({ freshDb }) => {
+      const client = await freshDb.migrator();
+      await seedOrgs(client);
+      const queue = await freshDb.worker();
+      const clock = new FixedClock(SYNTHETIC_NOW);
+      const blocked = 'member@example.org';
+      const allowed = 'operator@example.org';
+      const unverified = 'unverified@example.org';
+      // The reminders exercise the provider gate. A report without a schedule
+      // and run must be rejected before it can even be captured.
+      const deliveries = [
+        { address: blocked, origin: 'reminder' },
+        { address: allowed, origin: 'reminder' },
+        { address: unverified, origin: 'report' },
+      ] as const;
+      await asTenant(client, ORG_A, async () => {
+        const db = drizzle({ client });
+        await db.insert(schema.mailAllowlistEntry).values({
+          orgId: ORG_A,
+          id: uuidv7(clock),
+          address: allowed,
+          createdAt: SYNTHETIC_NOW,
+        });
+        for (const [index, { address, origin }] of deliveries.entries()) {
+          const recipient = ORG_A_PEOPLE[index];
+          if (!recipient) throw new Error('Missing synthetic recipient');
+          const notificationId = uuidv7(clock);
+          const deliveryId = uuidv7(clock);
+          await db.insert(schema.notification).values({
+            orgId: ORG_A,
+            id: notificationId,
+            recipientOrgPersonId: recipient.id,
+            category: origin === 'report' ? 'admin_reports' : 'reminders',
+            urgency: 'normal',
+            origin,
+            originId: uuidv7(clock),
+            runId: uuidv7(clock),
+            payload: { title: 'Synthetic notification', summary: 'Ready' },
+            email: {
+              origin: { kind: 'org', orgId: ORG_A },
+              stream: 'transactional',
+              from: { address: 'notify@org-a.example.org' },
+              to: [{ address }],
+              subject: 'Synthetic notification',
+              text: 'The notification is ready.',
+            },
+            createdAt: SYNTHETIC_NOW,
+          });
+          await db.insert(schema.notificationDelivery).values({
+            orgId: ORG_A,
+            id: deliveryId,
+            notificationId,
+            channel: 'email',
+            status: 'queued',
+            toAddress: address,
+            updatedAt: SYNTHETIC_NOW,
+          });
+          await queue.query('select graphile_worker.add_job($1, $2::json)', [
+            deliverEmailTask.name,
+            JSON.stringify({
+              orgId: ORG_A,
+              actor: { kind: 'person', id: SYNTHETIC_ACTOR },
+              requestId: SYNTHETIC_REQUEST_ID,
+              payload: { deliveryId },
+            }),
+          ]);
+        }
+      });
+
+      const { code, output } = await start(WORKER, env(freshDb), ['--once'])
+        .exited;
+      expect(code).toBe(0);
+      expect(output).not.toContain(blocked);
+      expect(output).not.toContain(allowed);
+      expect(output).not.toContain(unverified);
+      const attempts = records(output).filter((row) => row['deliveryId']);
+      expect(attempts).toHaveLength(3);
+      expect(attempts).toContainEqual(
+        expect.objectContaining({
+          level: 'info',
+          orgId: ORG_A,
+          status: 'captured',
+        }),
+      );
+      expect(attempts).toContainEqual(
+        expect.objectContaining({
+          level: 'warn',
+          orgId: ORG_A,
+          errorCode: 'config',
+        }),
+      );
+      expect(attempts).toContainEqual(
+        expect.objectContaining({
+          level: 'info',
+          orgId: ORG_A,
+          status: 'failed',
+        }),
+      );
+      const { rows } = await asTenant(client, ORG_A, () =>
+        client.query(
+          `select d.status, d.error_kind, d.error_code, d.attempts, c.intended_recipients
+           from notification_delivery d
+           left join captured_mail c on c.org_id = d.org_id and c.id = d.captured_mail_id
+           where d.org_id = $1 order by d.to_address`,
+          [ORG_A],
+        ),
+      );
+      expect(rows).toEqual([
+        {
+          status: 'captured',
+          error_kind: null,
+          error_code: null,
+          attempts: 1,
+          intended_recipients: [blocked],
+        },
+        {
+          status: 'failed',
+          error_kind: 'provider_rejected',
+          error_code: 'config',
+          attempts: 1,
+          intended_recipients: null,
+        },
+        {
+          status: 'failed',
+          error_kind: 'gate_error',
+          error_code: null,
+          attempts: 1,
+          intended_recipients: null,
+        },
+      ]);
     },
   );
 });

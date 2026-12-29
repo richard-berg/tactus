@@ -313,6 +313,46 @@ describe('the builders #119 composes', () => {
   );
 
   dbTest(
+    'production and range scores and counted marks share the production cancellation cutoff',
+    async ({ freshDb }) => {
+      const { app, migrator } = await seeded(freshDb);
+      const production = POLICY_PRODUCTIONS.marked;
+      const from = Temporal.Instant.from('2026-10-08T23:00:00Z');
+      await asTenant(migrator, ORG_A, () =>
+        migrator.query(
+          `update production set state = 'cancelled', cancelled_at = '2026-10-15T23:00:00Z'
+        where org_id = $1 and id = $2`,
+          [ORG_A, production],
+        ),
+      );
+      await asTenant(app, ORG_A, async () => {
+        for (const scope of [
+          { production },
+          { range: { from, to: SYNTHETIC_NOW } },
+        ]) {
+          const events = await rowsFrom(
+            app,
+            attendanceScoreEvents({ scope, at: SYNTHETIC_NOW, orgId: orgA }),
+          );
+          expect(
+            events
+              .filter((e) => e['production_id'] === production)
+              .map((e) => e['event_id']),
+          ).toEqual([marked.r1]);
+        }
+        const marks = await rowsFrom(
+          app,
+          countedAttendance({
+            orgId: orgA,
+            orgPersonId: POLICY_PEOPLE.soprano1,
+          }),
+        );
+        expect(marks.map((m) => m['event_id'])).toEqual([marked.r1]);
+      });
+    },
+  );
+
+  dbTest(
     'policyScores() scores marks and unmarked past absences',
     async ({ freshDb }) => {
       const { app } = await seeded(freshDb);

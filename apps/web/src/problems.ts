@@ -4,6 +4,11 @@ import { defineMessages, type MessageDescriptor } from 'react-intl';
 
 /** One per slug in apps/api/src/problems.ts. */
 const messages = defineMessages({
+  'passkey-failed': {
+    id: 'problem.passkey-failed',
+    defaultMessage: 'Passkey sign-in failed. Try again or use an email code.',
+    description: 'Passkey verification failed.',
+  },
   'malformed-request': {
     id: 'problem.malformed-request',
     defaultMessage: 'The server couldn’t read that request.',

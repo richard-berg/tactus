@@ -159,6 +159,9 @@ test.each(['core', 'dev'])(
     for (const env of [services.api, services.worker]) {
       expect(env).toMatchObject({
         TACTUS_MAIL_PROVIDER: 'smtp',
+        TACTUS_NOTIFY_MAIL_DOMAIN: 'synthetic-TACTUS_NOTIFY_MAIL_DOMAIN',
+        TACTUS_APP_ORIGIN: 'http://localhost:synthetic-TACTUS_HTTP_PORT',
+        TACTUS_MAIL_FROM_DOMAINS: 'synthetic-TACTUS_MAIL_FROM_DOMAINS',
         TACTUS_SMTP_HOST: dev ? 'mailpit' : 'synthetic-TACTUS_SMTP_HOST',
         TACTUS_SMTP_PORT: dev ? '1025' : 'synthetic-TACTUS_SMTP_PORT',
         TACTUS_SMTP_SECURITY: dev ? 'none' : 'synthetic-TACTUS_SMTP_SECURITY',

@@ -236,6 +236,113 @@ describe('schema and coverage', () => {
 });
 
 describe('capture', () => {
+  for (const email of ['contact@example.test', null]) {
+    dbTest(
+      `first verification pseudonymizes only email fields in both snapshots ${email ? 'with' : 'without'} contact email`,
+      async ({ freshDb }) => {
+        const app = await freshDb.app();
+        const migrator = await freshDb.migrator();
+        const login = 'operator@example.test';
+        const initial = await write(app, ORG_A, async () => {
+          const inserted = await app.query<{
+            snapshot: Record<string, unknown>;
+          }>(
+            `insert into person (id, given_name, login_email, email, hide_declined_events)
+             values ($1, 'Synthetic', $2, $3, false) returning to_jsonb(person) as snapshot`,
+            [NEW_PERSON, login, email],
+          );
+          await setSessionContext(app, {
+            orgId: null,
+            actor: { kind: 'anonymous' },
+            requestId: REQUEST,
+            now: NOW,
+          });
+          await app.query(
+            'update person set email_verified = true where id = $1',
+            [NEW_PERSON],
+          );
+          const live = await app.query(
+            'select login_email, email from person where id = $1',
+            [NEW_PERSON],
+          );
+          expect(live.rows).toEqual([{ login_email: login, email }]);
+          await app.query(
+            'update person set email_verified = false where id = $1',
+            [NEW_PERSON],
+          );
+          await app.query(
+            `update person set email_verified = true, given_name = 'Updated' where id = $1`,
+            [NEW_PERSON],
+          );
+          return inserted.rows[0]?.snapshot;
+        });
+        expect(initial).toMatchObject({
+          login_email: login,
+          email,
+          email_verified: false,
+        });
+        const rows = await globalAudit(migrator);
+        expect(rows).toHaveLength(4);
+        const [insert, verify, undo, edit] = rows;
+        expect(insert?.newRow).toEqual(initial);
+        expect(verify).toMatchObject({
+          tableName: 'person',
+          rowId: NEW_PERSON,
+          op: 'update',
+          actorKind: 'anonymous',
+          changedColumns: ['email_verified'],
+          xactSeq: 2,
+        });
+        const masked = {
+          ...initial,
+          login_email: 'login:' + String(verify?.id),
+          email: email === null ? null : 'contact:' + String(verify?.id),
+        };
+        expect(verify?.oldRow).toEqual(masked);
+        expect(verify?.newRow).toEqual({ ...masked, email_verified: true });
+        expect(undo?.oldRow).toEqual({ ...initial, email_verified: true });
+        expect(undo?.newRow).toEqual(initial);
+        expect(edit?.oldRow).toEqual(initial);
+        expect(edit?.newRow).toEqual({
+          ...initial,
+          email_verified: true,
+          given_name: 'Updated',
+        });
+      },
+    );
+  }
+
+  dbTest(
+    'a signed-in actor changing only the verification flag retains whole person snapshots',
+    async ({ freshDb }) => {
+      const app = await freshDb.app();
+      const migrator = await freshDb.migrator();
+      const fields = {
+        login_email: 'operator@example.test',
+        email: 'contact@example.test',
+      };
+      await write(app, ORG_A, async () => {
+        await app.query(
+          `insert into person (id, given_name, login_email, email, hide_declined_events)
+           values ($1, 'Synthetic', $2, $3, false)`,
+          [NEW_PERSON, fields.login_email, fields.email],
+        );
+        await app.query(
+          'update person set email_verified = true where id = $1',
+          [NEW_PERSON],
+        );
+      });
+      const rows = await globalAudit(migrator);
+      expect(rows).toHaveLength(2);
+      expect(rows[1]).toMatchObject({
+        actorKind: 'person',
+        changedColumns: ['email_verified'],
+        oldRow: { ...fields, email_verified: false },
+        newRow: { ...fields, email_verified: true },
+      });
+    },
+  );
+
   dbTest(
     'an insert writes one audit row with the whole new row',
     async ({ freshDb }) => {
@@ -1270,6 +1377,15 @@ describe('checkAuditCoverage() reports', () => {
       ],
       expected: [
         'global_audit_log: trigger audit_immutable_truncate is disabled',
+      ],
+    },
+    {
+      name: 'a disabled first-verification audit trigger',
+      ddl: [
+        'alter table global_audit_log disable trigger first_verification_audit',
+      ],
+      expected: [
+        'global_audit_log: trigger first_verification_audit is disabled',
       ],
     },
     {

@@ -1,10 +1,11 @@
+import type { ReportKindRegistry } from '@tactus/notify';
 import type { Permissions, CommandContext } from '@tactus/commands';
 import type { OrgStatus } from '@tactus/domain';
 import type { Clock, TimeContext } from '@tactus/clock';
 import type { Logger } from '@tactus/observability';
 import type { ErrorReporter } from '@tactus/observability/sentry';
 
-import type { MailAddress, MailProvider } from '@tactus/mail';
+import type { MailAddress, MailProvider, OrgMailer } from '@tactus/mail';
 import type { PoolClient } from 'pg';
 
 import type { SessionInfo } from './auth/auth.ts';
@@ -58,11 +59,14 @@ export function commandContext(
 }
 
 export interface AppDeps {
+  readonly reports?: ReportKindRegistry;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly pool: { connect(): Promise<PoolClient> };
   readonly mail: MailProvider;
+  readonly orgMailer: OrgMailer;
   readonly appOrigin: string;
+  readonly notifyMailDomain?: string | undefined;
   readonly auth: {
     readonly secret: string;
     readonly clientIpHeader?: string;

@@ -1,9 +1,10 @@
 import type { Pool } from 'pg';
 import { drizzle as nodePostgres } from 'drizzle-orm/node-postgres';
-import { and, desc, eq, inArray, lte, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, lte, ne } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pg-proxy';
 import {
   authAccount,
+  authPasskey,
   authSession,
   authVerification,
   person,
@@ -89,6 +90,65 @@ export function authStore(rows: Rows) {
         .delete(authAccount)
         .where(and(eq(authAccount.personId, personId), eq(authAccount.id, id)))
         .returning({ id: authAccount.id });
+    },
+
+    async passkeys(personId: string) {
+      return db
+        .select()
+        .from(authPasskey)
+        .where(eq(authPasskey.personId, personId))
+        .orderBy(authPasskey.id);
+    },
+
+    async lockPasskey(personId: string, id: string) {
+      const [row] = await db
+        .select()
+        .from(authPasskey)
+        .where(and(eq(authPasskey.personId, personId), eq(authPasskey.id, id)))
+        .for('update');
+      return row;
+    },
+
+    async lockCredential(credentialID: string) {
+      // Serialize assertions against the same counter and concurrent removal.
+      const [row] = await db
+        .select({ key: authPasskey })
+        .from(authPasskey)
+        .innerJoin(person, eq(authPasskey.personId, person.id))
+        .where(
+          and(
+            eq(authPasskey.credentialID, credentialID),
+            isNotNull(person.loginEmail),
+            eq(person.emailVerified, true),
+          ),
+        )
+        .for('update');
+      return row?.key;
+    },
+
+    async createPasskey(data: typeof authPasskey.$inferInsert) {
+      const [row] = await db
+        .insert(authPasskey)
+        .values(data)
+        .onConflictDoNothing({ target: authPasskey.credentialID })
+        .returning();
+      return row;
+    },
+
+    async updateCounter(personId: string, id: string, counter: number) {
+      const [row] = await db
+        .update(authPasskey)
+        .set({ counter })
+        .where(and(eq(authPasskey.personId, personId), eq(authPasskey.id, id)))
+        .returning();
+      return row;
+    },
+
+    async deletePasskey(personId: string, id: string) {
+      return db
+        .delete(authPasskey)
+        .where(and(eq(authPasskey.personId, personId), eq(authPasskey.id, id)))
+        .returning({ id: authPasskey.id });
     },
 
     async session(token: string) {

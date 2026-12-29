@@ -128,7 +128,8 @@ aliases. Production RSVP targets exclude cancelled/calendar-only events;
 requires a nonempty eligible event set. Rosters ignore event overrides; attendance
 includes leave marks; an omitted audition season searches every season. Private
 RSVP, attendance, and audition notes are never selected. The five pipeline
-presets are covered by test-only copies pending #65.
+presets come from `PIPELINE_PRESETS` in `@tactus/domain` (#65). A live pipeline
+read can override the default ensemble for implicit relative references.
 
 ## Materialized membership and the group DAG (#40)
 

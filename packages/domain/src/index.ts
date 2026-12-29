@@ -1,4 +1,5 @@
 // Client-safe: the web and native apps import this package, so it must never depend on @tactus/db.
+export * from './app-origin.ts';
 export * from './attendance-policy.ts';
 export * from './attendance.ts';
 export * from './audience/index.ts';
@@ -11,9 +12,16 @@ export * from './import.ts';
 export * from './import-choirgenius.ts';
 export * from './import-monday.ts';
 export * from './leave.ts';
+export * from './notifications.ts';
+export * from './reminders/presets.ts';
 export * from './people/index.ts';
 export * from './permissions.ts';
 export * from './rosters.ts';
 export * from './schedule.ts';
 export * from './structure.ts';
 export * from './taxonomy.ts';
+export * from './mail.ts';
+export * from './tasks.ts';
+export * from './scheduling.ts';
+export * from './reports/pre-rehearsal.ts';
+export * from './reports/pipeline.ts';
