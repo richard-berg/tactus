@@ -948,6 +948,8 @@ Entities are in [domain-model.md](domain-model.md) §3 and §12.
 
 ## ADR-026 Notification model (accepted 2026-10-11)
 
+**RSVP reminders (2026-12-29, #140).** The `recipient.unanswered_events` merge field excludes calendar-only events using the same effective invitation mode as production RSVP audiences. A template that uses this field skips a recipient whose list is empty. The run counts each such recipient in `suppressed_empty`.
+
 **Built (2026-12-29, #69).** Reminders check approved leave on the org-local fire day and during the subject event (R9). Rules allow normal or low urgency and cap each recipient at 1–10 notifications in a rolling 1–365 day window. The default is one per day. Staff receive no copies.
 
 **Built (2026-12-29, #139).** A notification tick catches up the last hour. Report planning runs read-only at the scheduled instant. Access uses the current wall clock at both planning and delivery.
