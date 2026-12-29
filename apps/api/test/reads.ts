@@ -4,8 +4,8 @@ import { generateOrg, seedSyntheticOrgs } from '@tactus/synthetic';
 import type { FreshDb } from '@tactus/test-db';
 import { ORG_A, ORG_B, SYNTHETIC_NOW, withNow } from '@tactus/test-db/fixtures';
 import { vi } from 'vitest';
-import { setupWithDb, VALID_ID } from './app.ts';
-import { orgRequest } from './org.ts';
+import { setupWithDb, VALID_ID } from '../src/fixtures/app.ts';
+import { orgRequest } from '../src/fixtures/org.ts';
 
 export async function setupReads(freshDb: FreshDb) {
   const { app, pool, clock } = setupWithDb(freshDb);

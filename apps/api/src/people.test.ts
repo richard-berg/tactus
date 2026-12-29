@@ -13,7 +13,7 @@ import { ORG_A, SYNTHETIC_NOW } from '@tactus/test-db/fixtures';
 import { afterEach, expect, vi } from 'vitest';
 import { VALID_ID } from './fixtures/app.ts';
 import { orgRequest } from './fixtures/org.ts';
-import { setupReads as setup, withFormerLogin } from './fixtures/reads.ts';
+import { setupReads as setup, withFormerLogin } from '../test/reads.ts';
 import { PeoplePage, PersonDetail } from './routes/people.ts';
 
 afterEach(() => {
