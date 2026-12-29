@@ -140,6 +140,7 @@ export function registerPasskeys(
   });
   app.openapi(listPasskeys, async (c) => {
     const items = await auth.listPasskeys(c.var.ctx, sessionHeaders(c, auth));
+    if (items === undefined) return problem(c, 'unauthenticated');
     return c.json({ items }, 200);
   });
   app.openapi(deletePasskey, async (c) => {
@@ -148,6 +149,7 @@ export function registerPasskeys(
       sessionHeaders(c, auth),
       c.req.valid('param').passkeyId.toLowerCase(),
     );
+    if (removed === undefined) return problem(c, 'unauthenticated');
     return removed ? c.body(null, 204) : problem(c, 'not-found');
   });
   app.openapi(startPasskeySignIn, async (c) => {
