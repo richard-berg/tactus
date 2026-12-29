@@ -306,9 +306,13 @@ Expression groups (#40) are made by `group.create` and edited by `group.set_expr
 
 | Type                   | Input                                     | Rules (rejection `code`) | Emits |
 | ---------------------- | ----------------------------------------- | ------------------------ | ----- |
-| `group.set_expression` | `{ groupId, expression }` (`null`: manual) | `invalid_audience` (422; issue paths and codes), `group_cycle` (the `cycle` of group IDs), `group_has_members`. The same expression is a no-op. | `group.expression_changed` (`kind`), then `audience.membership_changed` |
+| `group.set_expression` | `{ groupId, expression }` (`null`: manual) | `invalid_audience` (422; issue paths and codes), `group_cycle` (the `cycle` of group IDs), `group_has_members`, `group_referenced_during` (409). The same expression is a no-op. | `group.expression_changed` (`kind`), then `audience.membership_changed` |
 | `audience.refresh_org` | `{}` | Only the `job.audience.refresh_org` system actor. An unchanged refresh writes nothing. | `audience.membership_changed` |
 | `audience.refresh_all` | `{}` (platform) | Only the `job.audience.refresh_all` system actor. Enqueues one refresh per org. | none |
+
+A manual group must stay manual while another expression uses it with `during`. The conflict
+lists the IDs of groups containing those references in `problemDetails.groupIds`, once each in
+sorted order. Only operators and callers with `people:read` in that org see those IDs.
 
 **The trigger.** After any command that emitted a product event other than
 `audience.membership_changed`, `runCommand()` enqueues `audience.refresh_org` for that org in the

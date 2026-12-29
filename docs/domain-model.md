@@ -68,6 +68,8 @@ erDiagram
 
 ## 1. People and orgs
 
+**Built (2026-12-29, #73, W6).** In Phase 0, only holders of `admin:read` can see `personal` fields in the directory profile. Per-field visibility follows in Phase 1. The directory and profile exclude sensitive fields.
+
 A person can have a unique, normalized `login_email` for sign-in. A null value means the person has no login. A separate contact address (`email`) can belong to several profiles. Editing it never affects sign-in, `email_verified` or current sessions. A contact match never links profiles.
 
 **Built (2026-12-28, #142).** Each global `rate_limit_bucket` stores a unique personal key made from the policy name and a keyed hash of the subject. The ID, token balance and wall-clock update time are directory data. Changes appear in the global audit log with the anonymous actor and request ID.
@@ -282,7 +284,7 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 **Built (2026-12, #40):** expression groups and their materialized membership.
 - **AudienceMember** is `audience_member` (`group_id`, `org_person_id`; expression groups only, manual groups' members stay in `group_membership`), plus `audience_refresh`, one row per expression group: `status` (`ok` or `failed`), `error_code`, `members_as_of`, `member_count`. Both cascade with the group.
-- **Commands:** `group.create` with `kind: 'expression'`, and `group.set_expression` (`null` makes the group manual and deletes its rows). A save validates the expression (`invalid_audience`), checks the DAG (`group_cycle`), and refreshes the group in the same transaction. A group that has had members can't take an expression (`group_has_members`).
+- **Commands:** `group.create` with `kind: 'expression'`, and `group.set_expression` (`null` makes the group manual and deletes its rows). A save validates the expression (`invalid_audience`), checks the DAG (`group_cycle`), and refreshes the group in the same transaction. A group that has had members can't take an expression (`group_has_members`). A manual group referenced with `during` must stay manual until those references are removed (`group_referenced_during`, #195). The conflict identifies the referencing groups the caller can see.
 - **The DAG check** (invariant 8) runs in `assertAcyclicGroups()` on every save of an expression, under the org's advisory lock (`tactus.audience:<org id>`), which saves and refreshes all take, so two concurrent saves can't close a cycle together.
 - **Materialized membership answers only "now".** Every other instant, including time travel, re-evaluates the expression, and so do access decisions.
 - **Refreshes:** on save; by one `audience.refresh_org` job per org, about 10 seconds after the first change that emits an event; and hourly (`audience.refresh_all`), for changes only time makes.
@@ -543,6 +545,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category. Report emails carry no member email addresses; names link to the app (interview, 2026-11-01).
 
 **Rules:**
+- `ImportSource.secret_ref` is an opaque `gsm:<id>` or `file:<id>` reference (#47). The ID is `tactus-<name>-<12 lowercase hex digits>`. Use [`parseSecretRef()`](../packages/secrets/README.md) before use. Keep the reference out of logs because the name can include org and source IDs.
 - `ExternalRef` is unique per `(org, source, external type, external ID)`. Re-imports and incremental refresh upsert through it.
 - **Fetched source data** is stored in object storage and parsed in the worker. An import commits only while the org's `status` is `evaluation` (interview, 2026-11-01).
 - Wipe-and-reimport is a wipe followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
