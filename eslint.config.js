@@ -184,8 +184,8 @@ export const hardRules = defineConfig(
     rules: { 'tactus/no-system-clock': 'off' },
   },
   {
-    // S4, #148. Forward /api/* only to the operator's HTTPS origin, never following redirects.
-    files: ['apps/edge/src/proxy.ts'],
+    // S4, #148 and #147. Only the operator's HTTPS API and ingest endpoints, no redirects.
+    files: ['apps/edge/src/proxy.ts', 'apps/edge/src/sentry-tunnel.ts'],
     rules: { 'tactus/no-raw-http': 'off' },
   },
   {

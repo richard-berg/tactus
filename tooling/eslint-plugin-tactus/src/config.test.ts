@@ -40,6 +40,10 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
       ['apps/api/src/index.ts', []],
       ['apps/api/src/proxy.ts', []],
       ['apps/edge/src/proxy.ts', ['tactus/no-raw-http']],
+      ['apps/edge/src/sentry-tunnel.ts', ['tactus/no-raw-http']],
+      ['apps/edge/src/nested/sentry-tunnel.ts', []],
+      ['apps/edge/src/sentry-tunnel.js', []],
+      ['apps/edge/test/sentry-tunnel.test.ts', []],
       ['apps/edge/src/index.ts', []],
       ['apps/edge/src/proxy.test.ts', []],
       ['apps/edge/src/nested/proxy.ts', []],
@@ -62,6 +66,8 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
 
     test.each([
       ['fetch(u);', 'apps/edge/src/proxy.ts', false],
+      ['fetch(u);', 'apps/edge/src/sentry-tunnel.ts', false],
+      ['fetch(u);', 'apps/edge/test/sentry-tunnel.test.ts', true],
       ['fetch(u);', 'apps/edge/src/index.ts', true],
       ['fetch(u);', 'apps/edge/test/proxy.test.ts', true],
       ['fetch(u);', 'packages/http-guard/src/client.ts', true],

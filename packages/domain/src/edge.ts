@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { AppOrigin } from './app-origin.ts';
 
+// Public wire contract only. The browser never knows the real ingest host or key.
+export const SENTRY_TUNNEL = '/api/_sentry';
+export const SENTRY_PLACEHOLDER_DSN = 'https://public@tunnel.invalid/0';
+
 // Even a local development origin must use TLS to receive the edge credential.
 export const EdgeApiOrigin = AppOrigin.refine((origin) =>
   origin.startsWith('https://'),
