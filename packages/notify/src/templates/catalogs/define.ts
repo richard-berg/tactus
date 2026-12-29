@@ -83,12 +83,35 @@ function own(raw: unknown, key: string): unknown {
   return Object.getOwnPropertyDescriptor(raw, key)?.value;
 }
 
+// Build namespaces in Maps so no path segment can traverse an inherited
+// property. Object.fromEntries defines own data properties without invoking
+// setters, even if a caller constructs a catalog outside defineCatalog().
+class Namespace extends Map<string, unknown> {
+  child(key: string): Namespace {
+    const current = this.get(key);
+    if (current instanceof Namespace) return current;
+    const child = new Namespace();
+    this.set(key, child);
+    return child;
+  }
+
+  toRecord(): Record<string, unknown> {
+    return Object.fromEntries(
+      Array.from(
+        this,
+        ([key, value]) =>
+          [key, value instanceof Namespace ? value.toRecord() : value] as const,
+      ),
+    );
+  }
+}
+
 export function project(
   fields: readonly MergeField[],
   raw: unknown,
   instant: (iso: string) => unknown,
 ): Record<string, unknown> {
-  const output: Record<string, unknown> = {};
+  const output = new Namespace();
   for (const field of fields) {
     const parts = field.path.split('.');
     let value = raw;
@@ -106,13 +129,10 @@ export function project(
     }
     let target = output;
     const last = parts.pop();
-    for (const key of parts) {
-      target[key] ??= {};
-      target = target[key] as Record<string, unknown>;
-    }
-    if (last) target[last] = value;
+    for (const key of parts) target = target.child(key);
+    if (last) target.set(last, value);
   }
-  return output;
+  return output.toRecord();
 }
 
 export function projectMergeData(

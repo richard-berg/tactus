@@ -2,7 +2,12 @@ import { dataClassOf, schema } from '@tactus/db';
 import { TEMPLATE_KINDS } from '@tactus/domain';
 import { getTableColumns } from 'drizzle-orm';
 import { expect, test } from 'vitest';
-import { CATALOGS, defineCatalog, type MergeField } from './index.ts';
+import {
+  CATALOGS,
+  defineCatalog,
+  projectMergeData,
+  type MergeField,
+} from './index.ts';
 
 test('invariant 21: every source in every merge catalog exists and is classified for outbound use', () => {
   function verify(fields: readonly MergeField[]) {
@@ -57,4 +62,62 @@ test('invariant 21: rejects sensitive and missing sources, duplicate names, and 
       sources: [{ table: schema.attendance, column: 'missing' }],
     }),
   ).toThrow();
+});
+
+test('projection reads only own data properties and rebuilds nested namespaces and list items', () => {
+  class EventRow {
+    title = 'Synthetic rehearsal';
+    get url(): string {
+      throw new Error('Inherited getter was called');
+    }
+  }
+  const row = new EventRow();
+  Object.defineProperty(row, 'starts_at', {
+    get() {
+      throw new Error('Own getter was called');
+    },
+  });
+  const result = projectMergeData(CATALOGS.production_start_relative, {
+    production: {
+      name: 'Synthetic production',
+      season: { name: 'Summer' },
+      events: [row],
+    },
+    recipient: { first_name: 'Jo', display_name: 'Jo Example' },
+  });
+  expect(result).toStrictEqual({
+    production: {
+      name: 'Synthetic production',
+      season: { name: 'Summer' },
+      events: [{ title: 'Synthetic rehearsal' }],
+    },
+    recipient: { first_name: 'Jo', display_name: 'Jo Example' },
+  });
+});
+
+test('a catalog path cannot redirect projection into a prototype or inherited constructor', () => {
+  const field: MergeField = {
+    path: 'constructor.name',
+    type: 'string',
+    description: 'Example',
+    dataClass: 'directory',
+    sources: [],
+  };
+  for (const path of [
+    'constructor.name',
+    'recipient.__proto__.name',
+    'recipient.prototype.name',
+  ]) {
+    expect(() => defineCatalog('recurring', 1, [{ ...field, path }])).toThrow();
+  }
+  // The public catalog interface is structural. Even without defineCatalog,
+  // a colliding key must create a fresh own property on the result.
+  const result = projectMergeData(
+    { ...CATALOGS.recurring, fields: [field] },
+    { constructor: { name: 'Synthetic' } },
+  );
+  expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+  expect(
+    Object.getOwnPropertyDescriptor(result, 'constructor')?.value,
+  ).toStrictEqual({ name: 'Synthetic' });
 });
