@@ -1,8 +1,9 @@
-import { Link } from '@tanstack/react-router';
+import { Link, useParams } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { Button } from '../components/ui/button.tsx';
-import { useOrg, useOrgCapabilities } from '../org/index.ts';
+import { reports } from '../reports/messages.ts';
+import { useOrg, useOrgCapabilities, useOrgMembership } from '../org/index.ts';
 import { messages } from './messages.ts';
 import { navItems, visibleNavItems, type NavItem } from './nav.ts';
 
@@ -10,12 +11,16 @@ export function Navigation() {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const org = useOrg();
+  const { capturedMailId } = useParams({ strict: false });
   const intl = useIntl();
   const capabilities = useOrgCapabilities();
-  const items = visibleNavItems(navItems, (capability) =>
-    capabilities.has(capability),
+  const items = visibleNavItems(
+    navItems,
+    (capability) => capabilities.has(capability),
+    useOrgMembership().productionAttendance,
   );
 
+  const reportItems = items.filter((item) => item.group === 'reports');
   const admin = items.filter((item) => item.group === 'admin');
   function close() {
     if (!open) return;
@@ -24,11 +29,16 @@ export function Navigation() {
   }
 
   function link(item: NavItem) {
+    // A message has no destination until the admin selects one.
+    if (item.id === 'captured-message' && !capturedMailId) return null;
     return (
       <Link
         key={item.id}
         to={item.to}
-        params={{ orgSlug: org.slug }}
+        params={{
+          orgSlug: org.slug,
+          ...(capturedMailId && { capturedMailId }),
+        }}
         activeOptions={{ exact: true, includeSearch: false }}
         onClick={close}
         className="flex min-h-(--tactus-min-target) items-center rounded-md px-4 py-2 text-sm font-medium hover:bg-surface aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent"
@@ -71,6 +81,14 @@ export function Navigation() {
         className={open ? 'mt-3 lg:mt-0' : 'hidden lg:block'}
       >
         {items.filter((item) => item.group === 'main').map(link)}
+        {reportItems.length > 0 && (
+          <>
+            <h2 className="mt-6 mb-2 px-4 text-sm font-semibold text-muted">
+              <FormattedMessage {...reports.title} />
+            </h2>
+            {reportItems.map(link)}
+          </>
+        )}
         <Administration items={admin}>{admin.map(link)}</Administration>
       </div>
     </nav>

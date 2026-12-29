@@ -46,7 +46,8 @@ export interface Occurrence {
   firesAt: Temporal.Instant;
   key: string;
   subject: { type: NotificationSubject; id: string } | null;
-  // Relative rules carry the event used for audience, leave and rendering through to commit.
+  // Cron pins the event used for audience, leave and rendering through to commit.
+  // A replay selects the effective event when planning at its chosen instant.
   subjectEvent?: {
     id: string;
     productionId: string | null;
@@ -69,12 +70,12 @@ const {
   messageTemplate: t,
 } = schema;
 
-// Filter on event start so an offset doesn't preclude using the event index.
-// The same query supplies the actual subject interval for leave suppression.
-async function relativeSubjects(
+// Cron discovers subjects by fire window. A replay selects one subject
+// directly, but both paths still apply all non-time trigger conditions.
+async function eligibleSubjects(
   tx: DbExecutor,
   rule: ReminderRuleRow,
-  window: TickWindow,
+  scope: TickWindow | { subjectId: string },
 ) {
   const { orgId, trigger } = rule;
   if (trigger.kind === 'recurring') return [];
@@ -99,8 +100,12 @@ async function relativeSubjects(
         eq(e.orgId, orgId),
         ne(e.status, 'cancelled'),
         or(isNull(e.productionId), ne(p.state, 'cancelled')),
-        gt(e.startsAt, window.after.subtract(offset)),
-        lte(e.startsAt, window.upTo.subtract(offset)),
+        'subjectId' in scope
+          ? eq(eventRule ? e.id : p.id, scope.subjectId)
+          : and(
+              gt(e.startsAt, scope.after.subtract(offset)),
+              lte(e.startsAt, scope.upTo.subtract(offset)),
+            ),
         eventRule
           ? trigger.eventTypeIds
             ? inArray(e.eventTypeId, trigger.eventTypeIds)
@@ -120,9 +125,7 @@ async function relativeSubjects(
     if (!id) throw new AppError('Missing reminder subject');
     return {
       occurrence: {
-        firesAt: from.add(offset),
-        key: type + ':' + id,
-        subject: { type, id },
+        ...relativeOccurrence(from.add(offset), { type, id }),
         subjectEvent: {
           id: eventId,
           productionId,
@@ -135,6 +138,21 @@ async function relativeSubjects(
   });
 }
 
+export function relativeOccurrence(
+  firesAt: Temporal.Instant,
+  subject: NonNullable<Occurrence['subject']>,
+): Occurrence {
+  return { firesAt, key: subject.type + ':' + subject.id, subject };
+}
+
+export function recurringOccurrence(
+  firesAt: Temporal.Instant,
+  timeZone: string,
+): Occurrence {
+  const date = firesAt.toZonedDateTimeISO(timeZone).toPlainDate();
+  return { firesAt, key: 'recurring:' + date.toString(), subject: null };
+}
+
 // Raw occurrences include already committed runs. Replay callers decide whether to skip them.
 export async function findOccurrences(
   tx: DbExecutor,
@@ -144,17 +162,14 @@ export async function findOccurrences(
 ): Promise<Occurrence[]> {
   if (ctx.orgId !== rule.orgId) throw new AppError('Reminder tenant mismatch');
   if (Temporal.Instant.compare(window.after, window.upTo) >= 0) return [];
-  if (rule.trigger.kind !== 'recurring')
-    return (await relativeSubjects(tx, rule, window)).map((r) => r.occurrence);
+  const { trigger } = rule;
+  if (trigger.kind !== 'recurring') {
+    const rows = await eligibleSubjects(tx, rule, window);
+    return rows.map(({ occurrence }) => occurrence);
+  }
   const { timeZone } = await getOrg(tx);
-  return cadenceOccurrences(rule.trigger.cadence, timeZone, window).map(
-    (firesAt) => ({
-      firesAt,
-      key:
-        'recurring:' +
-        firesAt.toZonedDateTimeISO(timeZone).toPlainDate().toString(),
-      subject: null,
-    }),
+  return cadenceOccurrences(trigger.cadence, timeZone, window).map((firesAt) =>
+    recurringOccurrence(firesAt, timeZone),
   );
 }
 
@@ -208,24 +223,30 @@ export async function planReminderRun(
   const day = firesAt.toZonedDateTimeISO(timeZone).toPlainDate();
   const fireDay = dateRangeToInstants({ startsOn: day, endsOn: day }, timeZone);
   const { trigger } = rule;
-  const relative = subject
-    ? (
-        await relativeSubjects(tx, rule, {
-          after: firesAt.subtract({ microseconds: 1 }),
-          upTo: firesAt,
-        })
-      ).find(
-        ({ occurrence: o }) =>
-          o.subject.type === subject.type &&
-          o.subject.id === subject.id &&
-          (!occurrence.subjectEvent ||
-            isDeepStrictEqual(o.subjectEvent, occurrence.subjectEvent)),
-      )
-    : null;
-  const range = relative?.range;
-  if (subject ? !range : trigger.kind !== 'recurring')
+  if (
+    (trigger.kind === 'recurring' && subject) ||
+    (trigger.kind === 'event_relative' && subject?.type !== 'event') ||
+    (trigger.kind === 'production_start_relative' &&
+      subject?.type !== 'production')
+  )
     throw new AppError('Invalid reminder subject');
-  const productionId = relative?.occurrence.subjectEvent.productionId;
+  const [eligibleSubject] = subject
+    ? await eligibleSubjects(tx, rule, { subjectId: subject.id })
+    : [];
+  // Only a discovered occurrence must still match its scheduled fire time
+  // and the exact event that determined it, including a production's first.
+  if (
+    occurrence.subjectEvent &&
+    (!eligibleSubject?.occurrence.firesAt.equals(firesAt) ||
+      !isDeepStrictEqual(
+        eligibleSubject.occurrence.subjectEvent,
+        occurrence.subjectEvent,
+      ))
+  )
+    throw new AppError('Invalid reminder subject');
+  const range = eligibleSubject?.range;
+  if (subject && !range) return result;
+  const productionId = eligibleSubject?.occurrence.subjectEvent.productionId;
   const ids = await evaluateAudience(tx, rule.audience, {
     orgId,
     now,

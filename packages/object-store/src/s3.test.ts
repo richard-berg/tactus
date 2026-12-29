@@ -14,6 +14,29 @@ import {
 } from './index.ts';
 import { createAdapter } from './s3.ts';
 
+test('loopback Garage pins SDK defaults and keeps region redirects off', async () => {
+  vi.stubEnv('AWS_DEFAULTS_MODE', 'standard');
+  const config = inject('garage');
+  const local = createAdapter(config);
+  const hosted = createAdapter({
+    ...config,
+    endpoint: 'https://storage.example.test',
+  });
+  function defaults({ client }: typeof local) {
+    const mode = client.config.defaultsMode;
+    return typeof mode === 'function' ? mode() : mode;
+  }
+  try {
+    expect(await defaults(local)).toBe('legacy');
+    expect(local.client.config.followRegionRedirects).toBe(false);
+    expect(await defaults(hosted)).toBe('standard');
+  } finally {
+    local.client.destroy();
+    hosted.client.destroy();
+    vi.unstubAllEnvs();
+  }
+});
+
 test('imports uses its own bucket from the environment', async () => {
   const config = inject('garage');
   const store = objectStoreFromEnv(

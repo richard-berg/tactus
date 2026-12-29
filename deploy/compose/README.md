@@ -46,10 +46,12 @@ that synthetic org, use a separate base such as `notify.example.test` and
 list `mail.example.test,org-a.notify.example.test` to retain the login sender.
 The org mail gate still applies.
 
-The generator reserves a 32-byte `TACTUS_SECRETS_KEY` for #47. Leave
-`TACTUS_SECRET_STORE` and `TACTUS_SECRETS_DIR` empty until then. The S3 endpoint, region and bucket
-settings are reserved for #150. The internal S3 endpoint is `http://garage:3900`
-in region `garage` with path-style bucket access.
+Compose leaves import processing disabled. The generator reserves a 32-byte
+`TACTUS_SECRETS_KEY`. Leave the store, directory, endpoint, region and bucket
+settings empty. The internal S3 endpoint is `http://garage:3900` in region
+`garage` with path-style bucket access. The separate [local import worker](../../apps/api/README.md#local-imports)
+requires loopback services and a private file store. Compose supplies neither
+to the worker.
 
 ## Dev with Mailpit
 

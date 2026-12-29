@@ -883,6 +883,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
     - Three layers enforce read-only access. HTTP rejects writes before validation, `runCommand()` rejects every command and `withReadTransaction()` uses PostgreSQL `READ ONLY`. All three return 409 `time-travel-read-only`. A POST marked `x-tactus-time-travel-read: true` can read under the same transaction rules.
     - `timeTravelFilter()` hides later answers and marks except imported RSVPs. It never restores earlier values from audit history. Single-state records such as entity definitions, people, events and custom fields remain current, including records created later. `onApprovedLeave()` observes approval and end times.
   - Scheduled reports and jobs can be replayed for a chosen instant. Their mail goes to the captured outbox.
+    - **Built (2026-11, #61).** `POST /api/v1/orgs/{orgId}/replays` fires one current report schedule or reminder rule at the body instant, even if inactive or off cadence. A relative reminder uses the selected event or production. A recurring reminder uses the org-local date. The request plans in a read-only tenant transaction at that instant. The capture command rechecks `admin:write` at the wall clock and captures every addressed message, even in live orgs. It writes no notifications, runs, caps or jobs. The command is rejected under `Tactus-As-Of`.
     - **Interview (2026-11-01):** a replay runs within the request, and it is a command. The instant goes in the request body, so invariant 16 (no command while time travel is set) stays absolute.
   - **Hard rule: no code reads the system clock directly.** Everything gets the time from an injected `Clock`, enforced by lint. This also makes tests deterministic.
     - Better Auth's internal clock reads are a documented library exception (ADR-009).
@@ -949,6 +950,10 @@ Entities are in [domain-model.md](domain-model.md) §3 and §12.
 - **Imports** bring in concrete events only; they don't try to detect series.
 
 ## ADR-026 Notification model (accepted 2026-10-11)
+
+**Built (2026-11, #61).** Cron and replay share the write-free `planReportRun` and `planReminderRun` planners. Replays use inert tokens and the captured outbox (ADR-024).
+
+**RSVP reminders (2026-12-29, #140).** The `recipient.unanswered_events` merge field excludes calendar-only events using the same effective invitation mode as production RSVP audiences. A template that uses this field skips a recipient whose list is empty. Scheduled runs count each such recipient in `reminder_run.suppressed_empty`.
 
 **Built (2026-12-29, #69).** Reminders check approved leave on the org-local fire day and during the subject event (R9). Rules allow normal or low urgency and cap each recipient at 1–10 notifications in a rolling 1–365 day window. The default is one per day. Staff receive no copies.
 

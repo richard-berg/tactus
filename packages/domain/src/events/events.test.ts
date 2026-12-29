@@ -453,6 +453,12 @@ describe('the product event union', () => {
         added: [ID],
         removed: [],
       },
+      'scheduled_run.replayed': {
+        targetKind: 'report_schedule',
+        targetId: ID,
+        asOf: '2026-03-03T23:30:00Z',
+        capturedCount: 1,
+      },
       'mail_allowlist_entry.added': { entryId: ID },
       'mail_allowlist_entry.removed': { entryId: ID },
     };

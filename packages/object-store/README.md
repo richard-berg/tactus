@@ -54,6 +54,11 @@ setting reports its variable name only.
 | `TACTUS_S3_BUCKET_MEDIA` | `bucket` for media |
 | `TACTUS_S3_BUCKET_IMPORTS` | `bucket` for imports |
 
+The [local import worker](../../apps/api/README.md#local-imports) requires
+Garage on `http://127.0.0.1:<port>` and the dedicated `tactus-imports` bucket.
+On this loopback host the adapter pins the SDK defaults to prevent automatic
+instance metadata lookups and disables S3 region redirects.
+
 ## Testing
 
 Import `createMemoryObjectStore` from `@tactus/object-store/testing` for a

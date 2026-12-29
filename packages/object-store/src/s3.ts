@@ -84,6 +84,12 @@ export function createAdapter(options: S3Options) {
     region,
     credentials: { accessKeyId, secretAccessKey },
     forcePathStyle: true,
+    // Local Garage stays on loopback. Pin the SDK defaults so a shared
+    // AWS profile cannot enable metadata lookups via defaults_mode=auto.
+    ...(URL.parse(endpoint)?.hostname === '127.0.0.1' && {
+      defaultsMode: 'legacy',
+      followRegionRedirects: false,
+    }),
     // Avoid optional AWS-specific request checksums on S3-compatible servers.
     requestChecksumCalculation: 'WHEN_REQUIRED',
   });

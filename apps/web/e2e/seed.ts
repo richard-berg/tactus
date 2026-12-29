@@ -1,22 +1,35 @@
 import { FixedClock, timeContext } from '@tactus/clock';
 import {
-  createEventCommand,
-  requestLeaveCommand,
+  addMailAllowlistEntryCommand,
   approveLeaveCommand,
-  setRosterEventOverrideCommand,
-  recordRsvpCommand,
-  recordAttendanceCommand,
+  configureAttendancePolicyCommand,
+  createEventCommand,
+  createMessageTemplateCommand,
+  createReminderRuleCommand,
   grantRoleCommand,
+  recordAttendanceCommand,
+  recordRsvpCommand,
+  requestLeaveCommand,
   runCommand,
+  setRosterEventOverrideCommand,
   updateEventCommand,
   updateSeasonCommand,
 } from '@tactus/commands';
 import { generateOrg, seedSyntheticOrgs } from '@tactus/synthetic';
-import { Pool } from 'pg';
-import { DEFAULT_POLICY_BINDINGS, POLICY_KINDS } from '@tactus/domain';
+import { Client, Pool } from 'pg';
+import {
+  ATTENDANCE_POLICY_PRESETS,
+  DEFAULT_POLICY_BINDINGS,
+  POLICY_KINDS,
+} from '@tactus/domain';
 import {
   ORG_A,
   ORG_B,
+  ORG_A_ATTENDANCE_VALUES,
+  POLICY_ENSEMBLE,
+  POLICY_EVENTS,
+  POLICY_PEOPLE,
+  seedDebriefCanaries,
   SYNTHETIC_NOW,
   SYNTHETIC_ORGS,
   SYNTHETIC_ORG_SETTINGS,
@@ -26,6 +39,8 @@ import { withTestMigrator } from '@tactus/test-db/stack';
 export const OPERATOR = 'operator@example.test';
 export const MEMBER = 'member@synthetic-alpha.example.test';
 export const NOBODY = 'nobody@example.test';
+export const LIVE_ADMIN = 'live-admin@example.test';
+const liveOrg = '01920000-0000-7000-8000-000000000146';
 
 const operator = {
   id: '01920000-0000-7000-8000-000000000143',
@@ -47,10 +62,33 @@ const nobody = {
   familyName: 'Unlinked',
   loginEmail: NOBODY,
 };
+const liveAdmin = {
+  ...operator,
+  id: '01920000-0000-7000-8000-000000000147',
+  loginEmail: LIVE_ADMIN,
+};
 
 export async function seed(migratorUrl: string, appUrl: string) {
   await withTestMigrator(migratorUrl, async (db, { person, org }) => {
-    await db.insert(person).values([operator, member, nobody]);
+    await db.insert(person).values([operator, member, nobody, liveAdmin]);
+    const live = {
+      id: liveOrg,
+      slug: 'synthetic-live',
+      name: 'Synthetic Live',
+      homeRegion: 'us',
+      timeZone: 'America/New_York',
+      locale: 'en-US',
+      status: 'evaluation',
+    } as const;
+    // As in test-db's live fixture, new organizations always start in evaluation.
+    await db.insert(org).values(live);
+    await db
+      .insert(org)
+      .values(live)
+      .onConflictDoUpdate({
+        target: org.id,
+        set: { status: 'live', wentLiveAt: SYNTHETIC_NOW },
+      });
     await db.insert(org).values(
       SYNTHETIC_ORGS.map((row) => ({
         ...row,
@@ -59,13 +97,21 @@ export async function seed(migratorUrl: string, appUrl: string) {
       })),
     );
   });
-  for (const { id: orgId } of SYNTHETIC_ORGS) {
+  for (const [orgId, people] of [
+    [ORG_A, [operator, member]],
+    [ORG_B, [operator]],
+    [liveOrg, [liveAdmin]],
+  ] as const) {
     await withTestMigrator(
       migratorUrl,
       async (db, tables) => {
         await db
           .insert(tables.orgSettings)
-          .values(SYNTHETIC_ORG_SETTINGS.filter((row) => row.orgId === orgId));
+          .values(
+            SYNTHETIC_ORG_SETTINGS.filter(
+              (row) => row.orgId === (orgId === liveOrg ? ORG_A : orgId),
+            ).map((row) => ({ ...row, id: orgId, orgId })),
+          );
         await db.insert(tables.policyBinding).values(
           POLICY_KINDS.map((policy, index) => ({
             orgId,
@@ -74,9 +120,7 @@ export async function seed(migratorUrl: string, appUrl: string) {
             id: `01920000-0000-7000-8000-00000000072${String(index)}`,
           })),
         );
-        for (const person of orgId === ORG_A
-          ? [operator, member]
-          : [operator]) {
+        for (const person of people) {
           await db.insert(tables.orgPerson).values({
             orgId,
             id: person.id,
@@ -91,7 +135,7 @@ export async function seed(migratorUrl: string, appUrl: string) {
             orgId,
             id: person.id,
             orgPersonId: person.id,
-            role: person === operator ? 'org_admin' : 'member',
+            role: person === member ? 'member' : 'org_admin',
             validDuring: { from: SYNTHETIC_NOW, to: null },
           });
         }
@@ -99,7 +143,71 @@ export async function seed(migratorUrl: string, appUrl: string) {
       orgId,
     );
   }
+  await seedReports(migratorUrl, appUrl);
   await seedChorale(migratorUrl, appUrl);
+}
+
+async function seedFullAllowlist(pool: Pool) {
+  const ctx = {
+    ...timeContext(new FixedClock(SYNTHETIC_NOW), null),
+    orgId: liveOrg,
+    actor: { kind: 'person', id: liveAdmin.id },
+    requestId: '01920000-0000-7000-8000-000000000148',
+    source: 'admin',
+  } as const;
+  for (let i = 0; i < 50; i++) {
+    await runCommand(pool, ctx, addMailAllowlistEntryCommand, {
+      address: 'op' + String(i) + '@test.example',
+    });
+  }
+}
+
+export const reportCanaries = [
+  'PRIVATE_RSVP',
+  'PRIVATE_MARK',
+  'PRIVATE_REASON',
+  'PRIVATE_AUDITION',
+] as const;
+
+// Exercise the same production-event, roster, leave and audition scenarios
+// as the in-process API tests. Keep the existing accounts and org slugs.
+async function seedReports(migratorUrl: string, appUrl: string) {
+  const client = new Client({ connectionString: migratorUrl });
+  await client.connect();
+  try {
+    await seedDebriefCanaries(client, reportCanaries);
+  } finally {
+    await client.end();
+  }
+  const pool = new Pool({ connectionString: appUrl });
+  try {
+    const context = {
+      ...timeContext(new FixedClock(SYNTHETIC_NOW), null),
+      orgId: ORG_A,
+      actor: { kind: 'person', id: operator.id },
+      requestId: '01920000-0000-7000-8000-000000001370',
+      source: 'admin',
+    } as const;
+    // The second rehearsal has a flagged value, two types of absence,
+    // a missing mark, a reached step, and a mark outside the roster.
+    for (const [orgPersonId, attendanceValueDefId] of [
+      [POLICY_PEOPLE.soprano1, ORG_A_ATTENDANCE_VALUES.late],
+      [POLICY_PEOPLE.soprano3, ORG_A_ATTENDANCE_VALUES.absent],
+    ] as const) {
+      await runCommand(pool, context, recordAttendanceCommand, {
+        orgPersonId,
+        attendanceValueDefId,
+        eventId: POLICY_EVENTS.marked.r2,
+        source: 'admin',
+      });
+    }
+    await runCommand(pool, context, configureAttendancePolicyCommand, {
+      ...ATTENDANCE_POLICY_PRESETS.cantori,
+      ensembleId: POLICY_ENSEMBLE,
+    });
+  } finally {
+    await pool.end();
+  }
 }
 
 function choralePlan() {
@@ -142,6 +250,7 @@ function choralePlan() {
 async function seedChorale(migratorUrl: string, appUrl: string) {
   const pool = new Pool({ connectionString: appUrl });
   try {
+    await seedFullAllowlist(pool);
     const [org] = await seedSyntheticOrgs(pool, [choralePlan()]);
     if (!org) throw new Error('Missing Chorale');
     const admin = org.rows.orgPerson.find(
@@ -149,7 +258,8 @@ async function seedChorale(migratorUrl: string, appUrl: string) {
     )?.personId;
     const member = org.rows.orgPerson.find((p) => p.id === org.handles.member);
     const account = org.rows.person.find((p) => p.id === member?.personId);
-    if (!admin || !account?.email) throw new Error('Missing Chorale accounts');
+    if (!admin || !member || !account?.email)
+      throw new Error('Missing Chorale accounts');
     const loginEmail = account.email;
     await withTestMigrator(migratorUrl, async (db, { person }) => {
       await db
@@ -162,11 +272,29 @@ async function seedChorale(migratorUrl: string, appUrl: string) {
     });
     await withTestMigrator(
       migratorUrl,
-      async (db, { orgPerson }) => {
+      async (db, { orgPerson, capturedMail }) => {
+        // Exercise the real gate capture with hostile MIME parts that the
+        // product's own template renderer does not generate.
+        const [captured] = org.rows.capturedMail;
+        if (!captured) throw new Error('Missing synthetic capture');
+        await db
+          .insert(capturedMail)
+          .values(captured)
+          .onConflictDoUpdate({
+            target: [capturedMail.orgId, capturedMail.id],
+            set: {
+              replyTo: ['director@cantori.example'],
+              headers: { 'Auto-Submitted': 'auto-generated' },
+              textBody: 'See https://cantori.example/rehearsal for details.',
+              htmlBody:
+                '<img src=https://tracker.example/p.gif><script>window.tracked=true</script>',
+            },
+          });
         await db.insert(orgPerson).values({
           orgId: org.orgId,
           id: operator.id,
           personId: operator.id,
+          email: 'op@test.example',
           givenName: operator.givenName,
           familyName: operator.familyName,
           sharedFields: ['name'],
@@ -187,6 +315,60 @@ async function seedChorale(migratorUrl: string, appUrl: string) {
       orgPersonId: operator.id,
       role: 'org_admin',
     });
+    // The member is on approved leave for the overnight rehearsal below.
+    // The operator and admin still receive two captures for pagination.
+    const audience = {
+      version: 1,
+      root: {
+        kind: 'people',
+        ids: [member.id, operator.id, org.handles.admin],
+      },
+    };
+    const [template] = org.rows.messageTemplate;
+    if (!template) throw new Error('Missing reminder template');
+    await runCommand(pool, context, createReminderRuleCommand, {
+      name: 'Rehearsal reminder',
+      audience,
+      templateId: template.id,
+      trigger: {
+        kind: 'event_relative',
+        offsetMinutes: -60,
+        eventTypeIds: null,
+      },
+    });
+    for (const trigger of [
+      {
+        kind: 'production_start_relative',
+        offsetMinutes: -60,
+        ensembleId: null,
+      },
+      {
+        kind: 'recurring',
+        cadence: { weekdays: [2], time: '18:30' },
+        contextProduction: null,
+      },
+    ]) {
+      const name =
+        trigger.kind === 'recurring' ? 'Weekly update' : 'Production kickoff';
+      const { templateId } = await runCommand(
+        pool,
+        context,
+        createMessageTemplateCommand,
+        {
+          name,
+          kind: trigger.kind,
+          subject: name,
+          body: 'Hello {{ recipient.first_name }}',
+        },
+      );
+      await runCommand(pool, context, createReminderRuleCommand, {
+        name,
+        templateId,
+        trigger,
+        audience,
+        active: false,
+      });
+    }
 
     await runCommand(pool, context, grantRoleCommand, {
       orgPersonId: org.handles.member,

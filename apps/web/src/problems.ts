@@ -68,12 +68,41 @@ const messages = defineMessages({
   },
 });
 
+const rejected = defineMessages({
+  mail_allowlist_full: {
+    id: 'evaluation.allowlist.full',
+    defaultMessage: 'The allowlist is full (50 addresses)',
+    description: 'The server refused a new allowlist entry.',
+  },
+  replay_subject_required: {
+    id: 'evaluation.replay.subject-required',
+    defaultMessage: 'Choose an event or a production for this reminder.',
+    description: 'A relative reminder requires a subject.',
+  },
+  replay_subject_not_allowed: {
+    id: 'evaluation.replay.subject-not-allowed',
+    defaultMessage: 'This reminder doesn’t take a subject.',
+    description: 'A recurring reminder cannot take a subject.',
+  },
+  replay_subject_type_mismatch: {
+    id: 'evaluation.replay.subject-type-mismatch',
+    defaultMessage: 'Choose the right type of subject for this reminder.',
+    description: 'The subject type does not match the reminder trigger.',
+  },
+});
+
 function isKnown(slug: string): slug is keyof typeof messages {
   return Object.hasOwn(messages, slug);
 }
 
 export function problemMessage(problem: Problem): MessageDescriptor {
   const slug = problem.type.slice(problem.type.lastIndexOf('/') + 1);
+  if (
+    slug === 'command-rejected' &&
+    typeof problem.code === 'string' &&
+    Object.hasOwn(rejected, problem.code)
+  )
+    return rejected[problem.code as keyof typeof rejected];
   return messages[isKnown(slug) ? slug : 'unknown'];
 }
 
