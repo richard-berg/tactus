@@ -168,6 +168,25 @@ Read and render with `ctx.clock`. Every request or report reading RSVPs or atten
 
 GET and HEAD proceed to validation. POST reads must explicitly opt in with `'x-tactus-time-travel-read': true` in `createOrgRoute()`. HTTP write attempts, commands and writes inside read-only transactions return 409 `time-travel-read-only`. Pass the complete request time context through `commandContext()` and use `orgRead()` for tenant reads.
 
+### Replay one scheduled run
+
+With current `admin:write`, call `POST /api/v1/orgs/{orgId}/replays` (`replayScheduledRun`) without `Tactus-As-Of`. The header makes this command return 409. For example, to replay an event reminder, send
+
+```json
+{
+  "target": {
+    "kind": "reminder_rule",
+    "id": "01920000-0000-7000-8000-000000007f01",
+    "subject": { "type": "event", "id": "01920000-0000-7000-8000-000000007f02" }
+  },
+  "asOf": "2026-03-03T23:30:00Z"
+}
+```
+
+Use a `production` subject for a production-start rule. Omit the subject for recurring rules and for `report_schedule` targets. The instant follows the time travel input rules above. It overrides cadence and offset, even on inactive targets. Planning uses the current definition and the requested instant. The API needs the notification sender domain for rendering.
+
+The result gives the canonical UTC `asOf`, ordered `capturedMailIds`, recipient count, missing address count and leave and cap suppressions. If there is no email to capture, the outcome is `nothing_to_send`. Otherwise it is `captured`. The captured outbox includes these messages immediately, even during time travel. Neither live status nor an allowlist entry can cause delivery.
+
 ## Org routes
 
 Use [`createOrgRoute()`](src/openapi.ts) with a full path starting with `ORG_PATH_PREFIX` and `request: { params: OrgParams }`. Extend `OrgParams` for more path parameters. The helper marks the operation `x-tactus-org-scoped: true`. The spec conventions check that mark, the UUID parameter and the prefix `/api/v1/orgs/{orgId}/`. Slugs belong in web URLs.

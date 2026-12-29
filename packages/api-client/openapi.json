@@ -1103,6 +1103,123 @@
           "excludedCount"
         ]
       },
+      "ReplayResult": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/ReplayTarget"
+          },
+          "asOf": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["captured", "nothing_to_send"]
+          },
+          "capturedMailIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "recipientCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "noAddress": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "suppressed": {
+            "type": "object",
+            "properties": {
+              "leave": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cap": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["leave", "cap"]
+          }
+        },
+        "required": [
+          "target",
+          "asOf",
+          "outcome",
+          "capturedMailIds",
+          "recipientCount",
+          "noAddress",
+          "suppressed"
+        ]
+      },
+      "ReplayTarget": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["report_schedule"]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": ["kind", "id"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["reminder_rule"]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "subject": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": ["event", "production"]
+                  },
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": ["type", "id"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["kind", "id"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ReplayRequest": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/ReplayTarget"
+          },
+          "asOf": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "RFC 3339 with offset, from 1970 through now."
+          }
+        },
+        "required": ["target", "asOf"],
+        "additionalProperties": false
+      },
       "PreRehearsalDashboard": {
         "type": "object",
         "properties": {
@@ -4077,6 +4194,71 @@
                     }
                   },
                   "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/replays": {
+      "post": {
+        "operationId": "replayScheduledRun",
+        "tags": ["evaluation"],
+        "summary": "Replay one scheduled run into the captured outbox",
+        "description": "Uses the current definition, including inactive targets. The body instant overrides cadence and offset. Relative reminders require a matching subject. Rejected under Tactus-As-Of.",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Replay result in plan order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayResult"
                 }
               }
             }

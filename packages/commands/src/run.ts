@@ -74,6 +74,7 @@ export async function runCommand<I, O, E extends { type: string }>(
   input: unknown,
   options: {
     events?: z.ZodType<E>;
+    replayMailer?: NonNullable<HandlerContext['replayMailer']>;
     templateTestMail?: NonNullable<HandlerContext['templateTestMail']>;
     job?: NonNullable<HandlerContext['job']>;
     reports?: NonNullable<HandlerContext['reports']>;
@@ -112,6 +113,7 @@ export async function runCommand<I, O, E extends { type: string }>(
     actor: ctx.actor,
     orgId: ctx.orgId,
     source: ctx.source,
+    ...(options.replayMailer && { replayMailer: options.replayMailer }),
     ...(options.templateTestMail && {
       templateTestMail: options.templateTestMail,
     }),

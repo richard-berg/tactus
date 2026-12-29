@@ -180,12 +180,16 @@ work invalidated by an edit. The worker commits notifications, deliveries,
 jobs and the completed run together. Empty runs record `nothing_to_send`.
 Planning errors produce a terminal `failed` run with a fixed error code.
 
-For replay, use `findOccurrences(tx, ctx, rule, { after, upTo })` to discover
-subjects in the half-open window `(after, upTo]`, including previously run
-occurrences. Call `planReminderRun(ctx, tx, rule, occurrence, deps)` in a
-read-only tenant transaction with the clock pinned to `occurrence.firesAt`.
-Pass the notification configuration and `inertTokenMinter`. Capture
-`.planned` directly without committing. The worker passes `noTokenMinter`.
+The worker discovers due occurrences with `findOccurrences` and passes
+`noTokenMinter`. A replay constructs one `relativeOccurrence` for the
+requested subject or one `recurringOccurrence` for the org-local date.
+It ignores the active flag, cadence and offset. Both paths call
+`planReminderRun` in a read-only tenant transaction pinned to the fire
+instant. A replay uses `inertTokenMinter`, just like a report replay.
+The API then runs `evaluation.replay_scheduled_run` at the wall clock.
+It passes each addressed message to `OrgMailer` with `replay.asOf`.
+Only captures, their audit trail and the replay event persist. There are
+no deliveries, notifications, run records, cap changes or jobs.
 
 The planner evaluates the audience at the fire instant and suppresses
 approved leave as of that instant. It checks the org-local calendar day

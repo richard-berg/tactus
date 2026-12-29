@@ -367,6 +367,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/replays': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Replay one scheduled run into the captured outbox
+     * @description Uses the current definition, including inactive targets. The body instant overrides cadence and offset. Relative reminders require a matching subject. Rejected under Tactus-As-Of.
+     */
+    post: operations['replayScheduledRun'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/reports/pre-rehearsal': {
     parameters: {
       query?: never;
@@ -958,6 +978,43 @@ export interface components {
       errorKind: 'plan_error' | 'invalid_parameters' | 'unknown_kind' | null;
       /** @description Warning when positive. Recipients excluded at planning or delivery because access could not be verified. */
       excludedCount: number;
+    };
+    ReplayResult: {
+      target: components['schemas']['ReplayTarget'];
+      asOf: string;
+      /** @enum {string} */
+      outcome: 'captured' | 'nothing_to_send';
+      capturedMailIds: string[];
+      recipientCount: number;
+      noAddress: number;
+      suppressed: {
+        leave: number;
+        cap: number;
+      };
+    };
+    ReplayTarget:
+      | {
+          /** @enum {string} */
+          kind: 'report_schedule';
+          /** Format: uuid */
+          id: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'reminder_rule';
+          /** Format: uuid */
+          id: string;
+          subject?: {
+            /** @enum {string} */
+            type: 'event' | 'production';
+            /** Format: uuid */
+            id: string;
+          };
+        };
+    ReplayRequest: {
+      target: components['schemas']['ReplayTarget'];
+      /** @description RFC 3339 with offset, from 1970 through now. */
+      asOf: string;
     };
     PreRehearsalDashboard: {
       /** Format: date-time */
@@ -2621,6 +2678,53 @@ export interface operations {
             /** Format: uuid */
             nextCursor: string | null;
           };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  replayScheduledRun: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReplayRequest'];
+      };
+    };
+    responses: {
+      /** @description Replay result in plan order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReplayResult'];
         };
       };
       /** @description Client error */

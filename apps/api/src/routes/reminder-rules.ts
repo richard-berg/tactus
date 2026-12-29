@@ -133,7 +133,7 @@ const runs = createOrgRoute({
 
 type Read = Pick<CommandTx, 'query'>;
 const show = rule.strip();
-async function requireRule(db: Read, orgId: string, ruleId: string) {
+export async function requireRule(db: Read, orgId: string, ruleId: string) {
   const row = await db.query.reminderRule.findFirst({
     where: (r, { and, eq }) => and(eq(r.orgId, orgId), eq(r.id, ruleId)),
   });
@@ -231,17 +231,15 @@ export function registerReminderRules(app: OpenAPIHono<AppEnv>) {
         limit: limit + 1,
       });
     });
-    const items = rows
-      .slice(0, limit)
-      .map((row) =>
-        run.parse({
-          ...row,
-          firesAt: row.firesAt.toString(),
-          subject: row.subjectType
-            ? { type: row.subjectType, id: row.subjectId }
-            : null,
-        }),
-      );
+    const items = rows.slice(0, limit).map((row) =>
+      run.parse({
+        ...row,
+        firesAt: row.firesAt.toString(),
+        subject: row.subjectType
+          ? { type: row.subjectType, id: row.subjectId }
+          : null,
+      }),
+    );
     return c.json(
       {
         items,

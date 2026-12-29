@@ -154,6 +154,8 @@ export const nightly = defineCron({
 
 `mail_allowlist.add_entry` and `mail_allowlist.remove_entry` use the org administration policy (`admin:write`) and refuse system actors. Adding an existing normalized address returns its original entry. The add command serializes the 50-entry cap check per org. The `mail_allowlist_entry.added` and `mail_allowlist_entry.removed` events carry only `entryId`. Captures belong to the sending command's transaction and event.
 
+[`evaluation.replay_scheduled_run`](src/evaluation/replay.ts) rechecks `admin:write` at the wall clock and rejects system actors. Only the API builds its plan, in a separate read-only transaction. Inject the org mail gate as `replayMailer`. The command captures addressed messages in plan order and emits one `scheduled_run.replayed`, even when there is nothing to capture.
+
 ## People and orgs
 
 The people-and-orgs commands (#30) are in [`src/people/`](src/people). Each command's logic is also exported as a transaction-level operation, `(tx, ctx, input) => output`, so #41's seeding and #51's import commit can call several of them in one command; inside a platform command, call the org-scoped ones in `tx.forOrg()`. Inputs are the Zod contracts from `@tactus/domain` (`ProfileFields`, `ProfileFieldsPatch`, `OrgSlug`, `IanaTimeZone`, `LocaleTag`); an operation trusts its caller to have parsed them.
@@ -315,7 +317,7 @@ lists the IDs of groups containing those references in `problemDetails.groupIds`
 sorted order. Only operators and callers with `people:read` in that org see those IDs.
 
 **The trigger.** After any command that emitted a product event other than
-`audience.membership_changed`, `runCommand()` enqueues `audience.refresh_org` for that org in the
+`audience.membership_changed` or `scheduled_run.replayed`, `runCommand()` enqueues `audience.refresh_org` for that org in the
 same transaction ([`src/audience/hook.ts`](src/audience/hook.ts)): one job key per org,
 `preserve_run_at`, 10 seconds after the command. The `audience.refresh_all` cron runs hourly, at
 minute 7.
