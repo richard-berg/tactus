@@ -768,7 +768,29 @@ export interface components {
        */
       connector: 'monday';
       label: string;
-      config: Record<string, never>;
+      config: {
+        workspaceId: string;
+        /** @default ^Roster (\d{4})-(\d{2})$ */
+        rosterBoardPattern: string;
+        /** @default ^Auditions$ */
+        auditionsBoardPattern: string;
+        /** @default {} */
+        columns: {
+          email?: string;
+          voicePart?: string;
+          chorusEmails?: string;
+          socialEmails?: string;
+          sectionLeader?: string;
+          sectionCoordinator?: string;
+          bio?: string;
+          website?: string;
+          heardAbout?: string;
+          inquiryDate?: string;
+          auditionDate?: string;
+          result?: string;
+          notes?: string;
+        };
+      };
       hasCredentials: boolean;
       /** @enum {string} */
       connectionStatus:
@@ -799,7 +821,29 @@ export interface components {
        */
       connector: 'monday';
       label: string;
-      config: Record<string, never>;
+      config: {
+        workspaceId: string;
+        /** @default ^Roster (\d{4})-(\d{2})$ */
+        rosterBoardPattern?: string;
+        /** @default ^Auditions$ */
+        auditionsBoardPattern?: string;
+        /** @default {} */
+        columns?: {
+          email?: string;
+          voicePart?: string;
+          chorusEmails?: string;
+          socialEmails?: string;
+          sectionLeader?: string;
+          sectionCoordinator?: string;
+          bio?: string;
+          website?: string;
+          heardAbout?: string;
+          inquiryDate?: string;
+          auditionDate?: string;
+          result?: string;
+          notes?: string;
+        };
+      };
     };
     ImportRunSummary: {
       /** Format: uuid */
@@ -1975,7 +2019,29 @@ export interface operations {
                 /** Format: date */
                 historyFrom: string;
               }
-            | Record<string, never>;
+            | {
+                workspaceId: string;
+                /** @default ^Roster (\d{4})-(\d{2})$ */
+                rosterBoardPattern?: string;
+                /** @default ^Auditions$ */
+                auditionsBoardPattern?: string;
+                /** @default {} */
+                columns?: {
+                  email?: string;
+                  voicePart?: string;
+                  chorusEmails?: string;
+                  socialEmails?: string;
+                  sectionLeader?: string;
+                  sectionCoordinator?: string;
+                  bio?: string;
+                  website?: string;
+                  heardAbout?: string;
+                  inquiryDate?: string;
+                  auditionDate?: string;
+                  result?: string;
+                  notes?: string;
+                };
+              };
         };
       };
     };

@@ -42,7 +42,10 @@ export async function clientFiles(spec: object): Promise<{
     ...(await resolveConfig(OPENAPI_JSON_PATH)),
     filepath: OPENAPI_JSON_PATH,
   });
-  const types = astToString(await openapiTS(spec as never));
+  // Server defaults do not make fields required in named request schemas.
+  const types = astToString(
+    await openapiTS(spec as never, { defaultNonNullable: false }),
+  );
   const schemaTs = await format(BANNER + types, {
     ...(await resolveConfig(SCHEMA_TS_PATH)),
     filepath: SCHEMA_TS_PATH,

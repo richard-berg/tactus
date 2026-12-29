@@ -895,7 +895,89 @@
           },
           "config": {
             "type": "object",
-            "properties": {},
+            "properties": {
+              "workspaceId": {
+                "type": "string",
+                "pattern": "^\\d{1,20}$"
+              },
+              "rosterBoardPattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "default": "^Roster (\\d{4})-(\\d{2})$"
+              },
+              "auditionsBoardPattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "default": "^Auditions$"
+              },
+              "columns": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "voicePart": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "chorusEmails": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "socialEmails": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sectionLeader": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sectionCoordinator": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "bio": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "website": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "heardAbout": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "inquiryDate": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "auditionDate": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "result": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "notes": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "default": {},
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "workspaceId",
+              "rosterBoardPattern",
+              "auditionsBoardPattern",
+              "columns"
+            ],
             "additionalProperties": false
           },
           "hasCredentials": {
@@ -973,7 +1055,84 @@
           },
           "config": {
             "type": "object",
-            "properties": {},
+            "properties": {
+              "workspaceId": {
+                "type": "string",
+                "pattern": "^\\d{1,20}$"
+              },
+              "rosterBoardPattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "default": "^Roster (\\d{4})-(\\d{2})$"
+              },
+              "auditionsBoardPattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "default": "^Auditions$"
+              },
+              "columns": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "voicePart": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "chorusEmails": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "socialEmails": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sectionLeader": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sectionCoordinator": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "bio": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "website": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "heardAbout": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "inquiryDate": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "auditionDate": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "result": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "notes": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "default": {},
+                "additionalProperties": false
+              }
+            },
+            "required": ["workspaceId"],
             "additionalProperties": false
           }
         },
@@ -2842,7 +3001,84 @@
                       },
                       {
                         "type": "object",
-                        "properties": {},
+                        "properties": {
+                          "workspaceId": {
+                            "type": "string",
+                            "pattern": "^\\d{1,20}$"
+                          },
+                          "rosterBoardPattern": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "default": "^Roster (\\d{4})-(\\d{2})$"
+                          },
+                          "auditionsBoardPattern": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "default": "^Auditions$"
+                          },
+                          "columns": {
+                            "type": "object",
+                            "properties": {
+                              "email": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "voicePart": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "chorusEmails": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "socialEmails": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sectionLeader": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sectionCoordinator": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "bio": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "website": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "heardAbout": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "inquiryDate": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "auditionDate": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "result": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "notes": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "default": {},
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": ["workspaceId"],
                         "additionalProperties": false
                       }
                     ]

@@ -1,7 +1,11 @@
 // HTTP contracts for the admin import wizard. The importing app supplies the same
 // connector and stage schemas as the command registry, without a worker dependency.
 import { z } from 'zod';
-import { ChoirGeniusCredentials } from './import-choirgenius.ts';
+import {
+  ChoirGeniusConfig,
+  ChoirGeniusCredentials,
+} from './import-choirgenius.ts';
+import { MondayConfig, MondayCredentials } from './import-monday.ts';
 import {
   CONNECTION_STATUSES,
   CONNECTOR_KINDS,
@@ -30,14 +34,19 @@ export const ImportConnectors = z.strictObject({
   ),
 });
 
+export const ImportConfigSchemas = {
+  choirgenius: ChoirGeniusConfig,
+  monday: MondayConfig,
+} satisfies Record<ConnectorKind, z.ZodType>;
+
 const secret = { writeOnly: true, format: 'password' };
 export const ImportCredentials = {
   choirgenius: ChoirGeniusCredentials.extend({
     username: ChoirGeniusCredentials.shape.username.meta(secret),
     password: ChoirGeniusCredentials.shape.password.meta(secret),
   }),
-  monday: z.strictObject({
-    token: z.string().min(1).max(4096).regex(/^\S+$/).meta(secret),
+  monday: MondayCredentials.extend({
+    token: MondayCredentials.shape.token.meta(secret),
   }),
 } satisfies Record<ConnectorKind, z.ZodType>;
 export const ImportCredentialsBody = z.union([
@@ -86,9 +95,17 @@ export function importSourceSchemas(
   configurations: ReadonlyMap<ConnectorKind, z.ZodType>,
   named: NameSchema,
 ) {
-  // An absent connector has no public settings. The command still rejects it as disabled.
+  // A fixture app may substitute a connector or register only a subset.
   const config = (connector: ConnectorKind) =>
-    configurations.get(connector) ?? z.strictObject({});
+    configurations.get(connector) ?? ImportConfigSchemas[connector];
+  function sourceConfig(connector: ConnectorKind) {
+    const schema = config(connector);
+    // Responses include both board patterns and the column map even when
+    // callers omit them. Keep the defaults optional on requests.
+    return schema === MondayConfig
+      ? MondayConfig.meta({ required: Object.keys(MondayConfig.shape) })
+      : schema;
+  }
   const create = (connector: ConnectorKind) =>
     named(
       'CreateImportSource.' + connector,
@@ -104,7 +121,7 @@ export function importSourceSchemas(
         id,
         connector: z.literal(connector),
         label: z.string(),
-        config: config(connector),
+        config: sourceConfig(connector),
         hasCredentials: z.boolean(),
         connectionStatus: z.enum(CONNECTION_STATUSES),
         connectionCheckedAt: instant.nullable(),

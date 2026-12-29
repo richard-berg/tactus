@@ -1,7 +1,11 @@
 // API and worker share task definitions and schemas, never worker capabilities.
 // Keep the request entry point independent of connector code and system actors.
 import { defineTask, type ImportRegistry } from '@tactus/commands';
-import { ChoirGeniusConfig, type ConnectorKind } from '@tactus/domain';
+import {
+  CONNECTOR_KINDS,
+  ImportConfigSchemas,
+  type ConnectorKind,
+} from '@tactus/domain';
 import { z } from 'zod';
 import type { MapStage } from './framework/stage.ts';
 import { kinds as identityKinds } from './identity/model.ts';
@@ -33,14 +37,23 @@ export interface ImportApiRegistration {
   flags: Pick<ImportRegistry, 'connectorEnabled'>;
 }
 
+const defaultConnectors = CONNECTOR_KINDS.map((kind) => ({
+  kind,
+  configSchema: ImportConfigSchemas[kind],
+}));
+
 export function defaultImportRegistration(
   flags = importFlagsFromEnv({}),
 ): ImportApiRegistration {
-  return { stages: [{ kinds: identityKinds }], flags };
+  return {
+    connectors: defaultConnectors,
+    stages: [{ kinds: identityKinds }],
+    flags,
+  };
 }
 
 export function importSchemaRegistry({
-  connectors = [{ kind: 'choirgenius', configSchema: ChoirGeniusConfig }],
+  connectors = defaultConnectors,
   stages,
   flags,
 }: ImportApiRegistration): ImportRegistry {

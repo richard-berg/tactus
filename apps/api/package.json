@@ -22,6 +22,7 @@
     "@tactus/domain": "workspace:*",
     "@tactus/http-guard": "workspace:*",
     "@tactus/import": "workspace:*",
+    "@tactus/import-monday": "workspace:*",
     "@tactus/mail": "workspace:*",
     "@tactus/observability": "workspace:*",
     "@tactus/secrets": "workspace:*",

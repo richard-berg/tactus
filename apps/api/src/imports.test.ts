@@ -1,15 +1,16 @@
 import { z } from 'zod';
+import type { components } from '@tactus/api-client';
 import { createJobRunner } from '@tactus/commands/jobs';
 import { schema, uuidv7 } from '@tactus/db';
 import {
   ChoirGeniusConfig,
   ChoirGeniusCredentials,
   ImportCredentials,
+  MondayConfig,
 } from '@tactus/domain';
 import {
   defaultImportRegistration,
   importFlagsFromEnv,
-  type ImportApiRegistration,
 } from '@tactus/import/api';
 import { createImportWorker } from '@tactus/import/jobs';
 import {
@@ -34,7 +35,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { runOnce } from 'graphile-worker';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, expectTypeOf, test, vi } from 'vitest';
 import { importSourceBody, REQUEST_BUILDERS } from './cross-tenant/requests.ts';
 import { setup, setupWithDb, VALID_ID } from './fixtures/app.ts';
 import { ADMIN, MEMBER, orgRequest, seedOrgLogins } from './fixtures/org.ts';
@@ -547,19 +548,11 @@ dbTest(
 );
 
 dbTest(
-  'Monday flags use the selected org and require a token instead of ChoirGenius credentials',
+  'Monday configuration uses the registered schema and keeps credentials private for eligible orgs',
   async ({ freshDb }) => {
-    const registration: ImportApiRegistration = {
-      ...imports,
-      connectors: [
-        ...imports.connectors,
-        {
-          kind: 'monday',
-          configSchema: z.strictObject({ workspaceId: z.string() }),
-        },
-      ],
-      flags: importFlagsFromEnv({ TACTUS_MONDAY_IMPORT_ORGS: ORG_A }),
-    };
+    const registration = defaultImportRegistration(
+      importFlagsFromEnv({ TACTUS_MONDAY_IMPORT_ORGS: ORG_A }),
+    );
     const { app, createSource, send, store, refs, secrets } = await fixture(
       freshDb,
       registration,
@@ -577,18 +570,52 @@ dbTest(
     );
     const id = await createSource();
     const config = { workspaceId: '1' };
-    const monday = await send<{ id: string }>(
+    const source = {
+      label: 'Synthetic Monday',
+      connector: 'monday',
+      config,
+    } satisfies components['schemas']['CreateImportSource.monday'];
+    for (const invalid of [
+      { workspaceId: 'nonnumeric' },
+      { ...config, token },
+      { ...config, columns: { token } },
+      { ...config, rosterBoardPattern: '(.*)+' },
+      importSourceBody.config,
+    ]) {
+      const problem = await send(
+        'sources',
+        'POST',
+        { ...source, config: invalid },
+        422,
+      );
+      expect(ProblemSchema.parse(problem).errors?.[0]?.pointer).toMatch(
+        /^\/body\/config(?:\/|$)/,
+      );
+    }
+    const monday = await send<components['schemas']['ImportSource.monday']>(
       'sources',
       'POST',
-      { label: 'Synthetic Monday', connector: 'monday', config },
+      source,
       201,
     );
+    expectTypeOf(monday.config).toExtend<MondayConfig>();
+    expect(monday).toMatchObject({
+      config: MondayConfig.parse(config),
+      connectorEnabled: true,
+    });
+    const edited = { ...config, columns: { voicePart: 'Synthetic section' } };
+    expect(
+      await send('sources/' + monday.id, 'PATCH', { config: edited }),
+    ).toMatchObject({
+      config: MondayConfig.parse(edited),
+    });
     const target = 'sources/' + monday.id + '/credentials';
     for (const input of [
       credentials,
       { token: '' },
       { token: token + ' ' },
       { token: token.repeat(150) },
+      { token, workspaceId: config.workspaceId },
     ])
       await send(target, 'PUT', input, 422);
     await send(target, 'PUT', { token }, 204);
@@ -602,7 +629,11 @@ dbTest(
     expect(await send('sources')).toMatchObject({
       items: [
         { hasCredentials: false },
-        { hasCredentials: true, connectorEnabled: true },
+        {
+          hasCredentials: true,
+          connectorEnabled: true,
+          config: MondayConfig.parse(edited),
+        },
       ],
     });
     for (const invalid of [
@@ -623,6 +654,49 @@ dbTest(
         expect(errors?.[0]?.pointer).toMatch(/^\/body\/config(?:\/|$)/);
       }
     }
+  },
+);
+
+dbTest(
+  'revoking the Monday flag prevents new credentials and runs while preserving the source for removal',
+  async ({ freshDb }) => {
+    let flags = importFlagsFromEnv({ TACTUS_MONDAY_IMPORT_ORGS: ORG_A });
+    const f = await fixture(
+      freshDb,
+      defaultImportRegistration({
+        connectorEnabled: (orgId, kind) => flags.connectorEnabled(orgId, kind),
+      }),
+    );
+    await f.send('profile', 'PUT', profile);
+    const { id } = await f.send<{ id: string }>(
+      'sources',
+      'POST',
+      {
+        connector: 'monday',
+        config: { workspaceId: '1' },
+        label: 'Synthetic Monday',
+      },
+      201,
+    );
+    const source = 'sources/' + id;
+    const target = source + '/credentials';
+    await f.send(target, 'PUT', { token }, 204);
+    flags = importFlagsFromEnv({});
+    expect(await f.send('sources')).toMatchObject({
+      items: [{ id, hasCredentials: true, connectorEnabled: false }],
+    });
+    for (const problem of [
+      await f.send(target, 'PUT', { token }, 409),
+      await f.send('runs', 'POST', initial, 409),
+    ]) {
+      expect(problem).toMatchObject({
+        type: problemTypeUri('command-rejected'),
+        code: 'connector_disabled',
+      });
+    }
+    expect(f.store).toHaveBeenCalledTimes(1);
+    await f.send(source, 'DELETE', undefined, 204);
+    expect(f.secrets.size()).toBe(0);
   },
 );
 
@@ -913,7 +987,10 @@ for (const code of [
   'review_pending',
 ]) {
   dbTest('import command rejection ' + code, async ({ freshDb }) => {
-    const f = await fixture(freshDb, imports);
+    const f = await fixture(
+      freshDb,
+      code === 'connector_disabled' ? defaultImportRegistration() : imports,
+    );
     const { db, sql, tenant, send, save, start } = f;
     const reject = async (path: string, method: string, body?: unknown) => {
       expect(
@@ -937,7 +1014,7 @@ for (const code of [
     if (code === 'connector_disabled')
       return reject('sources', 'POST', {
         connector: 'monday',
-        config: {},
+        config: { workspaceId: '1' },
         label: 'Synthetic',
       });
     if (code === 'credentials_missing')

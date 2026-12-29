@@ -250,6 +250,9 @@ importers:
       '@tactus/import':
         specifier: workspace:*
         version: link:../../packages/import
+      '@tactus/import-monday':
+        specifier: workspace:*
+        version: link:../../packages/import-monday
       '@tactus/mail':
         specifier: workspace:*
         version: link:../../packages/mail
@@ -584,6 +587,40 @@ importers:
       graphile-worker:
         specifier: ^0.18.0
         version: 0.18.1(supports-color@10.2.2)(typescript@6.0.3)
+      hono:
+        specifier: ^4.13.13
+        version: 4.13.27
+
+  packages/import-monday:
+    dependencies:
+      '@tactus/clock':
+        specifier: workspace:*
+        version: link:../clock
+      '@tactus/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@tactus/import':
+        specifier: workspace:*
+        version: link:../import
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@tactus/db':
+        specifier: workspace:*
+        version: link:../db
+      '@tactus/object-store':
+        specifier: workspace:*
+        version: link:../object-store
+      '@tactus/observability':
+        specifier: workspace:*
+        version: link:../observability
+      '@tactus/synthetic':
+        specifier: workspace:*
+        version: link:../synthetic
+      '@tactus/test-db':
+        specifier: workspace:*
+        version: link:../test-db
       hono:
         specifier: ^4.13.13
         version: 4.13.27

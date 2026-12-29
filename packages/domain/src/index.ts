@@ -10,6 +10,7 @@ export * from './events/index.ts';
 export * from './import.ts';
 export * from './import-api.ts';
 export * from './import-choirgenius.ts';
+export * from './import-monday.ts';
 export * from './leave.ts';
 export * from './people/index.ts';
 export * from './permissions.ts';

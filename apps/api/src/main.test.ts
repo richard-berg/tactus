@@ -3,6 +3,7 @@ import { createLogger, redactionPolicy } from '@tactus/observability';
 import { canary, captureLogs } from '@tactus/observability/testing';
 import { randomBytes } from 'node:crypto';
 import * as database from '@tactus/db';
+import { MondayConfig } from '@tactus/domain';
 import { dbTest } from '@tactus/test-db';
 import { expect, test, vi } from 'vitest';
 import { FIXED_INSTANT } from './fixtures/app.ts';
@@ -19,6 +20,9 @@ test('the API configures import flags and exposes only the local credential writ
   });
   expect(imports.flags.connectorEnabled(ORG_A, 'monday')).toBe(true);
   expect(imports.flags.connectorEnabled(ORG_B, 'monday')).toBe(false);
+  expect(
+    imports.connectors?.find((c) => c.kind === 'monday')?.configSchema,
+  ).toBe(MondayConfig);
   expect(Object.keys(secretWriter ?? {}).sort()).toEqual(['destroy', 'put']);
   for (const key of ['TACTUS_MONDAY_IMPORT_ORGS', 'TACTUS_SECRET_STORE']) {
     const value = canary('invalid-setting');
