@@ -2,13 +2,13 @@ import {
   CreateAuditionInput,
   MAX_CUSTOM_TEXT_LENGTH,
   ProfileFields,
+  StorableImportJson,
 } from '@tactus/domain';
 import { z } from 'zod';
 
-// JSON can carry NUL and unpaired surrogates. PostgreSQL text and jsonb
-// cannot preserve them. Check review answers and selected import values.
+// Apply the same storage check to selected fields and review text.
 export function storableText(value: string | undefined) {
-  return value === undefined || (value.isWellFormed() && !value.includes('\0'));
+  return value === undefined || StorableImportJson.safeParse(value).success;
 }
 
 // Preview validates the selected values before publishing a plan. Commit

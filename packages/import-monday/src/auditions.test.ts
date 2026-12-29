@@ -69,7 +69,7 @@ function scenario(note: string) {
     const column = (key: string) =>
       required(item.column_values.find((v) => v.id === key));
     column('email').email =
-      id === '10' ? shared : 'applicant' + id + '@example.test';
+      id === '10' ? shared.toUpperCase() : 'applicant' + id + '@example.test';
     Object.assign(column('voice'), { label: 'S1', index: 0 });
     Object.assign(column('result'), {
       label: label ?? null,
@@ -90,7 +90,7 @@ function scenario(note: string) {
     applicant('18', undefined, '2026-10-31', '08:34:56.123456'),
     applicant('19', 'Accepted'),
   ];
-  return { monday, member, board, applicant };
+  return { monday, member, shared, board, applicant };
 }
 
 async function setup(freshDb: FreshDb) {
@@ -397,6 +397,16 @@ dbTest(
     expect(review(items, 'auditions.group_season', group)).toMatchObject({
       blocking: false,
       defaultValue: { seasonName: '2025-26' },
+    });
+    // The 2025 audition supplies the newer contact. Its case-folded address
+    // joins the 2023-24 roster member without changing the elected identity.
+    expect(
+      preview.writes.find(
+        (w) => w.op === 'org_person.upsert' && w.key?.id === f.member.id,
+      ),
+    ).toMatchObject({
+      aliases: [{ type: 'monday.item', id: '10' }],
+      input: { givenName: 'Applicant', familyName: '10', email: f.shared },
     });
     expect(audition(preview, '10')).toMatchObject({
       input: {

@@ -36,6 +36,7 @@ const locks = new Map([
   ['modules/gcp-env', google],
   ['modules/gcp-runtime', google],
   ['modules/cloudflare-zone', cloudflare],
+  ['modules/r2', cloudflare],
   ['roots/bootstrap-production', google],
   ['roots/bootstrap-staging', google],
   ['roots/cloudflare', cloudflare],

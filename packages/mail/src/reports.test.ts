@@ -172,7 +172,9 @@ dbTest(
         ],
       ),
     );
-    await execute('notify.deliver_email', jobs[1]?.payload);
+    // Two workers see the same revoked recipient. Only one can record the exclusion.
+    const deliver = () => execute('notify.deliver_email', jobs[1]?.payload);
+    await Promise.all([deliver(), deliver()]);
     expect(f.provider.sent).toHaveLength(1);
     expect((await f.read()).deliveries.map((d) => d.status).sort()).toEqual([
       'failed',
@@ -468,8 +470,10 @@ for (const change of [
         f.client.query(
           `select a.recorded_at=$2 as audit_frozen, e.occurred_at=$2 as event_frozen
              from audit_log a join domain_event e using(org_id, xact_id)
+             join audit_log warning using(org_id, xact_id)
             where a.org_id=$1 and a.table_name='notification_delivery' and a.op='update'
-              and e.type='notification_delivery.finished'`,
+              and warning.table_name='report_run' and warning.op='update'
+              and e.command='notification_delivery.send' and e.type='notification_delivery.finished'`,
           [ORG_A, startedAt.toString()],
         ),
       );
