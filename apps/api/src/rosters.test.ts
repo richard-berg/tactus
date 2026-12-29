@@ -14,7 +14,7 @@ import { sql } from 'drizzle-orm';
 import { afterEach, expect, vi } from 'vitest';
 import { VALID_ID } from './fixtures/app.ts';
 import { orgRequest } from './fixtures/org.ts';
-import { setupReads } from './fixtures/reads.ts';
+import { setupReads } from '../test/reads.ts';
 import { PersonDetail } from './routes/people.ts';
 import { RosterView, AttendanceGrid } from './routes/rosters.ts';
 
