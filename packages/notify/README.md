@@ -320,6 +320,11 @@ evaluates every configured group live at the requested instant. The email
 links names to member pages. Viewing and receiving require org-wide
 `rosters:read` and `auditions:read` at the wall clock.
 
+If any configured audience can no longer be evaluated on a send date,
+the worker records the occurrence as `failed` with `plan_error`. It sends
+no partial report. Correct the audience or remove its pipeline section
+before the next occurrence.
+
 The schedule checks one to four `sendOn` rules on each occurrence in the
 org zone. `midpoint` adds half the calendar days between the first event
 and performance to the first event date, rounding down.

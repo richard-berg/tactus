@@ -449,3 +449,8 @@ A real install emits `pipeline.presets_installed` with the new keys and group ID
 or foreign IDs give 404. Kept groups retain their preset keys. Removing a
 section leaves the group intact. A change emits `pipeline.sections_changed`
 with the new ordered group IDs. Both commands skip unchanged configurations.
+
+Both commands return the live `view` alongside the change result and build
+it before commit, even on a no-op. An audience that cannot be evaluated
+rejects the operation with `invalid_audience` and rolls back all changes.
+Only the IDs and preset keys go into the pipeline events.
