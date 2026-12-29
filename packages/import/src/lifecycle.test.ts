@@ -1653,6 +1653,53 @@ dbTest(
   },
 );
 
+for (const timing of ['during first fetch', 'during secret read'] as const) {
+  dbTest('fetch follows credential rotation ' + timing, async ({ freshDb }) => {
+    const f = await fixture(freshDb, {
+      attempt: async () => {
+        if (timing === 'during first fetch') await rotate();
+      },
+    });
+    f.flags(true);
+    await f.ready();
+    const { sourceId } = await f.execute(commands.createImportSourceCommand, {
+      ...create,
+      connector: 'monday',
+    });
+    const secretRef = await f.credential(sourceId);
+    await f.execute(commands.setImportSourceSecretCommand, {
+      sourceId,
+      secretRef,
+    });
+    // Finish the initial connection checks before observing fetch reads.
+    await f.drain();
+    const replacement = await f.credential(sourceId);
+    async function rotate() {
+      await f.execute(commands.setImportSourceSecretCommand, {
+        sourceId,
+        secretRef: replacement,
+      });
+      await f.secrets.writer.destroy(secretRef);
+    }
+    const get = f.secrets.reader.get.bind(f.secrets.reader);
+    const reads = vi
+      .spyOn(f.secrets.reader, 'get')
+      .mockImplementation(async (ref) => {
+        if (timing === 'during secret read' && ref === secretRef)
+          await rotate();
+        return get(ref);
+      });
+    await f.start();
+    await f.drain();
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'awaiting_review',
+    });
+    expect(reads).toHaveBeenCalledWith(replacement);
+    if (timing === 'during first fetch')
+      expect(reads).not.toHaveBeenCalledWith(secretRef);
+  });
+}
+
 dbTest(
   'retries restart only the interrupted source in connector order',
   async ({ freshDb }) => {
