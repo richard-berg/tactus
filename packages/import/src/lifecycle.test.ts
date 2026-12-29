@@ -182,13 +182,44 @@ async function fixture(
     }
     throw new Error('Import queue failed to drain');
   };
-  const lastAttempt = async (task: 'import.fetch' | 'import.commit') => {
+  const lastAttempt = async (
+    task: 'import.fetch' | 'import.map' | 'import.commit',
+  ) => {
     const result = await migrator.query(
       `update graphile_worker._private_jobs j set attempts=j.max_attempts-1
        from graphile_worker.jobs v where v.id=j.id and v.task_identifier=$1`,
       [task],
     );
     expect(result.rowCount).toBe(1);
+  };
+  // Let Postgres finish the real write, then drop only its acknowledgement.
+  // The callback can submit a concurrent admin command on another connection.
+  const loseCommit = (afterCommit: () => Promise<boolean>) => {
+    const lost = vi.fn();
+    const connect = jobPool.connect;
+    vi.spyOn(jobPool, 'connect').mockImplementation(async () => {
+      const client = await connect();
+      const query = client.query.bind(client);
+      let command = false;
+      return Object.create(client, {
+        query: {
+          value: (...args: unknown[]) => {
+            // Read transactions and cancellation polls use repeatable read.
+            if (args[0] === 'begin') command = true;
+            if (!command || args[0] !== 'commit' || lost.mock.calls.length)
+              return Reflect.apply(query, client, args) as unknown;
+            return query('commit').then(async (result) => {
+              if (await afterCommit()) {
+                lost();
+                throw new Error('Commit acknowledgement lost');
+              }
+              return result;
+            });
+          },
+        },
+      }) as typeof client;
+    });
+    return lost;
   };
   const query = async (sql: string) =>
     asTenant(
@@ -224,6 +255,7 @@ async function fixture(
     migrator,
     jobPool,
     lastAttempt,
+    loseCommit,
     ctx,
     connector,
     handlers,
@@ -1027,6 +1059,131 @@ dbTest(
         "select id from graphile_worker.jobs where task_identifier='import.commit'",
       ),
     ).toEqual([]);
+  },
+);
+
+dbTest(
+  'losing the source check commit acknowledgement preserves the single successful result',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const { sourceId } = await f.ready();
+    const check = vi.spyOn(f.connector, 'check');
+    const lost = f.loseCommit(
+      async () => (await f.row('import_source'))?.connection_status === 'ok',
+    );
+    await f.drain();
+    expect(lost).toHaveBeenCalledOnce();
+    expect(check).toHaveBeenCalledOnce();
+    expect(await f.row('import_source')).toMatchObject({
+      connection_status: 'ok',
+    });
+    expect(
+      await f.query(
+        "select payload from domain_event where type='import.source_checked'",
+      ),
+    ).toEqual([{ payload: { sourceId, status: 'ok' } }]);
+    expect(f.logs.text()).not.toContain('import source check failed');
+    expect(
+      await f.query(
+        "select id from graphile_worker.jobs where task_identifier='import.check_source'",
+      ),
+    ).toEqual([]);
+  },
+);
+
+dbTest(
+  'lost acknowledgement of the last map cannot fail the new mapping pass requested by an admin',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    await f.ready();
+    const run = await f.start();
+    await f.drain();
+    const reviewItemId = (await f.row('import_review_item'))?.id;
+    const decide = (value: boolean) =>
+      f.execute(commands.recordImportDecisionsCommand, {
+        ...run,
+        decisions: [{ reviewItemId, value }],
+      });
+    await decide(true);
+    await f.lastAttempt('import.map');
+    const lost = f.loseCommit(async () => {
+      if ((await f.row('import_run'))?.status !== 'awaiting_review')
+        return false;
+      await decide(false);
+      return true;
+    });
+    await f.drain();
+    expect(lost).toHaveBeenCalledOnce();
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'awaiting_review',
+      error_code: null,
+    });
+    expect(await f.query('select value from import_decision')).toEqual([
+      { value: false },
+    ]);
+    expect(
+      await f.query(
+        "select id from domain_event where type='import.mapping_recorded'",
+      ),
+    ).toHaveLength(3);
+    expect(
+      await f.query(
+        "select id from domain_event where type='import.run_status_changed' and payload->>'to'='failed'",
+      ),
+    ).toEqual([]);
+    expect(
+      await f.query(
+        "select id from graphile_worker.jobs where task_identifier='import.map'",
+      ),
+    ).toEqual([]);
+  },
+);
+
+dbTest(
+  'the run lock rejects stale review and status writes from a previous mapping pass',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    await f.ready();
+    const run = await f.start();
+    await f.drain();
+    const reviewItemId = (await f.row('import_review_item'))?.id;
+    await f.execute(commands.recordImportDecisionsCommand, {
+      ...run,
+      decisions: [{ reviewItemId, value: true }],
+    });
+    const [previous] = await f.query(
+      "select progress->>'mappingId' as id from import_run",
+    );
+    expect(previous?.id).toBeTypeOf('string');
+    await f.drain();
+    await f.execute(commands.resetImportDecisionsCommand, {
+      ...run,
+      reviewItemIds: [reviewItemId],
+    });
+    const actor = systemActor('job.import.map');
+    const stale = { ...run, mappingId: previous?.id };
+    await expect(
+      f.execute(
+        commands.recordMappingCommand,
+        { ...stale, items: [] },
+        { actor, source: 'import' },
+      ),
+    ).rejects.toBeInstanceOf(commands.CommandNotFound);
+    await expect(
+      f.execute(
+        commands.setImportRunStatusCommand,
+        { ...stale, to: 'failed', errorCode: 'internal' },
+        { actor, source: 'system' },
+      ),
+    ).rejects.toBeInstanceOf(commands.CommandNotFound);
+    expect(await f.row('import_run')).toMatchObject({ status: 'mapping' });
+    expect(await f.row('import_review_item')).toMatchObject({
+      id: reviewItemId,
+    });
+    await f.drain();
+    expect(await f.row('import_review_item')).toMatchObject({
+      status: 'pending',
+    });
   },
 );
 

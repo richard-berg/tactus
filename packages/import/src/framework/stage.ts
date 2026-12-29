@@ -110,6 +110,7 @@ export type CommitDeps = ImportDeps;
 export interface MappingArgs {
   orgId: string;
   runId: string;
+  mappingId?: string;
   requestId?: string;
   purpose?: 'job.import.map' | 'job.import.commit';
   stages: readonly MapStage[];

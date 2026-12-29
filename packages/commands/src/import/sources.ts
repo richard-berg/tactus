@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { Temporal } from '@tactus/clock';
 import { schema, uuidv7 } from '@tactus/db';
 import {
   ACTIVE_RUN_STATUSES,
@@ -296,17 +297,25 @@ export const recordImportSourceCheckCommand = defineCommand({
   system: ['job.import.check_source'],
   input: ImportSourceInput.extend({
     status: z.enum(CONNECTION_STATUSES).exclude(['untested']),
+    retrySince: z.iso.datetime().optional(),
     expected: z
       .strictObject({ config: ImportJson, secretRef: z.string().nullable() })
       .optional(),
   }),
-  async handler(tx, ctx, { sourceId, status, expected }) {
+  async handler(tx, ctx, { sourceId, status, expected, retrySince }) {
     const orgId = tenantOf(ctx);
     const row = await lockSource(tx, orgId, sourceId);
     if (
       expected &&
       (row.secretRef !== expected.secretRef ||
         !isDeepStrictEqual(expected.config, row.config))
+    )
+      throw new CommandNotFound();
+    if (
+      retrySince &&
+      row.connectionStatus === status &&
+      row.connectionCheckedAt &&
+      Temporal.Instant.compare(row.connectionCheckedAt, retrySince) >= 0
     )
       throw new CommandNotFound();
     await tx
