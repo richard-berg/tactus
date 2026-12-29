@@ -73,6 +73,92 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/passkeys/registration-options': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Prepare a discoverable passkey for the current person */
+    post: operations['startPasskeyRegistration'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/passkeys': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the current person’s passkeys */
+    get: operations['listPasskeys'];
+    put?: never;
+    /** Verify and save a new passkey */
+    post: operations['finishPasskeyRegistration'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/passkeys/{passkeyId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Remove a passkey from the current account */
+    delete: operations['deletePasskey'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/passkey/options': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Prepare a passkey sign-in without an email address */
+    post: operations['startPasskeySignIn'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/passkey/verify': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Exchange a passkey assertion for a session */
+    post: operations['finishPasskeySignIn'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/me/orgs': {
     parameters: {
       query?: never;
@@ -133,6 +219,91 @@ export interface paths {
     };
     /** Get a person, section history, groups and positions */
     get: operations['getPerson'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/seasons': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List seasons with inclusive local dates */
+    get: operations['listSeasons'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/productions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List productions, optionally filtered by season */
+    get: operations['listProductions'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/productions/{productionId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Show a production and its events */
+    get: operations['getProduction'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List events overlapping [from, to) within a window of at most 400 days */
+    get: operations['listEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/events/{eventId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Show an event with its production and last schedule change */
+    get: operations['getEvent'];
     put?: never;
     post?: never;
     delete?: never;
@@ -260,6 +431,59 @@ export interface components {
         /** Format: date-time */
         expiresAt: string;
       };
+    };
+    PasskeyCreationOptions: {
+      rp: {
+        id: string;
+        /** @enum {string} */
+        name: 'Tactus';
+      };
+      user: {
+        id: string;
+        name: string;
+        displayName: string;
+      };
+      challenge: string;
+      pubKeyCredParams: {
+        /** @enum {string} */
+        type: 'public-key';
+        alg: number;
+      }[];
+      timeout: number;
+      excludeCredentials: {
+        /** @enum {string} */
+        type: 'public-key';
+        id: string;
+        transports?: (
+          'ble' | 'cable' | 'hybrid' | 'internal' | 'nfc' | 'smart-card' | 'usb'
+        )[];
+      }[];
+      authenticatorSelection: {
+        /** @enum {string} */
+        residentKey: 'required';
+        /** @enum {boolean} */
+        requireResidentKey: true;
+        /** @enum {string} */
+        userVerification: 'preferred';
+      };
+      /** @enum {string} */
+      attestation: 'none';
+    };
+    PasskeySummary: {
+      /** Format: uuid */
+      id: string;
+      name: string | null;
+      /** Format: date-time */
+      createdAt: string;
+      deviceType: string;
+      backedUp: boolean;
+    };
+    PasskeyRequestOptions: {
+      challenge: string;
+      rpId: string;
+      timeout: number;
+      /** @enum {string} */
+      userVerification: 'preferred';
     };
     OrgSummary: {
       /** Format: uuid */
@@ -394,6 +618,147 @@ export interface components {
         /** Format: date-time */
         to: string | null;
       }[];
+    };
+    SeasonsPage: {
+      items: components['schemas']['Season'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+    };
+    Season: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      /** Format: date */
+      startsOn: string;
+      /** Format: date */
+      endsOn: string;
+    };
+    ProductionsPage: {
+      items: components['schemas']['ProductionSummary'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+    };
+    ProductionSummary: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      /** @enum {string} */
+      state: 'proposed' | 'polling' | 'confirmed' | 'completed' | 'cancelled';
+      /** Format: uuid */
+      seasonId: string;
+      /** Format: uuid */
+      ensembleId: string;
+      span: {
+        /** Format: date-time */
+        from: string;
+        /** Format: date-time */
+        to: string;
+      } | null;
+      /** Format: date-time */
+      anchorAt: string | null;
+      eventCount: number;
+    };
+    ProductionDetail: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      /** @enum {string} */
+      state: 'proposed' | 'polling' | 'confirmed' | 'completed' | 'cancelled';
+      /** Format: uuid */
+      seasonId: string;
+      /** Format: uuid */
+      ensembleId: string;
+      span: {
+        /** Format: date-time */
+        from: string;
+        /** Format: date-time */
+        to: string;
+      } | null;
+      /** Format: date-time */
+      anchorAt: string | null;
+      eventCount: number;
+      /** Format: date-time */
+      asOf: string;
+      events: components['schemas']['EventSummary'][];
+    };
+    EventSummary: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      productionId: string | null;
+      title: string;
+      eventType: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        color: string;
+        tracksAttendance: boolean;
+      };
+      /** @enum {string} */
+      status: 'scheduled' | 'tentative' | 'cancelled';
+      /** Format: date-time */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+      timeZone: string;
+      allDay: boolean;
+      /** Format: date */
+      startDate: string | null;
+      /** Format: date */
+      endDate: string | null;
+      /** Format: date-time */
+      callAt: string | null;
+      location: string | null;
+      public: boolean;
+      weight: string;
+    };
+    EventsPage: {
+      items: components['schemas']['EventSummary'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+    };
+    EventDetail: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      productionId: string | null;
+      title: string;
+      eventType: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        color: string;
+        tracksAttendance: boolean;
+      };
+      /** @enum {string} */
+      status: 'scheduled' | 'tentative' | 'cancelled';
+      /** Format: date-time */
+      startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
+      timeZone: string;
+      allDay: boolean;
+      /** Format: date */
+      startDate: string | null;
+      /** Format: date */
+      endDate: string | null;
+      /** Format: date-time */
+      callAt: string | null;
+      location: string | null;
+      public: boolean;
+      weight: string;
+      /** Format: date-time */
+      asOf: string;
+      production: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+      } | null;
+      /** Format: date-time */
+      scheduleChangedAt: string | null;
     };
     MailAllowlistEntry: {
       /** Format: uuid */
@@ -687,6 +1052,329 @@ export interface operations {
       };
     };
   };
+  startPasskeyRegistration: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description WebAuthn creation options. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PasskeyCreationOptions'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listPasskeys: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Registered passkeys. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['PasskeySummary'][];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  finishPasskeyRegistration: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          response: {
+            /** @enum {string} */
+            type: 'public-key';
+            id: string;
+            rawId: string;
+            /** @enum {string} */
+            authenticatorAttachment?: 'platform' | 'cross-platform';
+            clientExtensionResults: {
+              appid?: boolean;
+              credProps?: {
+                rk?: boolean;
+              };
+              hmacCreateSecret?: boolean;
+            };
+            response: {
+              clientDataJSON: string;
+              attestationObject: string;
+              authenticatorData?: string;
+              transports?: (
+                | 'ble'
+                | 'cable'
+                | 'hybrid'
+                | 'internal'
+                | 'nfc'
+                | 'smart-card'
+                | 'usb'
+              )[];
+              publicKeyAlgorithm?: number;
+              publicKey?: string;
+            };
+          };
+          name?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description The registered passkey. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PasskeySummary'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  deletePasskey: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        passkeyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Passkey removed. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  startPasskeySignIn: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description WebAuthn request options. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PasskeyRequestOptions'];
+        };
+      };
+      /** @description Too many requests */
+      429: {
+        headers: {
+          /** @description Seconds to wait before retrying. */
+          'Retry-After': number;
+          /** @description The affected policy and hourly quota. */
+          'RateLimit-Policy': string;
+          /** @description Available requests and window in seconds. */
+          RateLimit: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  finishPasskeySignIn: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          response: {
+            /** @enum {string} */
+            type: 'public-key';
+            id: string;
+            rawId: string;
+            /** @enum {string} */
+            authenticatorAttachment?: 'platform' | 'cross-platform';
+            clientExtensionResults: {
+              appid?: boolean;
+              credProps?: {
+                rk?: boolean;
+              };
+              hmacCreateSecret?: boolean;
+            };
+            response: {
+              clientDataJSON: string;
+              authenticatorData: string;
+              signature: string;
+              userHandle?: string;
+            };
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description The signed-in person and session. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SessionInfo'];
+        };
+      };
+      /** @description Too many requests */
+      429: {
+        headers: {
+          /** @description Seconds to wait before retrying. */
+          'Retry-After': number;
+          /** @description The affected policy and hourly quota. */
+          'RateLimit-Policy': string;
+          /** @description Available requests and window in seconds. */
+          RateLimit: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   listMyOrgs: {
     parameters: {
       query?: never;
@@ -839,6 +1527,239 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['PersonDetail'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listSeasons: {
+    parameters: {
+      query?: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Seasons in ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SeasonsPage'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listProductions: {
+    parameters: {
+      query?: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
+        seasonId?: string;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Productions in ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProductionsPage'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getProduction: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        productionId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Production with events in start time and ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProductionDetail'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listEvents: {
+    parameters: {
+      query: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
+        from: string;
+        to: string;
+        standalone?: 'true' | 'false';
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Events in ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EventsPage'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getEvent: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        eventId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Event details. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EventDetail'];
         };
       };
       /** @description Client error */

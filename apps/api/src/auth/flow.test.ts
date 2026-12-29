@@ -1,3 +1,4 @@
+import { createHmac, hkdfSync } from 'node:crypto';
 import { Temporal } from '@tactus/clock';
 import * as database from '@tactus/db';
 import { encodeInstant, uuidv7 } from '@tactus/db';
@@ -15,7 +16,7 @@ import { jsonPost, setupWithDb } from '../fixtures/app.ts';
 import { PROBLEM_CONTENT_TYPE, problemTypeUri } from '../problems.ts';
 import { SessionInfoSchema } from './auth.ts';
 import { requirePerson } from './middleware.ts';
-import { sessionCookieFor } from '../fixtures/auth.ts';
+import { captureAuthAudit, sessionCookieFor } from '../fixtures/auth.ts';
 
 const OPERATOR = '01920000-0000-7000-8000-000000007101';
 const MEMBER = '01920000-0000-7000-8000-000000007102';
@@ -24,6 +25,7 @@ const LOGIN = 'operator@example.test';
 const OTHER = 'member@example.test';
 const CONTACT = 'contact@example.test';
 const UNKNOWN = 'stranger@example.test';
+const CLIENT_IP = '203.0.113.7';
 const CODE = '/api/v1/auth/email-code';
 const SESSION = '/api/v1/session';
 const MAX_AGE = 30 * 86_400;
@@ -35,6 +37,11 @@ afterEach(() => {
 
 function wrong(code: string) {
   return code === '000000' ? '111111' : '000000';
+}
+
+function storedIdentifier(secret: string) {
+  const key = hkdfSync('sha256', secret, '', 'tactus sign-in otp', 32);
+  return 'sign-in-otp:' + createHmac('sha256', key).update(LOGIN).digest('hex');
 }
 
 function fixedId(value: unknown) {
@@ -149,10 +156,12 @@ async function fixture(
         ? createApp({ ...f.deps, appOrigin: 'http://localhost' })
         : f.app;
 
-  const requestCode = (email: string) => app.request(jsonPost(CODE, { email }));
+  const env = { incoming: { socket: { remoteAddress: CLIENT_IP } } };
+  const requestCode = (email: string) =>
+    app.request(jsonPost(CODE, { email }), undefined, env);
 
   const verify = (code: string, email = LOGIN) =>
-    app.request(jsonPost(`${CODE}/verify`, { email, code }));
+    app.request(jsonPost(`${CODE}/verify`, { email, code }), undefined, env);
 
   const session = (cookie?: string, method = 'GET') =>
     app.request(SESSION, {
@@ -315,7 +324,7 @@ dbTest(
 
     const { rows } = await f.db.query<{ id: string; value: string }>(
       'select id, value from auth_verification where identifier = $1',
-      [`sign-in-otp-${LOGIN}`],
+      [storedIdentifier(f.deps.auth.secret)],
     );
     expect(rows).toHaveLength(1);
     const id = fixedId(rows[0]?.id);
@@ -381,7 +390,7 @@ dbTest(
       const { rows } = await f.db.query<{ attempts: string }>(
         `select split_part(value, ':', 2) as attempts
        from auth_verification where identifier = $1`,
-        [`sign-in-otp-${LOGIN}`],
+        [storedIdentifier(f.deps.auth.secret)],
       );
       expect(rows).toEqual([{ attempts: String(attempt) }]);
     }
@@ -453,8 +462,14 @@ dbTest(
     const path = '/api/v1/fixtures/actor';
     f.app.get(path, (c) => requirePerson(c) ?? c.json(c.var.ctx.actor));
 
+    const readAudit = await captureAuthAudit(f.db);
     const { code } = await f.issue();
     const { response, info, cookie } = await f.signIn(code);
+    const audits = await readAudit();
+    const buckets = await f.db.query('select * from rate_limit_bucket');
+    for (const value of [LOGIN, CONTACT, CLIENT_IP]) {
+      expect(JSON.stringify([buckets.rows, audits])).not.toContain(value);
+    }
 
     expect(info.person).toEqual({
       id: OPERATOR,
@@ -941,13 +956,13 @@ dbTest(
   'the sixth request counts normalized known and unknown logins equally before lookup and mail',
   async ({ freshDb }) => {
     const f = await fixture(freshDb);
-    const ip = '203.0.113.7';
     const cookie = await sessionCookieFor(f.app, OPERATOR);
+    const readAudit = await captureAuthAudit(f.db);
     const send = (email: string) => {
       const request = jsonPost(CODE, { email });
       request.headers.set('cookie', cookie);
       return f.app.request(request, undefined, {
-        incoming: { socket: { remoteAddress: ip } },
+        incoming: { socket: { remoteAddress: CLIENT_IP } },
       });
     };
     for (let i = 0; i < 5; i++) {
@@ -964,14 +979,54 @@ dbTest(
     expect(known).toEqual(unknown);
     expect(lookup).not.toHaveBeenCalled();
     expect(f.mail.sent).toHaveLength(5);
-    const audits = await f.db.query(
-      `select * from global_audit_log where table_name = 'rate_limit_bucket'`,
-    );
-    expect(audits.rows).toHaveLength(22);
+    const audits = await readAudit();
+    expect(
+      audits.filter((row) => row.table_name === 'rate_limit_bucket'),
+    ).toHaveLength(22);
+    // Five inserts and four deletes for the known login, including rotations.
+    expect(
+      audits.filter((row) => row.table_name === 'auth_verification'),
+    ).toHaveLength(9);
     const buckets = await f.db.query('select * from rate_limit_bucket');
     expect(buckets.rows).toHaveLength(3);
-    for (const value of [LOGIN, UNKNOWN, ip]) {
-      expect(JSON.stringify([buckets.rows, audits.rows])).not.toContain(value);
+    for (const value of [LOGIN, UNKNOWN, CLIENT_IP]) {
+      expect(
+        JSON.stringify([buckets.rows, audits]).toLowerCase(),
+      ).not.toContain(value);
+    }
+  },
+);
+
+dbTest(
+  'an in-flight plaintext identifier is never used, deleted or copied to new sign-in audits',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    await sessionCookieFor(f.app, OPERATOR);
+    const legacy = await f.issue();
+    const raw = `sign-in-otp-${LOGIN}`;
+    await withNow(f.db, () =>
+      f.db.query(
+        'update auth_verification set identifier = $1 where identifier = $2',
+        [raw, storedIdentifier(f.deps.auth.secret)],
+      ),
+    );
+    const readAudit = await captureAuthAudit(f.db);
+    await f.invalid(legacy.code);
+    const { code } = await f.issue();
+    await f.invalid(wrong(code));
+    await f.signIn(code);
+    const remaining = await f.db.query(
+      'select identifier from auth_verification',
+    );
+    expect(remaining.rows).toEqual([{ identifier: raw }]);
+    const audits = await readAudit();
+    expect(
+      audits.filter((row) => row.table_name === 'auth_verification'),
+    ).toHaveLength(4);
+    expect(audits.some((row) => row.table_name === 'auth_session')).toBe(true);
+    const buckets = await f.db.query('select * from rate_limit_bucket');
+    for (const value of [LOGIN, CLIENT_IP]) {
+      expect(JSON.stringify([buckets.rows, audits])).not.toContain(value);
     }
   },
 );

@@ -143,6 +143,18 @@ export async function checkAuditCoverage(
       problems.push(`${table} is missing; run the migrations`);
     } else {
       checkTriggers(table, GUARDED, 'migration 0003_audit_trail creates it');
+      if (table === AUDIT_TABLES.global) {
+        checkTriggers(
+          table,
+          {
+            first_verification_audit: {
+              type: ROW | BEFORE | INSERT,
+              fn: 'public.tactus_first_verification_audit',
+            },
+          },
+          'migration 0089_first_verification_audit creates it',
+        );
+      }
     }
   }
   for (const { table } of tables.rows) {

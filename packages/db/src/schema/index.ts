@@ -8,6 +8,7 @@ export { audienceMember, audienceRefresh } from './audience.ts';
 export { auditLog, globalAuditLog } from './audit.ts';
 export {
   authAccount,
+  authPasskey,
   authSession,
   authVerification,
   rateLimitBucket,

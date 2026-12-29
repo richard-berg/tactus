@@ -26,6 +26,11 @@ export function resolveLocale(input: LocaleInput): string {
   return 'en';
 }
 
+/** A person's display zone defaults to the device's (ADR-025). */
+export function resolveTimeZone(preferred?: string | null): string {
+  return preferred ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
 /** `?locale=`, honored only by builds that carry the pseudo-locale, for the end-to-end check. */
 export function requestedLocale(
   search: string,
