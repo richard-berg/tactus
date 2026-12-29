@@ -26,7 +26,7 @@ const bootstrap = new Set(['bootstrap-staging', 'bootstrap-production']);
 const r2Module = 'infra/modules/r2/main.tf';
 
 // Avoid joining tokens across comments. Keep strings intact (including URLs).
-function source(hcl: string) {
+function source(hcl: string, blocks?: string[]) {
   // A heredoc can contain comment delimiters and backend-shaped text. Until
   // the policy can parse it, fail closed before attempting to strip comments.
   if (/<<-?\S+[ \t]*\r?$/m.test(hcl)) {
@@ -38,6 +38,15 @@ function source(hcl: string) {
   let braces = 0;
   const templates: number[] = [];
   let code = '';
+  // Also collect the direct fields of each declaration when requested.
+  // Replace nested maps, conditions and template expressions with '?' so
+  // their fields cannot mask a grant. Keep literal suffixes for matching.
+  let fields = '';
+  let start = 0;
+  function openBrace() {
+    if (blocks && braces === 1) fields += code.slice(start) + '?';
+    braces++;
+  }
   for (let i = 0; i < hcl.length; i++) {
     const c = hcl.charAt(i);
     if (quoted) {
@@ -52,7 +61,7 @@ function source(hcl: string) {
       }
       if ((c === '$' || c === '%') && hcl[i + 1] === '{') {
         templates.push(braces);
-        braces++;
+        openBrace();
         quoted = false;
         code += c + '{';
         i++;
@@ -73,9 +82,14 @@ function source(hcl: string) {
         code += ' ';
         continue;
       }
-      if (c === '{') braces++;
+      if (c === '{') openBrace();
       if (c === '}') {
         braces--;
+        if (blocks && braces === 0) {
+          blocks.push(fields + code.slice(start));
+          fields = '';
+        }
+        if (braces <= 1) start = code.length + 1;
         if (templates.at(-1) === braces) {
           templates.pop();
           quoted = true;
@@ -208,12 +222,49 @@ const forbidden = [
   ],
 ] as const;
 
-function violations(path: string, hcl: string) {
-  const text = source(hcl).replace(
+function decodeEscapes(text: string) {
+  return text.replace(
     /\\(?:u([a-f0-9A-F]{4})|U([a-f0-9A-F]{8}))/g,
     (_token: string, short: string | undefined, long: string) =>
       String.fromCodePoint(Number.parseInt(short ?? long, 16)),
   );
+}
+
+// Authoritative bindings and policies are already forbidden everywhere.
+// For additive grants, require either an unrelated bucket or a role that
+// cannot be one of the three storage roles. Review unresolved pairs.
+function unsafeDumpGrant(block: string) {
+  const open = block.indexOf('{');
+  if (
+    !/^\s*resource\s*"?google_storage_bucket_iam_member\b/.test(
+      decodeEscapes(block.slice(0, open)),
+    )
+  )
+    return false;
+  const body = block.slice(open + 1);
+  const bucket = /^\s*bucket\s*=\s*"([a-z0-9_.?-]+)"[ \t]*$/m.exec(body)?.[1];
+  if (bucket) {
+    // An interpolation can supply part of the suffix, as in `${var.name}-dumps`.
+    const last = bucket.lastIndexOf('?');
+    const suffix = bucket.slice(last + 1);
+    if (
+      !suffix.endsWith('-db-dumps') &&
+      (last < 0 || !'-db-dumps'.endsWith(suffix))
+    )
+      return false;
+  }
+  const role = /^\s*role\s*=\s*"(roles\/[\w.]+)"[ \t]*$/m.exec(body)?.[1];
+  if (role)
+    return /^roles\/storage\.(objectAdmin|admin|legacyBucketOwner)$/.test(role);
+  // The bootstrap state grants use project-qualified custom role names.
+  return !/^\s*role\s*=\s*"projects\/[\w?-]+\/roles\/[\w?-]+"[ \t]*$/m.test(
+    body,
+  );
+}
+
+function violations(path: string, hcl: string) {
+  const blocks: string[] = [];
+  const text = decodeEscapes(source(hcl, blocks));
   const findings: string[] = [];
   for (const [rule, pattern] of forbidden) {
     if (pattern.test(text)) findings.push(rule);
@@ -236,6 +287,7 @@ function violations(path: string, hcl: string) {
     findings.push('AWS user path');
   if (unsafeProjectRole(path, text))
     findings.push('project Secret Manager access or unreviewed project role');
+  if (blocks.some(unsafeDumpGrant)) findings.push('dump bucket administration');
   if (!reviewedR2(path, text)) findings.push('unreviewed R2 resource');
   return findings;
 }
@@ -360,6 +412,77 @@ test('each forbidden declaration trips its own control', () => {
 
 test('comments, URLs and narrowly scoped access are permitted', () => {
   expect(violations('infra/example.tf', fixture('allowed'))).toEqual([]);
+});
+
+test.each(['objectAdmin', 'admin', 'legacyBucketOwner'])(
+  'rejects storage.%s on any dumps bucket regardless of the grant name or field order',
+  (role) => {
+    const grant = fixture('dump-admin').replace(
+      'storage.admin',
+      'storage.' + role,
+    );
+    for (const bucket of [
+      '"example-db-dumps"',
+      '"${var.project_id}-db-dumps"',
+      '"${var.name}-dumps"',
+      '"example-db-\\u0064umps"',
+      'google_storage_bucket.dumps.name',
+      'module.backups.bucket',
+      'each.value.bucket',
+      '"${each.value.bucket}"',
+    ]) {
+      const candidate = grant.replace('"example-db-dumps"', bucket);
+      for (const text of [
+        candidate,
+        candidate.replace(
+          /([ \t]*bucket.*)\n([ \t]*member.*)\n([ \t]*role.*)/,
+          '$3\n$2\n$1',
+        ),
+        candidate.replace(
+          'resource "google_storage_bucket_iam_member" "unsafe"',
+          'resource"google_storage_bucket_iam_member""other"',
+        ),
+      ]) {
+        expect(
+          violations('infra/example.tf', fixture('allowed') + text),
+        ).toEqual(['dump bucket administration']);
+      }
+    }
+  },
+);
+
+test('unresolved dump roles need review and nested fields cannot mask a grant', () => {
+  const grant = fixture('dump-admin');
+  for (const candidate of [
+    grant.replace('"roles/storage.admin"', 'each.value.role'),
+    grant.replace('storage.admin', 'storage.\\u0061dmin'),
+    grant.replace('storage.admin', 'storage.${var.role}'),
+    grant.replace('  role', '  # role = "roles/storage.objectCreator"\n  role'),
+    grant.replace(
+      '  bucket',
+      '  for_each = {\n    bucket = "example-media"\n    role = "roles/storage.objectCreator"\n  }\n  bucket',
+    ),
+    grant.replace(
+      '  role',
+      '  condition {\n    expression = "true"\n    title = "}"\n  }\n  role',
+    ),
+  ]) {
+    expect(violations('infra/example.tf', candidate)).toEqual([
+      'dump bucket administration',
+    ]);
+  }
+  expect(
+    violations(
+      'infra/example.tf',
+      grant.replace('storage.admin', 'storage.objectCreator'),
+    ),
+  ).toEqual([]);
+  expect(
+    violations(
+      'infra/example.tf',
+      grant.replace('example-db-dumps', '${var.project_id}-media'),
+    ),
+  ).toEqual([]);
 });
 
 test('only the private R2 proposal is allowed and production is protected', () => {
