@@ -11,7 +11,10 @@ export interface ImportRegistry {
   tasks: {
     check: TaskDefinition<'import.check_source', { sourceId: z.ZodUUID }>;
     fetch: RunTask<'import.fetch'>;
-    map: RunTask<'import.map'>;
+    map: TaskDefinition<
+      'import.map',
+      { runId: z.ZodUUID; mappingId: z.ZodOptional<z.ZodUUID> }
+    >;
     commit: RunTask<'import.commit'>;
     cleanup: RunTask<'import.cleanup'>;
   };

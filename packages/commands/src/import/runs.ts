@@ -84,10 +84,11 @@ async function enqueue(
   ctx: HandlerContext,
   runId: string,
   task: 'fetch' | 'map' | 'commit' | 'cleanup',
+  mappingId?: string,
 ) {
   await tx.enqueue(
     imports(ctx).tasks[task],
-    { runId },
+    { runId, ...(mappingId && { mappingId }) },
     {
       maxAttempts: task === 'cleanup' ? 5 : 3,
       queueName: 'import.run.' + tenantOf(ctx).toLowerCase(),
@@ -115,13 +116,15 @@ export async function transition(
     if (await pending(tx, row)) throw new CommandRejected('review_pending');
   }
   const terminal = to === 'committed' || to === 'failed' || to === 'cancelled';
+  // Each pass owns its own job, even when two decisions share a request ID.
+  const mappingId = to === 'mapping' ? uuidv7(ctx.clock) : undefined;
   await tx
     .update(run)
     .set({
       status: to,
       errorCode: errorCode ?? null,
       finishedAt: terminal ? ctx.now : null,
-      progress: { phase: to, done: 0 },
+      progress: { phase: to, done: 0, ...(mappingId && { mappingId }) },
       ...(counts ? { counts } : {}),
     })
     .where(target(orgId, runId));
@@ -132,7 +135,7 @@ export async function transition(
     to,
     ...(errorCode ? { errorCode } : {}),
   });
-  if (to === 'mapping') await enqueue(tx, ctx, runId, 'map');
+  if (to === 'mapping') await enqueue(tx, ctx, runId, 'map', mappingId);
   if (to === 'committing') await enqueue(tx, ctx, runId, 'commit');
   if (to === 'cancelled' || to === 'committed')
     await enqueue(tx, ctx, runId, 'cleanup');
@@ -213,11 +216,13 @@ export const setImportRunStatusCommand = defineCommand({
   system: ['job.import.fetch', 'job.import.map', 'job.import.commit'],
   input: ImportRunInput.extend({
     to: z.enum(IMPORT_RUN_STATUSES),
+    mappingId: z.uuid().optional(),
     errorCode: z.enum(IMPORT_ERROR_CODES).optional(),
     counts: ImportRunCounts.optional(),
   }),
-  async handler(tx, ctx, { runId, to, errorCode, counts }) {
+  async handler(tx, ctx, { runId, to, errorCode, counts, mappingId }) {
     const row = await lockedRun(tx, ctx, runId);
+    if (row.progress.mappingId !== mappingId) throw new CommandNotFound();
     assertImportTransition(row.status, to);
     const owner =
       row.status === 'mapping'

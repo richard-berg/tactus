@@ -325,6 +325,7 @@ export async function runMapping(
       recordMappingCommand,
       {
         runId,
+        mappingId: args.mappingId,
         items,
         ...(dropped.size && { dropped: Object.fromEntries(dropped) }),
       },
