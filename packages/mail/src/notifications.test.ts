@@ -73,7 +73,7 @@ dbTest(
         channel: 'email',
         status: 'queued',
         attempts: 0,
-        toAddress: `member${i}@example.org`,
+        toAddress: `member${String(i)}@example.org`,
       });
       expect(queued[i]).toMatchObject({
         task_identifier: 'notify.deliver_email',
