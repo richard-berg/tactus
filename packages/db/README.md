@@ -722,3 +722,10 @@ The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign k
 and catalog version, and the last update instant. Names are unique within an
 org. All columns are directory data. Merge data exists only at render time.
 The evaluation wipe purges templates.
+
+`notification` (#68) records one inbox item per tenant, run and OrgPerson.
+Its payload and rendered email are personal. The cap index supports reads
+by origin, recipient and creation time. `notification_delivery` has one row
+per notification and channel, a personal normalized destination, directory
+outcome codes and an optional tenant foreign key to `captured_mail`.
+The evaluation wipe purges both tables.

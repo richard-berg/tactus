@@ -334,12 +334,22 @@ function translate(
     values[arg[0]] = value;
   }
   const { locale } = this.context.getRegister<RenderOptions>('options');
-  const result = new IntlMessageFormat(
-    en[key as keyof typeof en],
-    locale,
-  ).format(values);
+  return charge(
+    this.context,
+    formatMessage(key as keyof typeof en, locale, values),
+  );
+}
+
+export function formatMessage(
+  key: keyof typeof en,
+  locale: string,
+  values: Record<string, string | number | boolean>,
+): string {
+  const result = new IntlMessageFormat(en[key], localeOf(locale)).format(
+    values,
+  );
   if (typeof result !== 'string') throw new TemplateRenderError('syntax');
-  return charge(this.context, result);
+  return result;
 }
 
 function forbidden(): never {

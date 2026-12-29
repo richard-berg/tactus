@@ -91,12 +91,13 @@ node dist/worker.js --once   # processes the due jobs, then exits
 | `DATABASE_URL` | A `postgres://` URL logging in as `tactus_app`, for commands |
 | `TACTUS_WORKER_CONCURRENCY` | Jobs run at once, 1 to 32; default 5 |
 
-- It exits 1, with a literal message, on a bad setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
+- It exits 1, with a literal message, on a bad startup setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
+- `notify.deliver_email` reads the [mail settings](../../packages/mail/README.md#environment-variables) when the evaluation gate first permits a send. Missing or invalid settings fail that delivery with `provider_rejected` and code `config`. Captured deliveries need no provider settings.
 - On `SIGTERM` or `SIGINT` it lets running jobs finish, starts no other, and exits 0.
 - `--once` is for the testbed and Cloud Run jobs. It schedules **no cron items**: graphile-worker does that only in a long-running worker. It also doesn't free a job that a killed worker left locked; a long-running worker does, after 4 hours.
 - graphile-worker's log lines reach the output with their level and scope only, never their text.
 - At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
-- [`src/worker.ts`](src/worker.ts) creates the clock and logger; [`src/run-worker.ts`](src/run-worker.ts) does the rest. Only they may import `@tactus/commands/jobs`.
+- [`src/worker.ts`](src/worker.ts) creates the clock, logger and notification sender. [`src/run-worker.ts`](src/run-worker.ts) starts the job runner. Only they may import `@tactus/commands/jobs`.
 
 ### Clock exceptions
 
@@ -339,6 +340,7 @@ The root [`Dockerfile`](../../Dockerfile) builds one minimal image, `app`, which
 | Worker | `apps/api/dist/worker.js` | #156 |
 | Migrator | `apps/api/dist/bin/migrate.js` | #45 |
 | DB bootstrap | `apps/api/dist/bin/db-bootstrap.js` | #49 |
+| Local restore verifier | `apps/api/dist/bin/verify-restore.js` | #48 |
 | Synthetic seed | `packages/synthetic/dist/bin/seed.js` | #122 (ships in the production image, behind its own guard) |
 
 ### Deployment migrations
@@ -352,6 +354,18 @@ Set `DATABASE_URL` to the direct `tactus_migrator` PostgreSQL URL for the databa
 Missing or invalid configuration, connection errors, failed migrations and failed checks exit 1. Stop the deployment. Review the reported phase or catalog problems without logging the URL or raw database errors. A coverage failure occurs after commit. Repair it with a forward migration before retrying. The local `db:migrate` command and `packages/db/dist/bin/migrate.js` remain available for development and omit these deployment checks.
 
 To test the image argument from a built checkout with disposable Postgres, run `pnpm --filter '@tactus/api...' build` followed by `TACTUS_TEST_COMPILED_CLI=1 pnpm --filter @tactus/api exec vitest run src/bin/migrate.test.ts`.
+
+### Local restore verification
+
+Run `node apps/api/dist/bin/verify-restore.js` against **synthetic, disposable databases**. Keep writes frozen from before the dump through verification. The verifier opens a separate read-only, repeatable-read transaction on each database. It cannot recover the source snapshot from an earlier export.
+
+- Set `SOURCE_DATABASE_URL` and `DATABASE_URL` (the restored copy) to direct `tactus_migrator` URLs for different databases on the same `127.0.0.1` server. Use the [bootstrap URL format](../../packages/db/README.md#database-bootstrap-49) without query parameters. Unset `PG*` connection settings. Keep credentials in the environment and out of command arguments.
+- Pin the intended destination independently with `RESTORE_DRILL_TARGET` in the exact form `127.0.0.1:5432/drill_copy`, including the port even when using the default. The CLI rejects non-loopback hosts, sockets, missing pins and mismatches before connecting.
+- [`runVerifyRestore`](src/bin/verify-restore.ts) takes two idle migrator clients and checks both roles, forced RLS and audit coverage. The caller retains both clients. Both Drizzle journals must be ordinary tables with RLS off and matching `hash` and `created_at` entries. The verifier rejects partitioning and inheritance on the journals or public tables, foreign public tables and restrictive read policies.
+- Full verification counts global rows and compares tenant counts separately for each UUID listed in `public.org`. The two org lists must be identical, nonempty and free of duplicates. An empty org table cannot prove that tenant tables are empty under FORCE. Only when `org` is absent on both sides (before #30) does a full run skip tenant tables. The sole flag, `--schema-only`, skips org enumeration and all row counts.
+- Exit 1 indicates a configuration, connection, check or comparison failure. Exit 0 logs `restore verified` with counts of tables checked, rows counted and tables skipped.
+
+Any skip leaves completeness unproved. Compare the expected synthetic org list independently before treating counts as evidence. Forced RLS hides orphan rows for IDs absent from both org lists. Matching counts also cannot detect substitutions within a table and org. This local check does not run an export, restore or PITR drill. Hosted verification remains disabled pending a staging-only allowlist, verified TLS and an isolated restore job.
 
 ### Build and run
 

@@ -1,5 +1,5 @@
 import { FixedClock, Temporal } from '@tactus/clock';
-import type { CommandTx } from '@tactus/commands';
+import type { CommandTx, NotificationSender } from '@tactus/commands';
 import { decodeInstant, getOrgLifecycle, schema, uuidv7 } from '@tactus/db';
 import {
   CAPTURED_MAIL_ORIGINS,
@@ -38,7 +38,7 @@ export interface OrgMailOutcome {
 }
 
 export interface OrgMailer {
-  /** Run inside the sending command. A failed send must abort its transaction. */
+  /** Run inside the sending command. Roll a failed send back to its savepoint or abort the transaction. */
   send(
     tx: CommandTx,
     ctx: OrgMailContext,
@@ -222,9 +222,12 @@ export function createOrgMailer({
   provider,
   logger,
 }: {
-  provider: MailProvider;
+  /** Resolve the transport only if the gate permits at least one recipient. */
+  provider: MailProvider | (() => MailProvider);
   logger: Logger;
 }): OrgMailer {
+  const getProvider =
+    typeof provider === 'function' ? provider : () => provider;
   return {
     async send(tx, ctx, input) {
       const mail = validated(input);
@@ -234,7 +237,7 @@ export function createOrgMailer({
           throw new MailGateError();
         });
       const send = sentTo.length
-        ? await provider.send(filtered(mail, sentTo))
+        ? await getProvider().send(filtered(mail, sentTo))
         : null;
       logger.info(
         {
@@ -248,5 +251,34 @@ export function createOrgMailer({
       );
       return { sentTo, capturedTo, capturedMailId, send };
     },
+  };
+}
+
+/** The job layer receives only a gated sender and closed error codes. */
+export function notificationSender(mailer: OrgMailer): NotificationSender {
+  return async (tx, ctx, mail) => {
+    try {
+      const { sentTo, send, capturedMailId } = await mailer.send(tx, ctx, mail);
+      if (sentTo.length && send) return { status: 'sent', send };
+      if (!sentTo.length && capturedMailId)
+        return { status: 'captured', capturedMailId };
+      throw new MailGateError();
+    } catch (error) {
+      if (error instanceof MailGateError)
+        return { status: 'failed', errorKind: 'gate_error', errorCode: null };
+      if (error instanceof MailSendError)
+        return {
+          status: 'failed',
+          errorKind: error.retryable
+            ? 'provider_retryable'
+            : 'provider_rejected',
+          errorCode: error.code,
+        };
+      return {
+        status: 'failed',
+        errorKind: 'provider_rejected',
+        errorCode: null,
+      };
+    }
   };
 }

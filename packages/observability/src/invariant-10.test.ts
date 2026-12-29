@@ -1,6 +1,7 @@
 // Invariant 10 (docs/domain-model.md): `sensitive` values never appear in logs, Sentry events,
 // emails, or push payloads. This test covers logs and
-// Sentry. Each sink adds its scenario here (README.md).
+// Sentry. The notification email scenario (#68) runs alongside the transport
+// scenarios in packages/mail/src/invariant-10.test.ts to keep the workspace acyclic.
 import { FixedClock, Temporal } from '@tactus/clock';
 import {
   encodeInstant,
