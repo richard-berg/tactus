@@ -3,6 +3,7 @@ import { useId, useState } from 'react';
 import { type MessageDescriptor, FormattedMessage, useIntl } from 'react-intl';
 import { Button } from '../components/ui/button.tsx';
 import { formatInstant } from '../format/index.ts';
+import { resolveTimeZone } from '../i18n/locale.ts';
 import { messages } from './messages.ts';
 const zonedMessage: MessageDescriptor = messages.zoned;
 const localMessage: MessageDescriptor = messages.local;
@@ -37,7 +38,7 @@ export function ZonedInstant({
   timeZone: string;
 }) {
   const { locale } = useIntl();
-  const viewer = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const viewer = resolveTimeZone();
   function local(zone: string) {
     return (
       <time data-i18n-exempt dateTime={instant.toString()}>
