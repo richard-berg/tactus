@@ -158,6 +158,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Audit trail:** Postgres triggers write to an append-only audit table, so every write is caught. The actor and request ID come from `SET LOCAL`.
   - **Built (2026-11, #27):** see "Audit trail" in [`packages/db/README.md`](../packages/db/README.md#audit-trail) and the matching note in ADR-022. The settings are above, including `tactus.now`. `checkAuditCoverage()` runs in CI against the migrated template, alongside `checkRlsCoverage()`.
 - **Tenant addressing:** web URLs use a path slug (`/o/<slug>/…`), not a subdomain per org. One origin and one cookie, and it suits the native apps and cross-org calendar views.
+  - **2026-11, #72 (S5).** The web resolves slugs against the signed-in person’s organization list. API requests use the organization ID (UUID).
   - **API (interview, 2026-11-01):** the API addresses an org by its UUID, `/api/v1/orgs/{orgId}/…`. Slugs are for web URLs only.
 
 ## ADR-005 Jobs: graphile-worker (Postgres-backed)

@@ -26,6 +26,8 @@ test('no asset is a data: URL, and no pseudo-locale ships', async () => {
       /url\(\s*["']?data:|["'`]data:[\w+.-]+\/[\w+.-]+[;,]/,
     );
     expect(text).not.toContain('sourceMappingURL');
+    expect(text).not.toContain('test-admin');
+    expect(text).not.toContain('test-health');
     // A pseudo-localized “Try again”.
     expect(text).not.toMatch(/Ŧřẏ|ȧɠȧīƞ/);
   }

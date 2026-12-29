@@ -1,0 +1,158 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Outlet, useMatches, useRouteContext } from '@tanstack/react-router';
+import { useEffect, useLayoutEffect, useState, useContext } from 'react';
+import { useIntl } from 'react-intl';
+import { useApi } from '../app/context.ts';
+import { useSession } from '../auth/session.ts';
+import { I18nProvider } from '../i18n/I18nProvider.tsx';
+import { resolveLocale, SUPPORTED_LOCALES } from '../i18n/locale.ts';
+import { PSEUDO_LOCALE } from '../i18n/pseudo.ts';
+import { OrgContext, useOrgCapabilities, useOrg } from '../org/index.ts';
+import {
+  isForbidden,
+  membershipQuery,
+  orgsQuery,
+  type OrgSummary,
+} from '../org/queries.ts';
+import { rememberOrg } from '../org/storage.ts';
+import { ErrorPage } from '../routes/ErrorPage.tsx';
+import {
+  ForbiddenPage,
+  OrgNotFound,
+  OutsideAccessPage,
+} from '../routes/Organizations.tsx';
+import { SkipLink } from '../routes/RootLayout.tsx';
+import { shellBanners } from './banners.ts';
+import { Header } from './Header.tsx';
+import { messages } from './messages.ts';
+import { Navigation } from './Navigation.tsx';
+
+export function PageError({ error }: { error: unknown }) {
+  const org = useContext(OrgContext);
+  if (!isForbidden(error)) return <ErrorPage />;
+  return org ? <ForbiddenPage /> : <OutsideAccessPage />;
+}
+
+export function OrgLayout() {
+  const api = useApi();
+  const intl = useIntl();
+  const { membership } = useRouteContext({
+    from: '/signedIn/o/$orgSlug',
+  });
+  const session = useSession();
+  const { data: orgs, error: orgsError } = useQuery({
+    ...orgsQuery(api),
+    enabled: Boolean(session),
+  });
+  const { data, error } = useQuery({
+    ...membershipQuery(api, membership.org.id),
+    enabled: Boolean(session),
+  });
+  if (
+    data === null ||
+    (orgs && !orgs.some((org) => org.id === membership.org.id))
+  )
+    return <OrgNotFound />;
+  if (orgsError || error) return <PageError error={orgsError ?? error} />;
+  if (!session || !orgs || !data) return null;
+  const locale =
+    intl.locale === PSEUDO_LOCALE
+      ? intl.locale
+      : resolveLocale({
+          person: session.person.locale,
+          org: data.org.locale,
+          browser: navigator.languages,
+          supported: SUPPORTED_LOCALES,
+        });
+  return (
+    <I18nProvider locale={locale} messages={intl.messages}>
+      <OrgContext
+        key={data.org.id}
+        value={{ membership: data, capabilities: new Set(data.capabilities) }}
+      >
+        <Shell orgs={orgs} email={session.person.email} slug={data.org.slug} />
+      </OrgContext>
+    </I18nProvider>
+  );
+}
+
+function Notices() {
+  const intl = useIntl();
+  if (!shellBanners.length) return null;
+  return (
+    <div
+      role="region"
+      aria-label={intl.formatMessage(messages.notices)}
+      className="empty:hidden"
+    >
+      {shellBanners
+        .toSorted((a, b) => a.order - b.order)
+        .map(({ id, Component }) => (
+          <Component key={id} />
+        ))}
+    </div>
+  );
+}
+
+export function Shell({
+  orgs,
+  email,
+  slug,
+}: {
+  orgs: readonly OrgSummary[];
+  email: string;
+  slug: string;
+}) {
+  // Key by the committed match. The URL changes before the old page unmounts.
+  const match = useMatches({ select: (matches) => matches.at(-1) });
+  const active = match?.context;
+  const capabilities = useOrgCapabilities();
+  const allowed =
+    !(active && 'requiredCapability' in active) ||
+    capabilities.has(active.requiredCapability);
+  useEffect(() => {
+    rememberOrg(slug);
+  }, [slug]);
+  return (
+    <div className="flex min-h-dvh flex-col wrap-anywhere">
+      <SkipLink />
+      <Header orgs={orgs} email={email} />
+      <Notices />
+      <div className="grow lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
+        <Navigation />
+        <main id="main" tabIndex={-1} className="px-4 py-8 lg:p-12">
+          {allowed ? <PageContent key={match?.id} /> : <ForbiddenPage />}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+// Handle background refusals as well as initial queries. Only the current
+// page's active queries can replace it. A late response from a previous org
+// must not affect the new one.
+function PageContent() {
+  const cache = useQueryClient().getQueryCache();
+  const { id } = useOrg();
+  const [denied, setDenied] = useState(false);
+  useLayoutEffect(
+    () =>
+      cache.subscribe((event) => {
+        if (
+          event.type !== 'updated' ||
+          event.action.type !== 'error' ||
+          !isForbidden(event.action.error)
+        )
+          return;
+        const queryKey: unknown = event.query.queryKey;
+        if (
+          event.query.isActive() &&
+          Array.isArray(queryKey) &&
+          (queryKey[0] !== 'org' || queryKey[1] === id)
+        )
+          setDenied(true);
+      }),
+    [cache, id],
+  );
+  return denied ? <ForbiddenPage /> : <Outlet />;
+}

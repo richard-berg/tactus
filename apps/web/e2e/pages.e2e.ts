@@ -21,6 +21,10 @@ test.beforeEach(async ({ page }) => {
   await signIn(page);
 });
 
+const HEALTH = '/test-health';
+function healthUrl() {
+  return new URL(HEALTH, pseudoUrl()).href;
+}
 const REACHABLE = 'The server is reachable';
 const UNREACHABLE = 'We can’t reach the server right now.';
 
@@ -33,20 +37,20 @@ const PAGES: {
 }[] = [
   {
     name: 'home',
-    path: '/',
+    path: HEALTH,
     prepare: () => Promise.resolve(),
     settled: (page) =>
       expect(page.getByRole('status')).not.toContainText(/…|\.\.\./),
   },
   {
     name: 'home-unreachable',
-    path: '/',
+    path: HEALTH,
     prepare: stopApi,
     settled: (page) => expect(page.getByRole('button')).toHaveCount(2),
   },
   {
     name: 'home-problem',
-    path: '/',
+    path: HEALTH,
     prepare: breakApi,
     settled: (page) =>
       expect(
@@ -65,7 +69,9 @@ for (const { name, path, prepare, settled } of PAGES) {
   test.describe(name, () => {
     test('has no axe violations', async ({ page, problems }) => {
       await prepare(page, problems);
-      const response = await page.goto(appUrl(path));
+      const response = await page.goto(
+        path === HEALTH ? healthUrl() : appUrl(path),
+      );
       for (const [header, value] of Object.entries(SPA_HEADERS)) {
         expect(response?.headers()[header.toLowerCase()], header).toBe(value);
       }
@@ -84,7 +90,7 @@ for (const { name, path, prepare, settled } of PAGES) {
     test('never scrolls sideways', async ({ page, problems }) => {
       await prepare(page, problems);
       await page.setViewportSize({ width: 320, height: 640 });
-      await page.goto(appUrl(path));
+      await page.goto(path === HEALTH ? healthUrl() : appUrl(path));
       await settled(page);
       await expectNoHorizontalScroll(page);
 
@@ -103,11 +109,13 @@ test('the localization check sees English text', async ({ page }) => {
   expect(await unlocalizedText(page)).toContain('Page not found');
 });
 
-test('the home page shows that the server is reachable', async ({ page }) => {
-  await page.goto(appUrl());
+test('the health probe shows that the server is reachable', async ({
+  page,
+}) => {
+  await page.goto(healthUrl());
   await expect(page.getByRole('status')).toHaveText(REACHABLE);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Tactus');
-  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
   await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
 });
 
@@ -116,7 +124,7 @@ test('“Try again” recovers once the server is back', async ({
   problems,
 }) => {
   const restore = await stopApi(page, problems);
-  await page.goto(appUrl());
+  await page.goto(healthUrl());
   await expect(page.getByRole('status')).toHaveText(UNREACHABLE);
   const retry = page.getByRole('button', { name: 'Try again' });
 
@@ -141,7 +149,7 @@ test('keyboard: skip link, main, then “Try again”, with a visible ring', asy
   problems,
 }) => {
   await stopApi(page, problems);
-  await page.goto(appUrl());
+  await page.goto(healthUrl());
   const retry = page.getByRole('button', { name: 'Try again' });
   await expect(retry).toBeVisible();
 
@@ -168,7 +176,7 @@ test('the not-found page is served by the SPA and links home', async ({
   expect(response?.status()).toBe(200);
   await expect(page.getByRole('heading')).toHaveText('Page not found');
   await page.getByRole('link', { name: 'Go to the home page' }).click();
-  await expect(page.getByRole('status')).toHaveText(REACHABLE);
+  await expect(page.getByRole('heading')).toHaveText('Choose an organization');
 });
 
 test('the policy is enforced, and a violation is caught', async ({
@@ -179,7 +187,7 @@ test('the policy is enforced, and a violation is caught', async ({
   const policy = response?.headers()['content-security-policy'];
   expect(policy).toContain("style-src 'self';");
   expect(policy).toContain("require-trusted-types-for 'script'");
-  await expect(page.getByRole('status')).toHaveText(REACHABLE);
+  await expect(page.getByRole('heading')).toHaveText('Choose an organization');
   expect(problems.found).toEqual([]);
 
   problems.expected.push(/CSP|Content Security Policy/);
@@ -198,7 +206,7 @@ test('inline script and eval are blocked under Trusted Types', async ({
   problems,
 }) => {
   await page.goto(appUrl());
-  await expect(page.getByRole('status')).toHaveText(REACHABLE);
+  await expect(page.getByRole('heading')).toHaveText('Choose an organization');
   expect(problems.found).toEqual([]);
   problems.expected.push(
     /CSP|Content Security Policy|TrustedScript|Trusted Types/,

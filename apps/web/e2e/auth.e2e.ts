@@ -64,7 +64,7 @@ test('keyboard sign-in, reload and sign-out', async ({ page, problems }) => {
   }
   for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(appUrl());
+  await expect(page).toHaveURL(appUrl('/orgs'));
   await page.reload();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(appUrl('/sign-in'));
@@ -175,9 +175,9 @@ test('a session revoked elsewhere clears protected content on the next probe', a
     await page.evaluate(() =>
       document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
     );
-    await expect(page).toHaveURL(appUrl('/sign-in?next=%2F'));
+    await expect(page).toHaveURL(appUrl('/sign-in?next=%2Forgs'));
     await expect(page.getByText('Sign out')).toBeHidden();
-    await expect(page.getByText('The server is reachable')).toBeHidden();
+    await expect(page.getByText('Synthetic Alpha')).toBeHidden();
   } finally {
     await other.close();
   }

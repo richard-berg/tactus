@@ -23,8 +23,13 @@ export function I18nProvider(props: {
 }) {
   const { locale, messages, onError = ignore, children } = props;
   useEffect(() => {
+    const { lang, dir } = document.documentElement;
     document.documentElement.lang = locale;
     document.documentElement.dir = textDirection(locale);
+    return () => {
+      document.documentElement.lang = lang;
+      document.documentElement.dir = dir;
+    };
   }, [locale]);
   return (
     <IntlProvider

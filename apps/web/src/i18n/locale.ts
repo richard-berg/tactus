@@ -1,4 +1,4 @@
-export const SUPPORTED_LOCALES = ['en'] as const;
+export const SUPPORTED_LOCALES = ['en', 'en-US', 'en-GB'] as const;
 
 /** The supported spelling of `tag`, matched exactly and then by its language subtag. */
 function match(tag: string, supported: readonly string[]): string | undefined {

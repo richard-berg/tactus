@@ -1,0 +1,79 @@
+import type { components } from '@tactus/api-client';
+import { queryOptions, type QueryClient } from '@tanstack/react-query';
+import { isProblem, type ApiClient } from '../app/health.ts';
+
+export type OrgSummary = components['schemas']['OrgSummary'];
+export type OrgMembership = components['schemas']['OrgMembership'];
+
+export function orgQueryKey(orgId: string, ...parts: readonly unknown[]) {
+  return ['org', orgId, ...parts] as const;
+}
+
+export class AccessDenied extends Error {
+  constructor() {
+    super('Access denied');
+  }
+}
+
+export function isForbidden(error: unknown): boolean {
+  if (error instanceof AccessDenied) return true;
+  const problem =
+    error instanceof Error && 'problem' in error ? error.problem : error;
+  return isProblem(problem) && problem.type.endsWith('/forbidden');
+}
+
+function failed(error: unknown): never {
+  if (isForbidden(error)) throw new AccessDenied();
+  throw new Error('Could not load organizations');
+}
+
+// The default focus handler shares in-flight requests. A policy can change
+// while a response is pending, so replace those requests after checking the
+// session and leave the normal focus handler to refresh other queries.
+const accessOptions = {
+  meta: { orgAccess: true },
+  refetchOnMount: false,
+  refetchOnWindowFocus: false,
+  retry: false,
+  networkMode: 'always',
+} as const;
+
+export function refreshOrgAccess(client: QueryClient) {
+  return client.refetchQueries(
+    {
+      type: 'active',
+      predicate: (query) => query.meta?.['orgAccess'] === true,
+    },
+    { cancelRefetch: true },
+  );
+}
+
+export function orgsQuery(api: ApiClient) {
+  return queryOptions({
+    queryKey: ['me', 'orgs'],
+    queryFn: async ({ signal }) => {
+      const { data, error } = await api.GET('/api/v1/me/orgs', { signal });
+      if (!data) failed(error);
+      return data.items;
+    },
+    // The route guard populates this query. Both the picker and the open
+    // switcher observe it so a later policy change removes stale links.
+    ...accessOptions,
+  });
+}
+
+export function membershipQuery(api: ApiClient, orgId: string) {
+  return queryOptions({
+    queryKey: orgQueryKey(orgId, 'membership'),
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await api.GET(
+        '/api/v1/orgs/{orgId}/me',
+        { params: { path: { orgId } }, signal },
+      );
+      if (response.status === 404) return null;
+      if (!data || data.org.id !== orgId) failed(error);
+      return data;
+    },
+    ...accessOptions,
+  });
+}

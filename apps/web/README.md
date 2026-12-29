@@ -23,15 +23,34 @@ Only `VITE_TACTUS_*` variables reach the bundle, and none of them may be secret.
 
 On acceptance the email form at `/sign-in` advances to the same code step for known and unknown accounts. Only the router's in-memory sign-in state holds the typed address. Reloading `/sign-in/code` starts over with the same return path. The API owns the HttpOnly cookie. On either sign-in step a 429 keeps the current form and shows the wait from `Retry-After` rounded up to minutes. The [Playwright case](e2e/auth.e2e.ts) for the sixth code request captures [both states](../../docs/screenshots/sign-in/).
 
-Give every protected route `beforeLoad: requireSession`. The guard uses `sessionQuery(api)`, treating 401 as a missing session. It redirects to sign-in with the current path and search in `next`. Pass any return destination through `safeNext()` to reject external URLs, controls, malformed escapes and ambiguous slashes. The shared client's middleware clears the query cache and returns to sign-in on a later 401. Sign-out and successful sign-in also clear the cache before navigation.
+Place every protected route under `signedIn`, which runs `beforeLoad: requireSession`. The guard uses `sessionQuery(api)`, treating 401 as a missing session. It redirects to sign-in with the current path and search in `next`. Pass any return destination through `safeNext()` to reject external URLs, controls, malformed escapes and ambiguous slashes. The shared client's middleware clears the query cache and returns to sign-in on a later 401. Sign-out and successful sign-in also clear the cache before navigation.
 
-## Adding a route
+## Organizations and routes
 
-1. Write the page in `src/routes/`.
-2. Add a `createRoute()` for it in `src/router.tsx` and list it in `addChildren()`.
-3. Add it to `PAGES` in `e2e/pages.e2e.ts`, so it gets the axe, pseudo-locale, CSP, and reflow checks.
+| Path | Signed-in behavior |
+|---|---|
+| `/` | Opens the sole organization, or the last one used if still accessible. Otherwise shows the picker or a no-organizations page with sign-out. |
+| `/orgs` | Lists the organizations returned by `GET /api/v1/me/orgs`. |
+| `/o/$orgSlug` | Checks `OrgSlug`, looks up the slug in that list, and fetches membership by ID. The index shows the overview. Unknown, invalid and inaccessible organizations share a single page. |
 
-Data comes from a `queryOptions()` helper beside `src/app/health.ts`.
+The shell remembers only the slug in `localStorage['tactus:lastOrgSlug']`. Sign-out clears it. Switching always goes to the new overview. When a tab becomes visible or its window regains focus, the app confirms the session before refreshing the organization list, membership and other protected queries. If a protected route is still loading, the app restarts the navigation at the current URL so the guards cannot use replies from before the focus change. If another tab changed the session or person, the app unmounts the previous viewer’s screens, clears the cache and reloads the current URL through the route guards. The server enforces permissions on every request.
+
+Import the shell hooks from `src/org/index.ts`. They throw outside the organization layout.
+
+- `useOrg()` returns `{ id, slug, name, status, locale, timeZone }`. Format dates with the UI locale from `useIntl()` (person, then organization, then browser). Pass `useOrg().timeZone` explicitly to `formatInstant()`.
+- `useOrgMembership()` returns `{ orgPersonId, displayName }` for the signed-in person.
+- `useOrgCapabilities()` returns a read-only set of organization-wide capabilities. `useCan(capability)` checks a single one.
+
+Every organization query uses `queryKey: orgQueryKey(orgId, ...parts)`. This starts with `['org', orgId]`, so a switch can safely keep another organization's data in memory without reusing it (ADR-006). A source test permits just three global keys, `['session']`, `['me', 'orgs']` and `['health']`. Sign-out clears the entire cache.
+
+## Adding a screen
+
+1. Write the page in `src/routes/`. Use `<PageHeading org={useOrg().name} />` to focus the heading and set the localized browser title. Define request options with `queryOptions()` like `src/org/queries.ts`.
+2. In `src/router.tsx`, create the route under `pages`, set `staticData.title` to the page message descriptor and add the route to `pages.addChildren()`. For restricted screens set `beforeLoad: requireCapability('admin:write')` with the appropriate capability.
+3. In `src/shell/nav.ts`, add a unique kebab-case `id`, the full `to` path under `/o/$orgSlug`, the label message, `requires` (the same capability or `null`), `group` (`main` or `admin`) and numeric `order`. Only register working screens.
+4. Cover the page in Playwright with axe, keyboard, pseudo-locale, CSP and reflow checks. See `e2e/organizations.e2e.ts` and `e2e/pages.e2e.ts`.
+
+For a notice, add `{ id, order, Component }` to `shellBanners` in `src/shell/banners.ts`. The component runs inside the organization layout and returns `null` when inactive. The Notices region disappears when empty.
 
 ## Adding a message
 
@@ -51,13 +70,13 @@ ESLint runs `react-hooks` and `formatjs` here, and bans `dangerouslySetInnerHTML
 
 ## The pseudo-locale check
 
-A build with `VITE_TACTUS_PSEUDO_LOCALE=true` also supports `en-XA`, an accented copy of English that `@formatjs/cli` generates (`pseudo-plugin.ts`), and `?locale=en-XA` selects it. `expectNoUnlocalizedText()` then fails on any visible text, `aria-label`, `title`, `alt`, or `placeholder` without an accented letter, so a string that bypasses the catalog shows up. Production builds don't include it. The Playwright setup makes this second build in `node_modules/.tactus-pseudo-dist`, so every other test runs against the bundle production gets.
+A build with `VITE_TACTUS_PSEUDO_LOCALE=true` also supports `en-XA`, an accented copy of English that `@formatjs/cli` generates (`pseudo-plugin.ts`), and `?locale=en-XA` selects it. `expectNoUnlocalizedText()` then fails on any visible text, `aria-label`, `title`, `alt`, or `placeholder` without an accented letter, so a string that bypasses the catalog shows up. Production builds don't include it. The Playwright setup makes this second build in `node_modules/.tactus-pseudo-dist`, which also holds the test-only `/test-health` probe and guarded `/o/$orgSlug/test-admin` route. Neither route ships in production.
 
 ## Playwright
 
 `e2e/stack.ts` starts the real API (`apps/api/src/main.ts`), with its log in `test-results/api.log`, and `vite preview` in front of it. Chromium runs at 1280×800 and 390×844, each light and dark.
 
-The stack uses a fresh migrated Postgres database and Mailpit. The API gets only the app URL, and `e2e/seed.ts` uses `seed(migratorUrl)` to create a synthetic operator. Workers do not run. Use `messagesTo(address)` before sending and pass its count as `latestCode(address, {after})` to wait for the next captured code. The projects run one at a time because only the newest code for an account works.
+The stack uses a fresh migrated Postgres database and Mailpit. The API gets only the app URL, and `e2e/seed.ts` uses `seed(migratorUrl)` to create two synthetic evaluation organizations, an administrator of both, a member of one and a person with no organization. Workers do not run. Use `messagesTo(address)` before sending and pass its count as `latestCode(address, {after})` to wait for the next captured code. The projects run one at a time because only the newest code for an account works.
 
 Import `test` from `e2e/fixtures.ts`:
 
@@ -68,6 +87,8 @@ Import `test` from `e2e/fixtures.ts`:
 CI's `e2e` job uploads `test-results/` as an artifact.
 
 ## Content security policy
+
+The browser imports `OrgSlug` from `@tactus/domain/org-slug`. Loading the full domain entry point initializes unrelated object schemas, which triggers Zod's dynamic code probe under Trusted Types. Type-only imports can still use `@tactus/domain`. The non-modal Radix menus avoid the inline style tag used for scroll locking.
 
 [security-headers.ts](security-headers.ts) defines the production policy. Vite emits `dist/_headers` for static delivery. End-to-end tests run the production build through `vite preview` with the same headers. Trusted Types and `style-src 'self'` are enforced there. The development server omits the policy because hot reload injects inline scripts.
 

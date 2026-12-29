@@ -1,16 +1,41 @@
 import {
+  Outlet,
   createRootRouteWithContext,
   createRoute,
   redirect,
 } from '@tanstack/react-router';
+import pseudoMessages from 'virtual:tactus-pseudo-messages';
 import { SignIn } from './auth/SignIn.tsx';
-import { requireSession, type RouterContext } from './auth/session.ts';
+import {
+  requireSession,
+  useSession,
+  type RouterContext,
+} from './auth/session.ts';
 import { HomePage } from './routes/HomePage.tsx';
 import { NotFoundPage } from './routes/NotFoundPage.tsx';
-import { RootLayout } from './routes/RootLayout.tsx';
+import { Standalone } from './routes/RootLayout.tsx';
+import { chooseOrg, requireOrg, requireCapability } from './org/guards.ts';
+import { orgsQuery } from './org/queries.ts';
+import {
+  NoOrganizations,
+  OrgPicker,
+  Overview,
+  OrgNotFound,
+  ForbiddenPage,
+} from './routes/Organizations.tsx';
+import { OrgLayout } from './shell/Shell.tsx';
+import { messages } from './shell/messages.ts';
+import { PageHeading } from './shell/PageHeading.tsx';
+import { useQuery } from '@tanstack/react-query';
+import { useApi } from './app/context.ts';
+import { healthQuery } from './app/health.ts';
+import { useOrg } from './org/index.ts';
 
-const rootRoute = createRootRouteWithContext<RouterContext>()({
-  component: RootLayout,
+const rootRoute = createRootRouteWithContext<RouterContext>()({});
+const publicRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: 'public',
+  component: Standalone,
 });
 
 function validateSearch(search: Record<string, unknown>): { next?: string } {
@@ -18,7 +43,7 @@ function validateSearch(search: Record<string, unknown>): { next?: string } {
 }
 
 const emailRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => publicRoute,
   path: '/sign-in',
   validateSearch,
   beforeLoad: ({ context }) => {
@@ -28,7 +53,7 @@ const emailRoute = createRoute({
 });
 
 const codeRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => publicRoute,
   path: '/sign-in/code',
   validateSearch,
   beforeLoad: ({ context, search }) => {
@@ -44,23 +69,99 @@ function CodePage() {
   return 'email' in context ? <SignIn email={context.email} /> : null;
 }
 
-const homeRoute = createRoute({
+const signedIn = createRoute({
   getParentRoute: () => rootRoute,
-  path: '/',
+  id: 'signedIn',
   beforeLoad: requireSession,
-  component: HomePage,
+  // Keep the viewer identity observed even on pages without an account menu.
+  component: function SignedIn() {
+    return useSession() ? <Outlet /> : null;
+  },
 });
 
+const standalone = createRoute({
+  getParentRoute: () => signedIn,
+  id: 'standalone',
+  component: Standalone,
+});
+
+const homeRoute = createRoute({
+  getParentRoute: () => standalone,
+  path: '/',
+  beforeLoad: chooseOrg,
+  component: NoOrganizations,
+  staticData: { title: messages.empty },
+});
+const pickerRoute = createRoute({
+  getParentRoute: () => standalone,
+  path: '/orgs',
+  component: OrgPicker,
+  staticData: { title: messages.choose },
+  beforeLoad: async ({ context }) => {
+    await context.queryClient.query(orgsQuery(context.api));
+  },
+});
 const missingRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => standalone,
   path: '$',
-  beforeLoad: requireSession,
   component: NotFoundPage,
 });
 
+const orgRoute = createRoute({
+  getParentRoute: () => signedIn,
+  path: '/o/$orgSlug',
+  beforeLoad: requireOrg,
+  component: OrgLayout,
+  notFoundComponent: OrgNotFound,
+});
+const pages = createRoute({
+  getParentRoute: () => orgRoute,
+  id: 'pages',
+  notFoundComponent: ({ data }: { data?: unknown }) =>
+    data === 'forbidden' ? <ForbiddenPage /> : <NotFoundPage />,
+});
+const overviewRoute = createRoute({
+  getParentRoute: () => pages,
+  path: '/',
+  component: Overview,
+  staticData: { title: messages.overview },
+});
+
+// The separate Playwright bundle exercises guards and the original #70 health probe.
+const e2e = pseudoMessages !== null;
+const healthRoutes = e2e
+  ? [
+      createRoute({
+        getParentRoute: () => standalone,
+        path: '/test-health',
+        component: HomePage,
+      }),
+    ]
+  : [];
+const guardRoutes = e2e
+  ? [
+      createRoute({
+        getParentRoute: () => pages,
+        path: 'test-admin',
+        beforeLoad: requireCapability('admin:write'),
+        staticData: { title: messages.admin },
+        component: function AdminTest() {
+          useQuery(healthQuery(useApi()));
+          return <PageHeading org={useOrg().name} />;
+        },
+      }),
+    ]
+  : [];
+
 export const routeTree = rootRoute.addChildren([
-  emailRoute,
-  codeRoute,
-  homeRoute,
-  missingRoute,
+  publicRoute.addChildren([emailRoute, codeRoute]),
+  signedIn.addChildren([
+    standalone.addChildren([
+      homeRoute,
+      pickerRoute,
+      missingRoute,
+      ...healthRoutes,
+    ]),
+    orgRoute.addChildren([pages.addChildren([overviewRoute, ...guardRoutes])]),
+  ]),
 ]);

@@ -51,13 +51,7 @@ export const ORG_SETTING_FIELDS = [
 ] as const;
 export type OrgSettingField = (typeof ORG_SETTING_FIELDS)[number];
 
-/** Lower-case letters, digits, and single hyphens; 3–40 characters; starts and ends alphanumeric. */
-export const OrgSlug = z
-  .string({ error: 'Expected an org slug' })
-  .regex(/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/, {
-    error: 'Invalid org slug',
-  })
-  .refine((slug) => !slug.includes('--'), { error: 'Invalid org slug' });
+export { OrgSlug } from './org-slug.ts';
 
 /** Temporal also accepts offsets such as `+05:00` as zone IDs; an org's zone must be a named one. */
 const OFFSET_LIKE = /^[-+\u2212]/;

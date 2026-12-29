@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,4 +128,71 @@ test('the build emits no data: assets and hides source maps', () => {
   expect(config).toMatchObject({
     build: { assetsInlineLimit: 0, sourcemap: 'hidden' },
   });
+});
+
+// Match syntax, including quoted property names and multiline keys. Comments and
+// strings mentioning a queryKey are not themselves queries.
+function unsafeKeys(file: string, text: string) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const violations: string[] = [];
+  function check(node: ts.Node) {
+    if (
+      ts.isShorthandPropertyAssignment(node) &&
+      node.name.text === 'queryKey'
+    ) {
+      violations.push(file + ': ' + node.getText(source));
+    }
+    if (
+      ts.isPropertyAssignment(node) &&
+      (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
+      node.name.text === 'queryKey'
+    ) {
+      const value = node.initializer;
+      const scoped =
+        ts.isCallExpression(value) &&
+        ts.isIdentifier(value.expression) &&
+        value.expression.text === 'orgQueryKey';
+      const global =
+        ts.isArrayLiteralExpression(value) &&
+        ['["health"]', '["session"]', '["me","orgs"]'].includes(
+          JSON.stringify(
+            value.elements.map((e) => (ts.isStringLiteral(e) ? e.text : null)),
+          ),
+        );
+      if (!scoped && !global)
+        violations.push(file + ': ' + value.getText(source));
+    }
+    ts.forEachChild(node, check);
+  }
+  check(source);
+  return violations;
+}
+
+test('all query keys include their org, except the three global queries', async () => {
+  const files = await sources();
+  expect(
+    files
+      .filter(({ file }) => !file.endsWith('.css'))
+      .flatMap(({ file, text }) => unsafeKeys(file, text)),
+  ).toEqual([]);
+});
+
+test('the check catches a shorthand query key', () => {
+  expect(
+    unsafeKeys(
+      'fixture.ts',
+      "const queryKey=['private']; useQuery({queryKey});",
+    ),
+  ).toHaveLength(1);
+});
+
+test.each([
+  "['people']",
+  "['org', orgId, 'people']",
+  "['me','orgs',orgId]",
+  'otherKey',
+])('the check catches a planted key %s', (key) => {
+  expect(
+    unsafeKeys('fixture.ts', "queryOptions({'queryKey':\n" + key + '});'),
+  ).toHaveLength(1);
 });

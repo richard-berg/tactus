@@ -3,7 +3,16 @@ import { withTestMigrator } from '@tactus/test-db/stack';
 import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect, type Page } from '@playwright/test';
 
+import { restrictLogin } from './seed.ts';
 export { expect };
+
+export async function setLoginRole(
+  org: 'alpha' | 'beta',
+  role: 'org_admin' | 'member' | null,
+) {
+  if (!bucketDb) throw new Error('Missing Playwright database');
+  await restrictLogin(bucketDb, org, role);
+}
 
 // Remove from the worker environment before it launches any browser.
 const bucketDb = process.env['TACTUS_E2E_BUCKET_DB'];

@@ -4,7 +4,7 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Client } from 'pg';
 import { GenericContainer } from 'testcontainers';
 import { SHARED_DATABASE, type Credentials } from './config.ts';
-import { withNow } from './fixtures/index.ts';
+import { asTenant, withNow } from './fixtures/index.ts';
 import { startCluster } from './global-setup.ts';
 
 export async function startTestStack() {
@@ -18,11 +18,14 @@ export async function startTestStack() {
 export async function withTestMigrator(
   migratorUrl: string,
   seed: (db: NodePgDatabase, tables: typeof schema) => Promise<void>,
+  orgId?: string,
 ) {
   const client = new Client({ connectionString: migratorUrl });
   await client.connect();
   try {
-    await withNow(client, () => seed(drizzle(client), schema));
+    const run = () => seed(drizzle(client), schema);
+    if (orgId === undefined) await withNow(client, run);
+    else await asTenant(client, orgId, run);
   } finally {
     await client.end();
   }

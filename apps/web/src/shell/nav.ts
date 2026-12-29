@@ -1,0 +1,34 @@
+import type { Capability } from '@tactus/domain';
+import type { MessageDescriptor } from 'react-intl';
+import { messages } from './messages.ts';
+
+export interface NavItem {
+  id: string;
+  to: string;
+  label: MessageDescriptor;
+  requires: Capability | null;
+  group: 'main' | 'admin';
+  order: number;
+}
+
+export const navItems: readonly NavItem[] = [
+  {
+    id: 'overview',
+    to: '/o/$orgSlug',
+    label: messages.overview,
+    requires: null,
+    group: 'main',
+    order: 0,
+  },
+];
+
+export function visibleNavItems(
+  items: readonly NavItem[],
+  can: (capability: Capability) => boolean,
+): NavItem[] {
+  return items
+    .filter((item) => item.requires === null || can(item.requires))
+    .sort((a, b) =>
+      a.group === b.group ? a.order - b.order : a.group === 'main' ? -1 : 1,
+    );
+}
