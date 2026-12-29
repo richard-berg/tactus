@@ -31,6 +31,13 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `GET /api/v1/orgs/{orgId}/productions/{productionId}` | Yes (`getProduction`) | Production with events ordered by start and ID |
 | `GET /api/v1/orgs/{orgId}/events` | Yes (`listEvents`) | Events overlapping a time window |
 | `GET /api/v1/orgs/{orgId}/events/{eventId}` | Yes (`getEvent`) | Event, parent production and last schedule change |
+| `/api/v1/orgs/{orgId}/mail-allowlist/…` | Yes | Manage permitted addresses during evaluation |
+| `/api/v1/orgs/{orgId}/captured-mail/…` | Yes | List and read captured mail |
+| `GET /api/v1/orgs/{orgId}/report-kinds` | Yes (`listReportKinds`) | Registered reports and their parameter schemas |
+| `/api/v1/orgs/{orgId}/report-schedules/…` | Yes | Manage report schedules and list runs |
+| `GET /api/v1/orgs/{orgId}/reports/pre-rehearsal` | Yes (`getPreRehearsalDashboard`) | [Pre-rehearsal dashboard](#pre-rehearsal-dashboard) |
+| `/api/v1/orgs/{orgId}/reports/pipeline/…` | Yes | [Next-production pipeline](#next-production-pipeline) |
+| `/api/v1/orgs/{orgId}/reminder-rules/…` | Yes | Install presets, manage rules and list runs |
 | `GET /api/v1/orgs/{orgId}/message-templates` | Yes (`listMessageTemplates`) | Up to 500 templates by name |
 | `GET /api/v1/orgs/{orgId}/message-templates/{templateId}` | Yes (`getMessageTemplate`) | Read one template |
 | `POST /api/v1/orgs/{orgId}/message-templates` | Yes (`createMessageTemplate`) | Create a template |
