@@ -207,10 +207,17 @@ export const SetImportSourceSecretInput = ImportSourceInput.extend({
 export type SetImportSourceSecretInput = z.infer<
   typeof SetImportSourceSecretInput
 >;
-export const StartImportRunInput = z.strictObject({
-  mode: z.enum(IMPORT_RUN_MODES),
-  autoCommit: z.boolean(),
-});
+export const StartImportRunInput = z
+  .strictObject({
+    mode: z.enum(IMPORT_RUN_MODES),
+    autoCommit: z.boolean(),
+    wipe: z.boolean().default(false),
+    confirmSlug: z.string().optional(),
+  })
+  .refine(({ wipe, mode }) => !wipe || mode === 'replay', {
+    path: ['mode'],
+    error: 'Wiping requires replay mode',
+  });
 export type StartImportRunInput = z.infer<typeof StartImportRunInput>;
 export const ImportRunInput = z.strictObject({ runId });
 export type ImportRunInput = z.infer<typeof ImportRunInput>;
@@ -235,7 +242,7 @@ const transitions: Record<ImportRunStatus, readonly ImportRunStatus[]> = {
   fetching: ['mapping', 'cancelled', 'failed'],
   mapping: ['awaiting_review', 'cancelled', 'failed'],
   awaiting_review: ['mapping', 'committing', 'cancelled'],
-  committing: ['committed', 'failed'],
+  committing: ['committed', 'awaiting_review', 'failed'],
   committed: [],
   failed: [],
   cancelled: [],

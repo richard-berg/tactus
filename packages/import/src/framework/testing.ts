@@ -1,4 +1,9 @@
-import { CommandRejected } from '@tactus/commands';
+import {
+  CommandRejected,
+  createOrgPerson,
+  grantRole,
+  updateOrgPerson,
+} from '@tactus/commands';
 import { uuidv7 } from '@tactus/db';
 import type { ExternalKey } from '@tactus/domain';
 import { SYNTHETIC_ACTOR, syntheticParent } from '@tactus/test-db/fixtures';
@@ -198,9 +203,35 @@ export function fakeJobConnector(options: {
   return connector;
 }
 
-export const fakeStage = stage(false);
-export const fakeJobStage = stage(true);
-function stage(job: boolean) {
+/** Product rows exercise the wipe policy and the actual login audience. */
+export const fakePersonWriter = defineWriter<FakeConfig['people'][number]>({
+  op: 'fake.org_person',
+  entityType: 'org_person',
+  input: records['fake.person'],
+  async write(tx, ctx, { existingId, input }) {
+    const fields = { givenName: input.name, email: input.email };
+    if (existingId) {
+      const { changed } = await updateOrgPerson(tx, ctx, {
+        orgPersonId: existingId,
+        patch: fields,
+      });
+      await grantRole(tx, ctx, { orgPersonId: existingId, role: 'member' });
+      return {
+        id: existingId,
+        outcome: changed.length ? 'updated' : 'unchanged',
+      };
+    }
+    const { orgPersonId } = await createOrgPerson(tx, ctx, fields);
+    await grantRole(tx, ctx, { orgPersonId, role: 'member' });
+    return { id: orgPersonId, outcome: 'created' };
+  },
+});
+
+export const fakeStage = stage('standalone');
+export const fakeJobStage = stage('job');
+export const fakePeopleStage = stage('people');
+function stage(mode: 'standalone' | 'job' | 'people') {
+  const job = mode !== 'standalone';
   return defineStage({
     name: 'fake.map',
     after: [],
@@ -232,7 +263,12 @@ function stage(job: boolean) {
 
           if (include) {
             keys.push(key);
-            writes.push(fakeWrite(key, 'Synthetic person'));
+            const write = fakeWrite(key, 'Synthetic person');
+            writes.push(
+              mode === 'people'
+                ? { ...write, op: fakePersonWriter.op, input: person }
+                : write,
+            );
           }
         }
 

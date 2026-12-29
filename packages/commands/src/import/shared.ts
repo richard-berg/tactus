@@ -4,6 +4,7 @@ import type { HandlerContext } from '../context.ts';
 import type { CommandTx } from '../define.ts';
 import { CommandForbidden, CommandNotFound } from '../errors.ts';
 import { tenantOf } from '../people/profile.ts';
+import { commitConflict } from './writer.ts';
 
 const { importRun } = schema;
 
@@ -30,6 +31,8 @@ export async function lockImportRun(
       profileId: importRun.profileId,
       status: importRun.status,
       progress: importRun.progress,
+      wipe: importRun.wipe,
+      wipedAt: importRun.wipedAt,
     })
     .from(importRun)
     .where(and(eq(importRun.orgId, orgId), eq(importRun.id, runId)))
@@ -39,6 +42,13 @@ export async function lockImportRun(
     throw new CommandNotFound();
   if (run.status !== 'mapping' && run.status !== 'committing')
     throw new CommandForbidden();
+  if (
+    run.wipe &&
+    ctx.actor.kind === 'system' &&
+    ctx.actor.purpose === 'import.commit' &&
+    (run.status !== 'committing' || !run.wipedAt)
+  )
+    commitConflict();
 
   return { orgId, profileId: run.profileId };
 }

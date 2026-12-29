@@ -1,12 +1,14 @@
 import { timeContext } from '@tactus/clock';
 import {
   CommandNotFound,
+  CommandRejected,
   defineTaskHandler,
   markImportFetchedCommand,
   recordImportProgressCommand,
   recordImportSourceCheckCommand,
   runCommand,
   setImportRunStatusCommand,
+  wipeForRunCommand,
   withReadTransaction,
   type CommandDefinition,
   type JobContext,
@@ -21,7 +23,7 @@ import {
   type ImportRunStatus,
 } from '@tactus/domain';
 import type { ObjectStore } from '@tactus/object-store';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { choirGeniusConnector } from '../connectors/choirgenius/index.ts';
 import {
   commitPlan,
@@ -105,14 +107,39 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
           withReadTransaction(pool, ctx, query, deadline.signal),
         );
       },
-      run<I, O>(command: CommandDefinition<string, I, O>, input: I) {
+      run<I, O>(
+        command: CommandDefinition<string, I, O>,
+        input: I,
+        source: 'system' | 'import' = 'system',
+      ) {
         return deadline.wait(
-          runCommand(pool, ctx, command, input, { signal: deadline.signal }),
+          runCommand(pool, { ...ctx, source }, command, input, {
+            signal: deadline.signal,
+          }),
         );
       },
     };
   }
   type JobDb = ReturnType<typeof scoped>;
+
+  async function prepareReplay(db: JobDb, row: Run, deadline: Deadline) {
+    const { orgId, id: runId } = row;
+    if (row.wipedAt === null)
+      await db.run(wipeForRunCommand, { runId }, 'import');
+
+    // A lost acknowledgement or storage error may interrupt cleanup after
+    // the database commit. Removing the other runs' prefixes is idempotent.
+    const previous = await db.read((tx) =>
+      tx
+        .select({ id: run.id })
+        .from(run)
+        .where(and(eq(run.orgId, orgId), ne(run.id, runId))),
+    );
+    for (const { id } of previous) {
+      deadline.signal.throwIfAborted();
+      await deadline.wait(createSnapshotStore(objects, orgId, id).deleteAll());
+    }
+  }
 
   async function onFailure(
     job: JobContext,
@@ -351,6 +378,8 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
           await status('mapping');
           return;
         }
+        if (task === 'commit' && row.wipe)
+          await prepareReplay(db, row, deadline);
         const engine = {
           pool,
           clock,
@@ -367,7 +396,14 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
           }),
         );
         await checkpoint();
-        if (task === 'map') await status('awaiting_review');
+        if (
+          task === 'map' ||
+          (row.wipe &&
+            Object.values(plan.counts.reviews).some(
+              (counts) => counts.pending > 0,
+            ))
+        )
+          await status('awaiting_review');
         else {
           const counts = await deadline.wait(
             commitPlan(engine, { ...args, writers, plan }),
@@ -375,9 +411,15 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
           await status('committed', counts);
         }
       } catch (error) {
-        const safe = failure(
-          deadline.signal.aborted ? deadline.signal.reason : error,
-        );
+        const blocked =
+          (task === 'map' || task === 'commit') &&
+          error instanceof CommandRejected &&
+          (error.code === 'wipe_would_lock_out' ||
+            error.code === 'org_not_in_evaluation' ||
+            error.code === 'commit_conflict');
+        const safe = blocked
+          ? new ImportError('commit_conflict')
+          : failure(deadline.signal.aborted ? deadline.signal.reason : error);
         if (task === 'cleanup') throw safe;
         clearInterval(poll);
         await onFailure(job, async (recovery, budget) => {
@@ -387,6 +429,7 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
             const queued = task === 'fetch' && current?.status === 'queued';
             if (!queued && current?.status !== expected) return;
             if (
+              !blocked &&
               job.attempt < job.maxAttempts &&
               (queued || task !== 'fetch' || safe.retryable)
             )

@@ -472,3 +472,5 @@ The API passes the observed credential reference, including `null` for an unboun
 `import.update_source` rejects a change to the ChoirGenius site with `invalid_config` (422) when the source has a secret reference or any imported references. A trailing slash on `baseUrl` preserves the same origin. Admins can still edit the label and `historyFrom` while no run is active. Changing the configuration resets the connection status to `untested`.
 
 Only the matching job purposes can call `import.record_source_check`, `import.mark_fetched`, `import.record_progress`, `import.set_run_status` and `import.record_mapping`. Each `import.commit_batch` requires the dedicated `import.commit` purpose. See the [run lifecycle](../import/README.md#run-lifecycle).
+
+For a [wipe and re-import](../import/README.md#wipe-and-re-import), `import.start_run` requires replay mode, a previous committed run and the exact org slug. Only `job.import.commit` can run `import.wipe_for_run`. It uses repeatable read, checks evaluation status and every anchor’s live login access, and emits `import.org_wiped` from source `import` in the wipe transaction.

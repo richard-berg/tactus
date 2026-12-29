@@ -546,7 +546,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 |---|---|
 | **ImportSource** | connector (`choirgenius` / `monday`), `secret_ref` (a SecretStore reference, never the secret itself), last fetched |
 | **ImportProfile** | sources, saved decisions: identity matches, taxonomy mapping, production boundaries, value mappings |
-| **ImportRun** | profile, initiating actor, mode, progress, counts, start and finish times, error code and status (`queued`, `fetching`, `mapping`, `awaiting_review`, `committing`, `committed`, `failed`, `cancelled`). Source snapshots stay in private object storage. The preview combines run counts and review items. |
+| **ImportRun** | profile, initiating actor, mode, `wipe` (default false), `wiped_at` (nullable instant), progress, counts, start and finish times, error code and status (`queued`, `fetching`, `mapping`, `awaiting_review`, `committing`, `committed`, `failed`, `cancelled`). Source snapshots stay in private object storage. The preview combines run counts and review items. |
 | **ImportDecision** | profile, review kind, subject key, subject fingerprint and validated choice. Replay requires the same fingerprint. |
 | **ImportReviewItem** | one `import_review_item` per run, kind and subject key, with fingerprint, proposal, default, blocking flag, sort key and status (`pending`, `decided`, `defaulted`). Proposals exclude sensitive fields. |
 | **ExternalRef** | source, external type, external ID, Tactus entity type + id |
@@ -565,8 +565,8 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 - `ExternalRef` is unique per `(org, source, external type, external ID)`. Re-imports and incremental refresh upsert through it.
 - **Fetched source data** is stored in object storage and parsed in the worker. An import commits only while the org's `status` is `evaluation` (interview, 2026-11-01).
 - **Built (2026-12, #126).** The profile preset stays fixed throughout an active run so preview and commit use the same mapping rules. The run retains the completed upload ID for each source across an evaluation wipe.
-- Wipe-and-reimport is a wipe followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
-  - **The wipe (interview, 2026-11-01)** keeps the import settings and the org admins linked to accounts, with their role assignments and external refs. Every other tenant table is purged unless it opts in to `keep` in the wipe policy. The org's audit rows are deleted too: a purge (ADR-022).
+- **Built (2026-12-29, #52).** [Wipe and re-import](../packages/import/README.md#wipe-and-re-import) requires evaluation status, a previous committed run and the exact org slug. After fetching all sources and reviewing new or changed items, the worker wipes at commit and replays the saved profile. A new pending item can return the run to review after the wipe. The `wiped_at` marker prevents another purge.
+  - **Anchors** are account-linked OrgPersons with an org-wide `org_admin` assignment active at the wipe instant. The wipe keeps each anchor, that assignment and the OrgPerson’s external refs. It rolls back unless every anchor still qualifies for `login_access`. The wipe policy preserves import settings and run history, org settings, policy bindings and the mail allowlist. The purge removes prior domain events and audit history for purged tables (ADR-022).
 - **Built (2026-11, #60).** Evaluation mail goes only to allowlisted addresses. One CapturedMail row holds the other distinct recipients per message. Replays capture everyone, including in live orgs. The admin outbox always shows the current captures. Wipes preserve MailAllowlistEntry and purge CapturedMail.
 - **Time travel** is set per request (`Tactus-As-Of`), kept per tab. A current org admin can pin the domain clock to a past instant. Commands are rejected while it's set.
   - **Interview (2026-11-01).** Permission checks and role-assignment activity always use the wall clock (§5). A replay of a scheduled run is a command that takes its instant in the body, so it's never sent under time travel.
@@ -700,6 +700,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
     - The seeded test “invariant 14” in [gate.test.ts](../packages/mail/src/evaluation/gate.test.ts) checks delivery and capture across 500 envelopes (2026-11, #60).
 15. Wipe-and-reimport is rejected for a `live` org. Both `requireEvaluation()` (#58) and the database function `tactus_purge_org_history()` check and lock the evaluation org (#128).
+    - [Replay tests](../packages/import/src/replay.test.ts) cover start and go-live before the commit job. [Purge tests](../packages/commands/src/wipe.test.ts) exercise the underlying database guard.
 16. Every command fails while a time-travel instant is set.
     - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock.
     - [API tests](../apps/api/src/time-travel.test.ts) exercise every documented write, command refusal and attempted inserts on read paths (2026-11, #59). [Transaction tests](../packages/commands/src/run.test.ts) check read-only enforcement, RLS and the wall clock. [Attendance tests](../packages/commands/src/attendance/attendance.test.ts) cover visibility at microsecond boundaries.
@@ -757,6 +758,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 53. Permission assignments and answers are cached only inside one checker instance bound to one org. [Checker tests](../packages/commands/src/permissions/checker.test.ts) verify isolation across tenant switches, grants and revocations.
 54. Two records from the same exclusive group never become one OrgPerson without an administrator decision. [Identity tests](../packages/import/src/identity/match.test.ts) cover shared addresses and indirect links (NEW-55-1 in #55).
 55. Import credentials stay in the secret store and the worker’s in-memory connector context. The database stores only the reference. [Lifecycle tests](../packages/import/src/lifecycle.test.ts) check logs, jobs, audit records, events and run errors with synthetic canaries (NEW-51b-1 in #126).
+56. A wipe keeps the org’s import settings, the anchors and their access. It never leaves an anchor outside `login_access`. [Replay tests](../packages/import/src/replay.test.ts) verify retention and rollback (NEW-52-1 in #52).
 
 ## Open questions
 None. New ones get added here as they come up.

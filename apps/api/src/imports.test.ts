@@ -51,6 +51,12 @@ import * as importReads from './routes/import-reads.ts';
 
 const profile = { preset: 'generic' };
 const initial = { mode: 'initial', autoCommit: false };
+const replay = {
+  mode: 'replay',
+  autoCommit: true,
+  wipe: true,
+  confirmSlug: 'org-a',
+};
 const password = canary('import-password');
 const token = canary('import-token');
 const credentials = { username: canary('import-user'), password };
@@ -275,6 +281,36 @@ dbTest(
 );
 
 dbTest(
+  'a wipe must confirm the exact slug and replay a committed evaluation import',
+  async ({ freshDb }) => {
+    const { send, db } = await fixture(freshDb);
+    expect(
+      await send('runs', 'POST', { ...initial, wipe: true }, 422),
+    ).toMatchObject({
+      type: problemTypeUri('validation-failed'),
+      errors: [{ pointer: '/body/mode' }],
+    });
+    for (const confirmSlug of [undefined, 'org-b', 'org-a '])
+      expect(
+        await send('runs', 'POST', { ...replay, confirmSlug }, 422),
+      ).toMatchObject({
+        type: problemTypeUri('command-rejected'),
+        code: 'confirm_mismatch',
+      });
+    expect(await send('runs', 'POST', replay, 409)).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'nothing_to_replay',
+    });
+    await seedOrgs(db, { live: [ORG_A] });
+    expect(await send('runs', 'POST', replay, 409)).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'org_not_in_evaluation',
+    });
+    expect(await send('runs')).toEqual({ items: [], nextCursor: null });
+  },
+);
+
+dbTest(
   'the HTTP wizard checks, maps, reviews, remaps, resets and commits via the real job queue',
   async ({ freshDb }) => {
     const f = await fixture(freshDb, imports);
@@ -343,6 +379,8 @@ dbTest(
     const started = await f.start();
     expect(started).toMatchObject({
       status: 'queued',
+      wipe: false,
+      wipedAt: null,
       ...initial,
       progress: { phase: 'queued', done: 0 },
     });
@@ -450,6 +488,30 @@ dbTest(
           .where(eq(schema.externalRef.orgId, ORG_A)),
       ),
     ).toHaveLength(4);
+    const repeated = await send<components['schemas']['ImportRun']>(
+      'runs',
+      'POST',
+      replay,
+      201,
+    );
+    expect(repeated).toMatchObject({
+      status: 'queued',
+      wipe: true,
+      wipedAt: null,
+    });
+    expect(repeated).not.toHaveProperty('confirmSlug');
+    await drain();
+    const wiped = {
+      id: repeated.id,
+      status: 'committed',
+      wipe: true,
+      wipedAt: SYNTHETIC_NOW.toString(),
+    };
+    expect(await send('runs/' + repeated.id)).toMatchObject(wiped);
+    const { items: summaries } = await send<{
+      items: components['schemas']['ImportRunSummary'][];
+    }>('runs');
+    expect(summaries).toContainEqual(expect.objectContaining(wiped));
   },
 );
 

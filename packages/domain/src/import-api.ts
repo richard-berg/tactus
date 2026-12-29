@@ -60,6 +60,8 @@ export const ImportRunSummary = z.strictObject({
   status: z.enum(IMPORT_RUN_STATUSES),
   mode: z.enum(IMPORT_RUN_MODES),
   autoCommit: z.boolean(),
+  wipe: z.boolean(),
+  wipedAt: instant.nullable(),
   startedAt: instant,
   finishedAt: instant.nullable(),
   errorCode: z.enum(IMPORT_ERROR_CODES).nullable(),

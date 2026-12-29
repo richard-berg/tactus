@@ -110,6 +110,8 @@ All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-w
 | `POST /runs/{runId}/commit` | `commitImportRun` | 202 for a review with no pending items |
 | `POST /runs/{runId}/cancel` | `cancelImportRun` | 202 before commit begins |
 
+To [wipe and re-import](../../packages/import/README.md#wipe-and-re-import), send `mode: "replay"`, `wipe: true`, the exact org slug as `confirmSlug` and the usual `autoCommit` flag. A missing or incorrect slug returns `confirm_mismatch` (422). A live org or an org without a committed run returns `org_not_in_evaluation` or `nothing_to_replay` (409). Run details and summaries include `wipe` and `wipedAt`. A non-null `wipedAt` means the purge has committed, even if remapping requires another review.
+
 **Credentials are write-only.** Send `{ username, password }` for ChoirGenius or `{ token }` for Monday. The API passes the JSON directly to the [secret writer](../../packages/secrets/README.md). The command locks the source and checks that its ChoirGenius origin and prior credential reference still match the values observed before storage. A concurrent change to either rejects the save with `invalid_config` (422). Reload the source before retrying. No response contains a credential or reference. Only the worker receives a reader.
 
 Source deletion checks the prior credential reference under the same lock. If an admin added or replaced credentials in the meantime, deletion returns `invalid_config` (422) and keeps the source. Reload before retrying.

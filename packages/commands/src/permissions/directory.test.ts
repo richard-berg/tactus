@@ -231,6 +231,7 @@ test('every product command has its expected capability and target or an explici
     'audience.refresh_all': ['job.audience.refresh_all'],
     'audience.refresh_org': ['job.audience.refresh_org'],
     'import.commit_batch': ['import.commit'],
+    'import.wipe_for_run': ['job.import.commit'],
     'import.record_mapping': ['job.import.map', 'job.import.commit'],
   };
   for (const [type, purposes] of Object.entries(systemOnly)) {

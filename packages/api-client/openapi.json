@@ -3153,6 +3153,13 @@
           "autoCommit": {
             "type": "boolean"
           },
+          "wipe": {
+            "type": "boolean"
+          },
+          "wipedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
           "startedAt": {
             "type": "string",
             "format": "date-time"
@@ -3185,6 +3192,8 @@
           "status",
           "mode",
           "autoCommit",
+          "wipe",
+          "wipedAt",
           "startedAt",
           "finishedAt",
           "errorCode"
@@ -3217,6 +3226,13 @@
           },
           "autoCommit": {
             "type": "boolean"
+          },
+          "wipe": {
+            "type": "boolean"
+          },
+          "wipedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
           },
           "startedAt": {
             "type": "string",
@@ -3337,6 +3353,8 @@
           "status",
           "mode",
           "autoCommit",
+          "wipe",
+          "wipedAt",
           "startedAt",
           "finishedAt",
           "errorCode",
@@ -8263,6 +8281,13 @@
                   },
                   "autoCommit": {
                     "type": "boolean"
+                  },
+                  "wipe": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "confirmSlug": {
+                    "type": "string"
                   }
                 },
                 "required": ["mode", "autoCommit"],

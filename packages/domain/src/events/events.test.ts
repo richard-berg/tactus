@@ -362,6 +362,14 @@ describe('the product event union', () => {
       'import.source_checked': { sourceId: ID, status: 'ok' },
       'import.source_fetched': { sourceId: ID, runId: ID, uploadId: ID },
       'import.run_started': { runId: ID, mode: 'initial' },
+      'import.org_wiped': {
+        runId: ID,
+        purgedTables: 3,
+        rowsDeleted: 4,
+        eventsDeleted: 5,
+        auditDeleted: 6,
+        anchors: 1,
+      },
       'import.decisions_recorded': { runId: ID, count: 2 },
       'import.run_status_changed': {
         runId: ID,

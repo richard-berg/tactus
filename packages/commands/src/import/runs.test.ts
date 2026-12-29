@@ -9,7 +9,7 @@ test('every transition outside the import lifecycle is command misuse', () => {
     fetching: ['mapping', 'cancelled', 'failed'],
     mapping: ['awaiting_review', 'cancelled', 'failed'],
     awaiting_review: ['committing', 'mapping', 'cancelled'],
-    committing: ['committed', 'failed'],
+    committing: ['committed', 'awaiting_review', 'failed'],
     failed: [],
     committed: [],
     cancelled: [],

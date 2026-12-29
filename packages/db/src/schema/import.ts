@@ -111,6 +111,8 @@ export const importRun = tenantTable(
     ),
     mode: dataClass('directory', text('mode').$type<ImportRunMode>().notNull()),
     autoCommit: dataClass('directory', boolean('auto_commit').notNull()),
+    wipe: dataClass('directory', boolean('wipe').notNull().default(false)),
+    wipedAt: dataClass('directory', instant('wiped_at')),
     startedAt: dataClass('directory', instant('started_at').notNull()),
     finishedAt: dataClass('directory', instant('finished_at')),
     progress: dataClass(

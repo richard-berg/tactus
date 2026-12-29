@@ -113,18 +113,24 @@ const summary = {
   status: run.status,
   mode: run.mode,
   autoCommit: run.autoCommit,
+  wipe: run.wipe,
+  wipedAt: run.wipedAt,
   startedAt: run.startedAt,
   finishedAt: run.finishedAt,
   errorCode: run.errorCode,
 };
 
 function timestamps<
-  T extends Pick<typeof run.$inferSelect, 'startedAt' | 'finishedAt'>,
->({ startedAt, finishedAt, ...fields }: T) {
+  T extends Pick<
+    typeof run.$inferSelect,
+    'startedAt' | 'finishedAt' | 'wipedAt'
+  >,
+>({ startedAt, finishedAt, wipedAt, ...fields }: T) {
   return {
     ...fields,
     startedAt: startedAt.toString(),
     finishedAt: finishedAt?.toString() ?? null,
+    wipedAt: wipedAt?.toString() ?? null,
   };
 }
 

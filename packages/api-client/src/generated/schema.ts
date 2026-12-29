@@ -1998,6 +1998,9 @@ export interface components {
       /** @enum {string} */
       mode: 'initial' | 'replay';
       autoCommit: boolean;
+      wipe: boolean;
+      /** Format: date-time */
+      wipedAt: string | null;
       /** Format: date-time */
       startedAt: string;
       /** Format: date-time */
@@ -2034,6 +2037,9 @@ export interface components {
       /** @enum {string} */
       mode: 'initial' | 'replay';
       autoCommit: boolean;
+      wipe: boolean;
+      /** Format: date-time */
+      wipedAt: string | null;
       /** Format: date-time */
       startedAt: string;
       /** Format: date-time */
@@ -5204,6 +5210,9 @@ export interface operations {
           /** @enum {string} */
           mode: 'initial' | 'replay';
           autoCommit: boolean;
+          /** @default false */
+          wipe?: boolean;
+          confirmSlug?: string;
         };
       };
     };

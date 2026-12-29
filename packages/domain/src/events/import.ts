@@ -58,6 +58,15 @@ export const importSourceFetched = defineEvent('import.source_fetched', {
 export const importRunStarted = defineEvent('import.run_started', {
   ...run,
   mode: z.enum(IMPORT_RUN_MODES),
+  wipe: z.boolean().optional(),
+});
+export const importOrgWiped = defineEvent('import.org_wiped', {
+  ...run,
+  purgedTables: z.int(),
+  rowsDeleted: z.int(),
+  eventsDeleted: z.int(),
+  auditDeleted: z.int(),
+  anchors: z.int(),
 });
 export const importDecisionsRecorded = defineEvent(
   'import.decisions_recorded',
@@ -79,6 +88,7 @@ export const importEvents = [
   importSourceChecked,
   importSourceFetched,
   importRunStarted,
+  importOrgWiped,
   importDecisionsRecorded,
   importRunStatusChanged,
   importBatchCommitted,

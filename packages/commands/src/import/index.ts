@@ -22,6 +22,7 @@ import {
 import type { CommandDefinition } from '../define.ts';
 import { commitBatchCommand } from './commit-batch.ts';
 import { recordMappingCommand } from './record-mapping.ts';
+import { wipeForRunCommand } from './wipe-for-run.ts';
 
 export { CommitBatchInput, commitBatchCommand } from './commit-batch.ts';
 
@@ -61,9 +62,11 @@ export const importCommands: readonly CommandDefinition[] = [
   recordImportProgressCommand,
   markImportFetchedCommand,
   recordMappingCommand,
+  wipeForRunCommand,
   commitBatchCommand,
 ];
 
+export { wipeForRunCommand };
 export { recordImportDecisionsCommand, resetImportDecisionsCommand };
 
 export {
