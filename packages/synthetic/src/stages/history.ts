@@ -37,8 +37,11 @@ export const historyStage: GenerationStage = {
         return [season.id, { from, to: open ? null : to }];
       }),
     );
-    for (const { seasonId, orgPersonId, sectionId } of ctx.memberships) {
-      const validDuring = required(ranges.get(seasonId));
+    const sing = (
+      orgPersonId: string,
+      sectionId: string,
+      validDuring: InstantRange,
+    ) => {
       rows.sectionAssignment.push({
         orgId,
         id: ctx.newId(),
@@ -48,6 +51,9 @@ export const historyStage: GenerationStage = {
         validDuring,
       });
       role(orgPersonId, 'member', validDuring);
+    };
+    for (const { seasonId, orgPersonId, sectionId } of ctx.memberships) {
+      sing(orgPersonId, sectionId, required(ranges.get(seasonId)));
     }
 
     const second = rows.ensemble[1];
@@ -68,8 +74,22 @@ export const historyStage: GenerationStage = {
       }
     }
 
-    const start = seasonRange(required(rows.season[0]), shape.timeZone).from;
+    const first = required(rows.season[0]);
+    const start = required(ranges.get(first.id)).from;
     const singers = new Set(ctx.memberships.map((m) => m.orgPersonId));
+    const alum = required(ctx.handles.alum);
+    if (!singers.has(alum)) {
+      // Preserve the alum handle without displacing any returning singer.
+      const previous = seasonRange(
+        {
+          startsOn: first.startsOn.subtract({ years: 1 }),
+          endsOn: first.startsOn.subtract({ days: 1 }),
+        },
+        shape.timeZone,
+      );
+      sing(alum, required(ctx.memberships[0]).sectionId, previous);
+      singers.add(alum);
+    }
     const nonSingers = rows.orgPerson.filter((p) => !singers.has(p.id));
     for (const { id } of nonSingers) {
       role(id, 'member', { from: start, to: null });

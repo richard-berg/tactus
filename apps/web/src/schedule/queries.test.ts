@@ -1,8 +1,15 @@
 import { createApiClient } from '@tactus/api-client';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect, test } from 'vitest';
-import { AccessDenied } from '../org/queries.ts';
-import { eventQuery, productionQuery, standaloneQuery } from './queries.ts';
+import type { ApiClient } from '../app/health.ts';
+import { AccessDenied, refreshOrgAccess } from '../org/queries.ts';
+import {
+  attendanceQuery,
+  eventQuery,
+  productionQuery,
+  rosterQuery,
+  standaloneQuery,
+} from './queries.ts';
 
 const orgId = '01920000-0000-7000-8000-000000001460';
 const id = '01920000-0000-7000-8000-000000001461';
@@ -75,3 +82,55 @@ test('denied and missing schedule resources route to the corresponding shell vie
     client.query(eventQuery(api(404), orgId, id)),
   ).resolves.toBeNull();
 });
+
+const observers = {
+  production: (client, api) =>
+    new QueryObserver(client, productionQuery(api, orgId, id)),
+  event: (client, api) => new QueryObserver(client, eventQuery(api, orgId, id)),
+  attendance: (client, api) =>
+    new QueryObserver(client, attendanceQuery(api, orgId, id)),
+  roster: (client, api) =>
+    new QueryObserver(client, rosterQuery(api, orgId, id)),
+} satisfies Record<string, (client: QueryClient, api: ApiClient) => unknown>;
+
+for (const [resource, observe] of Object.entries(observers)) {
+  test.each(['initial load', 'background refresh'])(
+    resource + ' access replaces a pending %s after revocation',
+    async (stage) => {
+      const client = new QueryClient();
+      const held = Promise.withResolvers<Response>();
+      const requests: Request[] = [];
+      const background = stage === 'background refresh';
+      const api = createApiClient({
+        baseUrl,
+        fetch: (request) => {
+          requests.push(request);
+          if (background && requests.length === 1)
+            return Promise.resolve(Response.json({ id }));
+          if (requests.length === (background ? 2 : 1)) return held.promise;
+          return Promise.resolve(Response.json({}, { status: 403 }));
+        },
+      });
+      const observer = observe(client, api);
+      const unsubscribe = observer.subscribe(() => undefined);
+      try {
+        if (background) {
+          await observer.refetch();
+          void refreshOrgAccess(client);
+        }
+        const pending = requests.at(-1);
+        const recheck = refreshOrgAccess(client);
+        expect(pending?.signal.aborted).toBe(true);
+        held.resolve(Response.json({ id, name: 'Stale reply' }));
+        await recheck;
+        expect(observer.getCurrentResult().error).toBeInstanceOf(AccessDenied);
+        expect(observer.getCurrentResult().data).toEqual(
+          background ? { id } : undefined,
+        );
+      } finally {
+        unsubscribe();
+        client.clear();
+      }
+    },
+  );
+}

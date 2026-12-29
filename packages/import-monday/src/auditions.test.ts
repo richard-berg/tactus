@@ -69,7 +69,7 @@ function scenario(note: string) {
     const column = (key: string) =>
       required(item.column_values.find((v) => v.id === key));
     column('email').email =
-      id === '10' ? shared : 'applicant' + id + '@example.test';
+      id === '10' ? shared.toUpperCase() : 'applicant' + id + '@example.test';
     Object.assign(column('voice'), { label: 'S1', index: 0 });
     Object.assign(column('result'), {
       label: label ?? null,
@@ -90,7 +90,7 @@ function scenario(note: string) {
     applicant('18', undefined, '2026-10-31', '08:34:56.123456'),
     applicant('19', 'Accepted'),
   ];
-  return { monday, member, board, applicant };
+  return { monday, member, shared, board, applicant };
 }
 
 async function setup(freshDb: FreshDb) {
@@ -220,31 +220,89 @@ for (const [column, max] of [
   ['heard', 2_000],
   ['notes', 10_000],
 ] as const) {
-  dbTest(
-    'invariant 10: oversized audition ' +
-      column +
-      ' fails before preview without disclosing the value',
-    async ({ freshDb }) => {
-      const f = await setup(freshDb);
-      const item = f.applicant('10', 'Accepted');
-      const marker = canary(column);
-      setText(item, column, marker.padEnd(max + 1, 'x'));
-      f.board.items = [item];
-      await f.fetch();
-      const failure: unknown = await f.map().then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-      expect(failure).toMatchObject({
-        code: 'unexpected_response',
-        message: 'Unexpected import source response',
-      });
-      expect(await f.items()).toEqual([]);
-      expect(await f.events()).toEqual([]);
-      expectNoCanaries([failure, f.logs.text()], [marker, f.note, f.token]);
-    },
-  );
+  for (const [problem, invalid] of [
+    ['oversized text', (marker: string) => marker.padEnd(max + 1, 'x')],
+    ['embedded NUL', (marker: string) => marker + '\0end'],
+    ['unpaired surrogate', (marker: string) => marker + '\ud800end'],
+  ] as const) {
+    dbTest(
+      'invariant 10: ' +
+        problem +
+        ' in audition ' +
+        column +
+        ' fails before preview without disclosing the value',
+      async ({ freshDb }) => {
+        const f = await setup(freshDb);
+        const item = f.applicant('10', 'Accepted');
+        const marker = canary(column);
+        setText(item, column, invalid(marker));
+        f.board.items = [item];
+        await f.fetch();
+        const failure: unknown = await f.map().then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        expect(failure).toMatchObject({
+          code: 'unexpected_response',
+          message: 'Unexpected import source response',
+        });
+        expect(await f.items()).toEqual([]);
+        expect(await f.events()).toEqual([]);
+        expectNoCanaries([failure, f.logs.text()], [marker, f.note, f.token]);
+      },
+    );
+  }
 }
+
+dbTest(
+  'invariant 10: malformed audition decisions reject the whole batch before JSONB storage without exposing text',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    await f.fetch();
+    await f.map();
+    const items = await f.items();
+    const result = review(items, 'auditions.result_label', offered);
+    const season = review(items, 'auditions.group_season', 'Misc');
+    const fields = review(items, 'auditions.custom_fields', 'default');
+    const other = review(items, 'auditions.result_label', 'Accepted');
+    const marker = canary('decision');
+    await f.review();
+    for (const invalid of [marker + '\0end', marker + '\ud800end']) {
+      const field = { action: 'field', label: invalid };
+      const drop = { action: 'drop' };
+      for (const answer of [
+        {
+          reviewItemId: result.id,
+          value: { name: invalid, category: 'accepted' },
+        },
+        { reviewItemId: season.id, value: { seasonName: invalid } },
+        {
+          reviewItemId: fields.id,
+          value: { website: field, heard_about: drop },
+        },
+        {
+          reviewItemId: fields.id,
+          value: { website: drop, heard_about: field },
+        },
+      ]) {
+        const failure: unknown = await f
+          .save([{ reviewItemId: other.id, value: other.defaultValue }, answer])
+          .catch((error: unknown) => error);
+        expectNoCanaries(failure, [marker, f.note, f.token]);
+        expect(failure).toMatchObject({
+          code: 'invalid_value',
+          status: 422,
+          problemDetails: { index: 1 },
+        });
+      }
+    }
+    expect(await f.items()).toEqual(items);
+    expectNoCanaries(
+      [await f.events(), f.logs.text()],
+      [marker, f.note, f.token],
+    );
+  },
+);
 
 dbTest(
   'preview validates only selected values after saved group and custom field exclusions',
@@ -274,12 +332,13 @@ dbTest(
     await f.wipe();
 
     const discarded = canary('discarded');
-    setText(skipped, 'notes', discarded.padEnd(10_001, 'x'));
-    setText(skipped, 'bio', discarded.padEnd(2_001, 'x'));
-    setText(kept, 'website', discarded.padEnd(2_001, 'x'));
-    setText(kept, 'heard', discarded.padEnd(2_001, 'x'));
-    const bio = 'b'.repeat(2_000);
-    const notes = f.note.padEnd(10_000, 'x');
+    setText(skipped, 'notes', (discarded + '\0end').padEnd(10_001, 'x'));
+    setText(skipped, 'bio', (discarded + '\ud800end').padEnd(2_001, 'x'));
+    setText(kept, 'website', (discarded + '\0end').padEnd(2_001, 'x'));
+    setText(kept, 'heard', (discarded + '\udc00end').padEnd(2_001, 'x'));
+    // Valid surrogate pairs must round-trip without changing the length limits.
+    const bio = '\u{1f310}'.padEnd(2_000, 'b');
+    const notes = (f.note + '\u{1f310}').padEnd(10_000, 'x');
     setText(kept, 'bio', bio);
     setText(kept, 'notes', notes);
     await f.fetch();
@@ -333,6 +392,16 @@ dbTest(
     expect(review(items, 'auditions.group_season', group)).toMatchObject({
       blocking: false,
       defaultValue: { seasonName: '2025-26' },
+    });
+    // The 2025 audition supplies the newer contact. Its case-folded address
+    // joins the 2023-24 roster member without changing the elected identity.
+    expect(
+      preview.writes.find(
+        (w) => w.op === 'org_person.upsert' && w.key?.id === f.member.id,
+      ),
+    ).toMatchObject({
+      aliases: [{ type: 'monday.item', id: '10' }],
+      input: { givenName: 'Applicant', familyName: '10', email: f.shared },
     });
     expect(audition(preview, '10')).toMatchObject({
       input: {

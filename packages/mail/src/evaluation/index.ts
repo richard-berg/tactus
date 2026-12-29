@@ -38,7 +38,7 @@ export interface OrgMailOutcome {
 }
 
 export interface OrgMailer {
-  /** Run inside the sending command. A failed send must abort its transaction. */
+  /** Run inside the sending command. Roll a failed send back to its savepoint or abort the transaction. */
   send(
     tx: CommandTx,
     ctx: OrgMailContext,
