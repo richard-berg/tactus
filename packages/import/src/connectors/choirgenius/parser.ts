@@ -130,7 +130,7 @@ const accountRow = z.object({
   last_name: optionalText,
   nickname: optionalText,
   pronouns: optionalText,
-  primary_email: optionalText,
+  primary_email: z.string().trim().nullish(),
   voice_part: optionalText,
   status: z
     .object({
@@ -429,7 +429,7 @@ function parseContact(item: Element, phones: string[], emails: string[]): void {
     const match = /^mailto:([^@?\s,;]+@[^@?\s,;]+)$/iu.exec(href);
     const address = match?.[1];
 
-    if (address !== undefined) emails.push(clean(address));
+    if (address !== undefined) emails.push(address);
   }
 }
 
