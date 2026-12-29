@@ -68,6 +68,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - `apps/api`: HTTP API. The worker uses the same image with a different entrypoint.
     - **Built (2026-11, #24):** there is one image, `app`. Its entrypoint is Node, and the container's args choose the program ([`apps/api/README.md`](../apps/api/README.md#container-image)).
   - `apps/web`: React SPA.
+  - `apps/edge`: Cloudflare Worker and static asset routing for offline review (#148).
   - `apps/mobile`: Expo app.
   - `packages/domain`: Zod schemas and domain types, including the versioned audience AST contract (`src/audience/`, 2026-11, #37). The pure resolver lives in `packages/audience`; neither the schema nor the resolver depends on the database.
   - `packages/commands`: the command layer (ADR-022), server-only (interview, 2026-11-01).
@@ -507,6 +508,7 @@ Likely attack vectors for this project, most likely first:
   - Outbound HTTP to any URL that comes from a tenant, a third party, or an import (webhooks, embeds, importers) goes through **one guarded client that blocks private, link-local, and metadata-server addresses**.
     - **Interview (2026-11-01):** this narrows the earlier "all outbound HTTP". Endpoints the operator configures for infrastructure (SES, S3/R2, SMTP, the Secret Manager SDK) are exempt. The guard (`packages/http-guard`) is built on `undici`.
     - **Lint side:** `tactus/no-raw-http` gets an allowlist of the operator-configured infrastructure SDK modules. Review each entry against the endpoint trust boundary (ADR-020).
+    - **2026-12-29, #148 (S4).** The operator-approved `tactus/no-raw-http` exception for [`apps/edge/src/proxy.ts`](../apps/edge/src/proxy.ts) covers only `/api/*` forwarding to the configured HTTPS API origin. Clients supply the path and query. The proxy returns redirects without following them. Both lint passes still check every other file in `apps/edge`.
     - **Built (2026-11, #20):** see [`packages/http-guard/README.md`](../packages/http-guard/README.md).
       - On every hop: `https:` only, no userinfo, no local or single-label host names, and every resolved address public. IPv4 has a blocklist; IPv6 allows only global unicast minus special ranges, and blocks every form that embeds an IPv4 address.
       - `undici`, with the socket's DNS lookup pinned to the vetted addresses, so DNS rebinding fails. Environment proxies are ignored. Total time, connect time, decoded response size, and redirects are bounded, and errors carry only the origin.
@@ -1058,7 +1060,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
 - **Our own apps:**
   - **Web:** the SPA and the API share one host. Cloudflare serves the SPA from the CDN at `/` and routes `/api` to Cloud Run, through an edge Worker (ADR-013). Sessions use Better Auth's HttpOnly, `SameSite=Lax` cookie with the `__Host-` prefix (interview, 2026-11-01), plus CSRF protection.
     - **2026-11 (#25)** The web session uses `__Host-tactus_session` over HTTPS. ADR-021 requires matching Origin or Sec-Fetch-Site on cookie-authenticated writes and login, rejecting any contradictory signal.
-    - **2026-11 design (#148).** The planned Worker will serve static assets with SPA fallback, proxy `/api/*` and overwrite `x-tactus-client-ip` with the connecting IP. The API supports an optional origin lock (2026-12) that requires the shared `x-tactus-edge-auth` credential on every request except `GET /api/v1/health`. Leave the lock off until the trusted edge overwrites that header. Client IP trust remains a separate setting.
+    - **2026-11 design, offline implementation 2026-12-29 (#148).** The [edge configuration](../apps/edge/README.md) uses Workers static assets with SPA fallback and the generated `_headers`. Only `/api/*` runs the proxy first. It replaces incoming trust fields with `x-tactus-edge-auth` from a secret binding and `x-tactus-client-ip` from a valid Cloudflare connecting IP. The API supports an optional origin lock that requires this shared credential on every request except `GET /api/v1/health`. Leave the lock off until the trusted edge overwrites that header. Client IP trust remains a separate setting.
   - **Native:** Better Auth bearer session tokens, kept in the OS secure store.
   - Both use the same endpoints and the same permission checks as third parties.
 - **Third-party credentials:**

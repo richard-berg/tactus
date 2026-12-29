@@ -105,6 +105,10 @@ Coordinate a maintenance window for role rotation. Drain callers, update the mat
 - Before #83, demonstrate restricted emergency access, audited approval and revocation and provider alerts (#125). Test synthetic canaries against provider and server logs for credentials, parameters, statements and failed row values. Provider coverage and retention remain unverified.
 - Prove locked nightly dump retention and a successful isolated restore including per-tenant counts (#48). Record available PITR and test within its window if supported. Resolve control gaps with the operator before importing real data.
 
+## Edge
+
+The [Worker and SPA configuration](../apps/edge/README.md) is for offline review (#148). No infrastructure root provisions the edge routes, DNS records, secret or grants. The Cloud Run environment leaves the optional origin lock and client IP trust unset. Deployment and activation need separate review. Verify the trusted Worker before enabling the API lock, then verify direct access is blocked before trusting its client IP header.
+
 ## R2 and import credentials
 
 The [R2 module](modules/r2) is for offline review only (#47). No root calls it. Both `gcp-env.r2_secret_containers` and `gcp-runtime.r2_enabled` default to false. The [container tests](modules/gcp-env/tests/iam.tftest.hcl) plan four empty secrets with one `us-east1` replica and labels `tactus-env=<env>` and `tactus-purpose=r2`. All existing grants stay unchanged. No R2 token, secret version, new IAM role or deployment workflow is configured.

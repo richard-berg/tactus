@@ -38,6 +38,13 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
     test.each([
       ['packages/domain/src/index.ts', []],
       ['apps/api/src/index.ts', []],
+      ['apps/api/src/proxy.ts', []],
+      ['apps/edge/src/proxy.ts', ['tactus/no-raw-http']],
+      ['apps/edge/src/index.ts', []],
+      ['apps/edge/src/proxy.test.ts', []],
+      ['apps/edge/src/nested/proxy.ts', []],
+      ['apps/edge/src/proxy.js', []],
+      ['apps/edge/test/proxy.test.ts', []],
       ['scripts/check-action-pins.ts', ['no-console']],
       ['tooling/eslint-plugin-tactus/src/index.ts', ['no-console']],
       ['packages/observability/src/index.ts', []],
@@ -54,6 +61,9 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
     });
 
     test.each([
+      ['fetch(u);', 'apps/edge/src/proxy.ts', false],
+      ['fetch(u);', 'apps/edge/src/index.ts', true],
+      ['fetch(u);', 'apps/edge/test/proxy.test.ts', true],
       ['fetch(u);', 'packages/http-guard/src/client.ts', true],
       [
         "import { Agent } from 'undici';",

@@ -43,6 +43,7 @@ const response = await client.fetch(url);
 The overrides are in the root [`eslint.config.js`](../../../../eslint.config.js):
 
 - `packages/http-guard/src/transport.ts`, the guarded client's one module that imports `undici`. The rest of the package is checked.
+- [`apps/edge/src/proxy.ts`](../../../../apps/edge/src/proxy.ts) forwards `/api/*` to the operator-configured HTTPS API origin (S4, #148). Only the path and query come from the client. Redirects are returned to the client without a second fetch. The Worker entry point and tests remain checked.
 - `apps/web`, `apps/mobile`, and `packages/api-client`. SSRF is a server-side risk, and browser and native code only call our own API, under the web app's Content Security Policy.
 
 ## Infrastructure SDKs
