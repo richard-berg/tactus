@@ -51,6 +51,7 @@ import {
   type ProblemSlug,
 } from './problems.ts';
 import { registerOrgs } from './routes/orgs.ts';
+import { registerSchedule } from './routes/schedule.ts';
 import { registerPeople } from './routes/people.ts';
 import { registerReports } from './routes/reports.ts';
 import { registerPreRehearsal } from './routes/pre-rehearsal.ts';
@@ -182,6 +183,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   registerPasskeys(app, auth, authLimit);
   registerOrgs(app);
   registerPeople(app);
+  registerSchedule(app);
   registerEvaluation(app);
   registerReports(app, deps.reports ?? productReports());
   registerPreRehearsal(app);

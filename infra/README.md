@@ -136,6 +136,8 @@ Use Linux, Node from `.nvmrc` and the OpenTofu version in `.opentofu-version`. R
 
 Run `pnpm exec vitest run scripts/infra-` for the inventory, source policy, workflow and command tests. The deployment tests use Bash and jq with synthetic metadata and fake curl and OpenTofu executables. They need no cloud access.
 
+The source policy checks each deployment root’s GCS bucket against its project ID in `environments.json` and requires the exact prefix in the layout table. The operator’s first initialization uses these settings directly. Keep `bucket` and `prefix` as the only backend arguments. Review new roots and any change to the state locations alongside the Plan grants and deployment checks.
+
 Use the repository checker for bootstrap mocks. It runs the plans in a temporary copy, substituting the recorded project number into each static root mock when available. The checked-in tests use a synthetic fallback before bootstrap. The source inventory and deployment inputs stay unchanged.
 
 Every root and module has a lock. For an approved update, follow the seven-day release delay, verify publisher signatures and regenerate each affected lock from the registry, for example
@@ -223,4 +225,4 @@ Staging applies its saved plan after all three plans succeed. The production job
 
 Inventory the existing zone and records first. Require import of `module.zone.cloudflare_zone.this` using the reviewed zone ID. Stop if the plan would create, replace or delete the zone, or conflict with existing DNS records. Reconcile existing resources by reviewed imports where needed.
 
-Strict origin TLS, HTTPS redirects and rewrites, TLS 1.2 minimum and TLS 1.3 cover the zone. #25's HSTS `includeSubDomains` commits all subdomains to HTTPS. Confirm DNSSEC delegation at the registrar, the `ad` flag with a validating resolver and all three CAA issuers. Verify the apex null MX, SPF denial and strict DMARC rejection. SES uses separate sending subdomains and requires no apex change. After approval and rollout, require a second plan with no changes.
+Strict origin TLS, HTTPS redirects and rewrites, TLS 1.2 minimum and TLS 1.3 cover the zone. #25's HSTS `includeSubDomains` commits all subdomains to HTTPS. Confirm DNSSEC delegation at the registrar, the `ad` flag with a validating resolver and all three CAA issuers. Verify the apex null MX, SPF denial and strict DMARC rejection. SES uses separate sending subdomains and requires no apex change. #155 owns any changes to the apex mail records. After approval and rollout, require a second plan with no changes.
