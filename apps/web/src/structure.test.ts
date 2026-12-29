@@ -26,7 +26,7 @@ async function sources(): Promise<{ file: string; text: string }[]> {
 }
 
 const STATEFUL =
-  /new\s+(SystemClock|QueryClient)\b|\b(createApiClient|createRouter)\s*(<[^()]*>)?\(/;
+  /new\s+(SystemClock|QueryClient)\b|\b(createApiClient|createRouter|(?<!function )(?:createTimeTravelState|timeTravelMiddleware))\s*(<[^()]*>)?\(/;
 
 /** Files other than the composition root that create one of its singletons, at any depth. */
 function statefulFiles(files: { file: string; text: string }[]): string[] {
@@ -65,6 +65,8 @@ describe('module-level state', () => {
     'export default new QueryClient();',
     'export const api = createApiClient({ baseUrl });',
     'const router = createRouter({ routeTree });',
+    'const state = createTimeTravelState(storage);',
+    'api.use(timeTravelMiddleware(state));',
   ])('the check sees %s', (text) => {
     expect(statefulFiles([{ file: 'x.ts', text }])).toEqual(['x.ts']);
   });

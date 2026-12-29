@@ -43,6 +43,18 @@ Import the shell hooks from `src/org/index.ts`. They throw outside the organizat
 
 Every organization query uses `queryKey: orgQueryKey(orgId, ...parts)`. This starts with `['org', orgId]`, so a switch can safely keep another organization's data in memory without reusing it (ADR-006). A source test permits just three global keys, `['session']`, `['me', 'orgs']` and `['health']`. Sign-out clears the entire cache.
 
+## Time travel
+
+Organization admins open [As of…](../../docs/screenshots/time-travel/picker.png) from any organization screen. The picker interprets the date and time in the organization’s zone. It previews the viewer’s time when that zone differs. The [read-only banner](../../docs/screenshots/time-travel/banner.png) shows the server-confirmed instant. Change selects another time and Exit returns to live data.
+
+Each tab keeps only a UTC instant per organization in `sessionStorage['tactus.asOf.<orgId>']`, using the API’s canonical echo format. Reloading restores it. Blocked storage limits it to the current page. A successful sign-in, sign-out, session expiry or detected account change clears the selections.
+
+The shared client adds `Tactus-As-Of` in RFC 3339 form to organization requests. Every transition cancels and removes queries under `orgQueryKey(orgId)` and remounts the membership and page observers. The middleware rejects late replies from a previous selection, even after returning to the same instant. A missing or mismatched echo on a successful response blocks its data. A forbidden response or a validation error at `/headers/tactus-as-of` clears the selection and displays a localized notice.
+
+Only replay is exempt because it carries its own instant in the command body. Add an exemption to `TIME_TRAVEL_EXEMPT` in `src/time-travel/middleware.ts` only for an explicitly approved API contract that requires an independent instant. Use the lowercase HTTP method and exact OpenAPI path template, and test the header and echo behavior. An exemption never authorizes a write.
+
+Import the hooks and controls from `src/time-travel/index.ts`. Use `useAsOfClock()` to render data relative to now. Keep session expiry, timers and picker limits on the wall clock from `useClock()`. Every command control must use `useReadOnly()` and every command button must use `CommandButton`, which disables the action and explains why. The API still checks permissions at wall time and rejects writes during time travel.
+
 ## Adding a screen
 
 1. Write the page in `src/routes/`. Use `<PageHeading org={useOrg().name} />` to focus the heading and set the localized browser title. Define request options with `queryOptions()` like `src/org/queries.ts`.

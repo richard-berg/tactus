@@ -9,6 +9,7 @@ import { useApi } from '../app/context.ts';
 import type { ApiClient } from '../app/health.ts';
 import { refreshOrgAccess } from '../org/queries.ts';
 import { rememberOrg } from '../org/storage.ts';
+import type { TimeTravelState } from '../time-travel/state.ts';
 import { safeNext } from './input.ts';
 
 export class SessionChanged extends Error {
@@ -62,10 +63,14 @@ export function createSignInState() {
   };
 }
 
-export interface RouterContext {
+interface SessionContext {
   api: ApiClient;
   queryClient: QueryClient;
   signIn: ReturnType<typeof createSignInState>;
+}
+
+export interface RouterContext extends SessionContext {
+  timeTravel: TimeTravelState;
 }
 
 export async function requireSession({
@@ -90,7 +95,7 @@ export async function requireSession({
 // refresh on focus. Otherwise the new membership could arrive before the
 // session probe and be displayed next to data belonging to the old account.
 export function createViewerCheck(
-  { api, queryClient }: RouterContext,
+  { api, queryClient }: SessionContext,
   onFocus: () => void,
 ) {
   let latest = 0;
@@ -123,7 +128,7 @@ export function createViewerCheck(
 }
 
 export function watchSession(
-  { api, queryClient }: RouterContext,
+  { api, queryClient }: SessionContext,
   onExpired: () => void,
 ) {
   api.use({

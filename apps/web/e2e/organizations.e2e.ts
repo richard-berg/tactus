@@ -166,6 +166,8 @@ test('keyboard menus, skip link and responsive navigation', async ({
       await expect(trigger).toBeFocused();
     }
   }
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'As of…' })).toBeFocused();
   const menu = page.getByRole('button', { name: 'Menu' });
   const link = page.getByRole('link', { name: 'Overview' });
   const mobile = (page.viewportSize()?.width ?? 0) < 1024;
