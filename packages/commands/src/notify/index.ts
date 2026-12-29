@@ -1,4 +1,18 @@
 import {
+  createReportScheduleCommand,
+  updateReportScheduleCommand,
+  deleteReportScheduleCommand,
+} from './report-schedule.ts';
+import {
+  runReportScheduleCommand,
+  recordReportFailureCommand,
+  skipReportOccurrencesCommand,
+} from './report-run.ts';
+import { fanOutTicksCommand } from './tick.ts';
+export * from './report-schedule.ts';
+export * from './report-run.ts';
+export * from './tick.ts';
+import {
   createMessageTemplateCommand,
   updateMessageTemplateCommand,
   deleteMessageTemplateCommand,
@@ -11,6 +25,13 @@ export * from './message-template.ts';
 export * from './delivery.ts';
 
 export const notifyCommands = [
+  createReportScheduleCommand,
+  updateReportScheduleCommand,
+  deleteReportScheduleCommand,
+  runReportScheduleCommand,
+  recordReportFailureCommand,
+  skipReportOccurrencesCommand,
+  fanOutTicksCommand,
   sendNotificationDeliveryCommand,
   failNotificationDeliveryCommand,
   createMessageTemplateCommand,

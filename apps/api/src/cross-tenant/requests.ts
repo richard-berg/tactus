@@ -11,7 +11,22 @@ export const REQUEST_BUILDERS: Readonly<
   Record<string, RequestBuilder<keyof typeof schema>>
 > = {
   listPeople: () => ({ query: { limit: '5' } }),
+  createReportSchedule: (ids) => ({
+    body: reportBody(ids('position'), 'Second'),
+  }),
+  updateReportSchedule: (ids) => ({
+    body: reportBody(ids('position'), 'Changed'),
+  }),
   addMailAllowlistEntry: () => ({
     body: { address: 'cross-tenant@example.test' },
   }),
 };
+
+export function reportBody(positionId: string, name: string) {
+  return {
+    name,
+    kind: 'rsvp_list',
+    cadence: { weekdays: [2], time: '07:30' },
+    recipients: [{ kind: 'position', positionId }],
+  };
+}

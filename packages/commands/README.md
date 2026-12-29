@@ -393,6 +393,8 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 
 ## Notifications
 
+`report_schedule.create`, `.update` and `.delete` require admin write access. Pass the registry in `runCommand` options for validation. The `notify.tick` cron alone may run `notify.fan_out_ticks`. Its per-org jobs may run `report_schedule.run`, `.record_failure` and `.skip`. Skips advance the missed-occurrence watermark once per outage. See [report schedules](../notify/README.md#report-schedules).
+
 `message_template.create`, `message_template.update` and `message_template.delete`
 require org-wide `comms:write`. Create and update compile the full source against
 the current catalog and reject `invalid_template` with issue locations or

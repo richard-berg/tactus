@@ -14,10 +14,13 @@ import {
   MailConfigError,
   MailSendError,
 } from '@tactus/mail';
+import { AppOrigin } from '@tactus/domain';
+import { z } from 'zod';
 
 async function main(): Promise<void> {
   // Finish instrumentation before loading Graphile and the job registry.
   const { cronHandlers, taskHandlers } = await import('@tactus/commands');
+  const { productReports } = await import('./reports.ts');
   const { runWorker } = await import('./run-worker.ts');
   const clock = new SystemClock();
   const log = createAppLogger(process.env, {
@@ -51,7 +54,15 @@ async function main(): Promise<void> {
     createOrgMailer({ provider: getProvider, logger: log }),
   );
   try {
+    const config = z
+      .object({ appOrigin: AppOrigin, mailDomain: z.hostname() })
+      .safeParse({
+        appOrigin: process.env['TACTUS_APP_ORIGIN'],
+        mailDomain: process.env['TACTUS_NOTIFY_MAIL_DOMAIN'],
+      });
     process.exitCode = await runWorker({
+      reports: productReports(),
+      ...(config.success && { notifyConfig: config.data }),
       sendNotification,
       env: process.env,
       args: process.argv.slice(2),

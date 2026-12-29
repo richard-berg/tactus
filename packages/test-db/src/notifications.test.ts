@@ -19,6 +19,8 @@ import {
 } from './fixtures/index.ts';
 import {
   CHANNELS,
+  REPORT_OUTCOMES,
+  REPORT_ERROR_KINDS,
   DELIVERY_STATUSES,
   DELIVERY_ERROR_KINDS,
   MAIL_ERROR_CODES,
@@ -50,6 +52,8 @@ dbTest(
 
 dbTest('notification CHECK lists exactly match the domain', async ({ db }) => {
   for (const [name, values] of [
+    ['report_run_outcome_check', REPORT_OUTCOMES],
+    ['report_run_error_kind_check', REPORT_ERROR_KINDS],
     ['notification_category_check', NOTIFICATION_CATEGORIES],
     ['notification_origin_check', NOTIFICATION_ORIGINS],
     ['notification_subject_type_check', NOTIFICATION_SUBJECTS],
@@ -133,29 +137,25 @@ dbTest(
     const captureId = id();
     await asTenant(app, ORG_B, async () => {
       expect(await db.select().from(n)).toEqual([]);
-      await db
-        .insert(n)
-        .values({
-          ...row,
-          orgId: ORG_B,
-          id: foreignId,
-          recipientOrgPersonId: ORG_B_PEOPLE[0]?.id ?? '',
-        });
-      await db
-        .insert(schema.capturedMail)
-        .values({
-          orgId: ORG_B,
-          id: captureId,
-          origin: 'report',
-          reason: 'not_allowlisted',
-          intendedRecipients: ['blocked@example.org'],
-          fromHeader: 'notify@example.org',
-          replyTo: [],
-          subject: 'Report',
-          textBody: 'Tasks',
-          headers: {},
-          capturedAt: SYNTHETIC_NOW,
-        });
+      await db.insert(n).values({
+        ...row,
+        orgId: ORG_B,
+        id: foreignId,
+        recipientOrgPersonId: ORG_B_PEOPLE[0]?.id ?? '',
+      });
+      await db.insert(schema.capturedMail).values({
+        orgId: ORG_B,
+        id: captureId,
+        origin: 'report',
+        reason: 'not_allowlisted',
+        intendedRecipients: ['blocked@example.org'],
+        fromHeader: 'notify@example.org',
+        replyTo: [],
+        subject: 'Report',
+        textBody: 'Tasks',
+        headers: {},
+        capturedAt: SYNTHETIC_NOW,
+      });
     });
     for (const patch of [
       { channel: 'other' },

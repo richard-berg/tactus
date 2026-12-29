@@ -20,3 +20,4 @@ export * from './structure.ts';
 export * from './taxonomy.ts';
 export * from './mail.ts';
 export * from './tasks.ts';
+export * from './scheduling.ts';

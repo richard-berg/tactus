@@ -720,6 +720,8 @@ The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign k
 
 ## Notifications
 
+`report_schedule` (#139) stores directory-class cadence, audience expressions, positions and parameters. A revision binds queued mail to its schedule. `report_run` records one outcome per tenant, schedule and instant, including an access warning count. Both are audited tenant tables and purged on wipe.
+
 `message_template` (#67) holds org-authored Liquid source, its trigger kind
 and catalog version, and the last update instant. Names are unique within an
 org. All columns are directory data. Merge data exists only at render time.

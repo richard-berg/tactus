@@ -666,6 +666,27 @@
       "when": 1798517147084,
       "tag": "0094_attendance_scoring_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798518783413,
+      "tag": "0095_report_schedules",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798518802634,
+      "tag": "0096_report_schedule_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1798518809754,
+      "tag": "0097_report_run_rls_audit",
+      "breakpoints": true
     }
   ]
 }

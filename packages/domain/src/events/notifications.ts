@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { REPORT_OUTCOMES } from '../scheduling.ts';
+import { directoryText } from './payload.ts';
 import { NOTIFICATION_ORIGINS, TEMPLATE_KINDS } from '../notifications.ts';
 import { defineEvent } from './define.ts';
 
@@ -26,9 +28,36 @@ export const notificationDeliveryFinished = defineEvent(
     status: z.enum(['sent', 'captured', 'failed']),
   },
 );
+const scheduleId = z.uuid();
+export const reportScheduleCreated = defineEvent('report_schedule.created', {
+  scheduleId,
+  kind: directoryText(),
+});
+export const reportScheduleChanged = defineEvent('report_schedule.changed', {
+  scheduleId,
+});
+export const reportScheduleDeleted = defineEvent('report_schedule.deleted', {
+  scheduleId,
+});
+export const reportScheduleSkipped = defineEvent('report_schedule.skipped', {
+  scheduleId,
+  skipped: z.int().positive(),
+});
+export const reportRunCompleted = defineEvent('report_run.completed', {
+  scheduleId,
+  runId: z.uuid(),
+  firesAt: z.iso.datetime(),
+  outcome: z.enum(REPORT_OUTCOMES),
+  recipientCount: z.int().nonnegative(),
+});
 export const notificationEvents = [
   notificationsCommitted,
   notificationDeliveryFinished,
+  reportScheduleCreated,
+  reportScheduleChanged,
+  reportScheduleDeleted,
+  reportScheduleSkipped,
+  reportRunCompleted,
   messageTemplateCreated,
   messageTemplateChanged,
   messageTemplateDeleted,

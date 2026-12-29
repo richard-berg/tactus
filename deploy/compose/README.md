@@ -35,6 +35,15 @@ inspection output.
 | `TACTUS_S3_ACCESS_KEY_ID`, `TACTUS_S3_SECRET_ACCESS_KEY` | `GK` followed by 24 lowercase hex characters and an independent 64-character lowercase hex secret. Only Garage initialization uses this pair. |
 | `TACTUS_BOOTSTRAP_EMAILS` | Optional worker input. Leave empty or supply synthetic addresses only. |
 | `TACTUS_AUTH_MAIL_FROM`, `TACTUS_MAIL_FROM_DOMAINS` | Default to `Tactus <login@mail.example.test>` and `mail.example.test`. |
+| `TACTUS_NOTIFY_MAIL_DOMAIN` | The worker defaults to `mail.example.test`. |
+
+Compose sets `TACTUS_APP_ORIGIN` for both the API and worker from the local HTTP port.
+The worker sends notifications from `notify@<org-slug>.<TACTUS_NOTIFY_MAIL_DOMAIN>`.
+`TACTUS_MAIL_FROM_DOMAINS` permits each listed domain and its subdomains.
+The default covers `org-a.mail.example.test`. To restrict notifications to
+that synthetic org, use a separate base such as `notify.example.test` and
+list `mail.example.test,org-a.notify.example.test` to retain the login sender.
+The org mail gate still applies.
 
 The generator reserves a 32-byte `TACTUS_SECRETS_KEY` for #47. Leave
 `TACTUS_SECRET_STORE` and `TACTUS_SECRETS_DIR` empty until then. The S3 endpoint, region and bucket

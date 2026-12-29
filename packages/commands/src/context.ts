@@ -1,3 +1,4 @@
+import type { ReportKindRegistry } from '@tactus/notify';
 import type { Clock, Temporal, TimeContext } from '@tactus/clock';
 import type { Actor } from '@tactus/db';
 import type { NotificationSender } from './notify/delivery.ts';
@@ -20,6 +21,8 @@ export interface HandlerContext extends Omit<
   /** A `FixedClock` at `now`, so `clock.now()` and `uuidv7(clock)` agree with `tactus.now`. */
   readonly clock: Clock;
   readonly now: Temporal.Instant;
+  /** Injected by the composition root. Never populated from request or queue input. */
+  readonly reports?: ReportKindRegistry;
   /** Only job runners inject this. Never populated from the job payload. */
   readonly job?: { attempt: number; sendNotification?: NotificationSender };
 }

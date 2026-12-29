@@ -1,3 +1,4 @@
+import type { ReportKindRegistry } from '@tactus/notify';
 import type { Permissions, CommandContext } from '@tactus/commands';
 import type { OrgStatus } from '@tactus/domain';
 import type { Clock, TimeContext } from '@tactus/clock';
@@ -58,6 +59,7 @@ export function commandContext(
 }
 
 export interface AppDeps {
+  readonly reports?: ReportKindRegistry;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly pool: { connect(): Promise<PoolClient> };

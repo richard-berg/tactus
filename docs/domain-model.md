@@ -536,6 +536,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 
 ## 10. Import, evaluation, and reports (ADR-024)
 
+**Built (2026-12-29, #139).** Each ReportSchedule names a registered kind, its parameters, a set of ISO weekdays and a local time in the org zone, one to ten audience or position recipients, an optional Reply-To position, and an active flag. Kind code decides whether to send. One `report_run` per scheduled instant records the result, recipient count, access exclusions and any fixed failure code. Changes invalidate pending plans. Deletion removes runs while retained notifications keep their origin ID.
+
 | Entity | Key fields |
 |---|---|
 | **ImportSource** | connector (`choirgenius` / `monday`), `secret_ref` (a SecretStore reference, never the secret itself), last fetched |

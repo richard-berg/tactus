@@ -1,3 +1,6 @@
+import { timeContext } from '@tactus/clock';
+import { runCommand, createReportScheduleCommand } from '@tactus/commands';
+import { reportBody } from './requests.ts';
 import {
   generateOrg,
   seedSyntheticOrgs,
@@ -6,18 +9,26 @@ import {
   type SyntheticTableKey,
 } from '@tactus/synthetic';
 import { dbTest, type FreshDb } from '@tactus/test-db';
-import { ORG_A, ORG_B, SYNTHETIC_NOW, withNow } from '@tactus/test-db/fixtures';
+import {
+  ORG_A,
+  ORG_B,
+  SYNTHETIC_NOW,
+  SYNTHETIC_REQUEST_ID,
+  withNow,
+} from '@tactus/test-db/fixtures';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import { setup, setupWithDb } from '../fixtures/app.ts';
 import { signedIn } from '../fixtures/cross-tenant.ts';
 import { openApiDocument, specOperations } from '../openapi.ts';
 import { crossTenantCases, registry, runCase, type Tenant } from './harness.ts';
 
-function tenant({ orgId, rows }: SeededOrg): Tenant {
+function tenant({ orgId, rows }: SeededOrg, scheduleId: string): Tenant {
   const org = rows.org[0];
   if (!org) throw new Error('Missing synthetic org');
   const tokens = new Set([orgId, org.name, org.slug]);
   const ids = new Map<string, string>();
+  ids.set('reportSchedule', scheduleId);
+  tokens.add(scheduleId);
   for (const [table, records] of Object.entries(rows)) {
     for (const row of records) {
       for (const [key, value] of Object.entries(row)) {
@@ -59,10 +70,32 @@ async function seed(freshDb: FreshDb) {
       [admin.personId],
     ),
   );
+  async function scheduled(org: SeededOrg) {
+    const person = org.rows.orgPerson.find(
+      (row) => row.id === org.handles.admin,
+    );
+    const position = org.rows.position[0];
+    if (!person?.personId || !position)
+      throw new Error('Missing report fixture');
+    const row = await runCommand(
+      fixture.pool,
+      {
+        ...timeContext(fixture.clock, null),
+        orgId: org.orgId,
+        actor: { kind: 'person', id: person.personId },
+        requestId: SYNTHETIC_REQUEST_ID,
+        source: 'admin',
+      },
+      createReportScheduleCommand,
+      reportBody(position.id, 'Scheduled'),
+      { reports: fixture.deps.reports },
+    );
+    return tenant(org, row.id);
+  }
   const env = {
     ...(await signedIn(fixture, admin.personId, db)),
-    a: tenant(a),
-    b: tenant(b),
+    a: await scheduled(a),
+    b: await scheduled(b),
     sensitivePrefix: SYNTHETIC_SENSITIVE_PREFIX,
   };
   return { app: fixture.app, env };
@@ -79,7 +112,7 @@ const operations = [...specOperations(doc)];
 const cases = crossTenantCases(doc, {
   ...registry,
   resources: registry.resources satisfies Readonly<
-    Record<string, SyntheticTableKey>
+    Record<string, SyntheticTableKey | 'reportSchedule'>
   >,
 });
 const suites = new Set<string>();

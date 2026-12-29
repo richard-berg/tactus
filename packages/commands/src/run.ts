@@ -75,6 +75,7 @@ export async function runCommand<I, O, E extends { type: string }>(
   options: {
     events?: z.ZodType<E>;
     job?: NonNullable<HandlerContext['job']>;
+    reports?: NonNullable<HandlerContext['reports']>;
   } = {},
 ): Promise<O> {
   // 1. Invariant 16: before parsing, connecting, or reading the clock.
@@ -111,6 +112,7 @@ export async function runCommand<I, O, E extends { type: string }>(
     orgId: ctx.orgId,
     source: ctx.source,
     ...(options.job && { job: options.job }),
+    ...(options.reports && { reports: options.reports }),
     clock: new FixedClock(now),
     now,
   };

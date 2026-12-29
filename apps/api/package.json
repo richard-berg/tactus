@@ -24,6 +24,7 @@
     "@tactus/domain": "workspace:*",
     "@tactus/http-guard": "workspace:*",
     "@tactus/mail": "workspace:*",
+    "@tactus/notify": "workspace:*",
     "@tactus/observability": "workspace:*",
     "better-auth": "^1.7.31",
     "drizzle-orm": "^0.45.4",

@@ -237,7 +237,7 @@ describe('--once', () => {
   );
 
   dbTest(
-    'without provider settings the worker captures blocked mail and fails only the allowed send',
+    'without provider settings the worker captures a blocked reminder, fails the allowed send and rejects an unverifiable report',
     async ({ freshDb }) => {
       const client = await freshDb.migrator();
       await seedOrgs(client);
@@ -245,8 +245,14 @@ describe('--once', () => {
       const clock = new FixedClock(SYNTHETIC_NOW);
       const blocked = 'member@example.org';
       const allowed = 'operator@example.org';
-      const runId = uuidv7(clock);
-      const originId = uuidv7(clock);
+      const unverified = 'unverified@example.org';
+      // The reminders exercise the provider gate. A report without a schedule
+      // and run must be rejected before it can even be captured.
+      const deliveries = [
+        { address: blocked, origin: 'reminder' },
+        { address: allowed, origin: 'reminder' },
+        { address: unverified, origin: 'report' },
+      ] as const;
       await asTenant(client, ORG_A, async () => {
         const db = drizzle({ client });
         await db.insert(schema.mailAllowlistEntry).values({
@@ -255,7 +261,7 @@ describe('--once', () => {
           address: allowed,
           createdAt: SYNTHETIC_NOW,
         });
-        for (const [index, address] of [blocked, allowed].entries()) {
+        for (const [index, { address, origin }] of deliveries.entries()) {
           const recipient = ORG_A_PEOPLE[index];
           if (!recipient) throw new Error('Missing synthetic recipient');
           const notificationId = uuidv7(clock);
@@ -264,19 +270,19 @@ describe('--once', () => {
             orgId: ORG_A,
             id: notificationId,
             recipientOrgPersonId: recipient.id,
-            category: 'admin_reports',
+            category: origin === 'report' ? 'admin_reports' : 'reminders',
             urgency: 'normal',
-            origin: 'report',
-            originId,
-            runId,
-            payload: { title: 'Synthetic report', summary: 'Ready' },
+            origin,
+            originId: uuidv7(clock),
+            runId: uuidv7(clock),
+            payload: { title: 'Synthetic notification', summary: 'Ready' },
             email: {
               origin: { kind: 'org', orgId: ORG_A },
               stream: 'transactional',
               from: { address: 'notify@org-a.example.org' },
               to: [{ address }],
-              subject: 'Synthetic report',
-              text: 'The report is ready.',
+              subject: 'Synthetic notification',
+              text: 'The notification is ready.',
             },
             createdAt: SYNTHETIC_NOW,
           });
@@ -306,8 +312,9 @@ describe('--once', () => {
       expect(code).toBe(0);
       expect(output).not.toContain(blocked);
       expect(output).not.toContain(allowed);
+      expect(output).not.toContain(unverified);
       const attempts = records(output).filter((row) => row['deliveryId']);
-      expect(attempts).toHaveLength(2);
+      expect(attempts).toHaveLength(3);
       expect(attempts).toContainEqual(
         expect.objectContaining({
           level: 'info',
@@ -320,6 +327,13 @@ describe('--once', () => {
           level: 'warn',
           orgId: ORG_A,
           errorCode: 'config',
+        }),
+      );
+      expect(attempts).toContainEqual(
+        expect.objectContaining({
+          level: 'info',
+          orgId: ORG_A,
+          status: 'failed',
         }),
       );
       const { rows } = await asTenant(client, ORG_A, () =>
@@ -343,6 +357,13 @@ describe('--once', () => {
           status: 'failed',
           error_kind: 'provider_rejected',
           error_code: 'config',
+          attempts: 1,
+          intended_recipients: null,
+        },
+        {
+          status: 'failed',
+          error_kind: 'gate_error',
+          error_code: null,
           attempts: 1,
           intended_recipients: null,
         },

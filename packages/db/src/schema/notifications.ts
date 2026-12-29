@@ -1,4 +1,8 @@
 import type {
+  WeeklyCadence,
+  ReportRecipient,
+  ReportOutcome,
+  ReportErrorKind,
   Channel,
   DeliveryErrorKind,
   DeliveryStatus,
@@ -12,7 +16,14 @@ import type {
   Urgency,
 } from '@tactus/domain';
 import { sql } from 'drizzle-orm';
-import { check, integer, jsonb, text, uuid } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  check,
+  integer,
+  jsonb,
+  text,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import {
   dataClass,
   tenantForeignKey,
@@ -24,6 +35,7 @@ import { instant } from '../temporal.ts';
 
 import { capturedMail } from './evaluation.ts';
 import { orgPerson } from './people.ts';
+import { position } from './taxonomy.ts';
 
 // Only org-authored Markdown templates. Recipient data is applied at render time.
 export const messageTemplate = tenantTable(
@@ -198,5 +210,97 @@ export const notificationDelivery = tenantTable(
       sql`${t.errorCode} in ('invalid_message','rejected','throttled','unavailable','auth_failed','config')`,
     ),
     check('notification_delivery_attempts_check', sql`${t.attempts} >= 0`),
+  ],
+);
+
+// A revision binds a plan (including queued mail) to the exact access policy and
+// parameters it was created with. Edits cannot silently retarget that plan.
+export const reportSchedule = tenantTable(
+  'report_schedule',
+  {
+    name: dataClass('directory', text('name').notNull()),
+    kind: dataClass('directory', text('kind').notNull()),
+    cadence: dataClass(
+      'directory',
+      jsonb('cadence').$type<WeeklyCadence>().notNull(),
+    ),
+    recipients: dataClass(
+      'directory',
+      jsonb('recipients').$type<ReportRecipient[]>().notNull(),
+    ),
+    replyToPositionId: dataClass('directory', uuid('reply_to_position_id')),
+    parameters: dataClass(
+      'directory',
+      jsonb('parameters').$type<Record<string, unknown>>().notNull(),
+    ),
+    active: dataClass('directory', boolean('active').notNull().default(true)),
+    revision: dataClass('directory', uuid('revision').notNull()),
+    updatedAt: dataClass('directory', instant('updated_at').notNull()),
+    skippedThrough: dataClass('directory', instant('skipped_through')),
+  },
+  (t) => [
+    tenantUniqueIndex(t, 'report_schedule_name_uq').on(t.name),
+    tenantForeignKey(t, {
+      columns: [t.replyToPositionId],
+      foreignTable: position,
+    }),
+    check(
+      'report_schedule_name_check',
+      sql`char_length(${t.name}) between 1 and 120`,
+    ),
+    check(
+      'report_schedule_recipients_check',
+      sql`jsonb_array_length(${t.recipients}) between 1 and 10`,
+    ),
+  ],
+);
+
+export const reportRun = tenantTable(
+  'report_run',
+  {
+    scheduleId: dataClass('directory', uuid('schedule_id').notNull()),
+    revision: dataClass('directory', uuid('revision').notNull()),
+    firesAt: dataClass('directory', instant('fires_at').notNull()),
+    outcome: dataClass(
+      'directory',
+      text('outcome').$type<ReportOutcome>().notNull(),
+    ),
+    recipientCount: dataClass(
+      'directory',
+      integer('recipient_count').notNull(),
+    ),
+    excludedCount: dataClass(
+      'directory',
+      integer('excluded_count').notNull().default(0),
+    ),
+    errorKind: dataClass(
+      'directory',
+      text('error_kind').$type<ReportErrorKind>(),
+    ),
+    committedAt: dataClass('directory', instant('committed_at').notNull()),
+  },
+  (t) => [
+    tenantForeignKey(t, {
+      columns: [t.scheduleId],
+      foreignTable: reportSchedule,
+    }),
+    tenantUniqueIndex(t, 'report_run_uq').on(t.scheduleId, t.firesAt),
+    // REPORT_OUTCOMES and REPORT_ERROR_KINDS.
+    check(
+      'report_run_outcome_check',
+      sql`${t.outcome} in ('sent','nothing_to_send','failed')`,
+    ),
+    check(
+      'report_run_error_kind_check',
+      sql`${t.errorKind} in ('plan_error','invalid_parameters','unknown_kind')`,
+    ),
+    check(
+      'report_run_error_check',
+      sql`(${t.outcome}='failed') = (${t.errorKind} is not null)`,
+    ),
+    check(
+      'report_run_count_check',
+      sql`${t.recipientCount} >= 0 and ${t.excludedCount} >= 0`,
+    ),
   ],
 );

@@ -2,11 +2,20 @@
 // src/ has one handler here.
 import { refreshAllCron, refreshOrgHandler } from '../audience/refresh.ts';
 import { deliverEmailHandler } from '../notify/delivery.ts';
+import {
+  notifyTick,
+  createTick,
+  reportScheduleFinder,
+} from '../notify/tick.ts';
 import type { CronHandler, TaskHandler } from './define.ts';
 
 export const taskHandlers: readonly TaskHandler[] = [
   refreshOrgHandler,
   deliverEmailHandler,
+  createTick([reportScheduleFinder]).orgTick,
 ];
 
-export const cronHandlers: readonly CronHandler[] = [refreshAllCron];
+export const cronHandlers: readonly CronHandler[] = [
+  refreshAllCron,
+  notifyTick,
+];

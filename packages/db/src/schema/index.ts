@@ -20,6 +20,8 @@ export {
   messageTemplate,
   notification,
   notificationDelivery,
+  reportSchedule,
+  reportRun,
 } from './notifications.ts';
 export {
   org,

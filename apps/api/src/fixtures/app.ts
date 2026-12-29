@@ -2,6 +2,7 @@
 // Never mounted in the production app or the committed spec.
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import {
+  reportPermissions,
   CommandConflictError,
   CommandForbidden,
   CommandInputError,
@@ -11,6 +12,8 @@ import {
   CommandWithoutEventError,
   TimeTravelActiveError,
 } from '@tactus/commands';
+import { createReportKindRegistry } from '@tactus/notify';
+import { rsvpListReportKind } from '@tactus/notify/testing';
 import { FixedClock, Temporal } from '@tactus/clock';
 import { createLogger, redactionPolicy } from '@tactus/observability';
 import { captureLogs } from '@tactus/observability/testing';
@@ -50,6 +53,7 @@ function buildFixture(
   });
 
   const deps = {
+    reports: createReportKindRegistry([rsvpListReportKind], reportPermissions),
     clock,
     logger,
     pool,

@@ -155,6 +155,17 @@ test('every product command has its expected capability and target or an explici
     });
   for (const [type, [authorize]] of Object.entries(participationCases))
     expect(registered(type), type).toMatchObject({ authorize });
+  const reportSchedules = [
+    'report_schedule.create',
+    'report_schedule.update',
+    'report_schedule.delete',
+  ];
+  for (const type of reportSchedules)
+    expect(registered(type), type).toMatchObject({
+      authorize: administerOrg,
+      scope: 'org',
+      system: [],
+    });
   const templates = [
     'message_template.create',
     'message_template.update',
@@ -180,6 +191,10 @@ test('every product command has its expected capability and target or an explici
       system: [],
     });
   const systemOnly = {
+    'notify.fan_out_ticks': ['job.notify.tick'],
+    'report_schedule.run': ['job.notify.org_tick'],
+    'report_schedule.record_failure': ['job.notify.org_tick'],
+    'report_schedule.skip': ['job.notify.org_tick'],
     'notification_delivery.send': ['job.notify.deliver_email'],
     'notification_delivery.fail': ['job.notify.deliver_email'],
     'audience.refresh_all': ['job.audience.refresh_all'],
@@ -202,6 +217,7 @@ test('every product command has its expected capability and target or an explici
       ...Object.keys(participationCases),
       ...accountPolicies,
       ...templates,
+      ...reportSchedules,
       ...anonymousPlatform,
       ...Object.keys(systemOnly),
     ].sort(),

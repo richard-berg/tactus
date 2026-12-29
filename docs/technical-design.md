@@ -163,6 +163,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **API (interview, 2026-11-01):** the API addresses an org by its UUID, `/api/v1/orgs/{orgId}/…`. Slugs are for web URLs only.
 
 ## ADR-005 Jobs: graphile-worker (Postgres-backed)
+- **Built (2026-12-29, #139).** One notification cron fans out one tenant job per org per minute. The job runs the registered due-finders.
 - **Jobs are enqueued in the same transaction as the data change** that triggers them. "Update RSVP + enqueue reminder + write audit row + queue webhook" commits or rolls back as one unit. No outbox relay is needed.
 - Built-in cron runs reminder rules, digests, and reports.
 - **Production:** a dedicated, always-on worker process.
@@ -934,6 +935,8 @@ Entities are in [domain-model.md](domain-model.md) §3 and §12.
 - **Imports** bring in concrete events only; they don't try to detect series.
 
 ## ADR-026 Notification model (accepted 2026-10-11)
+
+**Built (2026-12-29, #139).** A notification tick catches up the last hour. Report planning runs read-only at the scheduled instant. Access uses the current wall clock at both planning and delivery.
 
 **Built (2026-12-29, #68).** Phase 0 records inbox items and delivers only email. There are no domain-event sources yet. Until position aliases ship, Reply-To lists up to five active holders. Preferences, one-click unsubscribe and open tracking (#88) must ship before any org goes live. Both `org.go_live` and delivery use `liveMailReadiness()`. A live org can currently receive only account and security notifications. Every message still goes through the org mail gate.
 

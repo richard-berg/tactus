@@ -8,6 +8,7 @@ import { createMailProvider, platformOnly } from '@tactus/mail';
 import { redactionPolicy, type Logger } from '@tactus/observability';
 import { createSentryReporter } from '@tactus/observability/sentry';
 import { Pool } from 'pg';
+import { productReports } from './reports.ts';
 import { createApp } from './app.ts';
 import { ConfigError, parseAppConfig } from './config.ts';
 import { createAppLogger } from './logging.ts';
@@ -81,6 +82,7 @@ export async function startApi(
     });
 
     const app = createApp({
+      reports: productReports(),
       clock,
       logger,
       pool,

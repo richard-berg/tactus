@@ -16,8 +16,9 @@ import {
   CommandMisuseError,
   CommandRejected,
 } from '../errors.ts';
+import { orgTickTask } from '../notify/tick.ts';
 import type { NotificationSender } from '../notify/delivery.ts';
-import { runCommand } from '../run.ts';
+import { runCommand, withReadTransaction } from '../run.ts';
 import { systemActor } from '../system.ts';
 import {
   jobRegistryProblems,
@@ -78,6 +79,8 @@ const cronSchema = z.object({
 });
 
 export interface JobRunnerOptions {
+  reports?: NonNullable<JobContext['reports']>;
+  notifyConfig?: NonNullable<JobContext['notifyConfig']>;
   sendNotification?: NotificationSender;
   /** A `tactus_app` pool, for the commands jobs run. */
   pool: Pool;
@@ -123,8 +126,21 @@ export function createJobRunner(options: JobRunnerOptions) {
   ): JobContext {
     const { id: jobId, attempts, max_attempts } = helpers.job;
     const { orgId, requestId, source } = origin;
+    const read: NonNullable<JobContext['read']> = (instant, fn) => {
+      if (!orgId) throw new CommandMisuseError('scope_needs_org');
+      const ctx = {
+        ...timeContext(clock, { instant }),
+        orgId,
+        requestId,
+        actor: systemActor(`job.${task}`),
+      };
+      return withReadTransaction(pool, ctx, (tx) => fn(tx, ctx));
+    };
     return {
       ...origin,
+      ...(options.reports && { reports: options.reports }),
+      ...(options.notifyConfig && { notifyConfig: options.notifyConfig }),
+      ...(task === orgTickTask.name && { read }),
       task,
       jobId,
       attempt: attempts,
@@ -149,6 +165,7 @@ export function createJobRunner(options: JobRunnerOptions) {
           input,
           {
             ...(events && { events }),
+            ...(options.reports && { reports: options.reports }),
             ...(task === deliverEmailTask.name && {
               job: {
                 attempt: attempts,

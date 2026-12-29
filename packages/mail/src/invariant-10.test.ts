@@ -1,3 +1,4 @@
+import { setupReports } from './fixtures/reports.ts';
 import { schema, sensitiveColumns, uuidv7 } from '@tactus/db';
 import { TEMPLATE_KINDS } from '@tactus/domain';
 import { commitPlannedEmails } from '@tactus/notify';
@@ -334,6 +335,7 @@ dbTest(
   'invariant 10: notification email, stored inbox and delivery, capture, provider and logs omit sensitive columns',
   async ({ freshDb }) => {
     for (const orgId of [ORG_A, ORG_B]) {
+      const fixture = await setupNotifications(freshDb, orgId);
       const {
         plan,
         commit,
@@ -346,7 +348,7 @@ dbTest(
         captured,
         logs,
         workerLogs,
-      } = await setupNotifications(freshDb, orgId);
+      } = fixture;
       const db = drizzle({ client });
       const planted: string[] = [];
       const tables = [schema.orgPerson, schema.event, schema.production];
@@ -391,7 +393,25 @@ dbTest(
         orgId === ORG_B ? TEMPLATE_KINDS.length : 0,
       );
       expect(workerLogs.records()).toHaveLength(TEMPLATE_KINDS.length);
-      expect(logs.records()).toHaveLength(TEMPLATE_KINDS.length);
+      if (orgId === ORG_A) {
+        const reports = await setupReports(fixture);
+        await reports.create('Canary report');
+        const [payload] = await reports.tick();
+        await reports.execute('notify.org_tick', payload);
+        for (const job of await jobs())
+          await reports.execute(job.task_identifier, job.payload);
+        const runs = await reports.readRuns();
+        expect(runs).toMatchObject([{ outcome: 'sent', recipientCount: 1 }]);
+        const all = await captured(orgId);
+        expect(all).toHaveLength(TEMPLATE_KINDS.length + 1);
+        expectNoCanaries(
+          [runs, await read(), all, reports.capture.text(), logs.text()],
+          planted,
+        );
+      }
+      expect(logs.records()).toHaveLength(
+        TEMPLATE_KINDS.length + (orgId === ORG_A ? 1 : 0),
+      );
       expectNoCanaries(
         [
           rows,

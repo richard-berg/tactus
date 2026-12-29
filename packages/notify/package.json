@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./testing": {
+      "@tactus/source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
     ".": {
       "@tactus/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
@@ -17,6 +22,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tactus/audience": "workspace:*",
     "@tactus/clock": "workspace:*",
     "@tactus/db": "workspace:*",
     "@tactus/domain": "workspace:*",
@@ -24,7 +30,8 @@
     "drizzle-orm": "^0.45.4",
     "intl-messageformat": "^12.2.1",
     "liquidjs": "^10.31.1",
-    "markdown-it": "^15.2.0"
+    "markdown-it": "^15.2.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tactus/test-db": "workspace:*",
