@@ -31,6 +31,8 @@ export interface ExternalRefTarget {
   readonly createdInThisRun?: boolean;
   /** The binding was an alias of another key when first committed. */
   readonly createdAsAlias?: boolean;
+  /** This was the last committed primary key of the retained person. */
+  readonly personPrimary?: boolean;
 }
 
 export interface ExternalRefLookup {

@@ -1,7 +1,24 @@
 import type { InstantRange } from '@tactus/db';
-import type { ExternalKey } from '@tactus/domain';
+import { ExternalKey } from '@tactus/domain';
 import { fingerprint, type PlannedWrite } from '../framework/index.ts';
 import { identityKey } from '../identity/index.ts';
+
+/** Some source catalogs identify entries by unbounded text. Keep ordinary
+ * keys readable and reserve a separate type for digests, so even a literal
+ * digest-shaped label cannot collide with a shortened key. */
+export function catalogKey(
+  sourceId: string,
+  type: string,
+  label: string,
+): ExternalKey {
+  const key = { sourceId, type, id: label };
+  if (
+    ExternalKey.shape.id.safeParse(label).success &&
+    identityKey(key).length <= 2048
+  )
+    return key;
+  return { sourceId, type: type + '.digest', id: fingerprint(label) };
+}
 
 type Target =
   | {

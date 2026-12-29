@@ -728,6 +728,58 @@ describe('import uniqueness', () => {
   }
 
   dbTest(
+    'only a person key can be primary and the preference is unique within its tenant',
+    async ({ freshDb }) => {
+      const { app, a, b } = await seeded(freshDb);
+      await tenant(app, ORG_A, async (db) => {
+        const [original] = await db
+          .update(externalRef)
+          .set({ personPrimary: true })
+          .where(
+            and(eq(externalRef.orgId, ORG_A), eq(externalRef.id, a.ref.id)),
+          )
+          .returning({ primary: externalRef.personPrimary });
+        expect(original?.primary).toBe(true);
+      });
+      const extra = {
+        ...a.ref,
+        id: a.nextId(),
+        externalId: 'second',
+        personPrimary: true,
+      };
+      await expectViolation(
+        app,
+        ORG_A,
+        UNIQUE_VIOLATION,
+        (db) => db.insert(externalRef).values(extra),
+        'two preferred person keys',
+        'external_ref_person_primary_idx',
+      );
+      await expectViolation(
+        app,
+        ORG_A,
+        CHECK_VIOLATION,
+        (db) =>
+          db
+            .insert(externalRef)
+            .values({ ...extra, entityType: 'section', entityId: a.nextId() }),
+        'preferred non-person key',
+        'external_ref_person_primary_check',
+      );
+      await tenant(app, ORG_B, (db) => insertRows(db, b));
+      await tenant(app, ORG_B, (db) =>
+        db.insert(externalRef).values({
+          ...b.ref,
+          id: b.nextId(),
+          externalId: 'second',
+          entityId: a.ref.entityId,
+          personPrimary: true,
+        }),
+      );
+    },
+  );
+
+  dbTest(
     'external_ref is unique per org, source, external type, and external ID',
     async ({ freshDb }) => {
       const { app, a } = await seeded(freshDb);

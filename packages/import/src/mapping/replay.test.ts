@@ -753,3 +753,235 @@ dbTest(
     expect(counts.entities['group_membership']?.created).toBe(1);
   },
 );
+
+dbTest(
+  'a surviving alias keeps the approved assignment and previews every address through repeated wipes and the original key’s return',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const admin = required(ORG_A_PEOPLE[0]).id;
+    const ref = schema.externalRef;
+    const original = {
+      ...board,
+      boardId: '2',
+      name: 'Roster 2022-23',
+      seasonLabel: '2022-23',
+    };
+    const oldRow = { ...roster, boardId: original.boardId, itemId: '9' };
+    const base = {
+      orgId: ORG_A,
+      sourceId: f.mondayId,
+      externalType: 'monday.item',
+      entityType: 'org_person',
+      entityId: admin,
+    };
+    await asTenant(client, ORG_A, () =>
+      db.insert(ref).values([
+        {
+          ...base,
+          id: uuidv7(f.clock),
+          externalId: oldRow.itemId,
+          personPrimary: true,
+        },
+        {
+          ...base,
+          id: uuidv7(f.clock),
+          externalId: roster.itemId,
+          createdAsAlias: true,
+        },
+      ]),
+    );
+    const secondary = 'secondary@example.test';
+    const cg = {
+      ...account,
+      labels: [],
+      voicePart: 'Alto 1',
+      emails: [secondary, ...account.emails],
+      phones: ['555-0101'],
+    };
+    await accounts(f, [cg]);
+    await monday(f, [roster]);
+    const first = await f.map();
+    expect(first.counts.reviews['identity.email_match']?.defaulted).toBe(1);
+    expect(first.counts.reviews['people.emails']).toBeUndefined();
+    const choice = await item(f, 'structure.section_disagreement');
+    await f.review();
+    await f.save([{ reviewItemId: choice.id, value: 'choirgenius' }]);
+    const approved = await f.map();
+    const assignment = required(
+      approved.writes.find((w) => w.refs?.sectionId?.id === 'Alto 1'),
+    );
+    expect(assignment.refs?.orgPersonId?.id).toBe(roster.itemId);
+    await f.review();
+    await f.beginCommit();
+    let counts = await f.commit(approved);
+    expect((await f.map('job.import.commit')).reviewRevision).toBe(
+      approved.reviewRevision,
+    );
+
+    for (const returning of [false, true]) {
+      await f.nextRun(counts);
+      const retained = await asTenant(client, ORG_A, () =>
+        db
+          .select({
+            id: ref.id,
+            alias: ref.createdAsAlias,
+            primary: ref.personPrimary,
+            key: ref.externalId,
+          })
+          .from(ref)
+          .where(
+            and(
+              eq(ref.orgId, ORG_A),
+              eq(ref.entityType, 'org_person'),
+              eq(ref.entityId, admin),
+            ),
+          ),
+      );
+      expect(retained).toHaveLength(3);
+      expect(retained.filter((r) => r.primary)).toMatchObject([
+        { key: roster.itemId, alias: true },
+      ]);
+      await f.wipe({
+        org_person: [admin],
+        external_ref: retained.map((r) => r.id),
+      });
+      await accounts(f, [cg]);
+      await monday(
+        f,
+        returning ? [oldRow, roster] : [roster],
+        returning ? [original, board] : [board],
+      );
+      const replay = await f.map();
+      expect(replay.writes).toContainEqual(assignment);
+      expect(
+        replay.counts.reviews['structure.section_disagreement']?.decided,
+      ).toBe(1);
+      expect(replay.counts.reviews['identity.email_match']).toBeUndefined();
+      const preview = await item(f, 'people.emails');
+      expect(preview).toMatchObject({
+        blocking: false,
+        status: 'defaulted',
+        defaultValue: 'first',
+      });
+      expect(preview.proposal).toEqual({
+        displayName: roster.name,
+        emails: [...account.emails, secondary],
+      });
+      expect(
+        JSON.stringify([
+          preview.subjectKey,
+          preview.sortKey,
+          preview.defaultValue,
+        ]),
+      ).not.toContain('@');
+      expect(JSON.stringify(replay.writes)).not.toContain(secondary);
+      await f.review();
+      await expect(
+        f.save([{ reviewItemId: preview.id, value: 'first' }]),
+      ).rejects.toMatchObject({ code: 'invalid_value' });
+      await f.beginCommit();
+      counts = await f.commit(replay);
+    }
+    const decisions = await asTenant(client, ORG_A, () =>
+      db
+        .select()
+        .from(schema.importDecision)
+        .where(eq(schema.importDecision.orgId, ORG_A)),
+    );
+    expect(decisions).toHaveLength(1);
+    expect(JSON.stringify(decisions)).not.toContain('@');
+  },
+);
+
+dbTest(
+  'invalid group names require rename or drop and unbounded catalog labels can still be mapped and replayed',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb);
+    const label = 'x'.repeat(121);
+    const subgroup = 'y'.repeat(121);
+    const long = '漢'.repeat(300);
+    const max = 'z'.repeat(120);
+    const voice = 'v'.repeat(513);
+    await accounts(f, [
+      {
+        ...account,
+        labels: [label, max],
+        subgroups: [subgroup, long],
+        voicePart: voice,
+      },
+    ]);
+    const preview = await f.map();
+    expect(preview.counts.reviews['taxonomy.cg_label']).toMatchObject({
+      pending: 1,
+      defaulted: 1,
+    });
+    expect(preview.counts.reviews['taxonomy.cg_subgroup']?.pending).toBe(2);
+    const rename = await item(f, 'taxonomy.cg_label', label);
+    const drop = await item(f, 'taxonomy.cg_subgroup', subgroup);
+    const shorten = required(
+      (await f.items()).find((i) =>
+        i.subjectKey.includes('cg.subgroup.digest'),
+      ),
+    );
+    for (const [review, name] of [
+      [rename, label],
+      [drop, subgroup],
+      [shorten, long],
+    ] as const) {
+      expect(review).toMatchObject({
+        status: 'pending',
+        blocking: true,
+        proposal: { name, invalidName: true },
+        defaultValue: { action: 'drop' },
+      });
+    }
+    const part = await item(f, 'structure.voice_part');
+    expect(part.proposal).toMatchObject({ label: voice });
+    expect(part.subjectKey).toContain('cg.voice_part.digest/');
+    await expect(f.commit(preview)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    await f.review();
+    await expect(
+      f.save([
+        { reviewItemId: rename.id, value: { action: 'group', name: label } },
+      ]),
+    ).rejects.toMatchObject({ code: 'invalid_value' });
+    await f.save([
+      {
+        reviewItemId: rename.id,
+        value: { action: 'group', name: 'Volunteers' },
+      },
+      { reviewItemId: drop.id, value: { action: 'drop' } },
+      {
+        reviewItemId: shorten.id,
+        value: { action: 'group', name: 'Fundraisers' },
+      },
+      {
+        reviewItemId: part.id,
+        value: {
+          action: 'section',
+          name: 'Solo',
+          abbreviation: 'SO',
+          color: '#112233',
+        },
+      },
+    ]);
+    const approved = await f.map();
+    expect(
+      approved.writes
+        .filter((w) => w.op === 'group.upsert')
+        .map((w) => w.input),
+    ).toEqual([{ name: 'Volunteers' }, { name: max }, { name: 'Fundraisers' }]);
+    expect(approved.counts.reviews['taxonomy.cg_label']?.decided).toBe(1);
+    expect(approved.counts.reviews['taxonomy.cg_subgroup']?.decided).toBe(2);
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(approved);
+    expect(counts.entities['group_membership']?.created).toBe(3);
+    expect(counts.entities['section_assignment']?.created).toBe(1);
+    expect((await f.map('job.import.commit')).writes).toEqual(approved.writes);
+  },
+);

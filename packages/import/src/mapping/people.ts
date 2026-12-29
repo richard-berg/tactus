@@ -8,6 +8,7 @@ import {
   type ExternalKey,
   type MondayBoard,
 } from '@tactus/domain';
+import { z } from 'zod';
 import {
   defineStage,
   ImportError,
@@ -17,6 +18,7 @@ import {
 import {
   defineCandidateProvider,
   identityKey,
+  PersonCandidate,
   type IdentityCluster,
   type IdentityResult,
 } from '../identity/index.ts';
@@ -183,11 +185,20 @@ function profile({ accounts, roster, cluster }: MappedPerson): ProfileFields {
   return parsed.data;
 }
 
+// Already-linked accounts and continuous rosters can have no match review.
+// Restrict this supplemental, read-only item to the same personal fields.
+const emailPreview = {
+  kind: 'people.emails',
+  proposal: PersonCandidate.pick({ displayName: true, emails: true }),
+  value: z.literal('first'),
+  valueFor: () => z.never(),
+};
+
 export const peopleStage = defineStage({
   name: 'people',
   after: ['identity'],
   // Prepare the reviewed board dates once for both downstream stages.
-  kinds: [seasonStart, seasonReview],
+  kinds: [seasonStart, seasonReview, emailPreview],
   async run(input) {
     const identity = input.prior<IdentityResult>('identity');
     const people = new Map<string, MappedPerson>();
@@ -242,7 +253,24 @@ export const peopleStage = defineStage({
       mapped.bySeason = Map.groupBy(mapped.roster, (row) =>
         required(calendar.boardSeasons.get(row.boardId)),
       );
-      const { primaryKey, keys } = mapped.cluster;
+      const {
+        primaryKey,
+        keys,
+        clusterId,
+        emails,
+        displayName,
+        needsEmailPreview,
+      } = mapped.cluster;
+      if (needsEmailPreview) {
+        input.decide(emailPreview, {
+          subjectKey: clusterId,
+          subject: { displayName, emails },
+          proposal: { displayName, emails },
+          defaultValue: 'first',
+          blocking: false,
+          sortKey: clusterId,
+        });
+      }
       const aliases = keys.filter(
         (k) => identityKey(k) !== identityKey(primaryKey),
       );
