@@ -226,6 +226,7 @@ export async function importedRows(
       async function read(table: AnyTenantTable) {
         return await db.select().from(table).where(eq(table.orgId, orgId));
       }
+      const { importSource, externalRef, rsvp, attendance } = schema;
       const { rows: scores } = await db.execute<{
         person: string;
         production: string;
@@ -238,7 +239,23 @@ export async function importedRows(
       `);
       return {
         scores,
-        refs: await read(schema.externalRef),
+        // The shared calendar and ensemble use the first source in the
+        // mapping pass's ID order. Never read source configuration or secrets.
+        sources: await db
+          .select({ id: importSource.id, connector: importSource.connector })
+          .from(importSource)
+          .where(eq(importSource.orgId, orgId))
+          .orderBy(importSource.id),
+        refs: await db
+          .select({
+            sourceId: externalRef.sourceId,
+            externalType: externalRef.externalType,
+            externalId: externalRef.externalId,
+            entityType: externalRef.entityType,
+            entityId: externalRef.entityId,
+          })
+          .from(externalRef)
+          .where(eq(externalRef.orgId, orgId)),
         people: await read(schema.orgPerson),
         ensembles: await read(schema.ensemble),
         seasons: await read(schema.season),
@@ -254,8 +271,24 @@ export async function importedRows(
         roster: await read(schema.rosterEntry),
         overrides: await read(schema.rosterEventOverride),
         states: await read(schema.rosterStateDef),
-        answers: await read(schema.rsvp),
-        marks: await read(schema.attendance),
+        answers: await db
+          .select({
+            orgPersonId: rsvp.orgPersonId,
+            eventId: rsvp.eventId,
+            value: rsvp.value,
+            source: rsvp.source,
+          })
+          .from(rsvp)
+          .where(eq(rsvp.orgId, orgId)),
+        marks: await db
+          .select({
+            orgPersonId: attendance.orgPersonId,
+            eventId: attendance.eventId,
+            attendanceValueDefId: attendance.attendanceValueDefId,
+            source: attendance.source,
+          })
+          .from(attendance)
+          .where(eq(attendance.orgId, orgId)),
         values: await read(schema.attendanceValueDef),
         auditions: await read(schema.audition),
         stages: await read(schema.auditionStageDef),

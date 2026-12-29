@@ -4,13 +4,58 @@ import { fakeCg, roundTripFixture } from '@tactus/import/testing';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { generateOrg, SYNTHETIC_SENSITIVE_PREFIX } from '@tactus/synthetic';
 import { dbTest } from '@tactus/test-db';
-import { expect } from 'vitest';
+import { expect, test } from 'vitest';
 import { z } from 'zod';
-import { expectImported } from './fixtures/expect-imported.ts';
+import { expectImported, referenceIndex } from './fixtures/expect-imported.ts';
 import { fakeMonday } from './fixtures/fake-monday.ts';
 import { project } from './fixtures/projection.ts';
 import { renderSources, groundTruthDecisions } from './fixtures/roundtrip.ts';
 import { mondayConnector } from './index.ts';
+
+test('source IDs disambiguate external keys, with derived seasons on the first source', () => {
+  const monday = '01920000-0000-7000-8000-000000007101';
+  const cg = '01920000-0000-7000-8000-000000007102';
+  const account = {
+    sourceId: cg,
+    externalType: 'cg.account',
+    externalId: '100',
+    entityType: 'org_person',
+    entityId: '01920000-0000-7000-8000-000000007103',
+  };
+  const item = { ...account, sourceId: monday, externalType: 'monday.item' };
+  const season = {
+    sourceId: monday,
+    externalType: 'import.season',
+    externalId: '2025-26',
+    entityType: 'season',
+    entityId: '01920000-0000-7000-8000-000000007104',
+  };
+  const index = (...refs: (typeof account)[]) =>
+    referenceIndex({
+      sources: [
+        { id: monday, connector: 'monday' },
+        { id: cg, connector: 'choirgenius' },
+      ],
+      refs,
+    });
+  const correct = index(account, item, season);
+  expect(correct.valid).toBe(true);
+  expect(correct.get('import.season/2025-26')).toBe(season);
+
+  const wrongAccount = { ...account, sourceId: monday };
+  const duplicate = index(account, wrongAccount);
+  expect(duplicate.valid).toBe(false);
+  expect(duplicate.get('cg.account/100')).toBe(account);
+  const swapped = index(
+    wrongAccount,
+    { ...item, sourceId: cg },
+    { ...season, sourceId: cg },
+  );
+  expect(swapped.valid).toBe(false);
+  expect(swapped.get('cg.account/100')).toBeUndefined();
+  expect(swapped.get('monday.item/100')).toBeUndefined();
+  expect(swapped.get('import.season/2025-26')).toBeUndefined();
+});
 
 dbTest(
   'a generated chamber org imports through CG and Monday, then replays without review',

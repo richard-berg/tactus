@@ -9,6 +9,55 @@ function cell<T extends { eventId: string; orgPersonId: string }>(rows: T[]) {
   return new Map(rows.map((row) => [row.orgPersonId + '/' + row.eventId, row]));
 }
 
+type Imported = Awaited<ReturnType<typeof importedRows>>;
+
+export function referenceIndex({
+  sources,
+  refs,
+}: Pick<Imported, 'sources' | 'refs'>) {
+  const cg = sources.find((s) => s.connector === 'choirgenius')?.id;
+  const monday = sources.find((s) => s.connector === 'monday')?.id;
+  function sourceOf(type: string) {
+    if (type.startsWith('cg.')) return cg;
+    if (type.startsWith('monday.')) return monday;
+    switch (type) {
+      case 'import.season':
+      case 'import.ensemble':
+      case 'import.section_parent':
+        return sources[0]?.id;
+      case 'import.attendance_value':
+      case 'import.attendance_policy':
+      case 'import.org_settings':
+        return cg;
+      case 'import.audition_stage':
+      case 'import.custom_field':
+        return monday;
+    }
+  }
+  const index = new Map<string, Imported['refs'][number]>();
+  let valid = sources.length === 2 && !!cg && !!monday && cg !== monday;
+  for (const row of refs) {
+    const { sourceId, externalType, externalId } = row;
+    // A fact belongs to its target, which can come from either connector.
+    // These are checked by their natural keys below.
+    if (externalType === 'import.fact') {
+      if (sourceId !== cg && sourceId !== monday) valid = false;
+      continue;
+    }
+    if (sourceId !== sourceOf(externalType)) valid = false;
+    index.set(JSON.stringify([sourceId, externalType, externalId]), row);
+  }
+  return {
+    valid,
+    get(key: string) {
+      const separator = key.indexOf('/');
+      const type = key.slice(0, separator);
+      const id = key.slice(separator + 1);
+      return index.get(JSON.stringify([sourceOf(type), type, id]));
+    },
+  };
+}
+
 // A problem can identify a source record, never a personal or sensitive
 // value. Do not include a DB row or an arbitrary external_ref in diagnostics.
 export async function expectImported(
@@ -24,9 +73,8 @@ export async function expectImported(
   const check = (rule: string, key: string, ok: boolean) => {
     if (!ok) problems.push(rule + ' ' + key);
   };
-  const refs = new Map(
-    result.refs.map((r) => [r.externalType + '/' + r.externalId, r]),
-  );
+  const refs = referenceIndex(result);
+  check('reference source', orgId, refs.valid);
   function ref(key: string, entity: string) {
     const found = refs.get(key);
     check('external reference', key, found?.entityType === entity);
