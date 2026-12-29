@@ -47,6 +47,8 @@ function fixture() {
     JSON.stringify({ staging: {}, production: {} }),
   );
   for (const key of [
+    'modules/alerts',
+    'modules/backups',
     'modules/ses',
     'modules/gcp-bootstrap',
     'modules/gcp-env',
@@ -109,6 +111,8 @@ test('initializes without a backend, validates and runs every mock suite', () =>
   const result = run();
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim().split('\n')).toEqual([
+    'mock',
+    'mock',
     'mock',
     'mock',
     'mock',
