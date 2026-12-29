@@ -5,10 +5,14 @@ import {
   CaptureTag,
   Context,
   Drop,
+  ForTag,
   Liquid,
   LiquidError,
+  TypeGuards,
   UndefinedVariableError,
+  evalToken,
   toValue,
+  type Emitter,
   type Template,
 } from 'liquidjs';
 import MarkdownIt, { type StateBlock, type StateInline } from 'markdown-it';
@@ -104,7 +108,7 @@ function scalarText(input: unknown): string {
   throw new TemplateRenderError('unknown_field');
 }
 
-// Liquid concatenates scalar lists without separators before changing case.
+// Liquid concatenates scalar lists without separators for text filters.
 // Count those units without allocating a second copy of the joined string.
 function textLength(value: unknown): number {
   if (!Array.isArray(value)) return scalarText(value).length;
@@ -236,6 +240,40 @@ class PlainCapture extends CaptureTag {
   }
 }
 
+// Liquid copies the list once per modifier, in this order, before the body
+// can break. Reserve each copy in advance. A literal slice can narrow the
+// bound, while dynamic counts (including offset:continue) may copy it all.
+class MeteredFor extends ForTag {
+  readonly #modifiers = ['offset', 'limit', 'reversed'].filter((name) =>
+    Object.hasOwn(this.hash.hash, name),
+  );
+
+  override *render(
+    ctx: Context,
+    emitter: Emitter,
+  ): ReturnType<ForTag['render']> {
+    if (this.#modifiers.length) {
+      // Validation restricts collections to list lookups, so this read is
+      // side-effect free. Leave scope, continuation and iteration to Liquid.
+      const list: unknown = yield evalToken(this.collection, ctx);
+      if (Array.isArray(list)) {
+        let size = list.length;
+        for (const name of this.#modifiers) {
+          const token = this.hash.hash[name];
+          if (token && TypeGuards.isNumberToken(token)) {
+            const count = Math.max(0, Math.trunc(token.content));
+            if (name === 'offset') size = Math.max(0, size - count);
+            if (name === 'limit') size = Math.min(size, count);
+          }
+          ctx.memoryLimit.use(size);
+        }
+        ctx.renderLimit.check();
+      }
+    }
+    return yield* super.render(ctx, emitter);
+  }
+}
+
 function localeOf(locale: string): string {
   try {
     return Intl.DateTimeFormat.supportedLocalesOf([locale])[0] ?? 'en';
@@ -349,6 +387,7 @@ function engine(mode: TemplateMode) {
     if (!tags.has(name))
       liquid.registerTag(name, { parse: forbidden, render: forbidden });
   liquid.registerTag('capture', PlainCapture);
+  liquid.registerTag('for', MeteredFor);
   const filters = new Set([
     'append',
     'prepend',
@@ -395,6 +434,35 @@ function engine(mode: TemplateMode) {
         this.context.renderLimit.check();
         return result;
       });
+    } else if (name === 'replace') {
+      const apply = typeof filter === 'function' ? filter : filter.handler;
+      liquid.registerFilter(
+        name,
+        function (
+          value: unknown,
+          pattern?: unknown,
+          replacement?: unknown,
+        ): unknown {
+          const ctx = this.context;
+          // Liquid joins list arguments even if the pattern never matches.
+          const stringify = (item: unknown) => {
+            if (!Array.isArray(item)) return scalarText(item);
+            ctx.memoryLimit.use(item.length);
+            return transformText(ctx, item);
+          };
+          const text = stringify(value);
+          // Liquid charges the joined result after splitting. Reserve at most
+          // one slot per input code unit plus both ends for an empty pattern.
+          ctx.memoryLimit.use(text.length + 2);
+          ctx.renderLimit.check();
+          return apply.call(
+            this,
+            text,
+            stringify(pattern),
+            stringify(replacement),
+          );
+        },
+      );
     } else if (name === 'map' || name === 'sort') {
       const apply = typeof filter === 'function' ? filter : filter.handler;
       liquid.registerFilter(

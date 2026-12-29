@@ -35,17 +35,30 @@ locals {
     "TACTUS_SES_NAME_PREFIX=tactus-${var.env}",
     "TACTUS_SES_ACCESS_KEY_ID@ses-access-key-id:latest",
     "TACTUS_SES_SECRET_ACCESS_KEY@ses-secret-access-key:latest",
-  ] : [], var.sentry_enabled ? ["SENTRY_DSN@sentry-dsn:latest"] : [])
+    ] : [], var.sentry_enabled ? ["SENTRY_DSN@sentry-dsn:latest"] : [], var.r2_enabled && var.r2_account_id != null ? [
+    "TACTUS_S3_ENDPOINT=https://${var.r2_account_id}.r2.cloudflarestorage.com",
+    "TACTUS_S3_REGION=auto",
+    "TACTUS_S3_BUCKET_MEDIA=tactus-${var.env}-media",
+    "TACTUS_SECRET_STORE=gcp",
+    "TACTUS_SECRET_REGION=us-east1",
+  ] : [])
 
   exact_env = local.planned_env == {
     api = sort(concat(local.app_env, [
       "TACTUS_AUTH_MAIL_FROM=Tactus <login@mail.${local.expected_domain}>",
       "TACTUS_AUTH_SECRET@auth-secret:latest",
-    ]))
+      ], var.r2_enabled ? [
+      "TACTUS_S3_ACCESS_KEY_ID@r2-api-access-key-id:latest",
+      "TACTUS_S3_SECRET_ACCESS_KEY@r2-api-secret-access-key:latest",
+    ] : []))
     worker = sort(concat(local.app_env, [
       "DATABASE_URL_WORKER@db-worker-url:latest",
       "TACTUS_BOOTSTRAP_EMAILS=",
-    ]))
+      ], var.r2_enabled ? [
+      "TACTUS_S3_BUCKET_IMPORTS=tactus-${var.env}-imports",
+      "TACTUS_S3_ACCESS_KEY_ID@r2-worker-access-key-id:latest",
+      "TACTUS_S3_SECRET_ACCESS_KEY@r2-worker-secret-access-key:latest",
+    ] : []))
     migrate = sort(concat(local.base_env, ["DATABASE_URL@db-migrator-url:latest"]))
     bootstrap = sort(concat(local.base_env, [
       "DATABASE_URL@db-admin-url:latest",

@@ -343,10 +343,10 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Access:** the API talks to storage only through the **S3 API** adapter. Copyrighted, member-only files are served via **short-lived presigned URLs**; since egress is free either way, edge caching is only a speed optimization. A Cloudflare Worker that checks a signed token can add caching later.
 - **Object storage (2026-11, #150).** The same adapter uses the AWS SDK for JavaScript (`@aws-sdk/client-s3` and `@aws-sdk/lib-storage`) for R2 and local Garage. Only the operator configures the endpoint (ADR-021, S4). Imports and media use separate buckets. Keys and object contents stay out of logs.
 - **R2 credentials** are static API tokens, kept in Secret Manager and rotated.
-  - **Interview (2026-11-01):** the operator mints the app's R2 tokens by hand, following a runbook. A separate R2 admin token is held only by the OpenTofu apply environments (ADR-019).
+  - **Bucket scopes (2026-11, #47, I4).** The operator follows the [minting and rotation runbook](../infra/README.md#r2-and-import-credentials) to create separate Object Read & Write tokens per environment. The API gets media only. The worker gets imports and media. Only the OpenTofu apply environments may hold the separate account-wide R2 admin token. Plan requires its own read-only token (ADR-019). The offline proposal leaves activation and access grants for operator review.
 - **Edge (interview, 2026-11-01):** a Cloudflare Worker serves the SPA and routes `/api` to Cloud Run (ADR-028).
 - **Account (2026-10-11):** Tactus shares the operator's existing personal Cloudflare account (which has MFA on) with his personal domains. Separation comes from token scoping, not separate accounts:
-  - Every API token (OpenTofu, CI, the app's R2 access) is scoped to the `jointactus.com` zone and the specific Tactus resources it needs. The Global API Key is never used.
+  - Scope zone tokens to `jointactus.com` and all other tokens to the specific Tactus resources they need. The exception is R2 infrastructure access, whose account-wide scope includes unrelated buckets. The Global API Key is never used.
   - Billing is shared for now. The platform cost page (ADR-031) separates out the Tactus line items.
   - **At handover** to the Tactus legal entity (ADR-034), either the personal domains move out of the account or `jointactus.com` moves to the entity's account.
 - **Self-host / local dev:** Garage or SeaweedFS. (MinIO's free edition has been scaled back; verify before using it.)

@@ -84,3 +84,19 @@ variable "sentry_enabled" {
   nullable = false
   default  = false
 }
+
+variable "r2_enabled" {
+  type     = bool
+  nullable = false
+  default  = false
+}
+
+variable "r2_account_id" {
+  description = "Cloudflare account ID from inventory. Only mock plans supply it before rollout."
+  type        = string
+  default     = null
+  validation {
+    condition     = !var.r2_enabled || can(regex("^[0-9a-f]{32}$", var.r2_account_id))
+    error_message = "R2 requires a 32-character lowercase hexadecimal account ID."
+  }
+}

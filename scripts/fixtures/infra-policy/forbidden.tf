@@ -13,6 +13,10 @@ provider "cloudflare" { api_key = var.value } # credential argument
 provider "cloudflare" { api_token = var.value } # credential argument
 resource "cloudflare_api_token" "example" {} # Cloudflare token resource
 resource "cloudflare_account_token" "example" {} # Cloudflare token resource
+resource "cloudflare_r2_custom_domain" "extra" {} # unreviewed R2 resource
+resource "cloudflare_r2_bucket_cors" "extra" {} # unreviewed R2 resource
+module "storage" { source = "../../modules/r2" } # R2 deployment
+locals { delete_objects_transition = {} } # R2 object expiry
 resource "google_sql_database" "example" {} # Cloud SQL
 locals { service = "sqladmin.googleapis.com" } # Cloud SQL
 locals { role = "roles/cloudsql.admin" } # Cloud SQL
