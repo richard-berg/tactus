@@ -68,6 +68,10 @@ export const test = base.extend<{ problems: Problems }>({
 
       await use(problems);
 
+      // A second focus can abort a browser request while setCapabilities is
+      // still reading its route.fetch() response. Drain handlers before teardown.
+      await page.unrouteAll({ behavior: 'wait' });
+
       expect(
         problems.found.filter(
           (text) => !problems.expected.some((e) => e.test(text)),
