@@ -14,7 +14,7 @@ import {
   captureLogs,
   expectNoCanaries,
 } from '@tactus/observability/testing';
-import { generateOrg } from '@tactus/synthetic';
+import { generateOrg, PRESETS } from '@tactus/synthetic';
 import { ORG_A, ORG_B, SYNTHETIC_NOW } from '@tactus/test-db/fixtures';
 import { expect, test } from 'vitest';
 
@@ -589,4 +589,190 @@ test('invariant 10: a title override cannot copy notes into a personal field', a
   await expect(f.snapshot()).rejects.toMatchObject({
     code: 'unexpected_response',
   });
+});
+
+test.each(['Notes', '  Panel Comments  '])(
+  'invariant 10: %s status labels stay out of directory records, including labels absent from settings',
+  async (title) => {
+    const f = fixture();
+    const configured = canary('configured-note');
+    const observed = canary('observed-note');
+    const board = f.scenario.boards.at(-1);
+    const notes = board?.columns.find((c) => c.id === 'notes');
+    if (!board || !notes) throw new Error('Missing notes');
+    if (title !== 'Notes') f.ctx.config.columns.notes = 'panel comments';
+    notes.title = title;
+    notes.type = 'status';
+    notes.settings_str = JSON.stringify({ labels: { 0: configured } });
+    for (const [i, row] of board.items.entries()) {
+      const value = row.column_values.find((c) => c.id === notes.id);
+      if (!value) throw new Error('Missing note value');
+      const label = i === 0 ? configured : observed;
+      Object.assign(value, {
+        type: 'status',
+        index: i === 0 ? 0 : 1,
+        label,
+        text: label,
+      });
+    }
+    const { boards, roster, auditions } = await f.snapshot();
+    expect(auditions[0]?.auditionNotes).toBe(configured);
+    expect(auditions[1]?.auditionNotes).toBe(observed);
+    const publicFields = auditions.map((row) => ({
+      ...row,
+      auditionNotes: undefined,
+    }));
+    expectNoCanaries(
+      [boards, roster, publicFields, f.logs.text()],
+      [configured, observed],
+    );
+  },
+);
+
+test('invariant 10: a reflected token in a cursor never enters a continuation request', async () => {
+  const token = canary('cursor-token');
+  const f = fixture({
+    token,
+    endlessPages: true,
+    cursorPrefix: 'opaque-' + token + '-',
+  });
+  const error: unknown = await f.snapshot().catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: 'unexpected_response' });
+  expect(f.calls.map((c) => c.operationName)).toEqual(['Boards', 'Items']);
+  expectNoCanaries(
+    [error, f.logs.text(), f.calls.map((c) => c.variables)],
+    [token],
+  );
+});
+
+test('a cancelled gig still has a cycle ending on its scheduled performance date', async () => {
+  const org = generateOrg({ seed: 'monday-7', shape: 'tiny' });
+  const gig = org.rows.production.find((p) => p.state === 'cancelled');
+  if (!gig) throw new Error('Missing cancelled gig');
+  const event = org.rows.event.find((e) => e.productionId === gig.id);
+  if (!event) throw new Error('Missing scheduled performance');
+  expect(event.status).toBe('cancelled');
+  const { boards } = await fixture({}, renderMonday(org)).snapshot();
+  const seasonIndex = org.rows.season.findIndex((s) => s.id === gig.seasonId);
+  const cycle = org.rows.production
+    .filter((p) => p.seasonId === gig.seasonId)
+    .indexOf(gig);
+  expect(boards[seasonIndex]?.cycles[cycle]?.endsOn).toBe(
+    event.startsAt.toZonedDateTimeISO(event.timeZone).toPlainDate().toString(),
+  );
+});
+
+test('calendar-year seasons render as discoverable roster boards under the default pattern', async () => {
+  const org = generateOrg({
+    seed: 'monday',
+    shape: { ...PRESETS.tiny, seasonStartMonth: 1 },
+  });
+  const { boards, roster } = await fixture({}, renderMonday(org)).snapshot();
+  expect(
+    boards.filter((b) => b.role === 'roster').map((b) => b.seasonLabel),
+  ).toEqual(['2026-26', '2027-27', '2028-28']);
+  expect(roster).toHaveLength(org.rows.sectionAssignment.length);
+});
+
+function interruptedBody(code: string, marker: string) {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"data":'));
+      },
+      pull(controller) {
+        // The guarded response can fail after some bytes have been read.
+        controller.error(Object.assign(new Error(marker), { code }));
+      },
+    }),
+  );
+}
+
+test('mid-stream timeout and disconnect recover by replaying the same query', async () => {
+  const marker = canary('stream');
+  const f = fixture({
+    failures: [
+      interruptedBody('timeout', marker),
+      interruptedBody('connect_failed', marker),
+    ],
+  });
+  await mondayConnector.check(f.ctx);
+  expect(f.calls.map((c) => c.operationName)).toEqual([
+    'Check',
+    'Check',
+    'Check',
+  ]);
+  expectNoCanaries(f.logs.text(), [marker, f.token]);
+});
+
+test.each(['timeout', 'connect_failed'])(
+  'mid-stream %s shares the network and server retry budget',
+  async (code) => {
+    const marker = canary('stream');
+    const f = fixture({
+      failures: [
+        'network',
+        new Response(null, { status: 502 }),
+        interruptedBody(code, marker),
+      ],
+    });
+    const error: unknown = await f.snapshot().catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'unreachable', retryable: true });
+    expect(f.calls).toHaveLength(3);
+    expectNoCanaries([error, f.logs.text()], [marker, f.token]);
+  },
+);
+
+test('a mid-stream guard size violation stops immediately without leaking the body error', async () => {
+  const marker = canary('size');
+  const f = fixture({
+    failures: [interruptedBody('response_too_large', marker)],
+  });
+  const error: unknown = await f.snapshot().catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: 'too_large', retryable: false });
+  expect(f.calls).toHaveLength(1);
+  expectNoCanaries([error, f.logs.text()], [marker, f.token]);
+});
+
+test.each([401, 403, 502])(
+  'HTTP %i cancels the unread stream before returning or retrying',
+  async (status) => {
+    const marker = canary('discard');
+    let cancelled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled++;
+        return Promise.reject(new Error(marker));
+      },
+    });
+    const f = fixture({ failures: [new Response(body, { status })] });
+    const result: unknown = await mondayConnector
+      .check(f.ctx)
+      .catch((e: unknown) => e);
+    if (status === 502) expect(result).toBeUndefined();
+    else expect(result).toMatchObject({ code: 'auth_failed' });
+    expect(f.calls).toHaveLength(status === 502 ? 2 : 1);
+    expect(cancelled).toBe(1);
+    expectNoCanaries([result, f.logs.text()], [marker, f.token]);
+  },
+);
+
+test('invariant 10: a board matching both name patterns fails before notes can be treated as roster fields', async () => {
+  const note = canary('overlap');
+  const f = fixture();
+  const board = f.scenario.boards.at(-1);
+  const notes = board?.columns.find((c) => c.id === 'notes');
+  if (!board || !notes) throw new Error('Missing notes');
+  notes.type = 'status';
+  notes.settings_str = JSON.stringify({ labels: { 0: note } });
+  f.ctx.config.rosterBoardPattern = '^.*$';
+  f.ctx.config.columns.email = 'Notes';
+  const error: unknown = await f.snapshot().catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: 'unexpected_response' });
+  expect(
+    f.calls.some(
+      (c) => c.operationName === 'Items' && c.variables.board[0] === board.id,
+    ),
+  ).toBe(false);
+  expectNoCanaries([error, f.logs.text()], [note, f.token]);
 });

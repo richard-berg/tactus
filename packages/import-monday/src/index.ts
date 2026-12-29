@@ -30,13 +30,14 @@ function check(ctx: Context) {
   });
 }
 
-// Fail closed if a successful response reflects the personal token in a
-// source value. Walk only the projected records, whose depth is fixed.
-function checkRecord(value: unknown, token: string): void {
+// Never copy a reflected personal token into a snapshot or request body.
+// The only objects inspected are projected records with fixed depth.
+function rejectReflectedToken(value: unknown, token: string): void {
   if (typeof value === 'string' && value.includes(token))
     throw new ImportError('unexpected_response');
   if (value !== null && typeof value === 'object') {
-    for (const entry of Object.values(value)) checkRecord(entry, token);
+    for (const entry of Object.values(value))
+      rejectReflectedToken(entry, token);
   }
 }
 
@@ -56,6 +57,7 @@ function fetchMonday(ctx: Context, out: Writer) {
         seen.add(raw.id);
         const { board, readItem } = readBoard(raw, config);
         if (board.role !== 'other') {
+          rejectReflectedToken(raw.id, ctx.credentials.token);
           const initial = await query('Items', { board: [raw.id], limit: 200 });
           let items = initial.boards[0].items_page;
           const cursors = new Set<string>();
@@ -67,7 +69,7 @@ function fetchMonday(ctx: Context, out: Writer) {
                 throw new ImportError('unexpected_response');
               ids.add(item.id);
               const { kind, record } = readItem(item);
-              checkRecord(record, ctx.credentials.token);
+              rejectReflectedToken(record, ctx.credentials.token);
               await out.write(kind, record);
             }
             done += items.items.length;
@@ -75,6 +77,7 @@ function fetchMonday(ctx: Context, out: Writer) {
             if (items.cursor === null) break;
             if (count >= 100 || cursors.has(items.cursor))
               throw new ImportError('unexpected_response');
+            rejectReflectedToken(items.cursor, ctx.credentials.token);
             cursors.add(items.cursor);
             items = (
               await query('MoreItems', { cursor: items.cursor, limit: 200 })
@@ -83,7 +86,7 @@ function fetchMonday(ctx: Context, out: Writer) {
         }
         // Include labels seen on items but missing from column settings.
         checkSignal(ctx);
-        checkRecord(board, ctx.credentials.token);
+        rejectReflectedToken(board, ctx.credentials.token);
         await out.write('monday.board', board);
       }
       if (boards.length < 50) return;

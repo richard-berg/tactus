@@ -132,6 +132,9 @@ export function readBoard(raw: Board, config: MondayConfig) {
   const auditions = new RegExp(config.auditionsBoardPattern, 'u').test(
     raw.name,
   );
+  // A roster may expose directory fields. Never guess when the same
+  // board could contain sensitive audition notes.
+  if (roster && auditions) throw new ImportError('unexpected_response');
   const seasonLabel = roster?.slice(1).filter(Boolean).join('-');
   const board: MondayBoard = {
     boardId: raw.id,
@@ -147,11 +150,21 @@ export function readBoard(raw: Board, config: MondayConfig) {
     statusColumns: [],
     cycles: [],
   };
+  const notesTitle =
+    board.role === 'auditions'
+      ? normalize(config.columns.notes ?? titles.notes)
+      : undefined;
   const columns = new Map<string, string>();
+  const ids = new Set<string>();
   for (const column of raw.columns) {
     const { id: columnId, title } = column;
-    columns.set(normalize(title), columnId);
-    if (column.type !== 'status') continue;
+    if (ids.has(columnId)) throw new ImportError('unexpected_response');
+    ids.add(columnId);
+    const normalized = normalize(title);
+    columns.set(normalized, columnId);
+    // A notes status contains sensitive labels in both its settings and its
+    // item values. Keep it out of the directory metadata and label lookup.
+    if (column.type !== 'status' || normalized === notesTitle) continue;
     board.statusColumns.push({
       columnId,
       title,
@@ -164,22 +177,16 @@ export function readBoard(raw: Board, config: MondayConfig) {
     board.statusColumns.map((c) => [c.columnId, c.labels]),
   );
   const groups = new Map(raw.groups.map((g) => [g.id, g.title]));
-  const notesColumn =
-    board.role === 'auditions'
-      ? columns.get(normalize(config.columns.notes ?? titles.notes))
-      : undefined;
+  const notesColumn = notesTitle ? columns.get(notesTitle) : undefined;
   function readItem(item: Item) {
     const values = new Map<string, Value>();
     for (const value of item.column_values) {
       if (values.has(value.id)) throw new ImportError('unexpected_response');
       values.set(value.id, value);
       const labels = statuses.get(value.id);
+      if (!labels) continue;
       const observed = status(value);
-      if (
-        labels &&
-        observed &&
-        !labels.some((s) => s.index === observed.index)
-      ) {
+      if (observed && !labels.some((s) => s.index === observed.index)) {
         labels.push({ ...observed, position: null, color: null });
       }
     }

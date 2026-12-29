@@ -52,6 +52,7 @@ export interface FakeOptions {
   clock: Clock;
   failures?: (Response | 'network')[];
   endlessPages?: boolean;
+  cursorPrefix?: string;
   budget?: number;
   cost?: number;
   resetSeconds?: number;
@@ -70,7 +71,7 @@ export function fakeMonday(scenario: FakeMondayScenario, options: FakeOptions) {
     const next = offset + limit;
     const cursor =
       options.endlessPages || next < board.items.length
-        ? 'opaque-' + String(calls.length)
+        ? (options.cursorPrefix ?? 'opaque-') + String(calls.length)
         : null;
     if (cursor) cursors.set(cursor, { board, offset: next });
     return { cursor, items: board.items.slice(offset, next) };

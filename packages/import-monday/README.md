@@ -9,7 +9,7 @@ Set `TACTUS_MONDAY_IMPORT_ORGS` to the same comma-separated allowlist of org UUI
 Only the [worker import composition root](../../apps/api/src/jobs/imports.ts) may import this package. `createWorkerImports(options, env)` supplies both connectors and the flag to the [import worker](../import/README.md). The [API registry](../import/src/api.ts) uses `MondayConfig` from `@tactus/domain`. These factories do not start jobs or provision secrets.
 
 - Use `MondayConfig` with a numeric `workspaceId` string of 1–20 digits. Store the personal token separately as the sole `token` field in the source's SecretStore JSON. Never put a token in the config or job payload.
-- `rosterBoardPattern` defaults to `^Roster (\d{4})-(\d{2})$`. The captures form the season label, joined with a hyphen. `auditionsBoardPattern` defaults to `^Auditions$`. The roster pattern takes precedence. Both match case-sensitively and are limited to 200 characters. Use simple captures and character classes. The validator disallows repeated groups, lookarounds and backreferences and bounds alternation and variable repetition.
+- `rosterBoardPattern` defaults to `^Roster (\d{4})-(\d{2})$`. The captures form the season label, joined with a hyphen. `auditionsBoardPattern` defaults to `^Auditions$`. If a board matches both patterns, the fetch stops before reading its items to protect audition notes. Both match case-sensitively and are limited to 200 characters. Use simple captures and character classes. The validator disallows repeated groups, lookarounds and backreferences and bounds alternation and variable repetition.
 - Override individual titles with `columns`. Matching ignores case and leading or trailing whitespace. The defaults are Email, Voice Part, Chorus Emails, Social Emails, Section Leader, Section Coordinator, Bio, Website, How they heard about us, Inquiry Date, Audition Date, Result and Notes. See [the schemas](../domain/src/import-monday.ts) for field names.
 
 ## Reading Monday
@@ -19,9 +19,9 @@ The [queries](src/protocol.ts) use GraphQL variables over guarded JSON POSTs to 
 1. `Check` verifies both the current user and the requested workspace ID.
 2. `Boards` discovers workspace boards 50 at a time, including archived boards. It saves every board, even when neither name pattern matches.
 3. `Items` requests the first 200 items for each matching board. Both board queries explicitly use `state: all` because [the default is active](https://developer.monday.com/api-reference/reference/boards).
-4. `MoreItems` sends each opaque cursor to `next_items_page` until the cursor is null. A repeated cursor, duplicate item or a continuation past page 100 fails the import.
+4. `MoreItems` sends each opaque cursor to `next_items_page` until the cursor is null. A repeated cursor, a cursor containing the token, a duplicate item or a continuation past page 100 fails the import.
 
-Each query requests remaining complexity and reset time. Below one million points the next query waits until reset. [Rate limits](https://developer.monday.com/api-reference/docs/error-handling) allow three retries with waits capped at 60 seconds. Network and server failures allow two retries. Authentication failures stop immediately. A GraphQL error invalidates even partial data. Logs include only recognized error codes from Monday. Error messages and response bodies never enter diagnostics.
+Each query requests remaining complexity and reset time. Below one million points the next query waits until reset. [Rate limits](https://developer.monday.com/api-reference/docs/error-handling) allow three retries with waits capped at 60 seconds. Network failures, interrupted response bodies and server failures share two retries per query. A size limit violation stops the fetch immediately. Authentication failures stop immediately. A GraphQL error invalidates even partial data. Logs include only recognized error codes from Monday. Error messages and response bodies never enter diagnostics.
 
 ## Snapshot fields and privacy
 
@@ -33,7 +33,7 @@ Each query requests remaining complexity and reset time. Below one million point
 
 Use the typed column values when available. [Date values](https://developer.monday.com/api-reference/reference/date) retain the local dates and times Monday returns to the token owner. Status columns ending in `Dec 14, 2025`, `Dec 12-14, 2025` or `Nov 30-Dec 2, 2025` identify cycles. Blank cycle statuses become null. A checked checkbox or a case-insensitive Yes sets a flag. The board includes status labels seen on items even when their settings lack a position or color.
 
-Keep audition notes in the private snapshot only. A second field using the notes column, or a source value reflecting the token, causes the fetch to fail. The field name matches the sensitive database column for redaction. Never put its contents in a review item, an event, a job payload, a log or an outbound message.
+Keep audition notes in the private snapshot only. If the notes column is a status, its labels stay out of the directory board metadata, including labels observed only on items. A second field using the notes column, or a source value reflecting the token, causes the fetch to fail. The field name matches the sensitive database column for redaction. Never put its contents in a review item, an event, a job payload, a log or an outbound message.
 
 ## Testing and removal
 

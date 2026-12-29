@@ -63,7 +63,7 @@ export function checkSignal(ctx: Context): void {
 async function post(ctx: Context, body: string) {
   checkSignal(ctx);
   try {
-    return await ctx.http.fetch('https://api.monday.com/v2', {
+    const response = await ctx.http.fetch('https://api.monday.com/v2', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -74,18 +74,52 @@ async function post(ctx: Context, body: string) {
       signal: ctx.signal,
       redirect: 'error',
     });
+
+    const { status } = response;
+    if (
+      ctx.signal.aborted ||
+      status === 401 ||
+      status === 403 ||
+      status >= 500
+    ) {
+      // Release the guarded stream before retrying. A cleanup failure must
+      // not replace the HTTP status or expose a provider error.
+      await response.body?.cancel().catch(() => {});
+      checkSignal(ctx);
+      if (status >= 500) return undefined;
+      throw new ImportError('auth_failed');
+    }
+
+    const raw: unknown = await response.json().catch((error: unknown) => {
+      // Keep HTTP 429 actionable even when it has no JSON body. For a
+      // successful response classify() rejects missing or malformed JSON.
+      if (error instanceof SyntaxError) return undefined;
+      throw error;
+    });
+    return { response, raw };
   } catch (error) {
     checkSignal(ctx);
-    // The worker maps guard failures to ImportError. Never retry a blocked
-    // destination, a size violation or a failed job checkpoint.
-    if (
-      error instanceof ImportError &&
-      error.code !== 'unreachable' &&
-      error.code !== 'timeout'
-    ) {
+    // The worker translates guard failures while obtaining headers.
+    if (error instanceof ImportError) {
+      if (error.code === 'unreachable' || error.code === 'timeout')
+        return undefined;
       throw error;
     }
-    return undefined;
+    // Once headers arrive, the guarded stream itself reports these codes.
+    // Never retain the transport error or its potentially sensitive message.
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? error.code
+        : undefined;
+    if (code === 'response_too_large') throw new ImportError('too_large');
+    if (
+      code === 'connect_failed' ||
+      code === 'timeout' ||
+      code === 'dns_failure' ||
+      error instanceof TypeError
+    )
+      return undefined;
+    throw new ImportError('unexpected_response');
   }
 }
 
@@ -147,19 +181,15 @@ export function client(ctx: Context) {
     const remaining = resetAt - ctx.clock.now().epochMilliseconds;
     if (remaining > 0) await ctx.sleep(remaining);
     for (;;) {
-      const response = await post(ctx, request);
+      const reply = await post(ctx, request);
       checkSignal(ctx);
-      if (!response || response.status >= 500) {
+      if (!reply) {
         if (++failures > 2)
           throw new ImportError('unreachable', { retryable: true });
         continue;
       }
-      if (response.status === 401 || response.status === 403)
-        throw new ImportError('auth_failed');
-      const raw: unknown = await response.json().catch(() => undefined);
-      checkSignal(ctx);
-      const body = envelope.safeParse(raw).data;
-      const delay = classify(ctx, response, body);
+      const body = envelope.safeParse(reply.raw).data;
+      const delay = classify(ctx, reply.response, body);
       if (delay !== undefined) {
         if (++limits > 3)
           throw new ImportError('rate_limited', { retryable: true });

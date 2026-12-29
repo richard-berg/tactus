@@ -141,17 +141,22 @@ export function renderMonday(
   );
   const groupNames = new Map(rows.personGroup.map((g) => [g.id, g.name]));
   const positions = new Map(rows.position.map((p) => [p.id, p.name]));
+  // January-starting seasons have a bare year in the plan. Monday uses
+  // both inclusive year endpoints even when they are the same year.
+  const seasonLabel = (season: SyntheticOrg['rows']['season'][number]) =>
+    String(season.startsOn.year) + '-' + String(season.endsOn.year).slice(-2);
   const boards: FakeBoard[] = [];
   for (const [s, season] of rows.season.entries()) {
     const { from } = seasonRange(season, shape.timeZone);
     const cycles = rows.production
       .filter((p) => p.seasonId === season.id)
       .map((p, i) => {
+        const events = rows.event
+          .filter((e) => e.productionId === p.id)
+          .sort((a, b) => Temporal.Instant.compare(a.startsAt, b.startsAt));
+        // A cancelled gig keeps its original date on the source board.
         const last = required(
-          rows.event
-            .filter((e) => e.productionId === p.id && e.status !== 'cancelled')
-            .sort((a, b) => Temporal.Instant.compare(a.startsAt, b.startsAt))
-            .at(-1),
+          events.findLast((e) => e.status !== 'cancelled') ?? events.at(-1),
         );
         const date = last.startsAt
           .toZonedDateTimeISO(last.timeZone)
@@ -211,7 +216,7 @@ export function renderMonday(
     });
     boards.push({
       id: id(),
-      name: 'Roster ' + season.name,
+      name: 'Roster ' + seasonLabel(season),
       state: s === 0 ? 'archived' : 'active',
       board_kind: 'private',
       groups: [
@@ -277,7 +282,7 @@ export function renderMonday(
     board_kind: 'private',
     groups: rows.season.map((s, i) => ({
       id: required(seasonIds.get(s.id)),
-      title: s.name,
+      title: seasonLabel(s),
       position: String((i + 1) * 10000),
     })),
     columns: [
