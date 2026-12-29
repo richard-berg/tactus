@@ -464,6 +464,112 @@ async function expectStaleItem(page: Page) {
   await expect(main).not.toContainText('All decisions complete');
 }
 
+test('a misspelled grid row with no suggestions can be assigned across directory pages by keyboard', async ({
+  page,
+}) => {
+  const { grid, row } = gridFixture();
+  row.rowName = 'Ashh Example';
+  row.resolution = 'no_account';
+  row.matches = [];
+  const state = await open(page, 'people', [grid]);
+  state.clusters = clusters(202);
+  await expand(page);
+  const record = card(page, 'Grid rows');
+  await expect(record).toContainText('No suggested matches.');
+  await expect(button(record, 'Drop')).toHaveAttribute('aria-pressed', 'true');
+  expect(state.clusterReads).toBe(0);
+  await inspect(page, 'grid-no-suggestions');
+  await button(record, 'Search all people').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  const search = record.getByRole('searchbox', { name: 'Search by name or email' });
+  await expect(search).toBeFocused();
+  await expect(record).toContainText('1–5 of 202');
+  const reads = state.clusterReads;
+  expect(reads).toBeGreaterThanOrEqual(2);
+  await search.fill('Late@');
+  const assign = record.getByRole('button', { name: /Assign to Ash Example/ });
+  await expect(assign).toContainText('ash.late@example.test');
+  await search.fill('Ash Ex');
+  await expect(assign).toContainText('Monday · Roster 2025-26');
+  expect(state.clusterReads).toBe(reads);
+  await inspect(page, 'grid-directory');
+  await page.keyboard.press('Tab');
+  await expect(assign).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(record).toContainText('Assigned to Ash Example');
+  await expect(assign).toHaveAttribute('aria-pressed', 'true');
+  await expect(assign).toBeFocused();
+  expect(state.clusterReads).toBeGreaterThan(reads);
+  expect(state.batches).toEqual([[
+    {
+      reviewItemId: grid.id,
+      value: {
+        kind: 'attendance.unresolved_row',
+        value: { action: 'assign', clusterKey: key('B') },
+      },
+    },
+  ]]);
+  expect(page.url()).toBe(appUrl(review + 'people'));
+  const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+  expect(stored).not.toMatch(/Ash|Late@|synthetic\.account|@example\.test/);
+  await page.reload();
+  await expand(page);
+  await expect(record).toContainText('Assigned to Ash Example');
+  await expect(search).toHaveCount(0);
+  await inspect(page, 'grid-directory-assigned');
+});
+
+test('a reopened ambiguous grid row rejects a changed directory target before saving', async ({
+  page,
+}) => {
+  const { grid, row } = gridFixture();
+  grid.blocking = true;
+  grid.status = 'pending';
+  row.conflict = true;
+  const state = await open(page, 'people', [grid]);
+  state.clusters = clusters(3);
+  const target = state.clusters[1];
+  if (!target) throw new Error('Missing directory target');
+  const record = card(page, 'Grid rows');
+  await button(record, 'Search all people').click();
+  const assign = record.getByRole('button', { name: /Assign to Singer Example 1/ });
+  await expect(assign).toBeEnabled();
+  target.clusterRevision = 'a'.repeat(64);
+  target.displayName = 'River Example';
+  await assign.click();
+  await expectStaleItem(page);
+  await expect(record.getByRole('button', { name: /Assign to River Example/ })).toBeEnabled();
+  await expect(button(record, 'Drop')).toHaveAttribute('aria-pressed', 'true');
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'grid-stale-directory');
+});
+
+test('a conflicting grid row linked to an account stays restricted to that person or drop', async ({
+  page,
+}) => {
+  const { grid, row } = gridFixture();
+  grid.blocking = true;
+  grid.status = 'pending';
+  row.resolution = 'resolved';
+  row.conflict = true;
+  row.matches = row.matches.slice(0, 1);
+  const state = await open(page, 'people', [grid]);
+  const record = card(page, 'Grid rows');
+  await expect(record).toContainText('Assign it to that person or drop it.');
+  await expect(button(record, 'Search all people')).toHaveCount(0);
+  await expect(record.getByRole('searchbox')).toHaveCount(0);
+  await expect(button(record, 'Drop')).toBeEnabled();
+  await button(record, 'Sky Example').click();
+  await expect(record).toContainText('Assigned to Sky Example');
+  expect(state.batches[0]?.[0]?.value).toEqual({
+    kind: 'attendance.unresolved_row',
+    value: { action: 'assign', clusterKey: key('A') },
+  });
+  expect(state.clusterReads).toBe(0);
+  await inspect(page, 'grid-linked');
+});
+
 test('replay identifies a saved grid alias absent from the available matches', async ({
   page,
 }) => {
@@ -1354,6 +1460,13 @@ test('review links and decisions require an admin and time travel remains read-o
   await expect(button(page, 'Link to…')).toBeDisabled();
   expect(state.clusterReads).toBe(0);
   await inspect(page, 'link-readonly');
+  await page.getByRole('tab', { name: 'Grid rows' }).click();
+  await expand(page);
+  await expect(button(page, 'Search all people')).toBeDisabled();
+  await expect(button(page, 'Drop')).toBeDisabled();
+  expect(state.clusterReads).toBe(0);
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'grid-readonly');
 });
 
 test('all four review screens and expanded editors reflow and localize', async ({

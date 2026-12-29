@@ -12,10 +12,11 @@ import type { Decision, ReviewItem } from '../queries.ts';
 import { connectorNames } from '../SourceForms.tsx';
 import { AlsoApplied, Data, ReviewCard, useEditor } from './ReviewCard.tsx';
 import { ReviewItemEditor } from './ReviewItemEditor.tsx';
-import { LinkPicker } from './LinkPicker.tsx';
+import { PersonPicker } from './LinkPicker.tsx';
 import { PeopleList } from './PeopleList.tsx';
 import { r } from './messages.ts';
 import {
+  canSearchGrid,
   keepSeparate,
   linkTarget,
   separator,
@@ -224,9 +225,8 @@ function Unmatched({ item, person }: { item: ReviewItem; person: Person }) {
         </p>
       )}
       {((open && person.clusterKey) || saved) && (
-        <LinkPicker
+        <PersonPicker
           item={item}
-          own={person.clusterKey}
           open={open && !!person.clusterKey}
           saved={saved}
         />
@@ -243,18 +243,23 @@ function GridRow({
   row: Proposal<'attendance.unresolved_row'>;
 }) {
   const [search, setSearch] = useState('');
+  const [open, setOpen] = useState(false);
   const { submit, locked } = useEditor();
   const selected = item.decidedValue ?? item.defaultValue;
   if (selected.kind !== 'attendance.unresolved_row') return null;
-  const assigned =
-    selected.value.action === 'assign' ? selected.value.clusterKey : null;
-  const current = assigned && importIdentityKey(assigned);
-  // A replay can retain a key for an alias that is no longer a candidate.
+  const canSearch = canSearchGrid(row);
+  const searching = canSearch && open;
+  const assigned = selected.value.action === 'assign' ? selected.value : undefined;
+  const current = assigned && importIdentityKey(assigned.clusterKey);
   const person = row.matches.find(
     (match) => importIdentityKey(match.clusterKey) === current,
   );
-  const matches = row.matches.filter((match) =>
-    match.displayName.toLowerCase().includes(search.trim().toLowerCase()),
+  // A saved key can identify someone outside the suggestions, or a former alias.
+  const saved = canSearch && (searching || !person) ? assigned : undefined;
+  const filterSuggestions = !searching && row.matches.length > 1;
+  const query = filterSuggestions ? search.trim().toLowerCase() : '';
+  const matches = searching ? [] : row.matches.filter((match) =>
+    match.displayName.toLowerCase().includes(query),
   );
   return (
     <>
@@ -271,7 +276,12 @@ function GridRow({
           <FormattedMessage {...r.gridConflict} />
         </p>
       )}
-      {assigned && (
+      {!canSearch && (
+        <p className="text-muted">
+          <FormattedMessage {...r.gridLinked} />
+        </p>
+      )}
+      {assigned && !saved && (
         <p className="font-medium">
           <FormattedMessage
             {...r.assigned}
@@ -279,9 +289,9 @@ function GridRow({
               person: (
                 <Data>
                   {[
-                    person?.displayName ?? assigned.sourceId,
-                    assigned.type,
-                    assigned.id,
+                    person?.displayName ?? assigned.clusterKey.sourceId,
+                    assigned.clusterKey.type,
+                    assigned.clusterKey.id,
                   ].join(separator)}
                 </Data>
               ),
@@ -289,25 +299,27 @@ function GridRow({
           />
         </p>
       )}
-      <label className="block">
-        <FormattedMessage {...r.assign} />
-        <input
-          type="search"
-          autoComplete="off"
-          className={inputClass}
-          value={search}
-          onChange={(event) => {
-            setSearch(event.target.value);
-          }}
-        />
-      </label>
+      {filterSuggestions && (
+        <label className="block">
+          <FormattedMessage {...r.assign} />
+          <input
+            type="search"
+            autoComplete="off"
+            className={inputClass}
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+            }}
+          />
+        </label>
+      )}
       <div className="flex flex-wrap gap-2">
-        {matches.length === 0 ? (
+        {!searching && matches.length === 0 && (!assigned || filterSuggestions) && (
           <p className="text-muted">
-            <FormattedMessage {...r.noMatches} />
+            <FormattedMessage {...(row.matches.length ? r.noMatches : r.noSuggestions)} />
           </p>
-        ) : (
-          matches.map(({ displayName, clusterKey }) => {
+        )}
+        {matches.map(({ displayName, clusterKey }) => {
             const key = importIdentityKey(clusterKey);
             return (
               <CommandButton
@@ -338,8 +350,7 @@ function GridRow({
                 )}
               </CommandButton>
             );
-          })
-        )}
+          })}
         <CommandButton
           size="sm"
           variant={current ? 'outline' : 'default'}
@@ -359,7 +370,23 @@ function GridRow({
         >
           <FormattedMessage {...r.drop} />
         </CommandButton>
+        {canSearch && (
+          <CommandButton
+            size="sm"
+            variant="outline"
+            aria-expanded={searching}
+            aria-disabled={locked}
+            onClick={() => {
+              if (!locked) setOpen(!open);
+            }}
+          >
+            <FormattedMessage {...(searching ? r.hideSearch : r.searchAllPeople)} />
+          </CommandButton>
+        )}
       </div>
+      {(searching || saved) && (
+        <PersonPicker item={item} open={searching} saved={saved} />
+      )}
     </>
   );
 }

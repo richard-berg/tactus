@@ -26,7 +26,13 @@ export function writable(value: ReviewItem['defaultValue']): value is Decision {
   );
 }
 
-export type Answer = { reviewItemId: string; value: Decision };
+export type Answer = {
+  reviewItemId: string;
+  value: Decision;
+  // Grid decisions carry just the key on the wire. Keep the directory
+  // revision seen by the reviewer for the last check before saving.
+  gridRevision?: string;
+};
 export type SaveMode = 'decision' | 'suggestions';
 
 // A run poll can miss the entire mapping phase of another admin's save.
@@ -72,12 +78,29 @@ export function linkTarget(choice: ReviewItem['defaultValue']) {
     : undefined;
 }
 
+export function canSearchGrid(
+  row: Extract<ReviewItem['proposal'], { kind: 'attendance.unresolved_row' }>['value'],
+) {
+  // A previous assignment can reopen an unlinked row as blocking, too.
+  return row.resolution === 'no_account' || row.resolution === 'ambiguous';
+}
+
+export function directoryTarget({ value, gridRevision }: Answer) {
+  if (
+    value.kind === 'attendance.unresolved_row' &&
+    value.value.action === 'assign' &&
+    gridRevision !== undefined
+  )
+    return { clusterKey: value.value.clusterKey, clusterRevision: gridRevision };
+  return linkTarget(value);
+}
+
 export function matchingClusters(
   people: ReviewCluster[],
-  own: ReviewCluster['clusterKey'],
+  own: ReviewCluster['clusterKey'] | undefined,
   search: string,
 ) {
-  const id = importIdentityKey(own);
+  const id = own && importIdentityKey(own);
   const query = search.trim().toLowerCase();
   const match = (text: string) => text.toLowerCase().includes(query);
   return people.filter(
@@ -105,7 +128,8 @@ export function stillCurrent(
       : undefined;
   }
   if (typeof input === 'string') return unchanged(input)?.status === 'decided';
-  return input.every(({ reviewItemId, value }) => {
+  return input.every((answer) => {
+    const { reviewItemId, value } = answer;
     const item = unchanged(reviewItemId);
     if (
       !item ||
@@ -113,19 +137,28 @@ export function stillCurrent(
       (keepSeparate(item) && value.value === 'same')
     )
       return false;
-    const link = linkTarget(value);
-    if (link) {
-      const own =
-        item.proposal.kind === 'identity.unmatched' &&
-        item.proposal.value.clusterKey;
-      const target = importIdentityKey(link.clusterKey);
+    const target = directoryTarget(answer);
+    if (value.kind === 'attendance.unresolved_row' && value.value.action === 'assign') {
+      if (item.proposal.kind !== value.kind) return false;
+      const row = item.proposal.value;
+      const key = importIdentityKey(value.value.clusterKey);
+      if (target ? !canSearchGrid(row) : !row.matches.some(
+        (match) => importIdentityKey(match.clusterKey) === key,
+      )) return false;
+    }
+    if (target) {
+      const key = importIdentityKey(target.clusterKey);
+      if (value.kind === 'identity.unmatched') {
+        const own =
+          item.proposal.kind === 'identity.unmatched' &&
+          item.proposal.value.clusterKey;
+        if (!own || key === importIdentityKey(own)) return false;
+      }
       if (
-        !own ||
-        target === importIdentityKey(own) ||
         !clusters.some(
           (person) =>
-            person.clusterRevision === link.clusterRevision &&
-            importIdentityKey(person.clusterKey) === target,
+            person.clusterRevision === target.clusterRevision &&
+            importIdentityKey(person.clusterKey) === key,
         )
       )
         return false;

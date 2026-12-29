@@ -13,7 +13,7 @@ import {
 } from '../queries.ts';
 import {
   countsMatch,
-  linkTarget,
+  directoryTarget,
   stillCurrent,
   type Answer,
   type SaveMode,
@@ -143,9 +143,9 @@ export function useReview(runId: string) {
 
         let remaining = typeof input === 'string' ? [] : input;
         let done = 0;
-        // A link is an individual decision. Check its target separately,
-        // then read the source item last in case the directory is large.
-        const targets = remaining.some(({ value }) => linkTarget(value))
+        // Check the chosen person separately, then read the source item
+        // last in case the directory is large.
+        const targets = remaining.some(directoryTarget)
           ? await readTargets()
           : [];
         let rows = await readItems();
@@ -157,7 +157,9 @@ export function useReview(runId: string) {
             await run.refetch({ throwOnError: true });
             return;
           }
-          const batch = remaining.slice(0, 500);
+          const batch = remaining
+            .slice(0, 500)
+            .map(({ reviewItemId, value }) => ({ reviewItemId, value }));
           try {
             const response =
               typeof input === 'string'

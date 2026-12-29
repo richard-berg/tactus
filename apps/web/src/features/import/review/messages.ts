@@ -335,10 +335,36 @@ const messages = defineMessages({
     defaultMessage: 'This row conflicts with another entry.',
     description: 'Conflicting grid assignment.',
   },
+  gridLinked: {
+    id: 'import.review.grid-linked',
+    defaultMessage:
+      'This row belongs to a known account. Assign it to that person or drop it.',
+    description: 'A linked grid row can only be kept with its original person.',
+  },
+  noSuggestions: {
+    id: 'import.review.no-suggestions',
+    defaultMessage: 'No suggested matches.',
+    description: 'No grid candidates matched the name on the source row.',
+  },
+  searchAllPeople: {
+    id: 'import.review.search-all-people',
+    defaultMessage: 'Search all people',
+    description: 'Find a person in this import outside the grid suggestions.',
+  },
+  hideSearch: {
+    id: 'import.review.hide-search',
+    defaultMessage: 'Hide search',
+    description: 'Close the person picker and return to the grid suggestions.',
+  },
   assign: {
     id: 'import.review.assign',
     defaultMessage: 'Assign to…',
     description: 'Search for a cluster to assign a row to.',
+  },
+  assignName: {
+    id: 'import.review.assign-name',
+    defaultMessage: 'Assign to {person}',
+    description: 'Assign an unlinked grid row to this person.',
   },
   assigned: {
     id: 'import.review.assigned',

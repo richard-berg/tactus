@@ -3,12 +3,15 @@ import config from '../../../../vite.config.ts';
 import type { ReviewCluster, ReviewItem } from '../queries.ts';
 import { inputPattern, supported, type Field } from './fields.ts';
 import {
+  canSearchGrid,
   countsMatch,
+  directoryTarget,
   matchingClusters,
   orderedMembers,
   screenOf,
   stillCurrent,
   suggestions,
+  type Answer,
 } from './model.ts';
 
 const id = '01920000-0000-7000-8000-000000000077';
@@ -178,6 +181,51 @@ test('person search excludes the source and a link requires its original key and
   expect(canLink(second, [{ ...second, clusterKey: first.clusterKey }])).toBe(
     false,
   );
+});
+
+test('a reopened grid row can use a current directory target outside its suggestions unless tied to an account', () => {
+  const person: ReviewCluster = {
+    id,
+    clusterKey: { sourceId: id, type: 'example.account', id: 'B' },
+    clusterRevision: '2'.repeat(64),
+    context: 'Example accounts',
+    displayName: 'Ash Example',
+    emails: ['ash@example.test'],
+  };
+  expect(matchingClusters([person], undefined, 'ASH@')).toEqual([person]);
+  const kind = 'attendance.unresolved_row';
+  const assignment: Answer = {
+    reviewItemId: item.id,
+    value: { kind, value: { action: 'assign', clusterKey: person.clusterKey } },
+  };
+  const pick = { ...assignment, gridRevision: person.clusterRevision };
+  expect(directoryTarget(assignment)).toBeUndefined();
+  expect(directoryTarget(pick)).toEqual({
+    clusterKey: person.clusterKey,
+    clusterRevision: person.clusterRevision,
+  });
+  for (const resolution of ['no_account', 'ambiguous', 'resolved'] as const) {
+    const row = {
+      rowName: 'Ashh Example',
+      resolution,
+      cellCount: 1,
+      conflict: true,
+      matches: resolution === 'resolved' ? [person] : [],
+    };
+    const grid: ReviewItem = {
+      ...item,
+      kind,
+      proposal: { kind, value: row },
+      defaultValue: { kind, value: { action: 'drop' } },
+    };
+    const canSave = (answer: Answer, directory: ReviewCluster[]) =>
+      stillCurrent([answer], [grid], [grid], 'decision', directory);
+    expect(canSearchGrid(row)).toBe(resolution !== 'resolved');
+    expect(canSave(pick, [person])).toBe(resolution !== 'resolved');
+    expect(canSave(pick, [])).toBe(false);
+    expect(canSave(pick, [{ ...person, clusterRevision: '3'.repeat(64) }])).toBe(false);
+    expect(canSave(assignment, [])).toBe(resolution === 'resolved');
+  }
 });
 
 test('bulk continuation excludes replaced, decided or changed choices and adds no new decisions', () => {

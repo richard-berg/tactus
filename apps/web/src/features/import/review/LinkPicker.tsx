@@ -8,17 +8,19 @@ import { inputClass, Loading } from '../Frame.tsx';
 import type { ReviewCluster, ReviewItem } from '../queries.ts';
 import { Data, useEditor } from './ReviewCard.tsx';
 import { r } from './messages.ts';
-import { matchingClusters, separator, type linkTarget } from './model.ts';
+import { matchingClusters, separator } from './model.ts';
 
 const pageSize = 5;
 
 function Match({
   itemId,
+  assign,
   person,
   selected,
   disabled,
 }: {
   itemId: string;
+  assign: boolean;
   person: ReviewCluster;
   selected: boolean;
   disabled: boolean;
@@ -34,6 +36,19 @@ function Match({
       aria-disabled={disabled}
       onClick={() => {
         if (disabled) return;
+        if (assign) {
+          submit([
+            {
+              reviewItemId: itemId,
+              value: {
+                kind: 'attendance.unresolved_row',
+                value: { action: 'assign', clusterKey },
+              },
+              gridRevision: clusterRevision,
+            },
+          ]);
+          return;
+        }
         submit([
           {
             reviewItemId: itemId,
@@ -47,7 +62,7 @@ function Match({
     >
       <span className="font-semibold">
         <FormattedMessage
-          {...r.linkName}
+          {...(assign ? r.assignName : r.linkName)}
           values={{ person: <Data>{displayName}</Data> }}
         />
       </span>
@@ -65,32 +80,34 @@ function Match({
   );
 }
 
-export function LinkPicker({
+export function PersonPicker({
   item,
-  own,
   open,
   saved,
 }: {
   item: ReviewItem;
-  own: ReviewCluster['clusterKey'] | undefined;
   open: boolean;
-  saved: ReturnType<typeof linkTarget>;
+  saved: { clusterKey: ReviewCluster['clusterKey']; clusterRevision?: string } | undefined;
 }) {
   const { clusters, locked } = useEditor();
   const directory = useQuery(clusters);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const people = directory.isError ? undefined : directory.data;
+  const assign = item.proposal.kind === 'attendance.unresolved_row';
+  const own = item.proposal.kind === 'identity.unmatched'
+    ? item.proposal.value.clusterKey
+    : undefined;
   const current = saved && importIdentityKey(saved.clusterKey);
-  const linked =
+  const selected =
     saved &&
     people?.find(
       (person) =>
-        person.clusterRevision === saved.clusterRevision &&
+        (assign || person.clusterRevision === saved.clusterRevision) &&
         importIdentityKey(person.clusterKey) === current,
     );
   const matches =
-    open && own && people ? matchingClusters(people, own, search) : [];
+    open && (assign || own) && people ? matchingClusters(people, own, search) : [];
   const last = Math.max(0, Math.ceil(matches.length / pageSize) - 1);
   const index = Math.min(page, last);
   const from = index * pageSize;
@@ -101,13 +118,13 @@ export function LinkPicker({
       {saved && (
         <p className="font-medium">
           <FormattedMessage
-            {...r.linkedTo}
+            {...(assign ? r.assigned : r.linkedTo)}
             values={{
               person: (
                 <Data>
                   {[
-                    linked?.displayName ?? saved.clusterKey.sourceId,
-                    linked?.context,
+                    selected?.displayName ?? saved.clusterKey.sourceId,
+                    selected?.context,
                     saved.clusterKey.type,
                     saved.clusterKey.id,
                   ]
@@ -197,8 +214,9 @@ export function LinkPicker({
                   <Match
                     key={id}
                     itemId={item.id}
+                    assign={assign}
                     person={person}
-                    selected={!!linked && current === id}
+                    selected={!!selected && current === id}
                     disabled={disabled}
                   />
                 );

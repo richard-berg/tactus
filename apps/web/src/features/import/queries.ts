@@ -158,7 +158,7 @@ export function reviewQuery(api: ApiClient, orgId: string, runId: string) {
   });
 }
 
-// Only an open picker or a saved link needs this directory. Keep searches
+// Only an open picker or a saved target needs this directory. Keep searches
 // local and separate from the proposals that determine review counts.
 export function reviewClustersQuery(
   api: ApiClient,
@@ -168,7 +168,7 @@ export function reviewClustersQuery(
 ) {
   return queryOptions({
     ...options,
-    // Virtualized cards share the directory. Mounting another saved link
+    // Virtualized cards share the directory. Mounting another saved target
     // while scrolling must not reload every page.
     refetchOnMount: false,
     queryKey: orgQueryKey(
