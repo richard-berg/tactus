@@ -171,9 +171,8 @@ export interface PeopleResult {
   auditions: MondayBoard[];
 }
 
-/** The only dated contacts from these providers are auditions. Compare them
- * with this person's approved roster seasons after resolving season edits.
- * Keep the elected identity and its source order intact for all other uses. */
+/** Roster contacts always precede auditions. Apply the approved season order
+ * without changing the identity election or the order of audition contacts. */
 function reviewedContact({
   cluster,
   roster,
@@ -182,27 +181,24 @@ function reviewedContact({
   const latest = roster.at(-1);
   if (!latest) return cluster;
   // A repeated address takes its most recent roster date. Keep identity's
-  // stable order for tied dates and the remaining audition and CG addresses.
+  // stable order for tied dates and the audition and CG addresses.
   const rosterEnds = new Map<string, string>();
-  let end = '';
   for (const [season, rows] of bySeason) {
-    end = season.endsOn;
     for (const row of rows) {
       const email = row.email && normalizeEmail(row.email);
-      if (email) rosterEnds.set(email, end);
+      if (email) rosterEnds.set(email, season.endsOn);
     }
   }
-  const later = cluster.datedContacts?.filter(({ date }) => date > end) ?? [];
-  const contactName = later[0]?.displayName ?? latest.name;
   const byDate = (address: string) => rosterEnds.get(address) ?? '';
-  const emails = new Set(later.flatMap((contact) => contact.emails));
-  for (const email of cluster.emails.toSorted((a, b) =>
-    byDate(b).localeCompare(byDate(a)),
-  ))
-    emails.add(email);
-  const contact = { ...cluster, emails: [...emails] };
-  if (contactName === cluster.displayName) delete contact.contactName;
-  else contact.contactName = contactName;
+  // Identity matching accepts plausible addresses. Skip any that the
+  // profile cannot store so the next valid address can take precedence.
+  const emails = cluster.emails.filter(
+    (email) => ProfileFields.shape.email.safeParse(email).success,
+  );
+  emails.sort((a, b) => byDate(b).localeCompare(byDate(a)));
+  const contact = { ...cluster, emails };
+  if (latest.name === cluster.displayName) delete contact.contactName;
+  else contact.contactName = latest.name;
   return contact;
 }
 
@@ -328,7 +324,7 @@ export const peopleStage = defineStage({
         displayName,
         needsEmailPreview,
       } = mapped.cluster;
-      if (needsEmailPreview) {
+      if (needsEmailPreview && emails.length) {
         input.decide(emailPreview, {
           subjectKey: clusterId,
           subject: { displayName, emails },
