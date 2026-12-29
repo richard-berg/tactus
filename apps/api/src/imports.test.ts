@@ -392,8 +392,26 @@ dbTest(
     const [first] = answers;
     if (!first) throw new Error('Missing review item');
     const submit = () => send(decisions, 'POST', { decisions: [first] }, 202);
+    const mappingIds = new Set<string>();
+    const drainRemap = async () => {
+      const { progress } = await send<components['schemas']['ImportRun']>(run);
+      expect(progress.phase).toBe('mapping');
+      const mappingId = z.uuidv7().parse(progress.mappingId);
+      expect(mappingIds.has(mappingId)).toBe(false);
+      mappingIds.add(mappingId);
+      const queued = await db.query(
+        `select j.payload->'payload' as payload from graphile_worker._private_jobs j
+         join graphile_worker.jobs v on v.id=j.id
+         where v.task_identifier='import.map' and j.payload->>'orgId'=$1`,
+        [ORG_A],
+      );
+      expect(queued.rows).toEqual([
+        { payload: { runId: started.id, mappingId } },
+      ]);
+      await drain();
+    };
     await submit();
-    await drain();
+    await drainRemap();
     expect(await send(review + '?status=decided')).toMatchObject({
       items: [{ decidedValue: first.value }],
     });
@@ -403,12 +421,12 @@ dbTest(
       { reviewItemIds: [first.reviewItemId] },
       202,
     );
-    await drain();
+    await drainRemap();
     expect(await send(review + '?status=pending')).toMatchObject({
       items: [{ id: first.reviewItemId }],
     });
     await submit();
-    await drain();
+    await drainRemap();
     expect(await send(run)).toMatchObject({
       status: 'awaiting_review',
       counts: { reviews: { 'fake.identity': { pending: 0 } } },

@@ -86,7 +86,7 @@ For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person 
 
 ## Import wizard
 
-All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-wide `admin:read` grant. Writes require `admin:write` and run as the session actor. Time travel permits reads and blocks changes. Poll a running import every two seconds.
+All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-wide `admin:read` grant. Writes require `admin:write` and run as the session actor. Time travel permits reads and blocks changes. Poll a running import every two seconds. During mapping, `GET /runs/{runId}` returns a fresh `progress.mappingId` for each pass, including after decisions are recorded or reset.
 
 **Import jobs are not active in the stock worker.** In both local and hosted deployments the API can enqueue checks and runs, but the [worker entrypoint](src/worker.ts) does not yet register the [import handlers](src/jobs/imports.ts) needed to process them. Configuring the file store or Monday allowlist alone does not activate the handlers.
 

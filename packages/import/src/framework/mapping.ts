@@ -313,6 +313,7 @@ export async function runMapping(
       recordMappingCommand,
       {
         runId,
+        mappingId: args.mappingId,
         items,
       },
       { signal: deps.signal },

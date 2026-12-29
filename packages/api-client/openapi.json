@@ -3264,6 +3264,10 @@
                 "type": "string",
                 "format": "uuid"
               },
+              "mappingId": {
+                "type": "string",
+                "format": "uuid"
+              },
               "done": {
                 "type": "integer",
                 "minimum": 0

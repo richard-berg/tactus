@@ -107,23 +107,30 @@ export const ImportRunProgress = z
   .strictObject({
     phase: z.enum(IMPORT_RUN_STATUSES, { error: 'Invalid import phase' }),
     sourceId: id.optional(),
+    mappingId: id.optional(),
     done: count,
     total: count.optional(),
+  })
+  .refine(({ phase, mappingId }) => !mappingId || phase === 'mapping', {
+    error: 'Invalid mapping pass',
   })
   .transform(
     ({
       phase,
       sourceId,
+      mappingId,
       done,
       total,
     }): {
       phase: ImportRunStatus;
       sourceId?: string;
+      mappingId?: string;
       done: number;
       total?: number;
     } => ({
       phase,
       ...(sourceId === undefined ? {} : { sourceId }),
+      ...(mappingId === undefined ? {} : { mappingId }),
       done,
       ...(total === undefined ? {} : { total }),
     }),

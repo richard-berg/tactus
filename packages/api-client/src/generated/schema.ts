@@ -2066,6 +2066,8 @@ export interface components {
           | 'cancelled';
         /** Format: uuid */
         sourceId?: string;
+        /** Format: uuid */
+        mappingId?: string;
         done: number;
         total?: number;
       };

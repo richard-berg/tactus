@@ -12,7 +12,10 @@ import { kinds as identityKinds } from './identity/model.ts';
 
 export const check = defineTask('import.check_source', { sourceId: z.uuid() });
 export const fetchTask = defineTask('import.fetch', { runId: z.uuid() });
-export const map = defineTask('import.map', { runId: z.uuid() });
+export const map = defineTask('import.map', {
+  runId: z.uuid(),
+  mappingId: z.uuid().optional(),
+});
 export const commit = defineTask('import.commit', { runId: z.uuid() });
 export const cleanup = defineTask('import.cleanup', { runId: z.uuid() });
 

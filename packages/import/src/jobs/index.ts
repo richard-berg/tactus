@@ -13,7 +13,7 @@ import {
   type TaskHandler,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
-import { schema, uuidv7, type DbExecutor } from '@tactus/db';
+import { schema, truncateInstant, uuidv7, type DbExecutor } from '@tactus/db';
 import {
   ImportRunUploads,
   type ConnectionStatus,
@@ -139,21 +139,7 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
             .where(and(eq(source.orgId, db.orgId), eq(source.id, sourceId))),
         );
         if (!row) return;
-        const record = async (
-          target: JobDb,
-          status: Exclude<ConnectionStatus, 'untested'>,
-        ) => {
-          try {
-            await target.run(recordImportSourceCheckCommand, {
-              sourceId,
-              status,
-              expected: { config: row.config, secretRef: row.secretRef },
-            });
-          } catch (error) {
-            // Deleted or reconfigured while the request was in flight.
-            if (!(error instanceof CommandNotFound)) throw error;
-          }
-        };
+        let status: Exclude<ConnectionStatus, 'untested'> = 'ok';
         try {
           const connector = connectorFor(row);
           const context = await contextFor(
@@ -167,10 +153,9 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
             () => {},
           );
           await deadline.wait(connector.check(context));
-          await record(db, 'ok');
         } catch (error) {
           const { code } = failure(error);
-          const status =
+          status =
             code === 'auth_failed' || code === 'unreachable' ? code : 'error';
           logger.warn(
             {
@@ -182,7 +167,29 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
             },
             'import source check failed',
           );
-          await onFailure(job, (target) => record(target, status));
+        }
+        // A database error cannot change the connector's result. Retry only
+        // persistence and check for an already committed result under lock.
+        const checkedSince = truncateInstant(clock.now()).toString();
+        const record = async (target: JobDb, retrySince?: string) => {
+          try {
+            await target.run(recordImportSourceCheckCommand, {
+              sourceId,
+              status,
+              expected: { config: row.config, secretRef: row.secretRef },
+              retrySince,
+            });
+          } catch (error) {
+            // Already saved, deleted or reconfigured while the check ran.
+            if (!(error instanceof CommandNotFound)) throw error;
+          }
+        };
+        try {
+          await record(db);
+        } catch {
+          await onFailure(job, (target, budget) =>
+            retryRecovery(budget, () => record(target, checkedSince)),
+          );
         }
       } finally {
         deadline.close();
@@ -276,6 +283,10 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
     return defineTaskHandler(imports.tasks[task], async (input, job) => {
       const deadline = new Deadline(clock);
       const runId = input.runId.toLowerCase();
+      const mappingId =
+        'mappingId' in input && typeof input.mappingId === 'string'
+          ? input.mappingId.toLowerCase()
+          : undefined;
       const load = async (db: JobDb) => {
         const [row] = await db.read((tx) =>
           tx
@@ -283,6 +294,9 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
             .from(run)
             .where(and(eq(run.orgId, db.orgId), eq(run.id, runId))),
         );
+        // An acknowledgement can be lost after reaching review. A subsequent
+        // admin decision then resumes mapping under a different job.
+        if (task === 'map' && row?.progress.mappingId !== mappingId) return;
         return row;
       };
       const expected =
@@ -296,7 +310,7 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
         const db = scoped(job, deadline);
         const { orgId, requestId } = db;
         const status = (to: ImportRunStatus, counts?: ImportRunCounts) =>
-          db.run(setImportRunStatusCommand, { runId, to, counts });
+          db.run(setImportRunStatusCommand, { runId, to, counts, mappingId });
         const row = await load(db);
         if (!row) return;
         if (task === 'cleanup') {
@@ -348,6 +362,7 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
         const plan = await deadline.wait(
           runMapping(engine, {
             ...args,
+            ...(mappingId && { mappingId }),
             purpose: task === 'map' ? 'job.import.map' : 'job.import.commit',
           }),
         );
@@ -386,6 +401,7 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
               });
             await recovery.run(setImportRunStatusCommand, {
               runId,
+              mappingId,
               to: 'failed',
               errorCode: safe.code,
             });

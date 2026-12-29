@@ -66,6 +66,7 @@ export function validateMappingReviewItem<P, V>(
 
 export const RecordMappingInput = z.strictObject({
   runId: z.uuid(),
+  mappingId: z.uuid().optional(),
   items: z.array(MappingReviewItem),
 });
 
@@ -85,7 +86,7 @@ export async function recordMapping(
   input: RecordMappingInput,
 ): Promise<ImportRunCounts> {
   const { runId, items } = input;
-  const { orgId } = await lockImportRun(tx, ctx, runId);
+  const { orgId } = await lockImportRun(tx, ctx, runId, input.mappingId);
 
   const reviews = new Map<string, ImportReviewCounts>();
   const subjects = new Map<string, Set<string>>();
