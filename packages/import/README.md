@@ -113,6 +113,25 @@ Profiles must pass `ProfileFields`. For example, a postal address needs a street
 
 Only labels and flags, approved dates, names and enumerated choices enter these new saved decisions. Label and flag fingerprints depend on their names, voice parts on label and color, seasons on their derived dates. Membership changes leave those decisions intact. The mapping never uses audition notes. Each history key includes the fact kind, cluster primary key, target key and start instant. A retry with an identical range is a no-op. A correction replaces the fact in the same transaction, retaining its ID and external binding.
 
+## Schedule
+
+Register `[...peopleStages, scheduleStage]` with the API and worker and `[...peopleWriters, ...scheduleWriters]` with the worker. The schedule uses the reviewed seasons and default ensemble from `structure`. Downstream stages read `prior<ScheduleResult>('schedule')`. Its `events` map holds the CG record, external keys, approved role, timing and weight override by event key. `productionOf(eventKey)` and `cycleFor(boardId, columnId)` return the included production's external key or `undefined`.
+
+| Source and default | Review kind | Administrator choices |
+| --- | --- | --- |
+| Rehearsal is a rehearsal. Concert and Gig are performances. All three track attendance. Public Workshop, Meeting, Board Dates and Social Event are standalone and untracked. Every type starts at weight 1. | `schedule.event_type` | Set the name, color, attendance flag, default weight and production role. Unknown or missing types require a decision. Duplicate target names reopen the affected choices. |
+| Each cycle column on a Monday roster board supplies one production named for the column. In seasons without a board, consecutive CG performances at most seven days apart form a production named for the first performance and its month and year. | `schedule.production` | Rename the production, mark it as a one-off or exclude it. The preview keeps the full source title if the default name needs shortening. |
+| The Cantori preset assigns weight 2 to titles containing “retreat”. The generic preset has no rules. | `schedule.weight_rules` | Set an ordered list of case-insensitive literal substrings and weights. The first match overrides the event weight and leaves the event type intact. |
+| Rehearsals and performances outside every included window become standalone. | `schedule.unplaced_events` | Check the count. Events with an explicitly standalone role are excluded from it. |
+
+Each cycle covers dates after the previous included cycle through its own final performance date, inclusive. The first starts on the reviewed season's first day. One-offs take precedence only on their own inclusive dates and leave surrounding cycle boundaries intact. An excluded production contributes no write or boundary. Events in gaps between seasons stay standalone.
+
+The mapper converts local wall times to instants in the org's IANA time zone. Explicit all-day events and dates without times use the same inclusive start and end date. New events default to scheduled. An explicit cancellation flag sets or clears cancellation. An unknown flag preserves existing status. New types use RSVP for Rehearsal and Social Event, mandatory attendance for Concert, applications for Gig and calendar only otherwise. Replays preserve existing invitation settings.
+
+Each production starts confirmed. If the final performance date precedes the org's local date at the run's stored start instant, the writer completes it in the same transaction. Replay can advance an existing production but never reopens it. The product derives its span from the imported events.
+
+Bindings use `cg.event_type/<typeId>`, `monday.cycle/<boardId>/<columnId>` or `cg.production/<first performance eventKey>`, and `cg.event/<eventKey>`. Type decisions depend on the CG name, production decisions on the source title and performance dates, and weight rules on the preset. Adding a rehearsal leaves those choices intact.
+
 ## Run lifecycle
 
 Use `createImportRegistry({ connectors, stages, flags })` in the API command context. The worker supplies the same registrations to `createImportWorker` from `@tactus/import/jobs` along with a `tactus_app` pool, clock, logger, secret reader, object store, `createGuardedClient` and entity writers. Add the returned handlers to the job runner. ChoirGenius is the default connector. Include Monday only when its package is installed. Both processes use `importFlagsFromEnv` to read the comma-separated org UUIDs in `TACTUS_MONDAY_IMPORT_ORGS`.

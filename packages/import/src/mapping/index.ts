@@ -15,6 +15,12 @@ export { structureStage, type StructureResult } from './structure.ts';
 export type { MappedSeason } from './seasons.ts';
 export { taxonomyStage } from './taxonomy.ts';
 export { peopleWriters } from './writers.ts';
+export {
+  scheduleStage,
+  type MappedEvent,
+  type ScheduleResult,
+} from './schedule.ts';
+export { scheduleWriters } from './schedule-writers.ts';
 
 export const peopleStages: readonly MapStage[] = [
   identityStage(peopleProviders),
