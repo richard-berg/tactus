@@ -3,7 +3,9 @@ import {
   configureAttendancePolicyCommand,
   defineCommand,
   runCommand,
+  updateEventCommand,
   updateOrgSettingsCommand,
+  type CommandTx,
 } from '@tactus/commands';
 import {
   effectiveWeight,
@@ -716,6 +718,31 @@ dbTest(
   },
 );
 
+function adminContext(f: Fixture, orgId = ORG_A) {
+  return {
+    ...timeContext(f.clock, null),
+    orgId,
+    requestId: uuidv7(f.clock),
+    actor: { kind: 'person', id: SYNTHETIC_OPERATOR },
+    source: 'admin',
+  } as const;
+}
+
+async function waitForImport(
+  tx: CommandTx,
+  lock: 'advisory' | 'transactionid',
+) {
+  const waiters = async () => {
+    const { rows } = await tx.execute(sql`
+      select 1 from pg_locks
+      where locktype = ${lock} and not granted
+        and pg_backend_pid() = any(pg_blocking_pids(pid))
+    `);
+    return rows;
+  };
+  await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+}
+
 for (const { credit, outcome } of [
   { credit: null, outcome: 'reuses a matching value' },
   { credit: '1.000', outcome: 'rejects an incompatible credit' },
@@ -753,42 +780,24 @@ for (const { credit, outcome } of [
           .returning(),
       );
       const id = required(local).id;
-      const locked = Promise.withResolvers<undefined>();
+      const selected = Promise.withResolvers<undefined>();
       const selectLeave = defineCommand({
         ...updateOrgSettingsCommand,
         async handler(tx, ctx, input) {
-          // Pause at the admin's value lock, before updating settings. The retry
-          // must wait here without holding settings for the earlier definitions.
-          await tx
-            .select()
-            .from(attendanceValueDef)
-            .where(excused)
-            .for('share');
-          locked.resolve(undefined);
-          const waiters = async () => {
-            const { rows } = await tx.execute(sql`
-              select 1 from pg_locks
-              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
-            `);
-            return rows;
-          };
-          await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
-          return updateOrgSettingsCommand.handler(tx, ctx, input);
+          const result = await updateOrgSettingsCommand.handler(tx, ctx, input);
+          // Keep the selection uncommitted until the retry waits for this org.
+          selected.resolve(undefined);
+          await waitForImport(tx, 'advisory');
+          return result;
         },
       });
       const admin = runCommand(
         freshDb.appPool(),
-        {
-          ...timeContext(f.clock, null),
-          orgId: ORG_A,
-          requestId: uuidv7(f.clock),
-          actor: { kind: 'person', id: SYNTHETIC_OPERATOR },
-          source: 'admin',
-        },
+        adminContext(f, ORG_A.toUpperCase()),
         selectLeave,
         { leaveAttendanceValueId: id },
       );
-      const retry = locked.promise.then(() => f.commit(definitions));
+      const retry = selected.promise.then(() => f.commit(definitions));
       await Promise.all([
         expect(admin).resolves.toEqual({
           changed: ['leave_attendance_value_id'],
@@ -810,6 +819,72 @@ for (const { credit, outcome } of [
     },
   );
 }
+
+dbTest(
+  'rescheduling can read the configured leave value while an import retries definitions and waits to mark the event',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, {
+      ...mapping,
+      preset: 'cantori',
+    });
+    await snapshot(f, 1);
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    // Excused is already configured and bound. The marks are still pending.
+    await f.commit({
+      ...plan,
+      writes: plan.writes.filter((w) => w.op !== 'attendance.import'),
+    });
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const [target] = await asTenant(client, ORG_A, () =>
+      db
+        .select({ id: event.id })
+        .from(event)
+        .where(and(eq(event.orgId, ORG_A), eq(event.title, 'Week 1'))),
+    );
+    const moved = Promise.withResolvers<undefined>();
+    const reschedule = defineCommand({
+      ...updateEventCommand,
+      async handler(tx, ctx, input) {
+        const emit = tx.emit.bind(tx);
+        tx.emit = async (change) => {
+          await emit(change);
+          // Hold the event before applyApprovedLeaves reads Excused FOR SHARE.
+          if (change.type === 'event.changed') {
+            moved.resolve(undefined);
+            await waitForImport(tx, 'transactionid');
+          }
+        };
+        return updateEventCommand.handler(tx, ctx, input);
+      },
+    });
+    const [update, counts] = await Promise.all([
+      runCommand(freshDb.appPool(), adminContext(f), reschedule, {
+        eventId: required(target).id,
+        timing: {
+          allDay: false,
+          startsAt: '2026-09-01T18:00:00Z',
+          endsAt: '2026-09-01T20:00:00Z',
+        },
+      }),
+      moved.promise.then(() =>
+        f.commit({
+          ...plan,
+          writes: plan.writes.filter(
+            (w) =>
+              w.op === 'attendance_value_def.upsert' ||
+              w.op === 'attendance.import',
+          ),
+        }),
+      ),
+    ]);
+    expect(update.scheduleChanged).toBe(true);
+    expect(counts.entities.attendance_value_def?.unchanged).toBe(5);
+    expect(counts.entities.attendance?.created).toBe(5);
+  },
+);
 
 dbTest(
   'a different credit on the configured leave value blocks review until the name collision is resolved',
@@ -894,31 +969,12 @@ dbTest(
         );
         written.resolve(undefined);
         // Release the first transaction only when the import is blocked on its policy lock.
-        const waiters = async () => {
-          const { rows } = await tx.execute(sql`
-            select 1 from pg_locks
-            where locktype = 'advisory' and not granted
-              and pg_backend_pid() = any(pg_blocking_pids(pid))
-          `);
-          return rows;
-        };
-        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        await waitForImport(tx, 'advisory');
         return result;
       },
     });
     const [created, counts] = await Promise.all([
-      runCommand(
-        freshDb.appPool(),
-        {
-          ...timeContext(f.clock, null),
-          orgId: ORG_A,
-          requestId: uuidv7(f.clock),
-          actor: { kind: 'person', id: SYNTHETIC_OPERATOR },
-          source: 'admin',
-        },
-        admin,
-        policy,
-      ),
+      runCommand(freshDb.appPool(), adminContext(f), admin, policy),
       written.promise.then(() =>
         f.commit({
           ...plan,
