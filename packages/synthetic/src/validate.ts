@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { Temporal } from '@tactus/clock';
 import { dataClassOf, schema, type InstantRange } from '@tactus/db';
+import { seasonRange } from '@tactus/domain';
 import { getTableColumns, is } from 'drizzle-orm';
 import { PgTable } from 'drizzle-orm/pg-core';
 import { isAfter } from './calendar.ts';
@@ -73,8 +74,10 @@ const RECORDED = [
   'createdAt',
   'capturedAt',
   'scheduleChangedAt',
+  'cancelledAt',
   'retiredAt',
   'recordedAt',
+  'answerChangedAt',
   'requestedAt',
   'approvedAt',
   'endedAt',
@@ -320,6 +323,57 @@ export const VALIDATION_RULES: readonly ValidationRule[] = registerRules([
           );
         })
         .map((s) => problem('seasons', 'season', s.id));
+    },
+  },
+  {
+    name: 'eventSeason',
+    check(org) {
+      // These are generator-owned event types. Chapel services are concerts.
+      const performances = new Set(
+        org.rows.eventType
+          .filter((type) => type.name === 'Concert' || type.name === 'Gig')
+          .map((type) => type.id),
+      );
+      const seasons = new Map(
+        org.rows.season.map((s) => [s.id, seasonRange(s, timeZoneOf(org))]),
+      );
+      const productions = new Map(
+        org.rows.production.map((p) => [p.id, p.seasonId]),
+      );
+      const problems: string[] = [];
+      for (const event of org.rows.event) {
+        if (event.productionId === null || !performances.has(event.eventTypeId))
+          continue;
+        const seasonId = productions.get(event.productionId);
+        if (!seasonId) continue;
+        const range = seasons.get(seasonId);
+        if (
+          range &&
+          (isAfter(range.from, event.startsAt) ||
+            !isAfter(range.to, event.startsAt) ||
+            isAfter(event.endsAt, range.to))
+        ) {
+          problems.push(problem('eventSeason', 'event', event.id));
+        }
+      }
+      return problems;
+    },
+  },
+  {
+    name: 'productionCollision',
+    check(org) {
+      const starts = new Map<bigint, string>();
+      const problems: string[] = [];
+      for (const event of org.rows.event) {
+        if (event.productionId === null) continue;
+        const at = event.startsAt.epochNanoseconds;
+        const first = starts.get(at);
+        if (first === undefined) starts.set(at, event.productionId);
+        else if (first !== event.productionId) {
+          problems.push(problem('productionCollision', 'event', event.id));
+        }
+      }
+      return problems;
     },
   },
   {
