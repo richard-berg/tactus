@@ -7,6 +7,12 @@ const eslint = new ESLint({
   cwd: resolve(import.meta.dirname, '../../..'),
   overrideConfigFile: 'eslint.hard-rules.config.js',
   allowInlineConfig: false,
+  // These virtual snippets exercise syntax and file scopes. Type-aware hard-rule
+  // tests lint against real project paths in no-dynamic-error-message.config.test.ts.
+  overrideConfig: {
+    files: ['**/x.*', 'apps/api/src/testing.ts'],
+    languageOptions: { parserOptions: { projectService: false } },
+  },
 });
 
 async function ruleIds(
@@ -21,6 +27,8 @@ async function ruleIds(
 // inside the first test's 5-second timeout.
 beforeAll(async () => {
   await ruleIds('');
+  await ruleIds('', 'packages/http-guard/src/index.ts');
+  await ruleIds('', 'apps/api/src/instrument.ts');
 }, 60_000);
 
 test.each([
