@@ -109,7 +109,7 @@ For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person 
 
 All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-wide `admin:read` grant. Writes require `admin:write` and run as the session actor. Time travel permits reads and blocks changes. Poll a running import every two seconds. During mapping, `GET /runs/{runId}` returns a fresh `progress.mappingId` for each pass, including after decisions are recorded or reset.
 
-**Import jobs are not active in the stock worker.** In both local and hosted deployments the API can enqueue checks and runs, but the [worker entrypoint](src/worker.ts) does not yet register the [import handlers](src/jobs/imports.ts) needed to process them. Configuring the file store or Monday allowlist alone does not activate the handlers.
+**Import jobs are off by default.** Checks and runs stay queued until a worker with [local imports](#local-imports) enabled picks them up. Configuring the API's file store or the Monday allowlist alone leaves the worker disabled. Hosted import processing remains unavailable.
 
 | Method and path | Operation | Result |
 |---|---|---|
@@ -163,6 +163,7 @@ node dist/worker.js --once   # processes the due jobs, then exits
 | `DATABASE_URL_WORKER` | A `postgres://` URL logging in as `tactus_worker`, for graphile-worker |
 | `DATABASE_URL` | A `postgres://` URL logging in as `tactus_app`, for commands |
 | `TACTUS_WORKER_CONCURRENCY` | Jobs run at once, 1 to 32; default 5 |
+| `TACTUS_IMPORT_WORKER` | Omit or set to `off` to leave import jobs queued. Only `local` enables the [import handlers](#local-imports). |
 | `TACTUS_MONDAY_IMPORT_ORGS` | Comma-separated org UUIDs for the [Monday connector](../../packages/import-monday/README.md). An absent or blank value disables it. This setting alone does not register jobs. |
 
 - It exits 1, with a literal message, on a bad startup setting, a connection whose role fails `checkRolePosture()`, or a queue schema that isn't up to date. It never migrates, so deploy migrates first.
@@ -172,6 +173,23 @@ node dist/worker.js --once   # processes the due jobs, then exits
 - graphile-worker's log lines reach the output with their level and scope only, never their text.
 - At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
 - [`src/worker.ts`](src/worker.ts) creates the clock, logger and notification sender. [`src/run-worker.ts`](src/run-worker.ts) starts the job runner. Only they may import `@tactus/commands/jobs`.
+
+### Local imports
+
+The [worker](src/run-worker.ts) registers all five [import handlers](src/jobs/imports.ts) alongside its existing tasks only when `TACTUS_IMPORT_WORKER=local` and `TACTUS_ENV=local` are explicit. Both worker modes use the normal `tactus_app` pool for commands. Invalid local settings stop startup before either pool opens. Leave this feature off in Compose, previews and hosted environments.
+
+Use a dedicated local development process, isolated Postgres and Garage instances, and synthetic data only. Check for pending jobs before opting in. The worker can immediately process previously queued work, including commits and cleanup. **Local storage does not isolate connector traffic.** Connectors use the production [guarded HTTPS client](../../packages/http-guard/README.md) and can reach external services. Use the [worker test](src/worker-imports.test.ts) for an offline exercise with a synthetic ChoirGenius site.
+
+| Input | Required local setting |
+|---|---|
+| Process | Leave `NODE_ENV` unset or set it to `development` or `test`. The worker rejects Cloud Run environments (`K_SERVICE` or `CLOUD_RUN_JOB`) and any `PG*` or `AWS_*` overrides. |
+| `DATABASE_URL`, `DATABASE_URL_WORKER` | Use the [bootstrap URL format](../../packages/db/README.md#database-bootstrap-49) with the corresponding roles above, passwords, literal host `127.0.0.1`, the same port and database, and no query parameters. |
+| `TACTUS_SECRET_STORE`, `TACTUS_SECRETS_DIR`, `TACTUS_SECRETS_KEY` | Share the API's [file store](../../packages/secrets/README.md#file). Set `file`, an absolute path to a private directory (mode 0700, no symlink) and a 32-byte key encoded as base64 or base64url. The worker receives only a reader. |
+| `TACTUS_S3_ENDPOINT`, `TACTUS_S3_REGION` | Use the literal Garage S3 origin `http://127.0.0.1:<port>` and region `garage`. Use the S3 port, typically 3900. |
+| `TACTUS_S3_BUCKET_IMPORTS` | Use the dedicated bucket `tactus-imports`. The [object store](../../packages/object-store/README.md#configuration) also accepts `TACTUS_S3_IMPORTS_BUCKET` with that value. |
+| `TACTUS_S3_ACCESS_KEY_ID`, `TACTUS_S3_SECRET_ACCESS_KEY` | Use a local Garage key with read/write access to the imports bucket. Supply `GK` followed by 24 lowercase hex digits and a separate 64-digit lowercase hex secret. |
+
+Keep configuration outside the repository. After changing the Monday allowlist, restart both the API and worker. To stop receiving import jobs, restart the worker with `TACTUS_IMPORT_WORKER=off`. Pending jobs remain in the queue.
 
 ### Clock exceptions
 
