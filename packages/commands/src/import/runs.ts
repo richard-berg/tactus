@@ -1,4 +1,4 @@
-import { schema, uuidv7 } from '@tactus/db';
+import { getOrg, schema, uuidv7 } from '@tactus/db';
 import {
   IMPORT_RUN_STATUSES,
   IMPORT_ERROR_CODES,
@@ -168,12 +168,16 @@ export const startImportRunCommand = defineCommand({
       .from(run)
       .where(eq(run.orgId, orgId));
     for (const prior of previous) await enqueue(tx, ctx, prior.id, 'cleanup');
+    // requireEvaluation holds a share lock on this tenant's org row.
+    const { name, timeZone } = await getOrg(tx);
     const runId = uuidv7(ctx.clock);
     await tx.insert(run).values({
       id: runId,
       orgId,
       profileId: profile.id,
       startedBy: ctx.actor.id,
+      orgName: name,
+      timeZone,
       startedAt: ctx.now,
       mode,
       autoCommit,

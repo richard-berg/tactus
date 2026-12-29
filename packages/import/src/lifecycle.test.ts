@@ -288,8 +288,23 @@ dbTest(
     expect(await f.row('import_run')).toMatchObject({
       status: 'queued',
       started_by: PERSON_LINKED,
+      org_name: 'Synthetic Org A',
+      time_zone: 'America/New_York',
     });
+    const queued = await f.query(
+      'select payload from graphile_worker._private_jobs',
+    );
     await f.drain();
+    expectNoCanaries(
+      [
+        queued,
+        await f.query(
+          "select payload from domain_event where type like 'import.%'",
+        ),
+        f.logs.text(),
+      ],
+      ['Synthetic Org A', 'America/New_York'],
+    );
     expect(await f.row('import_source')).toMatchObject({
       connection_status: 'ok',
     });

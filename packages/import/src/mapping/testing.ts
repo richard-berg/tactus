@@ -6,6 +6,7 @@ import {
   resetImportDecisionsCommand,
   runCommand,
   setImportRunStatusCommand,
+  updateOrgCommand,
   wipeOrgData,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
@@ -37,7 +38,11 @@ import { peopleStages, peopleWriters } from './index.ts';
 
 /** Shared by the CG tests and the disposable connector's two-source test.
  * The import engine never loads Monday, including its test renderer. */
-export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
+export async function peopleFixture(
+  freshDb: FreshDb,
+  workspaceId?: string,
+  firstStartedAt = SYNTHETIC_NOW,
+) {
   const clock = new FixedClock(SYNTHETIC_NOW);
   const id = () => uuidv7(clock);
   const orgId = ORG_A;
@@ -80,9 +85,9 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
         label: 'Synthetic Monday',
         config: { workspaceId },
       });
-    await seedRun();
+    await seedRun(firstStartedAt);
   });
-  async function seedRun() {
+  async function seedRun(startedAt = clock.now()) {
     await db.insert(importRun).values({
       orgId,
       id: runId,
@@ -91,7 +96,7 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
       status: 'mapping',
       mode: 'initial',
       autoCommit: false,
-      startedAt: clock.now(),
+      startedAt,
       progress: { phase: 'mapping', done: 0 },
       counts: { entities: {}, reviews: {} },
     });
@@ -137,6 +142,8 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
     map: async (
       purpose: 'job.import.map' | 'job.import.commit' = 'job.import.map',
     ) => runMapping(deps, { ...args(), purpose, ...(await mappingPass()) }),
+    updateOrg: (name: string, timeZone: string) =>
+      runCommand(pool, ctx, updateOrgCommand, { name, timeZone }),
     beginCommit: () => runCommand(pool, ctx, commitImportRunCommand, { runId }),
     async nextRun(counts: ImportRunCounts) {
       await runCommand(

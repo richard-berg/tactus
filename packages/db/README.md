@@ -716,6 +716,8 @@ customIndex(t, 'org_person'),
 
 The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign keys and audit triggers. Each org has at most one `import_profile`, one `import_source` per connector and one active `import_run`. The partial unique index releases the slot on commit, cancellation or failure.
 
+`import_run.org_name` and `time_zone` retain the directory values used for mapping. New runs capture both when they start. Existing rows can have both values null until the first successful mapping pins them. A check forbids a partial pair.
+
 `import_run.uploads` maps each fetched source ID to its completed upload ID. Both are directory UUIDs. The run survives an evaluation wipe so the worker can reopen its snapshot after the wipe purges domain events.
 
 `import_decision` keeps saved choices by profile, kind and subject. The command layer replaces `import_review_item` rows and run counts together. A unique `external_ref` maps a source, external type and external ID to an entity within the org. The writer checks that polymorphic target. The nullable tenant foreign key `external_ref.created_in_run_id` records the first run to bind the key. Older references have no run ID. A new alias has `created_as_alias` set to true so it cannot displace the original key in later imports. Earlier rows keep the default false. Run history survives wipes, including the runs that created retained admin bindings. Subject keys, proposals and external IDs are personal data. Store only an opaque credential reference and keep source snapshots outside Postgres. See the [import engine](../import/README.md) for replay and batch semantics.
