@@ -1,6 +1,10 @@
 import { importIdentityKey } from '@tactus/domain/import-wizard';
 import { useId, useRef, useState } from 'react';
-import { FormattedMessage, type MessageDescriptor } from 'react-intl';
+import {
+  FormattedMessage,
+  FormattedNumber,
+  type MessageDescriptor,
+} from 'react-intl';
 import { Button } from '../../../components/ui/button.tsx';
 import { CommandButton } from '../../../time-travel/index.ts';
 import { inputClass } from '../Frame.tsx';
@@ -182,10 +186,13 @@ function GridRow({
   const { submit, locked } = useEditor();
   const selected = item.decidedValue ?? item.defaultValue;
   if (selected.kind !== 'attendance.unresolved_row') return null;
-  const current =
-    selected.value.action === 'assign'
-      ? importIdentityKey(selected.value.clusterKey)
-      : null;
+  const assigned =
+    selected.value.action === 'assign' ? selected.value.clusterKey : null;
+  const current = assigned && importIdentityKey(assigned);
+  // A replay can retain a key for an alias that is no longer a candidate.
+  const person = row.matches.find(
+    (match) => importIdentityKey(match.clusterKey) === current,
+  );
   const matches = row.matches.filter((match) =>
     match.displayName.toLowerCase().includes(search.trim().toLowerCase()),
   );
@@ -202,6 +209,24 @@ function GridRow({
       {row.conflict && (
         <p className="text-warning">
           <FormattedMessage {...r.gridConflict} />
+        </p>
+      )}
+      {assigned && (
+        <p className="font-medium">
+          <FormattedMessage
+            {...r.assigned}
+            values={{
+              person: (
+                <Data>
+                  {[
+                    person?.displayName ?? assigned.sourceId,
+                    assigned.type,
+                    assigned.id,
+                  ].join(separator)}
+                </Data>
+              ),
+            }}
+          />
         </p>
       )}
       <label className="block">
@@ -445,6 +470,7 @@ export function People({ items }: { items: ReviewItem[] }) {
   });
   const groups = Map.groupBy(items, tab);
   const rows = groups.get(selected) ?? [];
+  const pending = groups.get(0)?.filter((item) => item.status === 'pending');
   return (
     <>
       <div
@@ -482,7 +508,9 @@ export function People({ items }: { items: ReviewItem[] }) {
           >
             <FormattedMessage {...label} />
             <span className="tabular-nums">
-              {groups.get(index)?.length ?? 0}
+              <FormattedNumber
+                value={(index === 0 ? pending : groups.get(index))?.length ?? 0}
+              />
             </span>
           </Button>
         ))}

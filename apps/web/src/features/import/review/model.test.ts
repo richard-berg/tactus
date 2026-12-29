@@ -3,6 +3,7 @@ import config from '../../../../vite.config.ts';
 import type { ReviewItem } from '../queries.ts';
 import { supported, type Field } from './fields.ts';
 import {
+  countsMatch,
   orderedMembers,
   screenOf,
   stillPending,
@@ -34,6 +35,29 @@ const item: ReviewItem = {
   },
   defaultValue: { kind: 'identity.link', value: 'different' },
 };
+
+test('a run poll detects per-kind changes even if the total pending count stays the same', () => {
+  const counts = {
+    'identity.link': { pending: 1, decided: 0, defaulted: 0 },
+    'identity.email_match': { pending: 0, decided: 1, defaulted: 0 },
+  };
+  const email: ReviewItem = {
+    ...item,
+    kind: 'identity.email_match',
+    status: 'decided',
+  };
+  expect(countsMatch(counts, [item, email])).toBe(true);
+  expect(countsMatch(counts, [item])).toBe(false);
+  expect(countsMatch(counts, [item, { ...email, status: 'defaulted' }])).toBe(
+    false,
+  );
+  expect(
+    countsMatch(counts, [
+      { ...item, status: 'decided' },
+      { ...email, status: 'pending' },
+    ]),
+  ).toBe(false);
+});
 
 test('partition positions follow encoded source keys across interleaved suggestions', () => {
   const key = (id: string) => ({

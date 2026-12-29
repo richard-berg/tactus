@@ -66,7 +66,7 @@ export function useImportCommand() {
   async function submit<T>(
     request: (
       signal: AbortSignal,
-    ) => Promise<{ response: Response; data?: T; error?: Problem }>,
+    ) => Promise<{ response: Response; data?: T; error?: Problem } | undefined>,
     success: (data: T | undefined) => unknown,
   ) {
     if (locked || pending.current) return;
@@ -75,8 +75,10 @@ export function useImportCommand() {
     setBusy(true);
     setFailure(undefined);
     try {
-      const { response, data, error } = await request(controller.signal);
-      if (controller.signal.aborted) return;
+      const result = await request(controller.signal);
+      // Review can stop before writing if the suggestions have changed.
+      if (controller.signal.aborted || !result) return;
+      const { response, data, error } = result;
       if (response.ok) await success(data);
       else setFailure(failed(error, response));
     } catch {

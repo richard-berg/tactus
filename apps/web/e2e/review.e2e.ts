@@ -66,6 +66,9 @@ test('people compare both records, preserve focus while mapping and regroup inte
   state.runs = [preview(state.reviews)];
   await page.clock.fastForward(2100);
   await expect(link).toContainText('Decided');
+  await expect(
+    page.getByRole('tab', { name: 'Needs a decision 2' }),
+  ).toBeVisible();
   await expect(accept).toBeFocused();
   await expect(accept).toBeInViewport();
   await expect(page.getByRole('link', { name: 'People 2' })).toBeVisible();
@@ -130,6 +133,13 @@ test('optional emails, unmatched source text and grid matches use only the allow
   );
   await page.getByRole('button', { name: /Ash Example/ }).click();
   await expect(card(page, 'Grid rows')).toContainText('Decided');
+  await page.getByRole('searchbox', { name: 'Assign to…' }).fill('Sky');
+  await expect(page.getByRole('button', { name: /Ash Example/ })).toHaveCount(
+    0,
+  );
+  await expect(card(page, 'Grid rows')).toContainText(
+    'Assigned to Ash Example',
+  );
   expect(state.batches[2]?.[0]?.value).toEqual({
     kind: 'attendance.unresolved_row',
     value: { action: 'assign', clusterKey: key('B') },
@@ -142,6 +152,30 @@ test('optional emails, unmatched source text and grid matches use only the allow
     /Example|Ash|onerror|synthetic\.account|@example\.test/,
   );
   await inspect(page, 'grid');
+});
+
+test('replay identifies a saved grid alias absent from the available matches', async ({
+  page,
+}) => {
+  const grid = reviews().find(
+    (item) => item.kind === 'attendance.unresolved_row',
+  );
+  if (!grid) throw new Error('Missing grid fixture');
+  const alias = key('Alias-13');
+  grid.status = 'decided';
+  grid.decidedValue = {
+    kind: 'attendance.unresolved_row',
+    value: { action: 'assign', clusterKey: alias },
+  };
+  await open(page, 'people', [grid]);
+  await expand(page);
+  const row = card(page, 'Grid rows');
+  await expect(row).toContainText(
+    'Assigned to ' + alias.sourceId + ' · synthetic.account · Alias-13',
+  );
+  await expect(button(row, 'Drop')).toHaveAttribute('aria-pressed', 'false');
+  await expect(button(row, 'Reset to suggestion')).toBeVisible();
+  await inspect(page, 'grid-replay');
 });
 
 test('structure previews edits, shows season rejection inline and records a flag as a group', async ({
@@ -192,7 +226,9 @@ test('schedule changes a production and shows remapped standalone totals and eve
   await button(page, 'Spring concert').click();
   const production = card(page, 'Productions');
   await expect(production).toContainText('Spring program');
-  await expect(page.locator('main')).toContainText('Winter 2025');
+  await expect(page.locator('main')).toContainText(
+    'End date falls in Winter 2025',
+  );
   await inspect(page, 'production');
   await production.getByRole('radio', { name: 'One-off' }).check();
   await production.getByRole('switch').uncheck();
@@ -320,6 +356,10 @@ test('bulk confirms the original 1,200 suggestions in three batches and unlocks 
     timeout: 15000,
   });
   expect(state.batches.map((batch) => batch.length)).toEqual([500, 500, 200]);
+  await expect(
+    page.getByRole('tab', { name: 'Needs a decision 0' }),
+  ).toBeVisible();
+  await expect(button(page, 'Reset to suggestion').first()).toBeVisible();
   expect(state.batches.flat()).toEqual(
     state.reviews.map((item) => ({
       reviewItemId: item.id,
@@ -330,6 +370,142 @@ test('bulk confirms the original 1,200 suggestions in three batches and unlocks 
   await page.getByRole('link', { name: 'View import' }).click();
   await expect(button(page, 'Commit')).toBeEnabled();
   await inspect(page, 'commit');
+});
+
+test('bulk preflight preserves another admin’s answer even when the item keeps its ID', async ({
+  page,
+}) => {
+  const state = await open(page, 'people', many(2));
+  const first = state.reviews[0];
+  if (!first) throw new Error('Missing review');
+  first.status = 'decided';
+  first.decidedValue = { kind: 'identity.link', value: 'different' };
+  // The last run poll still shows both as pending when the admin clicks.
+  await page.route(
+    '**/review-items?*',
+    async (route) => {
+      state.runs = [preview(state.reviews)];
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await button(page, 'Accept suggestions for all 2').click();
+  await expect(page.locator('main')).toContainText('The suggestions changed');
+  await expect(page.getByRole('link', { name: 'People 1' })).toBeVisible();
+  await expect(
+    button(card(page, 'Same name').first(), 'Different people'),
+  ).toHaveAttribute('aria-pressed', 'true');
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'stale-before-save');
+});
+
+test('a run poll refreshes decisions when another admin finishes mapping between polls', async ({
+  page,
+}) => {
+  const state = await open(page, 'people', many(1));
+  const item = state.reviews[0];
+  if (item?.defaultValue.kind !== 'identity.link')
+    throw new Error('Missing link suggestion');
+  item.status = 'decided';
+  item.decidedValue = item.defaultValue;
+  state.runs = [preview(state.reviews)];
+  await page.clock.fastForward(2100);
+  await expect(
+    page.getByRole('tab', { name: 'Needs a decision 0' }),
+  ).toBeVisible();
+  await expect(button(page, 'Reset to suggestion')).toBeVisible();
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'other-admin');
+});
+
+test('a lost decision response refreshes even if counts stayed the same and never retries', async ({
+  page,
+  problems,
+}) => {
+  const items = many(1);
+  const item = items[0];
+  if (item?.defaultValue.kind !== 'identity.link')
+    throw new Error('Missing link suggestion');
+  item.status = 'decided';
+  item.decidedValue = item.defaultValue;
+  await open(page, 'people', items);
+  problems.expected.push(/^Failed to load resource: net::ERR_FAILED/);
+  let posts = 0;
+  await page.route('**/decisions', async (route) => {
+    posts++;
+    item.decidedValue = { kind: 'identity.link', value: 'different' };
+    await route.abort();
+  });
+  const different = button(page, 'Different people');
+  await expect(different).toHaveAttribute('aria-pressed', 'false');
+  await different.click();
+  await expect(page.getByRole('alert')).toContainText(
+    'Couldn’t reach the server',
+  );
+  await expect(different).toHaveAttribute('aria-pressed', 'true');
+  expect(posts).toBe(1);
+  await inspect(page, 'uncertain-save');
+});
+
+test('a resumed bulk save waits for the focus probe and stops if the viewer cannot be confirmed', async ({
+  page,
+  problems,
+}) => {
+  const state = await open(page, 'people', many(501));
+  state.holdMapping = true;
+  await button(page, 'Accept suggestions for all 501').click();
+  await expect(page.locator('main')).toContainText(
+    '500 of 501 decisions saved',
+  );
+  await expect.poll(() => state.readRun).toBeGreaterThan(1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    });
+    window.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.clock.fastForward(2100);
+  const before = state.readRun;
+  state.holdMapping = false;
+  state.runs = [preview(state.reviews)];
+  const held = Promise.withResolvers<boolean>();
+  const path = '**/api/v1/session';
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 503 /,
+  );
+  await page.route(path, async (route) => {
+    await held.promise;
+    await route.fulfill({ status: 503, json: problem(503, 'internal-error') });
+  });
+  try {
+    const probe = page.waitForRequest(path);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, 'visibilityState');
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+    await probe;
+    await page.clock.fastForward(4100);
+    expect(state.readRun).toBe(before);
+    expect(state.batches).toHaveLength(1);
+  } finally {
+    held.resolve(true);
+  }
+  await expect(page.getByRole('alert')).toContainText(
+    'We couldn’t confirm your session',
+  );
+  await expect(page.getByRole('article')).toHaveCount(0);
+  await page.clock.fastForward(4100);
+  expect(state.readRun).toBe(before);
+  expect(state.batches).toHaveLength(1);
+  await inspect(page, 'unconfirmed-session');
+  await page.unroute(path);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(
+    page.getByRole('tab', { name: 'Needs a decision 1' }),
+  ).toBeVisible();
+  expect(state.batches).toHaveLength(1);
+  await inspect(page, 'restored-session');
 });
 
 test('a remap that replaces a pending item interrupts a bulk operation', async ({
@@ -346,6 +522,20 @@ test('a remap that replaces a pending item interrupts a bulk operation', async (
   await page.clock.fastForward(2100);
   await expect(page.locator('main')).toContainText('The suggestions changed');
   expect(state.batches).toHaveLength(1);
+  await expect(
+    page.getByRole('tab', { name: 'Needs a decision 1' }),
+  ).toBeVisible();
+  const jump = button(page, 'Go to the first pending decision');
+  await jump.focus();
+  await page.keyboard.press('Enter');
+  const remaining = card(page, 'Same name').filter({
+    hasText: 'Singer Example 501',
+  });
+  await expect(remaining).toBeFocused();
+  await expect(remaining).toBeInViewport({ ratio: 1 });
+  await expect(button(remaining, 'Different people')).toBeInViewport({
+    ratio: 1,
+  });
   await inspect(page, 'changed-batch');
 });
 

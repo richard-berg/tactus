@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { FormattedMessage } from 'react-intl';
+import { useState, type ReactNode } from 'react';
+import { FormattedMessage, type MessageDescriptor } from 'react-intl';
 import { Button } from '../../../components/ui/button.tsx';
 import type { ReviewItem } from '../queries.ts';
 import { AlsoApplied, Data, Status } from './ReviewCard.tsx';
@@ -29,7 +29,8 @@ function Timeline({ items, all }: { items: ReviewItem[]; all: ReviewItem[] }) {
           )
             return null;
           const { endsOn } = proposal.value;
-          const season = seasons.find(
+          // A board year can determine the assigned season independently.
+          const endSeason = seasons.find(
             (value) => value.startsOn <= endsOn && value.endsOn >= endsOn,
           );
           const expanded = selected === item.id;
@@ -50,13 +51,16 @@ function Timeline({ items, all }: { items: ReviewItem[]; all: ReviewItem[] }) {
                 <Status item={item} />
               </div>
               <p className="text-sm">
-                {season && (
+                <Period {...proposal.value} />
+                {endSeason && (
                   <span className="font-medium">
-                    <Data>{season.name}</Data>
                     {separator}
+                    <FormattedMessage
+                      {...r.endSeason}
+                      values={{ season: <Data>{endSeason.name}</Data> }}
+                    />
                   </span>
                 )}
-                <Period {...proposal.value} />
                 {separator}
                 <FormattedMessage
                   {...(choice.value.include
@@ -83,27 +87,44 @@ function Timeline({ items, all }: { items: ReviewItem[]; all: ReviewItem[] }) {
   );
 }
 
+function TypeCell({
+  label,
+  children,
+}: {
+  label: MessageDescriptor;
+  children: ReactNode;
+}) {
+  return (
+    <td className="p-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:py-1">
+      <span aria-hidden="true" className="font-medium sm:hidden">
+        <FormattedMessage {...label} />
+      </span>
+      {children}
+    </td>
+  );
+}
+
 function Types({ items }: { items: ReviewItem[] }) {
   const [selected, setSelected] = useState<string>();
   const current = items.find((item) => item.id === selected);
   return (
     <>
-      <table className="w-full table-fixed text-start text-sm">
+      <table className="w-full text-start text-sm">
         <caption className="pb-2 text-start text-base font-semibold">
           <FormattedMessage {...r.eventTypes} />
         </caption>
-        <thead className="bg-surface">
+        <thead className="bg-surface max-sm:sr-only">
           <tr>
             {[r.name, r.productionRole, r.tracksAttendance, r.weight].map(
               (label) => (
-                <th className="p-2 text-start" key={label.id}>
+                <th scope="col" className="p-2 text-start" key={label.id}>
                   <FormattedMessage {...label} />
                 </th>
               ),
             )}
           </tr>
         </thead>
-        <tbody>
+        <tbody className="max-sm:block">
           {items.map((item) => {
             const choice = item.decidedValue ?? item.defaultValue;
             if (choice.kind !== 'schedule.event_type') return null;
@@ -115,7 +136,10 @@ function Types({ items }: { items: ReviewItem[] }) {
               defaultWeight,
             } = choice.value;
             return (
-              <tr key={item.id} className="border-b border-line/35">
+              <tr
+                key={item.id}
+                className="border-b border-line/35 max-sm:grid max-sm:pb-2"
+              >
                 <th scope="row" className="p-2 text-start">
                   <Button
                     variant="link"
@@ -133,15 +157,15 @@ function Types({ items }: { items: ReviewItem[] }) {
                   </Button>
                   <Status item={item} />
                 </th>
-                <td className="p-2">
+                <TypeCell label={r.productionRole}>
                   <FormattedMessage {...r[productionRole]} />
-                </td>
-                <td className="p-2">
+                </TypeCell>
+                <TypeCell label={r.tracksAttendance}>
                   <FormattedMessage {...(tracksAttendance ? r.yes : r.no)} />
-                </td>
-                <td className="p-2">
+                </TypeCell>
+                <TypeCell label={r.weight}>
                   <Data>{defaultWeight}</Data>
-                </td>
+                </TypeCell>
               </tr>
             );
           })}

@@ -35,6 +35,14 @@ export function ReviewPage() {
   const { run, list, updating, locked, progress, submit, target, failure } =
     review;
   const [drafts, setDrafts] = useState(new Map<ReviewItem, Decision>());
+  if (review.unconfirmed)
+    return (
+      <Frame page="review">
+        <p role="alert">
+          <FormattedMessage {...r.unconfirmed} />
+        </p>
+      </Frame>
+    );
   const error = run.error ?? list.error;
   if (error) return <PageError error={error} />;
   if (!screen || run.data === null) return <NotFoundPage />;
@@ -43,7 +51,8 @@ export function ReviewPage() {
   const items = rows.filter((item) => screenOf(item.kind) === screen);
   const pending = suggestions(items);
   const open = run.data.status === 'awaiting_review' || updating;
-  const ready = !updating && open && !pendingCount(run.data);
+  const ready =
+    Boolean(list.data) && !updating && open && !pendingCount(run.data);
   function change(item: ReviewItem, value: Decision) {
     // Structural sharing retains unchanged items across refetches. Never
     // apply an old draft to a replacement proposal or a new saved choice.
@@ -84,7 +93,7 @@ export function ReviewPage() {
                   size="sm"
                   aria-disabled={locked}
                   onClick={() => {
-                    submit(pending);
+                    submit(pending, 'suggestions');
                   }}
                 >
                   <FormattedMessage

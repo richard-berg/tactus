@@ -89,7 +89,14 @@ const messages = defineMessages({
     id: 'import.review.stale',
     defaultMessage:
       'The suggestions changed. Check the remaining decisions before accepting them.',
-    description: 'An earlier batch changed the proposals.',
+    description: 'The proposals changed before or between batches.',
+  },
+  unconfirmed: {
+    id: 'import.review.unconfirmed',
+    defaultMessage:
+      'We couldn’t confirm your session. Reload the page to check which decisions were saved.',
+    description:
+      'Review stops and hides proposals after a failed session check.',
   },
   empty: {
     id: 'import.review.empty',
@@ -105,6 +112,11 @@ const messages = defineMessages({
     id: 'import.review.needs',
     defaultMessage: 'Needs a decision',
     description: 'Pending status and first People tab.',
+  },
+  firstPending: {
+    id: 'import.review.first-pending',
+    defaultMessage: 'Go to the first pending decision',
+    description: 'Focus the first unanswered card in this People list.',
   },
   reset: {
     id: 'import.review.reset',
@@ -245,6 +257,12 @@ const messages = defineMessages({
     defaultMessage: 'Assign to…',
     description: 'Search for a cluster to assign a row to.',
   },
+  assigned: {
+    id: 'import.review.assigned',
+    defaultMessage: 'Assigned to {person}',
+    description:
+      'Current grid assignment, including a previously saved source key.',
+  },
   noMatches: {
     id: 'import.review.no-matches',
     defaultMessage: 'No matching people.',
@@ -299,6 +317,12 @@ const messages = defineMessages({
     id: 'import.review.productions',
     defaultMessage: 'Productions',
     description: 'Timeline of proposed productions.',
+  },
+  endSeason: {
+    id: 'import.review.end-season',
+    defaultMessage: 'End date falls in {season}',
+    description:
+      'Calendar context only. A production can be assigned to a different season.',
   },
   rules: {
     id: 'import.review.rules',
