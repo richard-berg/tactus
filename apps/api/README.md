@@ -75,6 +75,7 @@ node dist/worker.js --once   # processes the due jobs, then exits
 - On `SIGTERM` or `SIGINT` it lets running jobs finish, starts no other, and exits 0.
 - `--once` is for the testbed and Cloud Run jobs. It schedules **no cron items**: graphile-worker does that only in a long-running worker. It also doesn't free a job that a killed worker left locked; a long-running worker does, after 4 hours.
 - graphile-worker's log lines reach the output with their level and scope only, never their text.
+- At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
 - [`src/worker.ts`](src/worker.ts) creates the clock and logger; [`src/run-worker.ts`](src/run-worker.ts) does the rest. Only they may import `@tactus/commands/jobs`.
 
 ### Clock exceptions
@@ -274,12 +275,14 @@ Here `route` is the pattern, or `null`. The error's message, stack, and cause, a
 
 ## Sentry
 
-[`src/instrument.ts`](src/instrument.ts) starts the Sentry SDK, and with it OpenTelemetry, before the app's modules load. The image and Compose must run `node --import ./dist/instrument.js dist/main.js`.
+[`src/instrument.ts`](src/instrument.ts) starts the Sentry SDK, and with it OpenTelemetry, before the app's modules load. The API runs with `node --import ./dist/instrument.js dist/main.js`. The worker imports the same module before loading jobs. It reports caught failures with fixed messages and includes the job ID for failed attempts.
+
+With or without a DSN, an uncaught exception or unhandled rejection writes a fixed fatal record to stdout and exits 1. With Sentry enabled, the process also gives the SDK up to two seconds to flush the scrubbed event.
 
 | Variable | |
 |---|---|
 | `SENTRY_DSN` | Sentry or any compatible endpoint, such as GlitchTip. Unset or empty: nothing starts. A malformed one logs a fatal record, without the DSN, and exits 1 |
-| `SENTRY_TRACES_SAMPLE_RATE` | 0 to 1; default 0, which traces nothing, whatever a caller's headers ask. Anything else logs a fatal record and exits 1 |
+| `SENTRY_TRACES_SAMPLE_RATE` | 0 to 1. Unset or empty defaults to 0, which traces nothing, whatever a caller's headers ask. Other values log a fatal record and exit 1 |
 | `TACTUS_ENV` | Sentry's environment; default `local` |
 | `TACTUS_RELEASE` | Sentry's release; default `unknown` |
 | `GOOGLE_CLOUD_PROJECT` | Turns on the Cloud Logging format |

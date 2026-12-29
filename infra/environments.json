@@ -7,10 +7,16 @@
   "cloudflare": {
     "zone": "jointactus.com"
   },
+  "aws": {
+    "accountId": "148452406534",
+    "region": "us-east-1"
+  },
   "staging": {
     "projectId": "tactus-staging-518404",
     "region": "us-east1",
     "mailDomain": "mail.staging.jointactus.com",
+    "sesOrgs": [],
+    "sesTestbedDomains": [],
     "artifactRepository": "us-east1-docker.pkg.dev/tactus-staging-518404/tactus",
     "deployerServiceAccount": "tactus-deployer@tactus-staging-518404.iam.gserviceaccount.com",
     "apiServiceAccount": "tactus-api@tactus-staging-518404.iam.gserviceaccount.com",
@@ -22,6 +28,8 @@
   "production": {
     "projectId": "tactus-518404",
     "mailDomain": "mail.jointactus.com",
+    "sesOrgs": [],
+    "sesTestbedDomains": [],
     "region": "us-east1",
     "artifactRepository": "us-east1-docker.pkg.dev/tactus-518404/tactus",
     "deployerServiceAccount": "tactus-deployer@tactus-518404.iam.gserviceaccount.com",
