@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./seasons": {
+      "@tactus/source": "./src/seasons.ts",
+      "types": "./dist/seasons.d.ts",
+      "default": "./dist/seasons.js"
+    },
     "./phone": {
       "@tactus/source": "./src/people/phone.ts",
       "types": "./dist/people/phone.d.ts",
