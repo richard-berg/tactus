@@ -55,6 +55,29 @@ test('normalizes only plausible email addresses and preserves provider-specific 
     expect(normalizeEmail(invalid)).toBeNull();
 });
 
+test('Unicode matching evidence survives even when a spelling cannot be a profile address', () => {
+  const raw = 'Ａda@example.test';
+  const alternate = 'backup@example.test';
+  const first = { ...account, emails: [alternate, email] };
+  const result = match([first, { ...board, emails: [raw] }]);
+  expect(result.items).toMatchObject([
+    {
+      kind: 'identity.email_match',
+      proposal: { right: { emails: [raw] } },
+      fingerprint: match([first, board]).items[0]?.fingerprint,
+    },
+  ]);
+  // Only the account provides a valid spelling, after its first address.
+  expect(result.clusters).toMatchObject([{ emails: [alternate, email] }]);
+  expect(result.reviewClusters).toMatchObject([{ emails: [alternate, email] }]);
+  const invalid = match([{ ...board, emails: [raw] }]);
+  expect(invalid.clusters[0]?.emails).toEqual([]);
+  expect(invalid.reviewClusters[0]?.emails).toEqual([]);
+  expect(invalid.reviewClusters[0]?.clusterRevision).not.toEqual(
+    match([board]).reviewClusters[0]?.clusterRevision,
+  );
+});
+
 test('normalizes accents, punctuation and titles and keeps a separate partial name', () => {
   for (const name of [
     'José Núñez-García',
@@ -508,6 +531,27 @@ test('external references win over precedence and different entities need explic
       { status: 'pending', blocking: true },
     ]);
   }
+});
+
+test('a saved merge of distinct retained people reopens with separate profiles', () => {
+  const existing = new Map([
+    [identityKey(account.key), 'first'],
+    [identityKey(board.key), 'second'],
+  ]);
+  const records = [account, board];
+  const original = match(records, [], existing);
+  const legacy = answer(original.items, 'identity.link', 'same');
+  const replay = match(records, [legacy], existing);
+  expect(replay.items).toMatchObject([
+    {
+      kind: 'identity.link',
+      proposal: { reason: 'existing_entities' },
+      status: 'pending',
+      blocking: true,
+      defaultValue: 'different',
+    },
+  ]);
+  expect(replay.clusters).toEqual(original.clusters);
 });
 
 test('replay survives additions, spelling normalization and unrelated changes', () => {

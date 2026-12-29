@@ -157,12 +157,14 @@ function timingChanges(
  * the command's instant and `scheduleChanged` is true. The status changes only through
  * `event.set_status`. If nothing differs it writes and emits nothing. Making an event with roster
  * overrides standalone is `event_has_roster_overrides` (409, #33). When the schedule or production
- * changes, approved leaves that now cover it get their leave marks (#117).
+ * changes, approved leaves that now cover it get their leave marks (#117). A transaction-level
+ * caller whose source omits call times can opt into retaining a valid call under the timing lock.
  */
 export async function updateEvent(
   tx: CommandTx,
   ctx: HandlerContext,
   input: UpdateEventInput,
+  options?: { preserveCallAt: boolean },
 ): Promise<{ changed: EventField[]; scheduleChanged: boolean }> {
   const orgId = tenantOf(ctx);
   // Direct operations and operators must take the same locks in the same
@@ -221,8 +223,10 @@ export async function updateEvent(
     change('title', { title: input.title });
   }
   if (input.timing !== undefined) {
-    const next = await resolveTiming(input.timing, () =>
-      Promise.resolve(current.timeZone),
+    const next = await resolveTiming(
+      input.timing,
+      () => Promise.resolve(current.timeZone),
+      options?.preserveCallAt ? current.callAt : null,
     );
     for (const [name, values] of timingChanges(current, next)) {
       change(name, values);

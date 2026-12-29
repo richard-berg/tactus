@@ -15,6 +15,7 @@ import {
 } from '@tactus/domain';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
+import { configuredLeaveValue } from '../leave-value.ts';
 import type { RecordSchemas } from './connector.ts';
 import {
   createDecisionCollector,
@@ -45,7 +46,10 @@ import type {
 const { importRun, importProfile, importSource, importDecision, externalRef } =
   schema;
 
-interface MappingState extends Pick<StageInput, 'org' | 'importedAt'> {
+interface MappingState extends Pick<
+  StageInput,
+  'org' | 'importedAt' | 'leaveValue'
+> {
   uploads: ReadonlyMap<string, string>;
   preset: ProfilePreset;
   sources: readonly ImportSourceRow[];
@@ -191,8 +195,14 @@ async function readMappingState(
       run.orgName !== null && run.timeZone !== null
         ? { name: run.orgName, timeZone: run.timeZone }
         : await getOrg(db);
+    const leaveValue = sources.some(
+      (source) => source.connector === 'choirgenius',
+    )
+      ? await configuredLeaveValue(db, orgId)
+      : null;
     return {
       org: Object.freeze({ name, timeZone }),
+      ...(leaveValue && { leaveValue }),
       importedAt: run.importedAt,
       uploads: new Map(Object.entries(ImportRunUploads.parse(run.uploads))),
       preset: run.preset,
@@ -207,6 +217,7 @@ async function readMappingState(
 function scopedReader(
   reader: SnapshotReader,
   sources: readonly ImportSourceRow[],
+  signal: AbortSignal | undefined,
 ): SnapshotReader {
   const allowed = new Set(sources.map((source) => source.id));
 
@@ -220,7 +231,19 @@ function scopedReader(
         throw new ImportError('unexpected_response');
       }
 
-      return reader.read(sourceId, schemas, kind);
+      async function* records() {
+        signal?.throwIfAborted();
+        for await (const record of reader.read(sourceId, schemas, kind)) {
+          // Storage can stall before delivery, and the stage can pause
+          // between records. Throw inside the loop to close the iterator.
+          signal?.throwIfAborted();
+          yield record;
+          signal?.throwIfAborted();
+        }
+        signal?.throwIfAborted();
+      }
+
+      return records();
     },
   };
 }
@@ -283,6 +306,7 @@ export async function runMapping(
     const snapshot = scopedReader(
       createSnapshotStore(deps.store, orgId, runId, state.uploads).reader,
       state.sources,
+      deps.signal,
     );
 
     const decisions = createDecisionCollector(state.decisions);
@@ -301,6 +325,7 @@ export async function runMapping(
       const input: StageInput = {
         orgId,
         org: state.org,
+        ...(state.leaveValue && { leaveValue: state.leaveValue }),
         importedAt: state.importedAt,
         preset: state.preset,
         sources: state.sources,
@@ -329,6 +354,7 @@ export async function runMapping(
 
       try {
         const result = await stage.run(input);
+        deps.signal?.throwIfAborted();
 
         if (!Array.isArray(result.writes)) {
           throw new ImportError('unexpected_response');

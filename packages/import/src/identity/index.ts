@@ -13,10 +13,10 @@ import { resolvePeople } from './match.ts';
 
 export {
   identityKey,
-  isProfileEmail,
   normalizeEmail,
   normalizeName,
   PersonCandidate,
+  profileEmail,
   type IdentityCluster,
   type IdentityResult,
 } from './model.ts';

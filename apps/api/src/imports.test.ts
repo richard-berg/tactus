@@ -1158,26 +1158,28 @@ dbTest(
   },
 );
 
-dbTest(
-  'a competing credential save wins without losing the newly attached reference',
-  async ({ freshDb }) => {
-    const f = await fixture(freshDb);
-    const id = await f.createSource();
-    await f.save(id);
-    f.afterNextPut(() => f.save(id));
-    expect(await f.save(id, 422)).toMatchObject({
-      type: problemTypeUri('command-rejected'),
-      code: 'invalid_config',
-    });
-    const winner = f.refs[2];
-    if (!winner) throw new Error('Missing synthetic secret');
-    expect(await f.attachedRef(id)).toBe(winner);
-    await expect(f.secrets.reader.get(winner)).resolves.toBe(
-      JSON.stringify(credentials),
-    );
-    expect(f.secrets.size()).toBe(1);
-  },
-);
+for (const prior of ['unbound', 'bound']) {
+  dbTest(
+    'a competing credential save keeps its reference when initially ' + prior,
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const id = await f.createSource();
+      if (prior === 'bound') await f.save(id);
+      f.afterNextPut(() => f.save(id));
+      expect(await f.save(id, 422)).toMatchObject({
+        type: problemTypeUri('command-rejected'),
+        code: 'invalid_config',
+      });
+      const winner = f.refs[prior === 'bound' ? 2 : 1];
+      if (!winner) throw new Error('Missing synthetic secret');
+      expect(await f.attachedRef(id)).toBe(winner);
+      await expect(f.secrets.reader.get(winner)).resolves.toBe(
+        JSON.stringify(credentials),
+      );
+      expect(f.secrets.size()).toBe(1);
+    },
+  );
+}
 
 dbTest(
   'deleting a source during credential replacement leaves neither secret behind',
@@ -1847,6 +1849,61 @@ dbTest(
       [await denied.text(), invalid, f.logs.text(), f.errors],
       [email],
     );
+  },
+);
+
+dbTest(
+  'identity links can merge a partial name match but must keep distinct retained people separate',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const { runId, rows } = await seedReview(f, 2);
+    const item = schema.importReviewItem;
+    const kind = 'identity.link';
+    const left = { displayName: synthetic.name, emails: [], context: 'CG' };
+    const right = {
+      displayName: 'Synthetic Middle Person',
+      emails: [],
+      context: 'Monday',
+    };
+    await f.tenant(async () => {
+      for (const [index, { id }] of rows.entries()) {
+        const reason = index === 0 ? 'partial_name' : 'existing_entities';
+        await f.sql
+          .update(item)
+          .set({
+            kind,
+            proposal: { left, right, reason },
+            defaultValue: 'different',
+            blocking: true,
+            status: 'pending',
+          })
+          .where(
+            and(eq(item.orgId, ORG_A), eq(item.runId, runId), eq(item.id, id)),
+          );
+      }
+    });
+    const path = 'runs/' + runId;
+    const submit = (retained: 'same' | 'different', status: number) =>
+      f.send(
+        path + '/decisions',
+        'POST',
+        {
+          decisions: [
+            { reviewItemId: rows[0]?.id, value: { kind, value: 'same' } },
+            { reviewItemId: rows[1]?.id, value: { kind, value: retained } },
+          ],
+        },
+        status,
+      );
+    expect(await submit('same', 422)).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'invalid_value',
+      details: { index: 1 },
+    });
+    expect(await f.send(path + '/review-items?status=decided')).toMatchObject({
+      items: [],
+    });
+    await submit('different', 202);
   },
 );
 

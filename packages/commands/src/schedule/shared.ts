@@ -145,11 +145,13 @@ function checkTimeZone(zone: string): string {
  * event's on update). All-day instants are derived from the dates in that zone; instants are truncated
  * to microseconds, as Postgres stores them. Rejects, in this order, with `invalid_time_zone`,
  * `invalid_range` (the end at or before the start, or the last day before the first), and
- * `invalid_call_time` (a call after the start), all 422.
+ * `invalid_call_time` (a call after the start), all 422. An omitted call can inherit a stored
+ * call time only while it still fits the new schedule.
  */
 export async function resolveTiming(
   timing: EventTiming,
   defaultZone: () => Promise<string>,
+  defaultCallAt: Temporal.Instant | null = null,
 ): Promise<ResolvedTiming> {
   const timeZone = checkTimeZone(timing.timeZone ?? (await defaultZone()));
   const invalidRange = () =>
@@ -177,12 +179,13 @@ export async function resolveTiming(
   const startsAt = truncateInstant(Temporal.Instant.from(timing.startsAt));
   const endsAt = truncateInstant(Temporal.Instant.from(timing.endsAt));
   if (Temporal.Instant.compare(endsAt, startsAt) <= 0) throw invalidRange();
-  const callAt =
-    timing.callAt == null
-      ? null
-      : truncateInstant(Temporal.Instant.from(timing.callAt));
+  const { callAt: call = defaultCallAt } = timing;
+  let callAt =
+    call === null ? null : truncateInstant(Temporal.Instant.from(call));
   if (callAt !== null && Temporal.Instant.compare(callAt, startsAt) > 0) {
-    throw new CommandRejected('invalid_call_time', { status: 422 });
+    if (timing.callAt !== undefined)
+      throw new CommandRejected('invalid_call_time', { status: 422 });
+    callAt = null;
   }
   return {
     allDay: false,
