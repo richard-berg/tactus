@@ -1,0 +1,134 @@
+import type { Page } from '@playwright/test';
+import {
+  appUrl,
+  expect,
+  expectAccessible,
+  expectNoHorizontalScroll,
+  expectNoUnlocalizedText,
+  pseudoUrl,
+  test,
+} from './fixtures.ts';
+import { signIn } from './signin.ts';
+
+const path = '/account/passkeys';
+const label = 'Passkey name (optional)';
+const passkey = 'Sign in with a passkey';
+const empty = 'You haven’t added any passkeys yet.';
+
+async function authenticator(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send(
+    'WebAuthn.addVirtualAuthenticator',
+    {
+      options: {
+        protocol: 'ctap2',
+        transport: 'internal',
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    },
+  );
+  return () =>
+    cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
+}
+
+async function check(page: Page, state: string) {
+  await expectNoHorizontalScroll(page);
+  for (const control of await page
+    .locator('input:visible,button:visible,a:visible:not([href="#main"])')
+    .all()) {
+    const box = await control.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+  }
+  await expectAccessible(page, 'passkeys-' + state);
+}
+
+test('register, use and remove a discoverable passkey by keyboard', async ({
+  page,
+  problems,
+}) => {
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 400 /,
+  );
+  const removeAuthenticator = await authenticator(page);
+  await signIn(page);
+  await page.getByRole('link', { name: /Synthetic Alpha/ }).press('Enter');
+  await page.getByRole('button', { name: 'Synthetic Operator' }).press('Enter');
+  const menu = page.getByRole('menuitem', { name: 'Passkeys' });
+  await expect(menu).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(appUrl(path));
+  await expect(page.getByText(empty)).toBeVisible();
+  await check(page, 'empty');
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel(label)).toBeFocused();
+  await page.keyboard.type('Laptop');
+  await page.keyboard.press('Tab');
+  await expect(
+    page.getByRole('button', { name: 'Add a passkey' }),
+  ).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Laptop')).toBeVisible();
+  await expect(page.locator('time')).toBeVisible();
+  await check(page, 'one');
+  await page.getByRole('button', { name: 'Sign out' }).press('Enter');
+  await expect(page.getByRole('button', { name: passkey })).toBeVisible();
+  await check(page, 'sign-in');
+  await page.getByRole('button', { name: 'Send code' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: passkey })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await page.goto(appUrl(path));
+  await expect(page.getByText('Laptop')).toBeVisible();
+  const remove = page.getByRole('button', { name: 'Remove', exact: true });
+  await remove.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await check(page, 'remove');
+  await page.keyboard.press('Escape');
+  await expect(remove).toBeFocused();
+
+  await page.goto(pseudoUrl(path));
+  await expect(page.getByText('Laptop')).toBeVisible();
+  await expectNoUnlocalizedText(page);
+  await page.locator('li button').press('Enter');
+  await expect(dialog).toBeVisible();
+  await expectNoUnlocalizedText(page);
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button').last()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Laptop')).toHaveCount(0);
+  await expectNoUnlocalizedText(page);
+  await page.goto(appUrl(path));
+  await expect(page.getByText(empty)).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).press('Enter');
+  await page.getByRole('button', { name: passkey }).press('Enter');
+  await expect(page.getByText(/Passkey sign-in failed/)).toBeVisible();
+  await removeAuthenticator();
+});
+
+test('cancelled passkey prompt returns quietly', async ({ page }) => {
+  const remove = await authenticator(page);
+  await page.goto(appUrl('/sign-in'));
+  await remove();
+  // Headless Chrome has no OS dialog to dismiss. Expire the pending
+  // request in the browser to produce the same NotAllowedError.
+  await page.route('**/api/v1/auth/passkey/options', async (route) => {
+    const response = await route.fetch();
+    const body: unknown = await response.json();
+    if (typeof body !== 'object' || !body) throw new Error('Missing options');
+    await route.fulfill({ response, json: { ...body, timeout: 100 } });
+  });
+  const options = page.waitForResponse('**/api/v1/auth/passkey/options');
+  await page.getByRole('button', { name: passkey }).press('Enter');
+  await options;
+  await expect(page.getByRole('button', { name: passkey })).toBeEnabled({
+    timeout: 15000,
+  });
+  await expect(page.locator('#auth-error')).toBeEmpty();
+});

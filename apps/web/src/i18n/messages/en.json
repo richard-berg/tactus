@@ -1,4 +1,12 @@
 {
+  "auth.add": {
+    "defaultMessage": "Add a passkey",
+    "description": "Register a new passkey."
+  },
+  "auth.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Keep this passkey."
+  },
   "auth.check": {
     "defaultMessage": "Check your email.",
     "description": "Code step heading."
@@ -6,6 +14,14 @@
   "auth.code": {
     "defaultMessage": "6-digit code",
     "description": "Code field label."
+  },
+  "auth.confirm": {
+    "defaultMessage": "Remove this passkey?",
+    "description": "Passkey removal dialog heading."
+  },
+  "auth.confirm-hint": {
+    "defaultMessage": "You won’t be able to sign in with this passkey. You can still use an email code.",
+    "description": "Effect of passkey removal."
   },
   "auth.different": {
     "defaultMessage": "Use a different email",
@@ -15,9 +31,21 @@
     "defaultMessage": "Email address",
     "description": "Email field label."
   },
+  "auth.empty": {
+    "defaultMessage": "You haven’t added any passkeys yet.",
+    "description": "Empty passkey list."
+  },
+  "auth.failed": {
+    "defaultMessage": "Your device couldn’t use this passkey. Please try again.",
+    "description": "Browser passkey error."
+  },
   "auth.hint": {
     "defaultMessage": "The code expires in 10 minutes. Can't find it? Check your spam folder.",
     "description": "When to request a new code."
+  },
+  "auth.home": {
+    "defaultMessage": "Back to Tactus",
+    "description": "Return to the home screen."
   },
   "auth.intro": {
     "defaultMessage": "Enter your email address. We'll send you a 6-digit code.",
@@ -27,9 +55,29 @@
     "defaultMessage": "That code didn't work. Check it, or send a new code.",
     "description": "The code was incorrect or expired."
   },
+  "auth.label": {
+    "defaultMessage": "Passkey name (optional)",
+    "description": "Label for an optional passkey name."
+  },
+  "auth.loading": {
+    "defaultMessage": "Loading passkeys…",
+    "description": "Loading state."
+  },
   "auth.offline": {
     "defaultMessage": "We can’t reach the server right now. Try again.",
     "description": "Network error without a response."
+  },
+  "auth.passkey-hint": {
+    "defaultMessage": "Use your device’s screen lock or a security key to sign in without an email code.",
+    "description": "Passkey explanation."
+  },
+  "auth.passkeys": {
+    "defaultMessage": "Passkeys",
+    "description": "Account menu link and page heading."
+  },
+  "auth.remove": {
+    "defaultMessage": "Remove",
+    "description": "Remove a passkey."
   },
   "auth.resend": {
     "defaultMessage": "Send a new code",
@@ -54,6 +102,18 @@
   "auth.title": {
     "defaultMessage": "Sign in",
     "description": "Email step heading and code submit button."
+  },
+  "auth.unavailable": {
+    "defaultMessage": "This browser can’t add passkeys. Try another browser or device.",
+    "description": "Passkeys are unsupported."
+  },
+  "auth.unnamed": {
+    "defaultMessage": "Unnamed passkey",
+    "description": "Fallback name for a passkey."
+  },
+  "auth.use-passkey": {
+    "defaultMessage": "Sign in with a passkey",
+    "description": "Start sign-in without entering an email address."
   },
   "auth.verifying": {
     "defaultMessage": "Signing in…",
@@ -162,6 +222,10 @@
   "problem.not-found": {
     "defaultMessage": "We couldn’t find that.",
     "description": "API problem: the thing asked for doesn’t exist."
+  },
+  "problem.passkey-failed": {
+    "defaultMessage": "Passkey sign-in failed. Try again or use an email code.",
+    "description": "Passkey verification failed."
   },
   "problem.payload-too-large": {
     "defaultMessage": "That’s too big to send.",

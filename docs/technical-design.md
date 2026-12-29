@@ -254,6 +254,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - Rejected: hosted identity services (Clerk, Auth0), because self-hosting must not depend on them.
 - **Interview (2026-11-01, #71):**
   - Better Auth is wrapped as our own `/api/v1` operations. Its tables live in `public` and are audited like every other table.
+  - **Passkeys (2026-12-29, #141).** Better Auth uses the hostname of `TACTUS_APP_ORIGIN` as `rpID` and checks the full configured origin. A fresh session is required to add a passkey. Registration requires a resident key and prefers user verification. Sign-in is usernameless and omits `allowCredentials`. The plugin verifies single-use challenges and updates the stored signature counter.
   - Its internal system-clock reads are a documented library exception to the `Clock` rule (ADR-024).
   - **Phase 0 accounts** are limited to the addresses in the `TACTUS_BOOTSTRAP_EMAILS` deployment setting.
   - Login codes are sent inline, in the request. The response-timing difference between known and unknown addresses is an accepted Phase 0 gap (ADR-029).
@@ -719,6 +720,7 @@ Goal: make it look as if *everything* supports "as of" queries, without full eve
   - **Write limits.** The adapter must reject unmapped models, person creation or deletion, and any update that touches another `person` column, including email or name changes. All other domain writes still require commands. The bootstrap worker runs `person.create` as the `system` actor with purpose `job.auth.bootstrap_people`.
   - **Transaction.** `withAuthScope()` checks out one pool client, begins a transaction and calls `setSessionContext()` on that client before any adapter access. It sets `orgId: null`, the request actor, `requestId: ctx.requestId` and `now: wallClock.now()` from the injected wall clock. Code requests, code verification and session lookup (including refresh) use `anonymous`. Sign-out uses the signed-in person.
   - **Lifetime.** Every adapter call must use the transaction client bound to the active request by `AsyncLocalStorage`. Calls outside that scope or after it ends must throw, with no fallback to the pool. Commit on success. On failure, roll back both the data and the audit rows and rethrow. In `finally`, invalidate the scope and release the client on both paths.
+  - **Passkeys (#141).** In the same scope the plugin may register and remove only the signed-in person's `auth_passkey` rows. Anonymous sign-in can advance only the verified credential's counter and create a session for its owner. Both ceremonies use the plugin's expiring challenge rows in `auth_verification`.
   - **Tests required for #71** (with `freshDb` and a `FixedClock`)
     - Cover all four tables with `checkAuditCoverage()`. For sign-in, refresh and sign-out, check the audit actor, person ID when signed in, `request_id` against `X-Request-Id` and `recorded_at` against the injected clock. Assert a null org, no `runCommand()` call and no `domain_event` row.
     - Test adapter calls outside the scope and each forbidden write directly, including an update mixing `email_verified` with another field. Check that an unmapped model also throws.

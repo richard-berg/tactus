@@ -99,6 +99,11 @@ function AccountMenu({ email }: { email: string }) {
         <DropdownMenuLabel className="mb-1 border-b border-line/25 px-3 py-2 text-muted">
           <bdi data-i18n-exempt>{email}</bdi>
         </DropdownMenuLabel>
+        <DropdownMenuItem asChild>
+          <Link to="/account/passkeys">
+            <FormattedMessage {...auth.passkeys} />
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem
           disabled={busy}
           onSelect={(event) => {

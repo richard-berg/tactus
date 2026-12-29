@@ -3,6 +3,16 @@ import { z } from '@hono/zod-openapi';
 import { displayName } from '@tactus/domain';
 import { MailSendError } from '@tactus/mail';
 
+import { passkey } from '@better-auth/passkey';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
+import {
+  assertionBody,
+  registrationBody,
+  creationOptions,
+  isNoneAttestation,
+  requestOptions,
+  passkeySummary,
+} from './passkeys.ts';
 import { betterAuth } from 'better-auth/minimal';
 import { emailOTP } from 'better-auth/plugins';
 import type { Actor, AppDeps, RequestContext } from '../context.ts';
@@ -38,6 +48,7 @@ const DAY = 86_400;
 export function createAuth(deps: AppDeps) {
   const secure = new URL(deps.appOrigin).protocol === 'https:';
   const cookieName = secure ? '__Host-tactus_session' : 'tactus_session';
+  const challengeName = secure ? '__Host-tactus_passkey' : 'tactus_passkey';
   const operations = new AsyncLocalStorage<Operation>();
 
   const service = createAuthAdapter(
@@ -89,6 +100,15 @@ export function createAuth(deps: AppDeps) {
           // prefixing would otherwise add __Secure-.
           useSecureCookies: false,
           cookies: {
+            passkey_challenge: {
+              name: challengeName,
+              attributes: {
+                httpOnly: true,
+                sameSite: 'lax',
+                path: '/',
+                secure,
+              },
+            },
             session_token: {
               name: cookieName,
               attributes: {
@@ -102,6 +122,17 @@ export function createAuth(deps: AppDeps) {
         },
 
         plugins: [
+          passkey({
+            rpID: new URL(deps.appOrigin).hostname,
+            rpName: 'Tactus',
+            origin: deps.appOrigin,
+            authenticatorSelection: {
+              residentKey: 'required',
+              requireResidentKey: true,
+              userVerification: 'preferred',
+            },
+            advanced: { webAuthnChallengeCookie: 'passkey_challenge' },
+          }),
           emailOTP({
             otpLength: 6,
             expiresIn: 600,
@@ -201,30 +232,197 @@ export function createAuth(deps: AppDeps) {
     return { info, cookie: sessionCookie(result.headers) };
   }
 
+  async function checkedSession(
+    headers: Headers,
+    sessionId: string,
+    personId: string,
+  ) {
+    const cookie = sessionCookie(headers);
+    const pair = cookie?.split(';', 1)[0];
+    if (!cookie || !pair) throw new Error('missing auth session cookie');
+    const { info } = await readSession(new Headers({ cookie: pair }));
+    if (!info || info.session.id !== sessionId || info.person.id !== personId)
+      throw new Error('inconsistent auth session');
+    return { info, cookie };
+  }
+
+  function challengeCookie(headers: Headers) {
+    const cookie = headers
+      .getSetCookie()
+      .find((value) => value.startsWith(challengeName + '='));
+    if (!cookie) throw new Error('missing passkey cookie');
+    return cookie;
+  }
+
+  function registrationFailure(error: unknown) {
+    if (error instanceof APIError && error.body?.code === 'SESSION_NOT_FRESH')
+      return undefined;
+    throw error;
+  }
+
+  function startRegistration(ctx: RequestContext, headers: Headers) {
+    return scoped(ctx, ctx.actor, () =>
+      service.runPasskey('registerOptions', async () => {
+        const result = await auth.api.generatePasskeyRegistrationOptions({
+          headers,
+          returnHeaders: true,
+        });
+        return {
+          options: creationOptions.parse(result.response),
+          cookie: challengeCookie(result.headers),
+        };
+      }),
+    ).catch(registrationFailure);
+  }
+
+  function startAuthentication(ctx: RequestContext) {
+    return scoped(ctx, anonymous, () =>
+      service.runPasskey('signInOptions', async () => {
+        const result = await auth.api.generatePasskeyAuthenticationOptions({
+          headers: new Headers(),
+          returnHeaders: true,
+        });
+        return {
+          options: requestOptions.parse(result.response),
+          cookie: challengeCookie(result.headers),
+        };
+      }),
+    );
+  }
+
+  // Invalid assertions are normal outcomes. Commit consumption of the one-use
+  // challenge, but roll back unexpected failures and any incomplete session.
+  function rejected(error: unknown, operation: Operation) {
+    if (
+      !(error instanceof APIError) ||
+      (error.status !== 'BAD_REQUEST' && error.status !== 'UNAUTHORIZED') ||
+      ![
+        'PASSKEY_NOT_FOUND',
+        'CHALLENGE_NOT_FOUND',
+        'FAILED_TO_VERIFY_REGISTRATION',
+        'YOU_ARE_NOT_ALLOWED_TO_REGISTER_THIS_PASSKEY',
+        'AUTHENTICATION_FAILED',
+      ].includes(String(error.body?.code))
+    )
+      throw error;
+    operation.failed = false;
+    return null;
+  }
+
+  // Use Better Auth's cookie verifier and atomic challenge consumption even
+  // when the input cannot safely be sent to the passkey plugin.
+  const readChallenge = createAuthMiddleware((c) =>
+    c.getSignedCookie(challengeName, deps.auth.secret),
+  );
+
+  function finishRegistration(
+    ctx: RequestContext,
+    headers: Headers,
+    body: z.infer<typeof registrationBody>,
+  ) {
+    return scoped(ctx, ctx.actor, (operation) =>
+      service.runPasskey('register', async (state) => {
+        if (!isNoneAttestation(body.response.response.attestationObject)) {
+          const identifier = await readChallenge({ headers });
+          if (identifier) {
+            const { internalAdapter } = await auth.$context;
+            await internalAdapter.consumeVerificationValue(identifier);
+          }
+          return null;
+        }
+        try {
+          const result = await auth.api.verifyPasskeyRegistration({
+            headers,
+            body,
+          });
+          if (!state.key) return null;
+          return passkeySummary(result);
+        } catch (error) {
+          if (state.key) throw error;
+          return rejected(error, operation);
+        }
+      }),
+    ).catch(registrationFailure);
+  }
+
+  function finishAuthentication(
+    ctx: RequestContext,
+    headers: Headers,
+    body: z.infer<typeof assertionBody>,
+  ) {
+    return scoped(ctx, anonymous, (operation) =>
+      service.runPasskey('signIn', async (state) => {
+        try {
+          const { authenticatorAttachment, response, ...credential } =
+            body.response;
+          const { userHandle, ...assertion } = response;
+          const result = await auth.api.verifyPasskeyAuthentication({
+            headers,
+            body: {
+              response: {
+                ...credential,
+                clientExtensionResults: {},
+                ...(authenticatorAttachment ? { authenticatorAttachment } : {}),
+                response: {
+                  ...assertion,
+                  ...(userHandle ? { userHandle } : {}),
+                },
+              },
+            },
+            returnHeaders: true,
+          });
+          const { session, user } = result.response;
+          if (
+            !state.issued ||
+            session.id !== state.issued.id ||
+            user.id !== state.issued.personId
+          )
+            throw new Error('inconsistent passkey session');
+          return await checkedSession(result.headers, session.id, user.id);
+        } catch (error) {
+          if (state.advanced || state.issued) throw error;
+          return rejected(error, operation);
+        }
+      }),
+    );
+  }
+
+  function listPasskeys(ctx: RequestContext, headers: Headers) {
+    return scoped(
+      ctx,
+      ctx.actor,
+      () =>
+        service.runPasskey('list', async () => {
+          const keys = await auth.api.listPasskeys({ headers });
+          return keys.map(passkeySummary);
+        }),
+      true,
+    );
+  }
+
+  function deletePasskey(ctx: RequestContext, headers: Headers, id: string) {
+    return scoped(ctx, ctx.actor, () =>
+      service.runPasskey('delete', async () => {
+        try {
+          await auth.api.deletePasskey({ headers, body: { id } });
+          return true;
+        } catch (error) {
+          if (
+            error instanceof APIError &&
+            error.body?.code === 'PASSKEY_NOT_FOUND'
+          )
+            return false;
+          throw error;
+        }
+      }),
+    );
+  }
+
   const requestCode = (ctx: RequestContext, email: string) =>
     service.requestEmailCode(ctx, email);
   function verifyCode(ctx: RequestContext, email: string, code: string) {
-    return service.verifyEmailCode(
-      ctx,
-      email,
-      code,
-      async (signedIn, sessionId) => {
-        // Validate the newly signed cookie in this same transaction before committing.
-        const cookie = sessionCookie(signedIn.headers);
-        const pair = cookie?.split(';', 1)[0];
-        if (!cookie || !pair) throw new Error('missing auth session cookie');
-
-        const { info } = await readSession(new Headers({ cookie: pair }));
-        if (
-          !info ||
-          info.session.id !== sessionId ||
-          info.person.id !== signedIn.response.user.id
-        ) {
-          throw new Error('inconsistent auth session');
-        }
-
-        return { info, cookie };
-      },
+    return service.verifyEmailCode(ctx, email, code, (signedIn, sessionId) =>
+      checkedSession(signedIn.headers, sessionId, signedIn.response.user.id),
     );
   }
 
@@ -258,6 +456,13 @@ export function createAuth(deps: AppDeps) {
 
   return {
     cookieName,
+    challengeName,
+    startAuthentication,
+    finishAuthentication,
+    startRegistration,
+    finishRegistration,
+    listPasskeys,
+    deletePasskey,
     requestCode,
     verifyCode,
     lookup,

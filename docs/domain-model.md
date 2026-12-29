@@ -72,6 +72,8 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 **Built (2026-12-28, #142).** Each global `rate_limit_bucket` stores a unique personal key made from the policy name and a keyed hash of the subject. The ID, token balance and wall-clock update time are directory data. Changes appear in the global audit log with the anonymous actor and request ID.
 
+**Built (2026-12-29, #141).** Each global `auth_passkey` belongs to a person and stores a unique credential ID, public key, signature counter, device metadata and creation time (directory). Its optional name is personal. The plugin also uses `auth_verification` for single-use WebAuthn challenges.
+
 `auth_account` records provider links. Both provider and account identifiers are personal. `auth_session` holds a sensitive token and expiry for one person. `auth_verification` holds a personal identifier, a sensitive code hash with its attempt count and an expiry. On first verification, remove only that person's links and previous sessions, then verify and issue the new session atomically.
 
 | Entity | Scope | Key fields | Notes |
