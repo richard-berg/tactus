@@ -2,18 +2,45 @@ import { schema, type DbExecutor } from '@tactus/db';
 import type { CreateAttendanceValueDefInput } from '@tactus/domain';
 import { and, eq } from 'drizzle-orm';
 
-const { attendanceValueDef: value, orgSettings } = schema;
+const { attendanceValueDef: value, externalRef, orgSettings } = schema;
 
 export type LeaveValue = Readonly<
   Pick<typeof value.$inferSelect, 'id' | 'name' | 'category' | 'credit'>
 >;
 
+/** Match updateOrgSettings' lock order. A batch may write several definitions,
+ * so lock all bound values before the first one takes the settings lock. */
+export async function lockLeaveSettings(db: DbExecutor, orgId: string) {
+  await db
+    .select({ id: value.id })
+    .from(value)
+    .innerJoin(
+      externalRef,
+      and(
+        eq(externalRef.orgId, value.orgId),
+        eq(externalRef.entityType, 'attendance_value_def'),
+        eq(externalRef.entityId, value.id),
+      ),
+    )
+    .where(eq(value.orgId, orgId))
+    .orderBy(value.id)
+    .for('no key update', { of: value });
+  // An inner join to the configured value would miss an unset settings row.
+  await db
+    .select({ id: orgSettings.id })
+    .from(orgSettings)
+    .where(eq(orgSettings.orgId, orgId))
+    .for('no key update');
+}
+
 /** Preview the configured leave value, then check it again under lock at commit. */
 export async function configuredLeaveValue(
   db: DbExecutor,
   orgId: string,
-  lock?: 'share',
+  mode: 'preview' | 'commit' = 'preview',
 ): Promise<LeaveValue | null> {
+  if (mode === 'commit') await lockLeaveSettings(db, orgId);
+  // A fresh statement sees any selection committed while acquiring the locks.
   const query = db
     .select({
       id: value.id,
@@ -30,7 +57,9 @@ export async function configuredLeaveValue(
       ),
     )
     .where(eq(orgSettings.orgId, orgId));
-  const [row] = await (lock ? query.for(lock) : query);
+  const [row] = await (mode === 'commit'
+    ? query.for('share', { of: value })
+    : query);
   return row ? Object.freeze(row) : null;
 }
 

@@ -3,6 +3,7 @@ import {
   configureAttendancePolicyCommand,
   defineCommand,
   runCommand,
+  updateOrgSettingsCommand,
 } from '@tactus/commands';
 import {
   effectiveWeight,
@@ -714,6 +715,101 @@ dbTest(
     });
   },
 );
+
+for (const { credit, outcome } of [
+  { credit: null, outcome: 'reuses a matching value' },
+  { credit: '1.000', outcome: 'rejects an incompatible credit' },
+]) {
+  dbTest(
+    `a retry ${outcome} when an admin concurrently selects the imported Excused value for leave`,
+    async ({ freshDb }) => {
+      const f = await peopleFixture(freshDb, undefined, {
+        ...mapping,
+        preset: 'cantori',
+      });
+      await snapshot(f, 1);
+      const plan = await f.map();
+      await f.review();
+      await f.beginCommit();
+      // The first batch bound all five definitions but hasn't set leave yet.
+      const definitions = {
+        ...plan,
+        writes: plan.writes.filter(
+          (w) => w.op === 'attendance_value_def.upsert',
+        ),
+      };
+      await f.commit(definitions);
+      const client = await freshDb.app();
+      const db = drizzle({ client });
+      const excused = and(
+        eq(attendanceValueDef.orgId, ORG_A),
+        eq(attendanceValueDef.name, 'Excused'),
+      );
+      const [local] = await asTenant(client, ORG_A, () =>
+        db
+          .update(attendanceValueDef)
+          .set({ credit, color: '#123456', flagInDebrief: true, sortOrder: 17 })
+          .where(excused)
+          .returning(),
+      );
+      const id = required(local).id;
+      const locked = Promise.withResolvers<undefined>();
+      const selectLeave = defineCommand({
+        ...updateOrgSettingsCommand,
+        async handler(tx, ctx, input) {
+          // Pause at the admin's value lock, before updating settings. The retry
+          // must wait here without holding settings for the earlier definitions.
+          await tx
+            .select()
+            .from(attendanceValueDef)
+            .where(excused)
+            .for('share');
+          locked.resolve(undefined);
+          const waiters = async () => {
+            const { rows } = await tx.execute(sql`
+              select 1 from pg_locks
+              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+            `);
+            return rows;
+          };
+          await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+          return updateOrgSettingsCommand.handler(tx, ctx, input);
+        },
+      });
+      const admin = runCommand(
+        freshDb.appPool(),
+        {
+          ...timeContext(f.clock, null),
+          orgId: ORG_A,
+          requestId: uuidv7(f.clock),
+          actor: { kind: 'person', id: SYNTHETIC_OPERATOR },
+          source: 'admin',
+        },
+        selectLeave,
+        { leaveAttendanceValueId: id },
+      );
+      const retry = locked.promise.then(() => f.commit(definitions));
+      await Promise.all([
+        expect(admin).resolves.toEqual({
+          changed: ['leave_attendance_value_id'],
+        }),
+        credit === null
+          ? expect(retry).resolves.toMatchObject({
+              entities: {
+                attendance_value_def: { created: 0, updated: 0, unchanged: 5 },
+              },
+            })
+          : expect(retry).rejects.toMatchObject({ code: 'commit_conflict' }),
+      ]);
+      await asTenant(client, ORG_A, async () => {
+        expect((await getOrgSettings(db)).leaveAttendanceValueId).toBe(id);
+        expect(
+          await db.select().from(attendanceValueDef).where(excused),
+        ).toEqual([local]);
+      });
+    },
+  );
+}
 
 dbTest(
   'a different credit on the configured leave value blocks review until the name collision is resolved',
