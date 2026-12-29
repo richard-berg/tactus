@@ -619,3 +619,137 @@ test('default keeps mapped instant lists available to indexing, first, last and 
     )[0]?.code,
   ).toBe('unknown_field');
 });
+
+test('default preserves the primary record schema in either order', async () => {
+  const data = {
+    production: {
+      first_event: { title: 'Summary' },
+      events: [{ title: 'Detail', url: 'link' }],
+    },
+  };
+  const summary =
+    '{% assign event = production.first_event | default: production.events[0] %}';
+  const detail =
+    '{% assign event = production.events[0] | default: production.first_event %}';
+  expect(issues(summary + '{{ event.url }}')).toMatchObject([
+    { code: 'unknown_field', path: 'event.url' },
+  ]);
+  expect(
+    (await renderTemplate(compile(summary + '{{ event.title }}'), data, opts))
+      .text,
+  ).toBe('Summary');
+  expect(
+    (await renderTemplate(compile(detail + '{{ event.url }}'), data, opts))
+      .text,
+  ).toBe('link');
+  expect(
+    issues(
+      '{% assign event = production.events[0] | default: production.invalid %}',
+    )[0]?.code,
+  ).toBe('unknown_field');
+});
+
+test('default on a possibly empty selection allows only shared record paths', async () => {
+  const data = {
+    production: {
+      first_event: { title: 'Summary' },
+      events: [{ title: 'Detail', url: 'link' }],
+    },
+  };
+  for (const which of ['first', 'last']) {
+    const pick =
+      "{% assign e = production.events | where:'title', recipient.first_name | " +
+      which +
+      ' | default: production.first_event | default: production.events[0] %}';
+    const title = compile(pick + '{{ e.title }}');
+    for (const [name, expected] of [
+      ['Detail', 'Detail'],
+      ['Missing', 'Summary'],
+    ] as const)
+      expect(
+        (await renderTemplate(title, { ...data, ...person(name) }, opts)).text,
+      ).toBe(expected);
+    expect(issues(pick + '{{ e.url }}')[0]?.code).toBe('unknown_field');
+  }
+});
+
+test('default handles empty, nonempty and ambiguous scalar and list inputs', async () => {
+  const data = {
+    ...person('Jo'),
+    production: {
+      events: [{ title: 'Show', url: 'link' }],
+      first_event: { title: 'Summary' },
+    },
+  };
+  for (const value of [
+    "''",
+    'nil',
+    'null',
+    'false',
+    'blank',
+    'empty',
+    "'' | split:' '",
+    "'' | split:' ' | first",
+    'recipient | last',
+  ]) {
+    const t = compile(
+      '{% assign e = ' +
+        value +
+        ' | default: production.first_event %}{{ e.title }}',
+    );
+    expect((await renderTemplate(t, data, opts)).text).toBe('Summary');
+  }
+  expect(
+    (
+      await renderTemplate(
+        compile(
+          "{{ 'Jo' | default:recipient }} {{ 0 | default:recipient }} {{ true | default: recipient }} {{ false | default:recipient, allow_false:true }}",
+        ),
+        data,
+        opts,
+      )
+    ).text,
+  ).toBe('Jo 0 true false');
+  expect(
+    (
+      await renderTemplate(
+        compile('{{ production.events | size | default:recipient }}'),
+        data,
+        opts,
+      )
+    ).text,
+  ).toBe('1');
+});
+
+test('default on lists checks shared fields through indexing, loops and filters', async () => {
+  const data = {
+    production: {
+      events: [{ title: 'Show', url: 'link' }],
+      first_event: { title: 'Summary' },
+    },
+  };
+  const alternatives =
+    "{% assign summaries = production.first_event | sort %}{% assign events = production.events | where:'title',recipient.first_name | default: summaries %}";
+  const shared = compile(
+    alternatives +
+      "{{ events[0].title }} {% for e in events %}{{ e.title }}{% endfor %} {{ events | sort:'title' | map:'title' | first }}",
+  );
+  for (const [name, expected] of [
+    ['Show', 'Show'],
+    ['Missing', 'Summary'],
+  ] as const)
+    expect(
+      (await renderTemplate(shared, { ...data, ...person(name) }, opts)).text,
+    ).toBe([expected, expected, expected].join(' '));
+  for (const body of [
+    alternatives + '{{ events[0].url }}',
+    "{{ nil | default:option:recipient | last | append:'!' }}",
+    alternatives + "{{ events | map:'url' | first }}",
+    "{% assign summaries = production.first_event | sort %}{% assign events = summaries | where:'title','Missing' | default:production.events %}{{ events[0].url }}",
+    '{% assign e = recipient.first_name | default:production.first_event %}{{ e.title }}',
+    '{% assign e = production.events | default:recipient | first %}{{ e.first_name }}',
+    "{% assign a = production.events | map:'title' %}{{ a | default:production.events | first }}",
+    "{% assign a = production.events | map:'title' %}{{ production.events | default:a | first }}",
+  ])
+    expect(issues(body)[0]?.code, body).toBe('unknown_field');
+});

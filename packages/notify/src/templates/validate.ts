@@ -32,6 +32,10 @@ export interface TemplateIssue {
 interface Shape {
   properties?: Map<string, Shape>;
   item?: Shape;
+  // Strict record lookups either succeed with a record or fail before
+  // default runs. In contrast, first/last can return a missing item.
+  presence?: 'present' | 'empty' | 'false' | 'maybe';
+  mixedRecord?: boolean;
 }
 
 function shape(fields: readonly MergeField[]): Shape {
@@ -61,8 +65,71 @@ function lookup(root: Shape, path: (string | number)[]): Shape | undefined {
 // A list of scalars (e.g. map: 'title') can be printed. A namespace or a
 // list containing records requires a field selection or a reduction first.
 function containsObject(shape: Shape): boolean {
-  return !!shape.properties || (!!shape.item && containsObject(shape.item));
+  return (
+    !!shape.properties ||
+    !!shape.mixedRecord ||
+    (!!shape.item && containsObject(shape.item))
+  );
 }
+
+function presence(value: Shape) {
+  return value.presence ?? (value.properties ? 'present' : 'maybe');
+}
+
+// When either branch can win, only expose fields available on both. Keep
+// object output forbidden even when the two branches have different kinds.
+function sharedShape(a: Shape, b: Shape): Shape {
+  if (a === b) return a;
+  const state = presence(a) === presence(b) ? presence(a) : 'maybe';
+  if (a.properties && b.properties) {
+    const properties = new Map<string, Shape>();
+    for (const [key, child] of a.properties) {
+      const other = b.properties.get(key);
+      if (other) properties.set(key, sharedShape(child, other));
+    }
+    return { properties, presence: state };
+  }
+  if (a.item && b.item)
+    return { item: sharedShape(a.item, b.item), presence: state };
+  return {
+    mixedRecord: containsObject(a) || containsObject(b),
+    presence: state,
+  };
+}
+
+function defaultShape(
+  value: Shape,
+  fallback: Shape,
+  allowFalse: boolean | undefined,
+): Shape {
+  switch (presence(value)) {
+    case 'present':
+      return value;
+    case 'empty':
+      return fallback;
+    case 'false':
+      if (allowFalse !== undefined) return allowFalse ? value : fallback;
+      return sharedShape(value, fallback);
+    case 'maybe':
+      // With allow_false a retained value may itself be false, so a
+      // subsequent default can still select a different fallback.
+      return sharedShape(
+        allowFalse === false ? { ...value, presence: 'present' } : value,
+        fallback,
+      );
+  }
+}
+
+// Numeric results always win over a fallback, including zero.
+const numericFilters = new Set([
+  'size',
+  'plus',
+  'minus',
+  'times',
+  'divided_by',
+  'modulo',
+  'round',
+]);
 
 export const PARSE_LIMIT = 20_000;
 
@@ -96,6 +163,18 @@ export function parsePart(
       inspect(token.lhs, scope);
       inspect(token.rhs, scope);
     }
+    if (TypeGuards.isQuotedToken(token))
+      return { presence: evalQuotedToken(token) ? 'present' : 'empty' };
+    if (TypeGuards.isNumberToken(token)) return { presence: 'present' };
+    if (TypeGuards.isLiteralToken(token))
+      return {
+        presence:
+          token.content === true
+            ? 'present'
+            : token.content === false
+              ? 'false'
+              : 'empty',
+      };
     if (!TypeGuards.isPropertyAccessToken(token)) return {};
     const path = token.literalPath;
     if (
@@ -128,11 +207,25 @@ export function parsePart(
       node instanceof Output ? value.filters.slice(0, -1) : value.filters;
     for (const filter of filters) {
       let firstArg: Shape | undefined;
+      let allowFalse: boolean | undefined = false;
       for (const arg of filter.args) {
         const token = Array.isArray(arg) ? arg[1] : arg;
         if (token) {
           const argument = inspect(token, scope);
-          firstArg ??= argument;
+          // Liquid passes named arguments as [key, value] tuples.
+          firstArg ??= Array.isArray(arg)
+            ? {
+                item: sharedShape({ presence: 'present' }, argument),
+                presence: 'present',
+              }
+            : argument;
+          if (Array.isArray(arg) && arg[0] === 'allow_false') {
+            allowFalse =
+              TypeGuards.isLiteralToken(token) &&
+              typeof token.content === 'boolean'
+                ? token.content
+                : undefined;
+          }
           // default can return its argument as an alias. Property filters
           // check their keys below, and where compares its second argument.
           // Scalar arguments must never stringify a record or list of records.
@@ -150,30 +243,48 @@ export function parsePart(
           const path = evalQuotedToken(key);
           const field = result.item && lookup(result.item, path.split('.'));
           if (!field) issue('unknown_field', key, path);
-          if (filter.name === 'map') result = { item: field ?? {} };
+          if (filter.name === 'map')
+            result = { item: field ?? {}, presence: presence(result) };
+          if (filter.name === 'where')
+            result = { ...result, presence: 'maybe' };
         } else if (key || filter.name !== 'sort') {
           issue('dynamic_access', value.initial.postfix[0]);
         } else if (result.properties) {
           // Sorting one record wraps it in an array.
-          result = { item: result };
+          result = { item: result, presence: presence(result) };
         }
       } else if (filter.name === 'first' || filter.name === 'last') {
-        result = result.item ?? {};
+        if (result.properties || presence(result) === 'empty') {
+          result = { presence: 'empty' };
+        } else if (result.item) {
+          result =
+            presence(result) === 'present'
+              ? result.item
+              : { ...result.item, presence: 'maybe' };
+        } else if (!result.mixedRecord) {
+          result = {};
+        }
       } else if (filter.name === 'default') {
-        // A fallback list can be indexed or iterated. Keep a possible
-        // record on either branch subject to the output checks below.
-        if (
-          firstArg &&
-          (containsObject(firstArg) ||
-            (firstArg.item && !containsObject(result)))
-        )
-          result = firstArg;
+        result = defaultShape(
+          result,
+          firstArg ?? { presence: 'empty' },
+          allowFalse,
+        );
       } else if (filter.name !== 'raw') {
         // Scalar string filters either coerce records to [object Object]
         // or return them unchanged (e.g. truncate on short input).
         if (containsObject(result) && !['size', 't'].includes(filter.name))
           objectIssue();
-        result = filter.name === 'split' ? { item: {} } : {};
+        if (filter.name === 'split') {
+          result = {
+            item: {},
+            presence: presence(result) === 'empty' ? 'empty' : 'maybe',
+          };
+        } else {
+          result = numericFilters.has(filter.name)
+            ? { presence: 'present' }
+            : {};
+        }
       }
     }
     if (
