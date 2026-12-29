@@ -1115,7 +1115,7 @@ dbTest(
 );
 
 dbTest(
-  'a transient failure recording the last commit error is retried with the original code',
+  'the last commit attempt records its original error after repeated checkout failures',
   async ({ freshDb }) => {
     const f = await fixture(freshDb, { empty: true });
     await f.ready();
@@ -1124,10 +1124,13 @@ dbTest(
     await f.execute(commands.commitImportRunCommand, run);
     await f.lastAttempt('import.commit');
     const connect = f.jobPool.connect;
-    vi.spyOn(f.jobPool, 'connect')
-      .mockRejectedValueOnce(retry())
-      .mockImplementationOnce(connect)
-      .mockRejectedValueOnce(new Error('Recovery checkout unavailable'));
+    const unavailable = new Error('Recovery checkout unavailable');
+    const checkout = vi
+      .spyOn(f.jobPool, 'connect')
+      .mockRejectedValueOnce(retry());
+    for (let i = 0; i < 5; i++) checkout.mockRejectedValueOnce(unavailable);
+    // The first read to get through is followed by a failed status write.
+    checkout.mockImplementationOnce(connect).mockRejectedValueOnce(unavailable);
     await f.drain();
     expect(await f.row('import_run')).toMatchObject({
       status: 'failed',
@@ -1154,6 +1157,43 @@ dbTest(
       ),
     ).toEqual([]);
     await f.start();
+  },
+);
+
+dbTest(
+  'a prolonged checkout outage exhausts one recovery deadline and releases the job',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb, { empty: true });
+    await f.ready();
+    const run = await f.start();
+    await f.drain();
+    await f.execute(commands.commitImportRunCommand, run);
+    await f.lastAttempt('import.commit');
+    const checkout = vi.spyOn(f.jobPool, 'connect');
+    const detail = canary('checkout');
+    // A finite outage also makes an accidental unbounded retry fail this test.
+    for (let i = 0; i < 20; i++)
+      checkout.mockRejectedValueOnce(new Error(detail));
+    await f.drain();
+    // Initial checkout plus recovery at 0, 100, 300, 700, 1500, …, 9500 ms.
+    expect(checkout).toHaveBeenCalledTimes(14);
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'committing',
+      finished_at: null,
+      error_code: null,
+    });
+    const jobs = await f.query(
+      "select attempts,max_attempts,locked_at,last_error from graphile_worker.jobs where task_identifier='import.commit'",
+    );
+    expectNoCanaries([jobs, f.logs.text()], [detail]);
+    expect(jobs).toEqual([
+      {
+        attempts: 3,
+        max_attempts: 3,
+        locked_at: null,
+        last_error: 'job failed',
+      },
+    ]);
   },
 );
 

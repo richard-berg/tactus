@@ -58,6 +58,19 @@ const { importRun: run, importSource: source } = schema;
 const failureTimeoutMs = 10_000;
 type Run = typeof run.$inferSelect;
 
+async function retryRecovery<T>(budget: Deadline, recover: () => Promise<T>) {
+  let delayMs = 100;
+  for (;;) {
+    try {
+      return await recover();
+    } catch {
+      // The same deadline bounds every checkout, write and wait.
+      await budget.sleep(delayMs);
+      delayMs = Math.min(delayMs * 2, 1_000);
+    }
+  }
+}
+
 export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
   const { clock, pool, objects, stages, writers, logger } = deps;
   const imports = createImportRegistry(deps);
@@ -103,11 +116,11 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
 
   async function onFailure(
     job: JobContext,
-    record: (db: JobDb) => Promise<void>,
+    record: (db: JobDb, budget: Deadline) => Promise<void>,
   ) {
     const recovery = new Deadline(clock, failureTimeoutMs);
     try {
-      await record(scoped(job, recovery));
+      await record(scoped(job, recovery), recovery);
     } finally {
       recovery.close();
     }
@@ -351,8 +364,10 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
           deadline.signal.aborted ? deadline.signal.reason : error,
         );
         if (task === 'cleanup') throw safe;
-        await onFailure(job, async (recovery) => {
-          const recover = async () => {
+        clearInterval(poll);
+        await onFailure(job, async (recovery, budget) => {
+          const result = await retryRecovery(budget, async () => {
+            // A previous write may have committed or an admin may have cancelled.
             const current = await load(recovery);
             const queued = task === 'fetch' && current?.status === 'queued';
             if (!queued && current?.status !== expected) return;
@@ -375,10 +390,7 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
               errorCode: safe.code,
             });
             return 'failed';
-          };
-          // Retry recovery once inside its original deadline. Reload first
-          // in case a write committed or an admin cancelled in the meantime.
-          const result = await recover().catch(recover);
+          });
           if (!result) return;
           logger.warn(
             { task: job.task, runId, code: safe.code, attempt: job.attempt },
