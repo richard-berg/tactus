@@ -130,7 +130,7 @@ Each cycle covers dates after the previous included cycle through its own final 
 
 The mapper converts local wall times to instants in the org's IANA time zone. Explicit all-day events and dates without times use the same inclusive start and end date. New events default to scheduled. An explicit cancellation flag sets or clears cancellation. An unknown flag preserves existing status. New types use RSVP for Rehearsal and Social Event, mandatory attendance for Concert, applications for Gig and calendar only otherwise. Replays preserve existing invitation settings.
 
-Each production starts confirmed. If the final performance date precedes the org's local date at the run's stored start instant, the writer completes it in the same transaction. Replay can advance an existing production but never reopens it. The product derives its span from the imported events.
+Each production starts confirmed. The writer completes it in the same transaction if every assigned event has ended by the stored import instant. A final date without a timed performance stays current through the full local day. An overnight performance keeps its start date for placement and stays current until its end instant. Replay can advance an existing production but never reopens it. The product derives its span from the imported events.
 
 Bindings use `cg.event_type/<typeId>`, `monday.cycle/<boardId>/<columnId>` or `cg.production/<first performance eventKey>`, and `cg.event/<eventKey>`. Type decisions depend on the CG name, production decisions on the source title and performance dates, and weight rules on the preset. Adding a rehearsal leaves those choices intact.
 

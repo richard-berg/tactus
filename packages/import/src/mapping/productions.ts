@@ -25,6 +25,12 @@ interface Candidate extends z.infer<typeof productionReview.proposal> {
   key: ExternalKey;
 }
 
+interface ReviewedProduction extends Candidate {
+  name: string;
+  kind: z.infer<typeof productionReview.value>['kind'];
+  events: MappedEvent[];
+}
+
 function mondayCycles(sourceId: string, boards: RosterBoard[]): Candidate[] {
   return boards.flatMap(({ boardId, cycles }) =>
     cycles.map((cycle) => ({
@@ -87,20 +93,44 @@ function defaultName({ title, startsOn, key }: Candidate) {
 
 function assignWindows(
   events: MappedEvent[],
-  cycles: Candidate[],
-  oneOffs: Candidate[],
-  assignments: Map<string, ExternalKey>,
+  productions: ReviewedProduction[],
 ) {
+  const cycles = productions.filter((p) => p.kind === 'cycle');
+  const oneOffs = productions.filter((p) => p.kind === 'one_off');
   let index = 0;
-  for (const { date, eventKey, productionRole } of events) {
-    if (productionRole === 'standalone') continue;
+  for (const event of events) {
+    if (event.productionRole === 'standalone') continue;
+    const { date } = event;
     // One-offs take precedence on their dates and never advance the cycle boundary.
     const oneOff = oneOffs.find((p) => p.startsOn <= date && date <= p.endsOn);
     let cycle = cycles[index];
     while (cycle && cycle.endsOn < date) cycle = cycles[++index];
     const match = oneOff ?? cycle;
-    if (match) assignments.set(eventKey, match.key);
+    match?.events.push(event);
   }
+}
+
+function hasEnded(
+  { endsOn, events }: ReviewedProduction,
+  importedAt: Temporal.Instant,
+  today: string,
+) {
+  // A Monday column can supply a final date with no corresponding CG
+  // performance. In that case the entire local date belongs to the cycle.
+  const timedFinale = events.some(
+    (e) =>
+      e.date === endsOn &&
+      e.productionRole === 'performance' &&
+      !e.timing.allDay,
+  );
+  if (!timedFinale && endsOn >= today) return false;
+  // The window uses local start dates. Its assigned events can run past
+  // midnight, including an earlier performance that outlasts the last one.
+  return events.every(({ timing }) =>
+    timing.allDay
+      ? timing.endDate < today
+      : Temporal.Instant.compare(timing.endsAt, importedAt) <= 0,
+  );
 }
 
 export function mapProductions(
@@ -143,8 +173,7 @@ export function mapProductions(
       (a, b) =>
         a.endsOn.localeCompare(b.endsOn) || a.key.id.localeCompare(b.key.id),
     );
-    const cycles: Candidate[] = [];
-    const oneOffs: Candidate[] = [];
+    const productions: ReviewedProduction[] = [];
     for (const candidate of candidates) {
       const { key, ...subject } = candidate;
       const { name, kind, include } = input.decide(productionReview, {
@@ -153,7 +182,7 @@ export function mapProductions(
         proposal: subject,
         defaultValue: {
           name: defaultName(candidate),
-          kind: 'cycle',
+          kind: 'cycle' as const,
           include: true,
         },
         blocking: false,
@@ -161,18 +190,25 @@ export function mapProductions(
       });
       if (!include) continue;
       if (key.type === 'monday.cycle') includedCycles.set(key.id, key);
-      (kind === 'cycle' ? cycles : oneOffs).push(candidate);
+      productions.push({ ...candidate, name, kind, events: [] });
+    }
+    assignWindows(seasonEvents, productions);
+    for (const production of productions) {
+      const { key, name } = production;
+      for (const event of production.events)
+        assignments.set(event.eventKey, key);
       writes.push({
         op: 'production.upsert',
         key,
         refs: { ensembleId: ensemble, seasonId: season.key },
         input: {
           name,
-          state: subject.endsOn < today ? 'completed' : 'confirmed',
+          state: hasEnded(production, input.importedAt, today)
+            ? 'completed'
+            : 'confirmed',
         },
       });
     }
-    assignWindows(seasonEvents, cycles, oneOffs, assignments);
   }
   return {
     productionOf: (eventKey: string) => assignments.get(eventKey),

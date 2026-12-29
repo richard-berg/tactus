@@ -1,3 +1,4 @@
+import { Temporal } from '@tactus/clock';
 import { effectiveWeight, schema, uuidv7 } from '@tactus/db';
 import {
   ChoirGeniusRecords,
@@ -166,6 +167,97 @@ dbTest(
         .map((w) => w.key?.id),
     ).toEqual(['21', '24']);
     expect(events(revised)[2]?.refs?.productionId?.id).toBe('24');
+  },
+);
+
+dbTest(
+  'an overnight performance stays confirmed until it ends without extending the placement window',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, {
+      ...mapping,
+      firstStartedAt: Temporal.Instant.from('2026-10-31T04:30Z'),
+    });
+    const records = [
+      { ...performance, eventKey: '20', date: '2026-10-01' },
+      {
+        ...performance,
+        date: '2026-10-30',
+        startsAt: '2026-10-30T23:30',
+        endsAt: '2026-10-31T01:30',
+      },
+      // A later start in the same cluster has already finished.
+      {
+        ...performance,
+        eventKey: '21',
+        date: '2026-10-30',
+        startsAt: '2026-10-30T23:50',
+        endsAt: '2026-10-31T00:20',
+      },
+      { ...retreat, date: '2026-10-31' },
+      { ...performance, eventKey: '22', date: '2026-11-10' },
+    ];
+    const productions = (plan: MappingResult) =>
+      plan.writes.filter((w) => w.op === 'production.upsert');
+    await snapshot(f, records);
+    const during = await f.map();
+    expect(productions(during)).toMatchObject([
+      { key: { id: '20' }, input: { state: 'completed' } },
+      { key: { id: '11' }, input: { state: 'confirmed' } },
+      { key: { id: '22' }, input: { state: 'confirmed' } },
+    ]);
+    expect(events(during)[1]?.input).toMatchObject({
+      timing: {
+        startsAt: '2026-10-31T03:30:00Z',
+        endsAt: '2026-10-31T05:30:00Z',
+      },
+    });
+    expect(events(during).map((w) => w.refs?.productionId?.id)).toEqual([
+      '20',
+      '11',
+      '11',
+      '22',
+      '22',
+    ]);
+    await f.review();
+    await f.beginCommit();
+    await f.nextRun(await f.commit(during));
+    await snapshot(f, records);
+    const after = await f.map();
+    expect(productions(after)[1]?.input).toMatchObject({ state: 'completed' });
+    expect(events(after)).toEqual(events(during));
+    await f.review();
+    await f.beginCommit();
+    expect((await f.commit(after)).entities.production).toEqual({
+      created: 0,
+      updated: 1,
+      unchanged: 2,
+    });
+  },
+);
+
+dbTest(
+  'a timed finale is past at its end instant while an all-day finale remains current',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, {
+      ...mapping,
+      firstStartedAt: Temporal.Instant.from('2026-10-31T04:30Z'),
+    });
+    const timed = {
+      ...performance,
+      startsAt: '2026-10-31T00:10',
+      endsAt: '2026-10-31T00:30',
+    };
+    for (const [event, state] of [
+      [timed, 'completed'],
+      [{ ...timed, endsAt: '2026-10-31T00:30:01' }, 'confirmed'],
+      [performance, 'confirmed'],
+    ] as const) {
+      await snapshot(f, [event]);
+      const plan = await f.map();
+      expect(
+        plan.writes.find((w) => w.op === 'production.upsert')?.input,
+      ).toMatchObject({ state });
+    }
   },
 );
 
