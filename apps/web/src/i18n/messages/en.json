@@ -139,6 +139,586 @@
     "defaultMessage": "We can’t reach the server right now.",
     "description": "The server didn’t answer."
   },
+  "import.add-source": {
+    "defaultMessage": "Add {connector}",
+    "description": "Configure the named connector."
+  },
+  "import.again": {
+    "defaultMessage": "Start again",
+    "description": "Return to sources after a failed or cancelled import."
+  },
+  "import.already-wiped": {
+    "defaultMessage": "The wipe has finished. Review new decisions before completing this import.",
+    "description": "Additional review after a wipe."
+  },
+  "import.assignments": {
+    "defaultMessage": "Section assignments",
+    "description": "Links between people and sections."
+  },
+  "import.auth-failed": {
+    "defaultMessage": "Sign-in failed. Check the credentials for each source.",
+    "description": "Authentication error during fetch."
+  },
+  "import.awaiting-review": {
+    "defaultMessage": "Awaiting review",
+    "description": "The preview is available."
+  },
+  "import.blocked": {
+    "defaultMessage": "The site address was blocked. Check the source settings.",
+    "description": "Unsafe address."
+  },
+  "import.browse": {
+    "defaultMessage": "Browse people",
+    "description": "Link from a completed run to the directory."
+  },
+  "import.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Abandon the current action."
+  },
+  "import.cancel-help": {
+    "defaultMessage": "The import will stop. Your sources and saved decisions will be kept.",
+    "description": "Effects of cancelling."
+  },
+  "import.cancel-run": {
+    "defaultMessage": "Cancel this import?",
+    "description": "Confirm stopping the import."
+  },
+  "import.cancelled": {
+    "defaultMessage": "Import cancelled",
+    "description": "Terminal cancellation."
+  },
+  "import.cannot-cancel": {
+    "defaultMessage": "This import can no longer be cancelled.",
+    "description": "The run has already started committing."
+  },
+  "import.cantori": {
+    "defaultMessage": "Cantori",
+    "description": "Name of the specialized preset."
+  },
+  "import.cantori-help": {
+    "defaultMessage": "Use Cantori’s conventions for events and attendance.",
+    "description": "Explanation of the Cantori preset."
+  },
+  "import.check": {
+    "defaultMessage": "Check connection",
+    "description": "Queue a connection check."
+  },
+  "import.checking": {
+    "defaultMessage": "Checking connection…",
+    "description": "Waiting for the queued connection check."
+  },
+  "import.commit": {
+    "defaultMessage": "Commit",
+    "description": "Last step and action to apply changes."
+  },
+  "import.committed": {
+    "defaultMessage": "Import complete",
+    "description": "The import was committed."
+  },
+  "import.committing": {
+    "defaultMessage": "Committing changes",
+    "description": "The worker is applying changes."
+  },
+  "import.confirm-cancel": {
+    "defaultMessage": "Cancel import",
+    "description": "Confirm cancellation."
+  },
+  "import.confirm-mismatch": {
+    "defaultMessage": "The name doesn’t match. Enter the exact organization slug.",
+    "description": "Confirmation was rejected."
+  },
+  "import.conflict": {
+    "defaultMessage": "The import couldn’t commit. Check the organization’s status and admin access before trying again.",
+    "description": "A conflict while applying data."
+  },
+  "import.connect-first": {
+    "defaultMessage": "Save a preset and connect at least one source to start.",
+    "description": "Why Start import is unavailable."
+  },
+  "import.connected": {
+    "defaultMessage": "Connected",
+    "description": "Successful connection check."
+  },
+  "import.continue": {
+    "defaultMessage": "Continue to credentials",
+    "description": "Create a source before entering credentials."
+  },
+  "import.created": {
+    "defaultMessage": "Created",
+    "description": "Number of inserted records."
+  },
+  "import.credentials-missing": {
+    "defaultMessage": "Enter credentials for every source and check the connections.",
+    "description": "A source has no saved credentials."
+  },
+  "import.decided": {
+    "defaultMessage": "Decided",
+    "description": "Items with a saved decision."
+  },
+  "import.deleted": {
+    "defaultMessage": "At commit, Tactus deletes all imported data and other records, including manual changes and audit history for deleted records.",
+    "description": "What a wipe removes."
+  },
+  "import.disabled": {
+    "defaultMessage": "This connector is unavailable for your organization.",
+    "description": "The server does not allow this connector."
+  },
+  "import.disagreement": {
+    "defaultMessage": "Section conflicts",
+    "description": "Different sections for the same person."
+  },
+  "import.done": {
+    "defaultMessage": "{done, number} of {total, number}",
+    "description": "Progress for a phase with a known total."
+  },
+  "import.edit": {
+    "defaultMessage": "Edit",
+    "description": "Open source settings."
+  },
+  "import.elapsed": {
+    "defaultMessage": "Elapsed {minutes, number} min {seconds, number} sec",
+    "description": "Run duration."
+  },
+  "import.email-match": {
+    "defaultMessage": "Email matches",
+    "description": "People matched by email."
+  },
+  "import.emails": {
+    "defaultMessage": "Email addresses",
+    "description": "Proposed contact emails."
+  },
+  "import.ensembles": {
+    "defaultMessage": "Ensembles",
+    "description": "Ensemble records."
+  },
+  "import.enter-credentials": {
+    "defaultMessage": "Enter credentials",
+    "description": "Open credential entry."
+  },
+  "import.error": {
+    "defaultMessage": "Error",
+    "description": "Other connection check failure."
+  },
+  "import.failed": {
+    "defaultMessage": "Import failed",
+    "description": "Terminal failure."
+  },
+  "import.fetch": {
+    "defaultMessage": "Fetch",
+    "description": "First step of an import."
+  },
+  "import.fetching": {
+    "defaultMessage": "Fetching data",
+    "description": "The worker is fetching source records."
+  },
+  "import.finished": {
+    "defaultMessage": "Finished {time}",
+    "description": "Time an import ended."
+  },
+  "import.flags": {
+    "defaultMessage": "Board flags",
+    "description": "Board column mappings."
+  },
+  "import.generic": {
+    "defaultMessage": "Generic",
+    "description": "Default preset name."
+  },
+  "import.generic-help": {
+    "defaultMessage": "Use standard mappings for your choir.",
+    "description": "Explanation of the generic preset."
+  },
+  "import.groups": {
+    "defaultMessage": "Groups",
+    "description": "Group records."
+  },
+  "import.has-refs": {
+    "defaultMessage": "This source can’t be removed because imported records refer to it.",
+    "description": "Deletion blocked by external references."
+  },
+  "import.history": {
+    "defaultMessage": "Import history",
+    "description": "Page listing imports in reverse chronological order."
+  },
+  "import.history-from": {
+    "defaultMessage": "History start date",
+    "description": "First day of source history."
+  },
+  "import.holders": {
+    "defaultMessage": "Position holders",
+    "description": "Links between people and positions."
+  },
+  "import.initial": {
+    "defaultMessage": "Initial import",
+    "description": "Import mode for a new profile."
+  },
+  "import.internal": {
+    "defaultMessage": "Something went wrong during the import. Try again or contact support.",
+    "description": "Unexpected worker error."
+  },
+  "import.invalid-config": {
+    "defaultMessage": "Check the source settings. A site with linked records or credentials can’t be changed.",
+    "description": "Rejected source configuration."
+  },
+  "import.invalid-date": {
+    "defaultMessage": "Enter a valid history start date.",
+    "description": "Invalid source date."
+  },
+  "import.invalid-label": {
+    "defaultMessage": "Enter a source label.",
+    "description": "Source label is empty."
+  },
+  "import.invalid-password": {
+    "defaultMessage": "Check the password and try again.",
+    "description": "Password rejected."
+  },
+  "import.invalid-site": {
+    "defaultMessage": "Use a site address like https://example.choirgenius.com.",
+    "description": "The site must be a single tenant origin."
+  },
+  "import.invalid-token": {
+    "defaultMessage": "Check the API token and try again.",
+    "description": "Token rejected."
+  },
+  "import.invalid-username": {
+    "defaultMessage": "Check the username and try again.",
+    "description": "Username rejected."
+  },
+  "import.invalid-workspace": {
+    "defaultMessage": "Enter a valid workspace ID.",
+    "description": "Invalid board workspace."
+  },
+  "import.keep-running": {
+    "defaultMessage": "Keep running",
+    "description": "Dismiss cancellation dialog."
+  },
+  "import.kept": {
+    "defaultMessage": "Tactus keeps import settings and history, account-linked organization admins and their access, and settings marked for retention.",
+    "description": "Exceptions to the purge."
+  },
+  "import.label": {
+    "defaultMessage": "Source label",
+    "description": "Short name for the source."
+  },
+  "import.labels": {
+    "defaultMessage": "Labels",
+    "description": "Source label mappings."
+  },
+  "import.last-fetched": {
+    "defaultMessage": "Last fetched {time}",
+    "description": "Date and time of the most recent successful fetch."
+  },
+  "import.link": {
+    "defaultMessage": "Identity matches",
+    "description": "Possible links between people."
+  },
+  "import.live": {
+    "defaultMessage": "Only an organization in evaluation can import data.",
+    "description": "The server requires an evaluation organization."
+  },
+  "import.loading": {
+    "defaultMessage": "Loading import…",
+    "description": "Spoken while waiting for the wizard."
+  },
+  "import.map": {
+    "defaultMessage": "Map",
+    "description": "Second step of an import."
+  },
+  "import.mapping": {
+    "defaultMessage": "Mapping records",
+    "description": "The worker is proposing changes."
+  },
+  "import.memberships": {
+    "defaultMessage": "Group memberships",
+    "description": "Links between people and groups."
+  },
+  "import.missing": {
+    "defaultMessage": "No credentials saved",
+    "description": "The source still needs credentials."
+  },
+  "import.more": {
+    "defaultMessage": "Show older imports",
+    "description": "Load more history entries."
+  },
+  "import.needs-decision": {
+    "defaultMessage": "Pending",
+    "description": "Items requiring a decision."
+  },
+  "import.never-fetched": {
+    "defaultMessage": "Never fetched",
+    "description": "The source has no fetch history."
+  },
+  "import.no-counts": {
+    "defaultMessage": "Couldn’t load record counts.",
+    "description": "Unable to fetch the details of a past import."
+  },
+  "import.no-history": {
+    "defaultMessage": "No imports yet. Connect a source to start your first import.",
+    "description": "Empty run list."
+  },
+  "import.no-preview": {
+    "defaultMessage": "Record counts aren’t available for this preview.",
+    "description": "No entity counts returned yet."
+  },
+  "import.no-records": {
+    "defaultMessage": "No records were imported.",
+    "description": "A successful run returned no entities."
+  },
+  "import.no-sources": {
+    "defaultMessage": "Add at least one source before importing.",
+    "description": "At least one source must be configured."
+  },
+  "import.no-wipe": {
+    "defaultMessage": "No wipe",
+    "description": "This run did not request a wipe."
+  },
+  "import.nothing-to-replay": {
+    "defaultMessage": "There’s no committed import to replay.",
+    "description": "A wipe requires an earlier successful run."
+  },
+  "import.offline": {
+    "defaultMessage": "Couldn’t reach the server. Try again.",
+    "description": "Import command failed at the network layer."
+  },
+  "import.other": {
+    "defaultMessage": "Other records",
+    "description": "Fallback for new categories."
+  },
+  "import.partition": {
+    "defaultMessage": "Combined records",
+    "description": "People who may need to be split."
+  },
+  "import.password": {
+    "defaultMessage": "Password",
+    "description": "Site password field."
+  },
+  "import.pending": {
+    "defaultMessage": "{count, plural, =0 {No pending decisions} one {# pending decision} other {# pending decisions}}",
+    "description": "Outstanding review work."
+  },
+  "import.pending-commit": {
+    "defaultMessage": "Commit ({count, plural, one {# pending item} other {# pending items}})",
+    "description": "Commit is blocked by pending decisions."
+  },
+  "import.people": {
+    "defaultMessage": "People",
+    "description": "Organization person records."
+  },
+  "import.permanent": {
+    "defaultMessage": "This can’t be undone.",
+    "description": "Irreversible action warning."
+  },
+  "import.positions": {
+    "defaultMessage": "Positions",
+    "description": "Position records."
+  },
+  "import.preset": {
+    "defaultMessage": "Mapping preset",
+    "description": "Legend for the import profile options."
+  },
+  "import.preview": {
+    "defaultMessage": "Proposed changes",
+    "description": "Projected counts before commit."
+  },
+  "import.queued": {
+    "defaultMessage": "Queued",
+    "description": "Run waiting for a worker."
+  },
+  "import.remove": {
+    "defaultMessage": "Remove",
+    "description": "Delete this source."
+  },
+  "import.remove-help": {
+    "defaultMessage": "This deletes the source settings and saved credentials.",
+    "description": "Consequences of removing a source."
+  },
+  "import.remove-source": {
+    "defaultMessage": "Remove {connector}?",
+    "description": "Title of removal confirmation dialog."
+  },
+  "import.replace-credentials": {
+    "defaultMessage": "Replace credentials",
+    "description": "Set new credentials for this source."
+  },
+  "import.replay": {
+    "defaultMessage": "Replay",
+    "description": "Import mode using earlier decisions."
+  },
+  "import.replay-help": {
+    "defaultMessage": "To replace imported data, choose Wipe and re-import in Import history.",
+    "description": "A previous import has committed."
+  },
+  "import.replayed": {
+    "defaultMessage": "Saved decisions are reused. If nothing needs review, the import commits automatically.",
+    "description": "Replay and automatic commit behavior."
+  },
+  "import.results": {
+    "defaultMessage": "Imported records",
+    "description": "Final counts by record type."
+  },
+  "import.review": {
+    "defaultMessage": "Review",
+    "description": "Review step and link to review counts."
+  },
+  "import.review-pending": {
+    "defaultMessage": "Finish the pending decisions before committing.",
+    "description": "The server refused a premature commit."
+  },
+  "import.review-title": {
+    "defaultMessage": "Review import",
+    "description": "Review overview heading."
+  },
+  "import.run": {
+    "defaultMessage": "Import progress",
+    "description": "Run page title."
+  },
+  "import.run-active": {
+    "defaultMessage": "Finish or cancel the current import before changing sources.",
+    "description": "The profile is locked for a run."
+  },
+  "import.save": {
+    "defaultMessage": "Save changes",
+    "description": "Update an existing source."
+  },
+  "import.save-credentials": {
+    "defaultMessage": "Save credentials",
+    "description": "Send the credentials once and queue a connection check."
+  },
+  "import.save-preset": {
+    "defaultMessage": "Save preset",
+    "description": "Create or update the import profile."
+  },
+  "import.saved": {
+    "defaultMessage": "Credentials saved",
+    "description": "Only indicates whether credentials are present."
+  },
+  "import.season-start": {
+    "defaultMessage": "Season start dates",
+    "description": "Review of season boundaries."
+  },
+  "import.seasons": {
+    "defaultMessage": "Seasons",
+    "description": "Season records."
+  },
+  "import.sections": {
+    "defaultMessage": "Sections",
+    "description": "Section records."
+  },
+  "import.shared-email": {
+    "defaultMessage": "Shared emails",
+    "description": "Addresses shared by several people."
+  },
+  "import.sign-in-failed": {
+    "defaultMessage": "Sign-in failed",
+    "description": "Connection check rejected credentials."
+  },
+  "import.site": {
+    "defaultMessage": "Site URL",
+    "description": "Tenant URL field."
+  },
+  "import.site-help": {
+    "defaultMessage": "Connect your site and choose how far back to import history.",
+    "description": "What is needed for a site."
+  },
+  "import.sources": {
+    "defaultMessage": "Import sources",
+    "description": "Page for configuring a profile and connectors."
+  },
+  "import.start": {
+    "defaultMessage": "Start import",
+    "description": "Start the first import and pause for review."
+  },
+  "import.started": {
+    "defaultMessage": "Started {time}",
+    "description": "Time an import began."
+  },
+  "import.subgroups": {
+    "defaultMessage": "Subgroups",
+    "description": "Source subgroup mappings."
+  },
+  "import.suggested": {
+    "defaultMessage": "Suggested",
+    "description": "Items using the suggested decision."
+  },
+  "import.title": {
+    "defaultMessage": "Import",
+    "description": "Administration navigation label."
+  },
+  "import.token": {
+    "defaultMessage": "API token",
+    "description": "Workspace credential."
+  },
+  "import.too-large": {
+    "defaultMessage": "The response was too large. Try a shorter history range.",
+    "description": "Limit on connector responses."
+  },
+  "import.totals": {
+    "defaultMessage": "{created, number} created · {updated, number} updated · {unchanged, number} unchanged",
+    "description": "Changes across all record types for a past import."
+  },
+  "import.try-later": {
+    "defaultMessage": "The source didn’t respond in time or is busy. Try again later.",
+    "description": "Connection, timeout or rate limit error."
+  },
+  "import.type-slug": {
+    "defaultMessage": "Type {slug} to confirm.",
+    "description": "Label for exact typed confirmation."
+  },
+  "import.unchanged": {
+    "defaultMessage": "Unchanged",
+    "description": "Number of unmodified records."
+  },
+  "import.unexpected": {
+    "defaultMessage": "{choirgenius} or {monday} returned something we didn’t expect. Report it to support.",
+    "description": "The connector could not parse the response."
+  },
+  "import.unmatched": {
+    "defaultMessage": "Unmatched people",
+    "description": "Source records without matches."
+  },
+  "import.unreachable": {
+    "defaultMessage": "Unreachable",
+    "description": "Connection check could not reach the server."
+  },
+  "import.untested": {
+    "defaultMessage": "Untested",
+    "description": "No result from the connection check yet."
+  },
+  "import.updated": {
+    "defaultMessage": "Updated",
+    "description": "Number of edited records."
+  },
+  "import.username": {
+    "defaultMessage": "Username",
+    "description": "Site login field."
+  },
+  "import.view-run": {
+    "defaultMessage": "View import",
+    "description": "Open the progress page."
+  },
+  "import.voice-parts": {
+    "defaultMessage": "Voice parts",
+    "description": "Source voice part mappings."
+  },
+  "import.wipe": {
+    "defaultMessage": "Wipe and re-import",
+    "description": "Open or confirm the destructive replay."
+  },
+  "import.wipe-requested": {
+    "defaultMessage": "Wipe requested",
+    "description": "Requested wipe has yet to occur."
+  },
+  "import.wiped": {
+    "defaultMessage": "Data wiped",
+    "description": "This run completed its wipe."
+  },
+  "import.workspace": {
+    "defaultMessage": "Workspace ID",
+    "description": "Numeric board workspace identifier."
+  },
+  "import.workspace-help": {
+    "defaultMessage": "Connect a workspace with your roster and audition boards.",
+    "description": "What is needed for a board connector."
+  },
   "layout.skip-to-content": {
     "defaultMessage": "Skip to main content",
     "description": "First link on every page, for keyboard users."

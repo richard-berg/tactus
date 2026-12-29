@@ -28,6 +28,8 @@ test('no asset is a data: URL, and no pseudo-locale ships', async () => {
     expect(text).not.toContain('sourceMappingURL');
     expect(text).not.toContain('test-admin');
     expect(text).not.toContain('test-health');
+    expect(text).not.toContain('testImportCanarySeen');
+    expect(text).not.toContain('SYNTHETIC-IMPORT-CREDENTIAL-');
     // A pseudo-localized “Try again”.
     expect(text).not.toMatch(/Ŧřẏ|ȧɠȧīƞ/);
   }

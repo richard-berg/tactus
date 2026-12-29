@@ -57,7 +57,7 @@ The shared client adds `Tactus-As-Of` in RFC 3339 form to organization requests.
 
 Only replay is exempt because it carries its own instant in the command body. Add an exemption to `TIME_TRAVEL_EXEMPT` in `src/time-travel/middleware.ts` only for an explicitly approved API contract that requires an independent instant. Use the lowercase HTTP method and exact OpenAPI path template, and test the header and echo behavior. An exemption never authorizes a write.
 
-Import the hooks and controls from `src/time-travel/index.ts`. Use `useAsOfClock()` to render data relative to now. Keep session expiry, timers and picker limits on the wall clock from `useClock()`. Every command control must use `useReadOnly()` and every command button must use `CommandButton`, which disables the action and explains why. The API still checks permissions at wall time and rejects writes during time travel.
+Import the hooks and controls from `src/time-travel/index.ts`. Use `useAsOfClock()` to render data relative to now. Keep session expiry, timers and picker limits on the wall clock from `useClock()`. Every command control must use `useReadOnly()` and every command button must use `CommandButton`, which disables the action and explains why. Wrap related controls in `CommandGroup` to share one visible explanation. Each button still points to that text with `aria-describedby`. The API still checks permissions at wall time and rejects writes during time travel.
 
 ## People
 
@@ -76,6 +76,14 @@ The latest season to start in the organization’s zone stays selected through g
 - Production dates cover all events, including cancellations. Performance marks the last non-cancelled event. Upcoming events start after the API’s `asOf` instant. Time travel changes the split and the default season while retaining current definitions.
 - The event’s date and time use its own zone. Call time appears first when provided, followed by the scheduled start and end. A viewer in a different device zone also sees their local times, including the date when it differs. Aliases such as `US/Eastern` and `America/New_York` count as the same zone. Distinct zones still show both times when their offsets happen to match. During a repeated hour, the event time includes its zone abbreviation and the viewer time includes its UTC offset, even for a call time.
 - All-day events show the inclusive local dates in the event’s zone. They stay on those dates for every viewer. Text labels accompany event colors, and cancelled entries stay visible with a strike through the title and time.
+
+## Import wizard
+
+The **Import** entry under Administration requires `admin:write`. The route `/o/$orgSlug/admin/import` opens source setup if the profile or sources are missing, resumes an active run, or opens history. The server enables each connector per organization. The browser validates the site origin and determines active and cancellable states with the shared `@tactus/domain/import-wizard` module.
+
+Source settings and credentials are submitted separately. A credentials PUT clears the uncontrolled fields before waiting for the response and queues a connection check. The client uses a direct request so Query never stores its variables. The [Playwright fixtures](e2e/fixtures/imports.ts) intercept every API request. Only the test build records whether a synthetic credential marker ever reached a query or mutation cache.
+
+The run and review pages share `runQuery()` in [features/import](src/features/import/queries.ts). It polls active runs every two seconds while visible. The preview shows planned counts and outstanding decisions. The review landing page lists pending, decided and suggested counts by kind. Review editors can refresh the same query after decisions trigger another mapping pass. Committed runs show final outcomes. Only an evaluation organization with a committed run offers a wipe from history. The server checks the exact typed slug and eligibility again before starting a replay.
 
 ## Adding a screen
 

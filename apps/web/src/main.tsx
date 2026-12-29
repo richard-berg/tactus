@@ -51,6 +51,24 @@ const queryClient = new QueryClient({
     },
   }),
 });
+// Only the Playwright build watches for synthetic credential canaries.
+// Report one bit, never cache contents, including for short-lived entries.
+if (pseudoMessages !== null) {
+  let seen = false;
+  const inspect = (key: unknown, state: unknown) => {
+    if (JSON.stringify([key, state]).includes('SYNTHETIC-IMPORT-CREDENTIAL-'))
+      seen = true;
+  };
+  queryClient.getQueryCache().subscribe(({ query }) => {
+    inspect(query.queryKey, query.state);
+  });
+  queryClient.getMutationCache().subscribe((event) => {
+    if (event.mutation)
+      inspect(event.mutation.options.mutationKey, event.mutation.state);
+  });
+  Object.defineProperty(window, 'testImportCanarySeen', { get: () => seen });
+}
+
 function tabStorage() {
   try {
     return window.sessionStorage;

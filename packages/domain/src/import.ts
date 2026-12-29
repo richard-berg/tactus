@@ -1,6 +1,7 @@
 // Import contracts (ADR-024, domain model §10).
 // The database mirrors the value lists in literal CHECK constraints.
 import { z } from 'zod';
+import { IMPORT_RUN_STATUSES, type ImportRunStatus } from './import-wizard.ts';
 
 export const CONNECTOR_KINDS = ['choirgenius', 'monday'] as const;
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
@@ -17,26 +18,13 @@ export const CONNECTION_STATUSES = [
 ] as const;
 export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number];
 
-export const IMPORT_RUN_STATUSES = [
-  'queued',
-  'fetching',
-  'mapping',
-  'awaiting_review',
-  'committing',
-  'committed',
-  'failed',
-  'cancelled',
-] as const;
-export type ImportRunStatus = (typeof IMPORT_RUN_STATUSES)[number];
-
-export const ACTIVE_RUN_STATUSES = [
-  'queued',
-  'fetching',
-  'mapping',
-  'awaiting_review',
-  'committing',
-] as const satisfies readonly ImportRunStatus[];
-export type ActiveRunStatus = (typeof ACTIVE_RUN_STATUSES)[number];
+export {
+  ACTIVE_RUN_STATUSES,
+  IMPORT_RUN_STATUSES,
+  canTransitionImportRun,
+  type ActiveRunStatus,
+  type ImportRunStatus,
+} from './import-wizard.ts';
 
 export const IMPORT_RUN_MODES = ['initial', 'replay'] as const;
 export type ImportRunMode = (typeof IMPORT_RUN_MODES)[number];
@@ -238,21 +226,3 @@ export const ResetImportDecisionsInput = ImportRunInput.extend({
 export type ResetImportDecisionsInput = z.infer<
   typeof ResetImportDecisionsInput
 >;
-
-const transitions: Record<ImportRunStatus, readonly ImportRunStatus[]> = {
-  queued: ['fetching', 'cancelled'],
-  fetching: ['mapping', 'cancelled', 'failed'],
-  mapping: ['awaiting_review', 'cancelled', 'failed'],
-  awaiting_review: ['mapping', 'committing', 'cancelled'],
-  committing: ['committed', 'awaiting_review', 'failed'],
-  committed: [],
-  failed: [],
-  cancelled: [],
-};
-
-export function canTransitionImportRun(
-  from: ImportRunStatus,
-  to: ImportRunStatus,
-): boolean {
-  return transitions[from].includes(to);
-}

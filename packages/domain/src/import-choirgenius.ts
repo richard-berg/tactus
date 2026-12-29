@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import { IsoDate } from './structure.ts';
-
-export const CG_BASE_URL =
-  /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.choirgenius\.com\/?$/;
+import { CG_BASE_URL } from './import-wizard.ts';
+export { CG_BASE_URL };
 
 export const ChoirGeniusConfig = z.strictObject({
   baseUrl: z
