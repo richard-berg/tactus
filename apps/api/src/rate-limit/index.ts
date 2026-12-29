@@ -41,22 +41,30 @@ export function createPostgresRateLimiter({
   wallClock: Clock;
   secret: Uint8Array;
   requestId?: string;
-}): RateLimiter {
-  return {
-    consume({ name, capacity, refillPerHour }, subject, cost = 1) {
-      const digest = createHmac('sha256', secret).update(subject).digest('hex');
-      return runCommand(
-        pool,
-        {
-          orgId: null,
-          actor: { kind: 'anonymous' },
-          source: 'self',
-          ...timeContext(wallClock, null),
-          requestId: requestId ?? uuidv7(wallClock),
-        },
-        consumeRateLimitCommand,
-        { key: name + ':' + digest, capacity, refillPerHour, cost },
-      );
-    },
+}) {
+  function consumeWithRefill(
+    { name, capacity, refillPerHour }: RateLimitPolicy,
+    subject: string,
+    cost = 1,
+  ) {
+    const digest = createHmac('sha256', secret).update(subject).digest('hex');
+    return runCommand(
+      pool,
+      {
+        orgId: null,
+        actor: { kind: 'anonymous' },
+        source: 'self',
+        ...timeContext(wallClock, null),
+        requestId: requestId ?? uuidv7(wallClock),
+      },
+      consumeRateLimitCommand,
+      { key: name + ':' + digest, capacity, refillPerHour, cost },
+    );
+  }
+  const consume: RateLimiter['consume'] = async (...args) => {
+    const { allowed, limit, remaining, retryAfterSeconds } =
+      await consumeWithRefill(...args);
+    return { allowed, limit, remaining, retryAfterSeconds };
   };
+  return { consume, consumeWithRefill };
 }

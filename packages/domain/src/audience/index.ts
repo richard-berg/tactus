@@ -53,7 +53,7 @@ const unique = (values: readonly unknown[]) =>
 const ids = (max: number) => z.array(id).min(1).max(max).refine(unique);
 const previous = z.int().min(1).max(50);
 
-export const prodRefSchema = z.discriminatedUnion('kind', [
+export const prodRefWithoutSubjectSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('id'), id }),
   z.strictObject({
     kind: z.enum(['current', 'next']),
@@ -64,6 +64,9 @@ export const prodRefSchema = z.discriminatedUnion('kind', [
     n: previous,
     ensemble: id.optional(),
   }),
+]);
+export const prodRefSchema = z.discriminatedUnion('kind', [
+  ...prodRefWithoutSubjectSchema.options,
   z.strictObject({ kind: z.enum(['subject', 'subjectPrevious']) }),
 ]);
 export type ProdRef = z.infer<typeof prodRefSchema>;
