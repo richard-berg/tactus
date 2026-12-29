@@ -129,7 +129,11 @@ export type Decision = components['schemas']['ImportDecisionValue'];
 
 async function reviewPages<T>(
   read: (query: { limit: number; cursor?: string }) => Promise<{
-    data?: { items: T[]; nextCursor: string | null; reviewRevision?: string | null };
+    data?: {
+      items: T[];
+      nextCursor: string | null;
+      reviewRevision?: string | null;
+    };
     response: Response;
   }>,
 ) {

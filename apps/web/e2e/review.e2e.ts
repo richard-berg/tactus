@@ -13,6 +13,7 @@ import {
   org,
   preview,
   problem,
+  reviewRevision,
   run,
   runPath,
 } from './fixtures/imports.ts';
@@ -1096,6 +1097,88 @@ test('bulk preflight preserves another admin’s answer even when the item keeps
   ).toHaveAttribute('aria-pressed', 'true');
   expect(state.commands).toEqual([]);
   await inspect(page, 'stale-before-save');
+});
+
+for (const action of ['decisions', 'decisions/reset']) {
+  test(`an intervening answer after preflight stops ${action} without retrying`, async ({
+    page,
+    problems,
+  }) => {
+    const [item] = many(1);
+    if (item?.defaultValue.kind !== 'identity.link')
+      throw new Error('Missing link suggestion');
+    item.status = 'decided';
+    item.decidedValue = item.defaultValue;
+    const state = await open(page, 'people', [item]);
+    // A completed remap leaves the displayed item unchanged. The write must
+    // use the revision read during preflight, even with identical counts.
+    state.reviewPass++;
+    problems.expected.push(
+      /^Failed to load resource: the server responded with a status of 409 /,
+    );
+    await page.route(
+      '**/' + action,
+      async (route) => {
+        expect(route.request().postDataJSON()).toMatchObject({
+          expectedReviewRevision: reviewRevision(2),
+        });
+        state.reviewPass++;
+        item.decidedValue = { kind: 'identity.link', value: 'different' };
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    const save = action === 'decisions' ? 'Same person' : 'Reset to suggestion';
+    await button(page, save).click();
+    const main = page.locator('main');
+    await expect(main).toContainText(
+      'This item changed. Your update wasn’t saved.',
+    );
+    await expect(button(page, 'Different people')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(button(page, save)).toBeEnabled();
+    await expect(main).not.toContainText('All decisions complete');
+    await expect(main.getByRole('alert')).toHaveCount(0);
+    expect(state.commands).toHaveLength(1);
+    expect(state.batches).toEqual([]);
+    expect(state.resets).toEqual([]);
+    await button(page, save).click();
+    await expect(main).not.toContainText('This item changed');
+    if (action === 'decisions')
+      await expect(main).toContainText('All decisions complete');
+    else
+      await expect(
+        page.getByRole('tab', { name: 'Needs a decision 1' }),
+      ).toBeVisible();
+    expect(state.commands).toHaveLength(2);
+  });
+}
+
+test('a run poll recovers an interrupted preview even if the counts stay the same', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  state.reviews = many(1);
+  state.runs = [preview(state.reviews)];
+  let interrupted = 0;
+  await page.route(
+    '**/review-items?*',
+    async (route) => {
+      interrupted++;
+      await route.fulfill({
+        json: { items: state.reviews, nextCursor: null, reviewRevision: null },
+      });
+    },
+    { times: 2 },
+  );
+  await page.goto(appUrl(review + 'people'));
+  await expect.poll(() => interrupted).toBe(2);
+  await expect(page.locator('main article')).toHaveCount(0);
+  await page.clock.fastForward(2100);
+  await expect(button(page, 'Same person')).toBeEnabled();
+  expect(state.commands).toEqual([]);
 });
 
 test('a run poll refreshes decisions when another admin finishes mapping between polls', async ({

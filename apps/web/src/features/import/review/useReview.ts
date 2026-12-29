@@ -73,12 +73,18 @@ export function useReview(runId: string) {
   });
   const counts = status === 'awaiting_review' && run.data?.counts.reviews;
   const mismatch = Boolean(
-    counts && list.data && (!list.data.reviewRevision || !countsMatch(counts, list.data.items)),
+    counts &&
+    list.data &&
+    (!list.data.reviewRevision || !countsMatch(counts, list.data.items)),
   );
+  // A remap can interrupt several reads and finish with identical counts.
+  // Retry an incomplete preview after each successful foreground run poll.
+  const retryAfter = mismatch && run.dataUpdatedAt;
   const { refetch } = list;
   useEffect(() => {
-    if (mismatch && automatic) void refetch({ cancelRefetch: false });
-  }, [mismatch, counts, automatic, refetch]);
+    if (retryAfter !== false && automatic)
+      void refetch({ cancelRefetch: false });
+  }, [retryAfter, automatic, refetch]);
   const updating = command.busy || status === 'mapping' || mismatch;
   const locked = updating || readOnly || status !== 'awaiting_review';
   const clusters = reviewClustersQuery(api, orgId, runId, viewer?.session.id);
@@ -154,7 +160,10 @@ export function useReview(runId: string) {
           const intended = typeof input === 'string' ? input : remaining;
           await confirmViewer(true);
           const { items, reviewRevision: expectedReviewRevision } = rows;
-          if (!expectedReviewRevision || !stillCurrent(intended, before, items, mode, targets)) {
+          if (
+            !expectedReviewRevision ||
+            !stillCurrent(intended, before, items, mode, targets)
+          ) {
             setProgress({ done, total, stale: true });
             if (!expectedReviewRevision) await refresh();
             else await run.refetch({ throwOnError: true });
@@ -166,11 +175,19 @@ export function useReview(runId: string) {
               typeof input === 'string'
                 ? await api.POST(
                     '/api/v1/orgs/{orgId}/imports/runs/{runId}/decisions/reset',
-                    { params, signal, body: { reviewItemIds: [input], expectedReviewRevision } },
+                    {
+                      params,
+                      signal,
+                      body: { reviewItemIds: [input], expectedReviewRevision },
+                    },
                   )
                 : await api.POST(
                     '/api/v1/orgs/{orgId}/imports/runs/{runId}/decisions',
-                    { params, signal, body: { decisions: batch, expectedReviewRevision } },
+                    {
+                      params,
+                      signal,
+                      body: { decisions: batch, expectedReviewRevision },
+                    },
                   );
             if (
               response.response.status === 409 &&

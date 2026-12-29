@@ -889,7 +889,11 @@ dbTest(
           .where(eq(schema.importDecision.orgId, ORG_A)),
       ),
     ).toEqual([]);
-    expect(await send(review)).toEqual({ items, nextCursor: null, reviewRevision });
+    expect(await send(review)).toEqual({
+      items,
+      nextCursor: null,
+      reviewRevision,
+    });
     const [first] = answers;
     if (!first) throw new Error('Missing review item');
     const submit = (answer: typeof first) =>
@@ -923,11 +927,21 @@ dbTest(
     });
     expect(excluded.reviewRevision).not.toBe(reviewRevision);
     // A delayed bulk save must leave the winner and every other item intact.
-    const stale = { type: problemTypeUri('command-rejected'), code: 'review_changed' };
-    expect(await send(decisions, 'POST', {
-      decisions: answers,
-      expectedReviewRevision: reviewRevision,
-    }, 409)).toMatchObject(stale);
+    const stale = {
+      type: problemTypeUri('command-rejected'),
+      code: 'review_changed',
+    };
+    expect(
+      await send(
+        decisions,
+        'POST',
+        {
+          decisions: answers,
+          expectedReviewRevision: reviewRevision,
+        },
+        409,
+      ),
+    ).toMatchObject(stale);
     expect(await send(review + '?status=decided')).toEqual(excluded);
 
     // Change the answer again after the reset has passed HTTP ID checks,
@@ -935,25 +949,48 @@ dbTest(
     const expectedReviewRevision = excluded.reviewRevision;
     const reviewItemIds = [first.reviewItemId];
     const check = importReads.checkReviewIds;
-    const spy = vi.spyOn(importReads, 'checkReviewIds').mockImplementationOnce(async (...args) => {
-      await check(...args);
-      await send(decisions, 'POST', { decisions: [first], expectedReviewRevision }, 202);
-      await drainRemap();
-    });
+    const spy = vi
+      .spyOn(importReads, 'checkReviewIds')
+      .mockImplementationOnce(async (...args) => {
+        await check(...args);
+        await send(
+          decisions,
+          'POST',
+          { decisions: [first], expectedReviewRevision },
+          202,
+        );
+        await drainRemap();
+      });
     try {
-      expect(await send(decisions + '/reset', 'POST', {
-        reviewItemIds,
-        expectedReviewRevision,
-      }, 409)).toMatchObject(stale);
+      expect(
+        await send(
+          decisions + '/reset',
+          'POST',
+          {
+            reviewItemIds,
+            expectedReviewRevision,
+          },
+          409,
+        ),
+      ).toMatchObject(stale);
     } finally {
       spy.mockRestore();
     }
-    expect(await send(decisions, 'POST', {
-      decisions: [exclude],
-      expectedReviewRevision,
-    }, 409)).toMatchObject(stale);
+    expect(
+      await send(
+        decisions,
+        'POST',
+        {
+          decisions: [exclude],
+          expectedReviewRevision,
+        },
+        409,
+      ),
+    ).toMatchObject(stale);
     const included = await send<Page>(review + '?status=decided');
-    expect(included.items).toMatchObject([{ id: first.reviewItemId, decidedValue: first.value }]);
+    expect(included.items).toMatchObject([
+      { id: first.reviewItemId, decidedValue: first.value },
+    ]);
     expect(included.reviewRevision).not.toBe(expectedReviewRevision);
     await send(
       decisions + '/reset',
@@ -2271,7 +2308,14 @@ dbTest(
       [path, { decisions: [wrong] }],
       [path + '/reset', { reviewItemIds: [reviewItemId] }],
     ] as const) {
-      expect(await f.send(route, 'POST', { ...body, expectedReviewRevision: 'invalid' }, 422)).toMatchObject({
+      expect(
+        await f.send(
+          route,
+          'POST',
+          { ...body, expectedReviewRevision: 'invalid' },
+          422,
+        ),
+      ).toMatchObject({
         type: problemTypeUri('validation-failed'),
         errors: [{ pointer: '/body/expectedReviewRevision' }],
       });
@@ -2297,10 +2341,15 @@ dbTest(
       404,
     );
     await f.send(path + '/reset', 'POST', { reviewItemIds: [VALID_ID] }, 404);
-    await f.send(path + '/reset', 'POST', {
-      reviewItemIds: [VALID_ID],
-      expectedReviewRevision: VALID_ID,
-    }, 404);
+    await f.send(
+      path + '/reset',
+      'POST',
+      {
+        reviewItemIds: [VALID_ID],
+        expectedReviewRevision: VALID_ID,
+      },
+      404,
+    );
     await f.send('runs/' + runId + '/cancel', 'POST', undefined, 202);
     await f.send(path + '/reset', 'POST', { reviewItemIds: [VALID_ID] }, 404);
   },
