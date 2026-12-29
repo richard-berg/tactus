@@ -6,8 +6,8 @@ import {
 import { z } from 'zod';
 
 // JSON can carry NUL and unpaired surrogates. PostgreSQL text and jsonb
-// cannot preserve them. Apply this only to the values selected for import.
-function storableText(value: string | undefined) {
+// cannot preserve them. Check review answers and selected import values.
+export function storableText(value: string | undefined) {
   return value === undefined || (value.isWellFormed() && !value.includes('\0'));
 }
 

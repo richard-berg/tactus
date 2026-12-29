@@ -260,6 +260,56 @@ for (const [column, max] of [
 }
 
 dbTest(
+  'invariant 10: malformed audition decisions reject the whole batch before JSONB storage without exposing text',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    await f.fetch();
+    await f.map();
+    const items = await f.items();
+    const result = review(items, 'auditions.result_label', offered);
+    const season = review(items, 'auditions.group_season', 'Misc');
+    const fields = review(items, 'auditions.custom_fields', 'default');
+    const other = review(items, 'auditions.result_label', 'Accepted');
+    const marker = canary('decision');
+    await f.review();
+    for (const invalid of [marker + '\0end', marker + '\ud800end']) {
+      const field = { action: 'field', label: invalid };
+      const drop = { action: 'drop' };
+      for (const answer of [
+        {
+          reviewItemId: result.id,
+          value: { name: invalid, category: 'accepted' },
+        },
+        { reviewItemId: season.id, value: { seasonName: invalid } },
+        {
+          reviewItemId: fields.id,
+          value: { website: field, heard_about: drop },
+        },
+        {
+          reviewItemId: fields.id,
+          value: { website: drop, heard_about: field },
+        },
+      ]) {
+        const failure: unknown = await f
+          .save([{ reviewItemId: other.id, value: other.defaultValue }, answer])
+          .catch((error: unknown) => error);
+        expectNoCanaries(failure, [marker, f.note, f.token]);
+        expect(failure).toMatchObject({
+          code: 'invalid_value',
+          status: 422,
+          problemDetails: { index: 1 },
+        });
+      }
+    }
+    expect(await f.items()).toEqual(items);
+    expectNoCanaries(
+      [await f.events(), f.logs.text()],
+      [marker, f.note, f.token],
+    );
+  },
+);
+
+dbTest(
   'preview validates only selected values after saved group and custom field exclusions',
   async ({ freshDb }) => {
     const f = await setup(freshDb);
