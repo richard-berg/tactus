@@ -15,6 +15,12 @@ The React SPA (ADR-010). It's served from the same host as the API, so it calls 
 
 Only `VITE_TACTUS_*` variables reach the bundle, and none of them may be secret.
 
+## Error reporting
+
+Browser reporting is still disabled. [The browser redaction policy](src/redaction-policy.ts) uses the shared `redactionPolicy()` from `@tactus/observability/sentry-scrub`. That entry point keeps the Node logger and SDK out of the browser.
+
+After changing sensitive columns, run `pnpm generate:sensitive-keys` at the repository root and commit [the generated list](src/generated/sensitive-keys.json). Only the development script imports `@tactus/db`. It reads schema metadata and writes each distinct TypeScript property and SQL column name pair once. The script tests check for drift, and the web tests check redaction and the policy bundle.
+
 ## Composition root
 
 `src/main.tsx` is the only place that creates the `SystemClock`, the `QueryClient`, the API client, and the router; `src/structure.test.ts` enforces it. Components get them from `AppProviders`: `useClock()` for the time, `useApi()` for the API.
