@@ -646,6 +646,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 ## Invariants (each one gets a test)
 1. A reference to another org's row fails at the database (composite foreign keys).
 2. An org-A request for an org-B resource returns 404 (cross-tenant tests, ADR-021).
+   - [`cross-tenant.test.ts`](../apps/api/src/cross-tenant/cross-tenant.test.ts) (2026-12, #22) uses the [fixture registry](../apps/api/src/cross-tenant/) to check an own-org control, a foreign org, foreign path and query IDs together and individually, and foreign body references.
 3. No overlapping `valid_during` ranges for the same key in any time-ranged table.
    - Every time-ranged table proves it by calling `describeNoOverlap()` from `@tactus/test-db` (2026-11, #29). `section_assignment` does in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts) (#31), and `roster_entry` in [`packages/test-db/src/rosters.test.ts`](../packages/test-db/src/rosters.test.ts) (#33).
 4. One Rsvp and one Attendance per `(org_person, event)`. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).

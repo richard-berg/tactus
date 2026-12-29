@@ -1,5 +1,6 @@
 import { z, type RouteConfig } from '@hono/zod-openapi';
 import { describe, expect, test } from 'vitest';
+import { CROSS_TENANT_EXEMPT } from './cross-tenant/exemptions.ts';
 import { mountFixtures, setup } from './fixtures/app.ts';
 import {
   checkSpecConventions,
@@ -80,7 +81,13 @@ describe('spec conventions', () => {
   test('the fixture routes follow them too', () => {
     const { app } = setup();
     mountFixtures(app);
-    expect(checkSpecConventions(openApiDocument(app))).toEqual([]);
+    expect(
+      checkSpecConventions(openApiDocument(app), {
+        ...CROSS_TENANT_EXEMPT,
+        postNestedFixture: 'Test-only validation',
+        getThingFixture: 'Test-only validation',
+      }),
+    ).toEqual([]);
   });
 
   const good: RouteConfig = {
@@ -92,7 +99,44 @@ describe('spec conventions', () => {
     responses: { ...ok, ...problemResponses },
   };
 
+  test('stale, blank and tenant-specific exemptions fail', () => {
+    const { app } = setup();
+    app.openAPIRegistry.registerPath({
+      ...good,
+      request: { query: z.object({ orgId: z.uuid() }) },
+    });
+    expect(
+      checkSpecConventions(openApiDocument(app), {
+        ...CROSS_TENANT_EXEMPT,
+        getGood: '  ',
+        getMissing: 'Unused',
+      }),
+    ).toEqual([
+      'GET /api/v1/good: exempt operation has an orgId parameter',
+      'getGood: cross-tenant exemption requires a reason',
+      'getMissing: stale cross-tenant exemption',
+    ]);
+  });
+
   test.each([
+    [
+      'a global operation without an exemption',
+      {},
+      'not org-scoped; use createOrgRoute() or add it to cross-tenant exemptions',
+    ],
+    [
+      'an untyped resource path parameter',
+      {
+        path: '/api/v1/bad/{eventId}',
+        request: { params: z.object({ eventId: z.string() }) },
+      },
+      'eventId must be a UUID',
+    ],
+    [
+      'a query array without UUID items',
+      { request: { query: z.object({ eventIds: z.array(z.string()) }) } },
+      'eventIds must be an array of UUIDs',
+    ],
     [
       'an org operation missing the header',
       { path: `${ORG_PATH_PREFIX}other`, 'x-tactus-org-scoped': true },
@@ -192,7 +236,10 @@ describe('spec conventions', () => {
       operationId: 'getBad',
       ...change,
     } as RouteConfig);
-    const found = checkSpecConventions(openApiDocument(app));
+    const found = checkSpecConventions(openApiDocument(app), {
+      ...CROSS_TENANT_EXEMPT,
+      getGood: 'Fixture',
+    });
     expect(found.some((m) => m.includes(message))).toBe(true);
     expect(found.filter((m) => m.startsWith('GET /api/v1/good:'))).toEqual([]);
   });

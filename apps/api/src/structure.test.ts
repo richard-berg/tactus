@@ -3,6 +3,33 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 
+import { setup } from './fixtures/app.ts';
+import { openApiDocument, specOperations } from './openapi.ts';
+
+function undocumentedRoutes(app: ReturnType<typeof setup>['app']) {
+  const covered = new Set([
+    'GET /api/v1/openapi.json',
+    'GET /api/docs',
+    'GET /api/docs/assets/{file}',
+  ]);
+  for (const { where } of specOperations(openApiDocument(app)))
+    covered.add(where);
+  return app.routes
+    .filter(({ method, path }) => method !== 'ALL' && path.startsWith('/api/'))
+    .map(({ method, path }) => `${method} ${path.replace(/:(\w+)/g, '{$1}')}`)
+    .filter((route) => !covered.has(route));
+}
+
+test('every API handler is in the spec or serves the spec and docs', () => {
+  expect(undocumentedRoutes(setup().app)).toEqual([]);
+});
+
+test('route coverage rejects a handler missing from the spec', () => {
+  const { app } = setup();
+  app.get('/api/v1/orgs/:orgId/hidden', (c) => c.body(null, 204));
+  expect(undocumentedRoutes(app)).toEqual(['GET /api/v1/orgs/{orgId}/hidden']);
+});
+
 const SRC = fileURLToPath(new URL('.', import.meta.url));
 
 async function sources(): Promise<{ file: string; text: string }[]> {

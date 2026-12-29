@@ -2,6 +2,19 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 
+import { CROSS_TENANT_EXEMPT } from '../apps/api/src/cross-tenant/exemptions.ts';
+
+test('the cross-tenant exemptions stay within the reviewed global operations', () => {
+  expect(Object.keys(CROSS_TENANT_EXEMPT).sort()).toEqual([
+    'getHealth',
+    'getSession',
+    'listMyOrgs',
+    'requestEmailCode',
+    'signOut',
+    'verifyEmailCode',
+  ]);
+});
+
 const template = readFileSync('.github/pull_request_template.md', 'utf8');
 
 function templateChecklist(heading: string): string[] {

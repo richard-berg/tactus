@@ -278,6 +278,9 @@ importers:
       '@tactus/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
+      '@tactus/synthetic':
+        specifier: workspace:*
+        version: link:../../packages/synthetic
       '@tactus/test-db':
         specifier: workspace:*
         version: link:../../packages/test-db

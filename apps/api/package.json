@@ -33,6 +33,7 @@
   },
   "devDependencies": {
     "@tactus/api-client": "workspace:*",
+    "@tactus/synthetic": "workspace:*",
     "@tactus/test-db": "workspace:*",
     "@types/pg": "^8.23.1",
     "openapi-typescript": "^7.13.0",

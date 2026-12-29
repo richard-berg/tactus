@@ -1,0 +1,125 @@
+import {
+  generateOrg,
+  seedSyntheticOrgs,
+  SYNTHETIC_SENSITIVE_PREFIX,
+  type SeededOrg,
+  type SyntheticTableKey,
+} from '@tactus/synthetic';
+import { dbTest, type FreshDb } from '@tactus/test-db';
+import { ORG_A, ORG_B, SYNTHETIC_NOW, withNow } from '@tactus/test-db/fixtures';
+import { afterAll, describe, expect, test, vi } from 'vitest';
+import { setup, setupWithDb } from '../fixtures/app.ts';
+import { signedIn } from '../fixtures/cross-tenant.ts';
+import { openApiDocument, specOperations } from '../openapi.ts';
+import { crossTenantCases, registry, runCase, type Tenant } from './harness.ts';
+
+function tenant({ orgId, rows }: SeededOrg): Tenant {
+  const org = rows.org[0];
+  if (!org) throw new Error('Missing synthetic org');
+  const tokens = new Set([orgId, org.name, org.slug]);
+  const ids = new Map<string, string>();
+  for (const [table, records] of Object.entries(rows)) {
+    for (const row of records) {
+      for (const [key, value] of Object.entries(row)) {
+        if ((key === 'id' || key.endsWith('Id')) && typeof value === 'string')
+          tokens.add(value);
+        if (key === 'id' && typeof value === 'string' && !ids.has(table))
+          ids.set(table, value);
+      }
+    }
+  }
+  const references = new Map([
+    ['originId', rows.capturedMail[0]?.originId ?? ''],
+  ]);
+  return { orgId, ids, tokens, references };
+}
+
+async function seed(freshDb: FreshDb) {
+  const fixture = setupWithDb(freshDb);
+  const [a, b] = await seedSyntheticOrgs(fixture.pool, [
+    generateOrg({
+      seed: 'cross-tenant-a',
+      orgId: ORG_A,
+      anchor: SYNTHETIC_NOW,
+    }),
+    generateOrg({
+      seed: 'cross-tenant-b',
+      orgId: ORG_B,
+      anchor: SYNTHETIC_NOW,
+    }),
+  ]);
+  if (!a || !b) throw new Error('Expected two generated orgs');
+  const admin = a.rows.orgPerson.find((row) => row.id === a.handles.admin);
+  if (!admin?.personId) throw new Error('Missing linked admin');
+  // Synthetic contacts deliberately start without a login. Provision only A's admin.
+  const db = await freshDb.migrator();
+  await withNow(db, () =>
+    db.query(
+      'update person set login_email = email, email_verified = true where id = $1',
+      [admin.personId],
+    ),
+  );
+  const env = {
+    ...(await signedIn(fixture, admin.personId, db)),
+    a: tenant(a),
+    b: tenant(b),
+    sensitivePrefix: SYNTHETIC_SENSITIVE_PREFIX,
+  };
+  return { app: fixture.app, env };
+}
+
+const baselineTest = dbTest.extend(
+  'baseline',
+  { scope: 'file' },
+  ({ fileDb }) => seed(fileDb),
+);
+
+const doc = openApiDocument(setup().app);
+const operations = [...specOperations(doc)];
+const cases = crossTenantCases(doc, {
+  ...registry,
+  resources: registry.resources satisfies Readonly<
+    Record<string, SyntheticTableKey>
+  >,
+});
+const suites = new Set<string>();
+
+afterAll(() => {
+  vi.useRealTimers();
+});
+
+describe('invariant 2: foreign resources are indistinguishable from missing resources', () => {
+  for (const { op } of operations) {
+    const id = op.operationId;
+    if (!id) throw new Error('Missing operationId');
+    describe(id, () => {
+      suites.add(id);
+      const variants = cases.filter((item) => item.operationId === id);
+      if (op['x-tactus-org-scoped'] !== true) {
+        test(`${id} has a reviewed exemption`, () => {
+          expect(registry.exemptions[id]?.trim()).toBeTruthy();
+          expect(variants).toEqual([]);
+        });
+        return;
+      }
+      if (!variants.length) throw new Error(`No cases for ${id}`);
+      for (const item of variants) {
+        const name = `${id} ${item.variant}`;
+        const check = async ({
+          app,
+          env,
+        }: Awaited<ReturnType<typeof seed>>) => {
+          expect((await runCase(app, item, env)).failures).toEqual([]);
+        };
+        if (item.variant === 'P' && !['GET', 'HEAD'].includes(item.method)) {
+          dbTest(name, async ({ freshDb }) => check(await seed(freshDb)));
+        } else {
+          baselineTest(name, ({ baseline }) => check(baseline));
+        }
+      }
+    });
+  }
+  test('one suite for every operation in the production document', () => {
+    expect(suites.size).toBe(operations.length);
+  });
+});

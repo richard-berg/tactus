@@ -155,13 +155,13 @@ Use the target rules in [domain model §5](../../docs/domain-model.md#5-groups-p
 ## Adding a route
 
 ```ts
-const getThing = createRoute({
+const getThing = createOrgRoute({
   method: 'get',
-  path: '/api/v1/things/{id}', // the full path
+  path: `${ORG_PATH_PREFIX}things/{thingId}`,
   operationId: 'getThing', // unique, camelCase
   tags: ['things'],
   summary: 'Get a thing',
-  request: { params: z.object({ id: z.uuid() }) },
+  request: { params: OrgParams.extend({ thingId: z.uuid() }) },
   responses: {
     200: { description: 'The thing.', content: { 'application/json': { schema: ThingSchema } } },
     ...problemResponses, // documents 4XX and 5XX as application/problem+json
@@ -170,12 +170,20 @@ const getThing = createRoute({
 app.openapi(getThing, (c) => c.json(thing, 200));
 ```
 
-- Import `createRoute` and `z` from `@hono/zod-openapi`.
+- Build org operations with `createOrgRoute()`, `ORG_PATH_PREFIX` and `OrgParams` from [`src/openapi.ts`](src/openapi.ts). Import `z` from `@hono/zod-openapi`.
+- Register resource parameters in [`PARAM_RESOURCES`](src/cross-tenant/resources.ts). Use one name per resource across the API, ending in `Id` for a UUID or `Ids` for a UUID array. Declare each path placeholder as a required parameter. The harness supplies `orgId` in the path. It cannot also be a query parameter.
+- Add a [`REQUEST_BUILDERS`](src/cross-tenant/requests.ts) entry for each operation with a body or a required non-resource query parameter. Call the supplied ID function for each reference so the harness can substitute another org's IDs. Never add to [`CROSS_TENANT_EXEMPT`](src/cross-tenant/exemptions.ts) without operator approval.
 - Spread `problemResponses` into every route's `responses`.
 - A JSON request body must set `required: true`.
 - Don't pass a per-route validation hook. The app's default hook produces the 415 and 422 problems.
 - The spec-conventions test in [`src/openapi.test.ts`](src/openapi.test.ts) fails an operation whose path doesn't start with `/api/v1/`, whose `operationId` is missing, duplicated, or not camelCase, that has no tag or summary, whose request body isn't required, or that doesn't declare 4XX and 5XX `application/problem+json` responses referencing `#/components/schemas/Problem`. The cross-tenant test generator (#22) relies on these conventions.
 - Then regenerate the client (below).
+
+### Cross-tenant checks
+
+[Invariant 2](src/cross-tenant/cross-tenant.test.ts) walks the production OpenAPI document. Reads and negative cases share one file-scoped database seeded with two tiny synthetic orgs. Each positive write runs in a separate `freshDb` clone with its own pair of orgs, so it cannot change the fixtures for another case. The test harness closes all connections and drops each clone at the end of its scope. The app connects as `tactus_app` and uses a real session for org A's admin.
+
+The suite checks a successful request for A, a request for B, all foreign path and query IDs, each foreign ID in isolation when there are several, and foreign references supplied by the request builder. Rejections must match the unknown-route 404 apart from request IDs. The suite checks responses for leaks, logs for errors and both tenants' audit counts for writes on rejected mutations. [Route coverage](src/structure.test.ts) catches handlers omitted from the spec.
 
 ## Problems
 
