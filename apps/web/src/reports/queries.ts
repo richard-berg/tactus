@@ -1,9 +1,19 @@
 import type { components, Problem } from '@tactus/api-client';
 import { Temporal } from '@tactus/clock';
-import { queryOptions } from '@tanstack/react-query';
+import {
+  mutationOptions,
+  queryOptions,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { isProblem, type ApiClient } from '../app/health.ts';
 import { allPages } from '../app/pagination.ts';
-import { orgAccessOptions, orgQueryKey } from '../org/queries.ts';
+import { pipelineAccess } from '../org/access.ts';
+import {
+  orgAccessOptions,
+  orgQueryKey,
+  recheckOnDenial,
+  refreshQueries,
+} from '../org/queries.ts';
 
 type Schemas = components['schemas'];
 export type EventChoice = Schemas['AttendanceReportEvent'];
@@ -18,14 +28,28 @@ export type Overrides = {
 };
 
 export class ReportError extends Error {
-  constructor(readonly problem: Problem | undefined) {
+  constructor(
+    readonly problem: Problem | undefined,
+    readonly status: number,
+  ) {
     super('Report request failed');
   }
 }
 
-function result<T>({ data, error }: { data?: T; error?: unknown }): T {
+function result<T>({
+  data,
+  error,
+  response,
+}: {
+  data?: T;
+  error?: unknown;
+  response: Response;
+}): T {
   if (data === undefined)
-    throw new ReportError(isProblem(error) ? error : undefined);
+    throw new ReportError(
+      isProblem(error) ? error : undefined,
+      response.status,
+    );
   return data;
 }
 
@@ -139,18 +163,39 @@ export function policyQuery(api: ApiClient, orgId: string, ensembleId: string) {
   });
 }
 
-export async function savePolicy(
+export function policyMutation(
   api: ApiClient,
   orgId: string,
   ensembleId: string,
-  body: PolicyInput,
+  client: QueryClient,
 ) {
-  return result(
-    await api.PUT(policyPath, {
-      params: { path: { orgId, ensembleId } },
-      body,
-    }),
-  ).policy;
+  return mutationOptions({
+    ...editorOptions,
+    mutationFn: async (body: PolicyInput) =>
+      result(
+        await api.PUT(policyPath, {
+          params: { path: { orgId, ensembleId } },
+          body,
+        }),
+      ).policy,
+    onSuccess: () =>
+      Promise.all([
+        refreshQueries(client, {
+          queryKey: orgQueryKey(orgId, 'attendance-policy', ensembleId),
+        }),
+        refreshQueries(client, {
+          queryKey: orgQueryKey(orgId, 'reports', 'debrief'),
+        }),
+      ]),
+    onError: recheckOnDenial(
+      api,
+      orgId,
+      client,
+      'admin:write',
+      ['ensembles'],
+      ['attendance-policy'],
+    ),
+  });
 }
 
 export function pipelineQuery(api: ApiClient, orgId: string) {
@@ -170,7 +215,27 @@ export function pipelineQuery(api: ApiClient, orgId: string) {
 const pipelineSectionsPath = '/api/v1/orgs/{orgId}/reports/pipeline/sections';
 export const pipelineSectionsOperation = 'PUT ' + pipelineSectionsPath;
 
-export async function updatePipeline(
+export function pipelineMutation(
+  api: ApiClient,
+  orgId: string,
+  client: QueryClient,
+) {
+  return mutationOptions({
+    ...editorOptions,
+    mutationFn: (next: 'install' | PipelineView['sections']) =>
+      updatePipeline(api, orgId, next),
+    onSuccess: () =>
+      refreshQueries(client, {
+        queryKey: orgQueryKey(orgId, 'reports', 'pipeline'),
+      }),
+    onError: recheckOnDenial(api, orgId, client, pipelineAccess, [
+      'reports',
+      'pipeline',
+    ]),
+  });
+}
+
+async function updatePipeline(
   api: ApiClient,
   orgId: string,
   next: 'install' | PipelineView['sections'],

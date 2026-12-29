@@ -21,6 +21,7 @@ import { Message } from './Mail.tsx';
 import { ReplayResult, SubjectOptions } from './Replay.tsx';
 import {
   allowlistMutation,
+  allowlistQuery,
   captureQuery,
   outboxQuery,
   outboxSearch,
@@ -154,6 +155,42 @@ test('a missing capture and a denied capture take different routes', async () =>
     );
   await expect(request(403)).rejects.toBeInstanceOf(AccessDenied);
   await expect(request(404)).resolves.toBeNull();
+});
+
+test('a removal finishing after unmount replaces a remounted allowlist’s pending first read', async () => {
+  const client = new QueryClient();
+  const held = Promise.withResolvers<Response>();
+  const removed = Promise.withResolvers<Response>();
+  const reads: Request[] = [];
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      if (request.method === 'DELETE') return removed.promise;
+      reads.push(request);
+      if (reads.length === 1) return held.promise;
+      return Promise.resolve(Response.json({ items: [] }));
+    },
+  });
+  const change = new MutationObserver(
+    client,
+    allowlistMutation(api, ORG_A, client),
+  );
+  const pending = change.mutate({ mailAllowlistEntryId: id });
+  change.reset();
+  const list = new QueryObserver(client, allowlistQuery(api, ORG_A));
+  const unsubscribe = list.subscribe(() => undefined);
+  try {
+    expect(reads).toHaveLength(1);
+    removed.resolve(new Response(null, { status: 204 }));
+    await pending;
+    expect(reads[0]?.signal.aborted).toBe(true);
+    expect(reads).toHaveLength(2);
+    expect(list.getCurrentResult().data).toEqual([]);
+  } finally {
+    held.resolve(Response.json({ items: [{ id }] }));
+    unsubscribe();
+    client.clear();
+  }
 });
 
 test('a forbidden removal drops only that org’s mail and capabilities before rechecking membership', async () => {

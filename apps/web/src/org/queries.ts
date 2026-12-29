@@ -9,12 +9,20 @@ import {
   StaleTimeTravelResponse,
   UnconfirmedTimeTravel,
 } from '../time-travel/middleware.ts';
+import { allows, type Requirement } from './access.ts';
 
 export type OrgSummary = components['schemas']['OrgSummary'];
 export type OrgMembership = components['schemas']['OrgMembership'];
 
 export function orgQueryKey(orgId: string, ...parts: readonly unknown[]) {
   return ['org', orgId, ...parts] as const;
+}
+
+// A remounted page can start its first read before the previous write
+// commits. Invalidation alone would join that request and publish old data.
+export function refreshQueries(client: QueryClient, filters: QueryFilters) {
+  void client.cancelQueries(filters, { silent: true });
+  return client.invalidateQueries(filters);
 }
 
 export class AccessDenied extends Error {
@@ -105,4 +113,49 @@ export function membershipQuery(api: ApiClient, orgId: string) {
     },
     ...guardOptions,
   });
+}
+
+// Keep this on the mutation itself so it still runs after the editor unmounts.
+export function recheckOnDenial(
+  api: ApiClient,
+  orgId: string,
+  client: QueryClient,
+  required: Requirement,
+  ...scopes: [string, ...string[]][]
+) {
+  function discard() {
+    for (const scope of scopes)
+      client.removeQueries({ queryKey: orgQueryKey(orgId, ...scope) });
+  }
+  return async (error: Error) => {
+    const status =
+      error instanceof Error && 'status' in error ? error.status : undefined;
+    const membership = membershipQuery(api, orgId);
+    if (status === 403 || isForbidden(error)) {
+      discard();
+      return client.resetQueries(membership);
+    }
+    if (status !== 404) return;
+    // A missing target and a revoked login both return 404. Keep the form
+    // and its error if the server confirms the viewer can still see the page.
+    await refreshQueries(client, membership);
+    const access = client.getQueryState(membership.queryKey);
+    const current = access?.data;
+    if (
+      access?.status !== 'success' ||
+      access.isInvalidated ||
+      !current ||
+      !Array.isArray(current.capabilities) ||
+      !allows(
+        required,
+        (c) => current.capabilities.includes(c),
+        current.productionAttendance,
+      )
+    ) {
+      discard();
+      // The viewer may have left this org before the denial arrived.
+      // Inactive memberships were invalidated but never rechecked.
+      client.removeQueries({ ...membership, type: 'inactive' });
+    }
+  };
 }
