@@ -3,7 +3,7 @@ import { z } from '@hono/zod-openapi';
 import { displayName } from '@tactus/domain';
 import { MailSendError } from '@tactus/mail';
 
-import { passkey } from '@better-auth/passkey';
+import { passkey, PASSKEY_ERROR_CODES } from '@better-auth/passkey';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import {
   assertionBody,
@@ -131,6 +131,23 @@ export function createAuth(deps: AppDeps) {
               requireResidentKey: true,
               userVerification: 'preferred',
             },
+            registration: {
+              afterVerification({ verification, clientData }) {
+                // SimpleWebAuthn derives this canonical base64url ID from
+                // authenticator data. Check it before the plugin persists it.
+                const id = verification.registrationInfo?.credential.id;
+                if (
+                  !id ||
+                  id !== clientData.id ||
+                  id !== clientData.rawId ||
+                  Buffer.byteLength(id, 'base64url') > 1023
+                )
+                  throw APIError.from(
+                    'BAD_REQUEST',
+                    PASSKEY_ERROR_CODES.FAILED_TO_VERIFY_REGISTRATION,
+                  );
+              },
+            },
             advanced: { webAuthnChallengeCookie: 'passkey_challenge' },
           }),
           emailOTP({
@@ -254,8 +271,14 @@ export function createAuth(deps: AppDeps) {
     return cookie;
   }
 
-  function registrationFailure(error: unknown) {
-    if (error instanceof APIError && error.body?.code === 'SESSION_NOT_FRESH')
+  // The plugin rechecks the session after the request middleware's lookup.
+  function passkeySessionFailure(error: unknown) {
+    if (
+      error instanceof APIError &&
+      (error.body?.code === 'SESSION_NOT_FRESH' ||
+        (error.status === 'UNAUTHORIZED' &&
+          error.body?.code === 'UNAUTHORIZED'))
+    )
       return undefined;
     throw error;
   }
@@ -272,7 +295,7 @@ export function createAuth(deps: AppDeps) {
           cookie: challengeCookie(result.headers),
         };
       }),
-    ).catch(registrationFailure);
+    ).catch(passkeySessionFailure);
   }
 
   function startAuthentication(ctx: RequestContext) {
@@ -342,7 +365,7 @@ export function createAuth(deps: AppDeps) {
           return rejected(error, operation);
         }
       }),
-    ).catch(registrationFailure);
+    ).catch(passkeySessionFailure);
   }
 
   function finishAuthentication(
@@ -397,7 +420,7 @@ export function createAuth(deps: AppDeps) {
           return keys.map(passkeySummary);
         }),
       true,
-    );
+    ).catch(passkeySessionFailure);
   }
 
   function deletePasskey(ctx: RequestContext, headers: Headers, id: string) {
@@ -415,7 +438,7 @@ export function createAuth(deps: AppDeps) {
           throw error;
         }
       }),
-    );
+    ).catch(passkeySessionFailure);
   }
 
   const requestCode = (ctx: RequestContext, email: string) =>
