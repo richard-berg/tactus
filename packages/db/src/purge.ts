@@ -29,6 +29,7 @@ export const WIPE_POLICY: Policy = {
   import_run: 'keep',
   import_decision: 'keep',
   import_review_item: 'purge',
+  import_review_cluster: 'purge',
   external_ref: 'purge',
   org_person: 'purge',
   custom_field_def: 'purge',

@@ -8,6 +8,7 @@ import type {
 import type { schema } from '@tactus/db';
 import type {
   ExternalKey,
+  ImportClusterPreview,
   ImportRunCounts,
   ProfilePreset,
 } from '@tactus/domain';
@@ -50,7 +51,9 @@ export interface ReviewKind<P, V> {
   /** Tenant references carried inside a valid answer, resolved before accepting an HTTP batch. */
   sourceIds?(value: V): readonly string[];
   /** Some choices must cover the exact keys in this review item's default. */
-  valueFor?: (defaultValue: unknown) => z.ZodType<V>;
+  valueFor?: (defaultValue: unknown, proposal: unknown) => z.ZodType<V>;
+  /** A stale choice with identity consequences needs explicit review. */
+  reopenOnChange?(value: unknown): boolean;
   /** Validate all effective values for this kind together, including defaults. */
   valueSet?: z.ZodType<V[]>;
 }
@@ -92,6 +95,7 @@ export interface StageInput {
 
 export interface StageResult {
   writes: PlannedWrite[];
+  reviewClusters?: readonly ImportClusterPreview[];
   data?: unknown;
   dropped?: ImportRunCounts['dropped'];
 }

@@ -115,6 +115,24 @@ dbTest(
     });
     const first = await item(f, 'production', '22');
     const last = await item(f, 'production', '11');
+    expect(last.proposal).toMatchObject({
+      season: '2026-27',
+      source: 'choirgenius',
+      events: [
+        {
+          date: retreat.date,
+          title: retreat.title,
+          type: rehearsal.name,
+          weight: '1.00',
+        },
+        {
+          date: performance.date,
+          title: performance.title,
+          type: concert.name,
+          weight: '1.00',
+        },
+      ],
+    });
     const season = required(
       (await f.items()).find(
         (row) =>
@@ -161,6 +179,17 @@ dbTest(
       },
     ]);
     const revised = await f.map();
+    expect((await item(f, 'production', '23')).proposal).toMatchObject({
+      season: 'Revised',
+      events: [],
+    });
+    expect((await item(f, 'production', '24')).proposal).toMatchObject({
+      season: 'Revised',
+      events: [
+        { date: '2026-09-08', type: 'Concert' },
+        { date: '2026-09-16', type: 'Concert' },
+      ],
+    });
     expect(
       revised.writes
         .filter((w) => w.op === 'production.upsert')

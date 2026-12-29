@@ -28,6 +28,8 @@ import {
   importDecisionBatch,
   importPage,
   ImportProfile,
+  ImportReviewCluster,
+  ImportReviewClustersQuery,
   ImportReviewQuery,
   importReviewSchemas,
   ImportRun,
@@ -56,6 +58,7 @@ import {
   firstRow,
   lockCurrentSecretRef,
   readProfile,
+  readReviewClusters,
   readReviews,
   readRun,
   readRuns,
@@ -104,10 +107,12 @@ function httpRegistry(registration: ImportApiRegistration): ImportRegistry {
       ([kind, schema]) =>
         [
           kind,
-          (fallback: unknown) =>
+          (fallback: unknown, proposal: unknown) =>
             taggedImportValue(
               kind,
-              typeof schema === 'function' ? schema(fallback) : schema,
+              typeof schema === 'function'
+                ? schema(fallback, proposal)
+                : schema,
             ).transform(({ value }) => value),
         ] as const,
     ),
@@ -128,6 +133,9 @@ export function registerImports(
   const profile = named('ImportProfile', ImportProfile);
   const run = named('ImportRun', ImportRun);
   const reviewPage = importPage(reviews.item);
+  const clusterPage = importPage(
+    named('ImportReviewCluster', ImportReviewCluster),
+  );
   app.openAPIRegistry.register('ImportDecisionValue', reviews.value);
   // The command validates this union against the actual item under lock.
   const decisions = z.strictObject({
@@ -548,6 +556,33 @@ export function registerImports(
       },
     }),
     async (c) => c.json(await showRun(c, c.req.valid('param').runId), 200),
+  );
+
+  app.openapi(
+    createOrgRoute({
+      method: 'get',
+      path: `${runPath}/review-clusters`,
+      operationId: 'listImportReviewClusters',
+      tags,
+      summary: 'Page through available identity clusters for this import',
+      request: { params: runParams, query: ImportReviewClustersQuery },
+      responses: {
+        200: {
+          description: 'Identity targets for local search by an administrator.',
+          content: json(clusterPage),
+        },
+        ...problemResponses,
+      },
+    }),
+    async (c) => {
+      const { org } = requireOrg(c);
+      const { runId } = c.req.valid('param');
+      const query = c.req.valid('query');
+      const page = await orgRead(c, 'admin:read', (db) =>
+        readReviewClusters(db, org.id, runId, query),
+      );
+      return c.json(checked(clusterPage, page), 200);
+    },
   );
 
   app.openapi(

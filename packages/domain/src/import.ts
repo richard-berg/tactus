@@ -102,6 +102,11 @@ export const ExternalKey = z.strictObject({
 });
 export type ExternalKey = z.infer<typeof ExternalKey>;
 
+/** Equality for source-scoped identifiers in in-memory lookups. */
+export function externalKeyId(key: ExternalKey): string {
+  return JSON.stringify([key.sourceId.toLowerCase(), key.type, key.id]);
+}
+
 /**
  * Persisted progress uses the run status vocabulary for its phase.
  * Optional properties are omitted when absent.
@@ -178,6 +183,43 @@ export const ImportFingerprint = z
   .string({ error: 'Invalid fingerprint' })
   .regex(/^[0-9a-f]{64}$/, { error: 'Invalid fingerprint' });
 export type ImportFingerprint = z.infer<typeof ImportFingerprint>;
+
+/** Personal fields permitted in an admin identity preview. */
+export const ImportIdentityPreview = z.strictObject({
+  displayName: z.string().min(1),
+  emails: z.array(z.string()),
+  context: z.string().max(200),
+});
+
+/** A target is the elected external key and the exact reviewed base cluster.
+ * The profile must never save a run-local row ID or personal display text. */
+const clusterTarget = z.strictObject({
+  clusterKey: ExternalKey,
+  clusterRevision: ImportFingerprint,
+});
+export const ImportClusterPreview = ImportIdentityPreview.extend(
+  clusterTarget.shape,
+);
+export type ImportClusterPreview = z.infer<typeof ImportClusterPreview>;
+export const ImportClusterLink = clusterTarget.extend({
+  action: z.literal('link'),
+});
+export const ImportUnmatched = {
+  kind: 'identity.unmatched',
+  proposal: ImportIdentityPreview.extend({
+    // Absent on previews saved before manual links were available.
+    clusterKey: ExternalKey.optional(),
+    conflict: z.boolean().optional(),
+  }),
+  value: z.union([z.enum(['create', 'skip']), ImportClusterLink]),
+} as const;
+
+/** Manual links terminate at an independent, included identity. */
+export function availableImportCluster(
+  choice: z.output<typeof ImportUnmatched.value> | undefined,
+): choice is 'create' | undefined {
+  return choice === undefined || choice === 'create';
+}
 
 const label = z
   .string()

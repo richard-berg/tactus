@@ -2,6 +2,7 @@ import { schema, uuidv7 } from '@tactus/db';
 import {
   ChoirGeniusRecords,
   MondayRecords,
+  ProfileFields,
   type ChoirGeniusAccount,
   type MondayAuditionItem,
   type MondayBoard,
@@ -85,6 +86,118 @@ async function item(f: Fixture, kind: string, suffix = '') {
     ),
   );
 }
+
+dbTest(
+  'manual identity links preserve the elected key through reset, retry, commit and a clean re-import',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const cluster = schema.importReviewCluster;
+    const directory = () =>
+      asTenant(client, ORG_A, () =>
+        db.select().from(cluster).where(eq(cluster.orgId, ORG_A)),
+      );
+    const snapshot = async () => {
+      await accounts(f, [
+        {
+          ...account,
+          displayName: 'Synthetic Alias',
+          emails: ['alias@example.test'],
+        },
+      ]);
+      await monday(f, [roster]);
+    };
+    await snapshot();
+    const initial = await f.map();
+    const key = {
+      sourceId: f.mondayId,
+      type: 'monday.item',
+      id: roster.itemId,
+    };
+    const alias = {
+      sourceId: f.cgId,
+      type: 'cg.account',
+      id: account.accountId,
+    };
+    const targets = await directory();
+    expect(targets).toHaveLength(2);
+    const target = required(
+      targets.find((c) => c.preview.clusterKey.id === roster.itemId),
+    );
+    const reviewItemId = (await item(f, 'identity.unmatched', '/20')).id;
+    const choice = {
+      reviewItemId,
+      value: {
+        action: 'link',
+        clusterKey: key,
+        clusterRevision: target.clusterRevision,
+      },
+    };
+    await f.review();
+    await f.save([choice]);
+    const person = { key, aliases: [alias] };
+    const linked = await f.map();
+    expect(
+      linked.writes.filter((w) => w.op === 'org_person.upsert'),
+    ).toMatchObject([person]);
+    expect(await directory()).toEqual([target]);
+    await f.review();
+    await f.reset([reviewItemId]);
+    expect((await f.map()).writes).toEqual(initial.writes);
+    expect(await directory()).toHaveLength(2);
+    await f.review();
+    await f.save([choice]);
+    const approved = await f.map();
+    expect(approved.writes).toEqual(linked.writes);
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(approved);
+    expect(counts.entities.org_person?.created).toBe(1);
+    const retry = await f.map('job.import.commit');
+    expect(retry.reviewRevision).toBe(approved.reviewRevision);
+    expect(retry.writes).toEqual(approved.writes);
+    expect((await f.commit(retry)).entities.org_person?.unchanged).toBe(1);
+    const ref = schema.externalRef;
+    const refs = await asTenant(client, ORG_A, () =>
+      db
+        .select()
+        .from(ref)
+        .where(and(eq(ref.orgId, ORG_A), eq(ref.entityType, 'org_person')))
+        .orderBy(ref.externalType),
+    );
+    expect(refs).toMatchObject([
+      {
+        sourceId: f.cgId,
+        externalId: alias.id,
+        createdAsAlias: true,
+        personPrimary: false,
+        createdInRunId: approved.runId,
+      },
+      {
+        sourceId: f.mondayId,
+        externalId: key.id,
+        createdAsAlias: false,
+        personPrimary: true,
+        createdInRunId: approved.runId,
+      },
+    ]);
+    expect(refs[0]?.entityId).toBe(refs[1]?.entityId);
+    await f.nextRun(counts);
+    await snapshot();
+    const retained = await f.map();
+    expect(
+      retained.writes.filter((w) => w.op === 'org_person.upsert'),
+    ).toMatchObject([person]);
+    expect(retained.counts.reviews['identity.unmatched']).toBeUndefined();
+    await f.wipe();
+    expect(await directory()).toEqual([]);
+    const replay = await f.map();
+    expect(replay.writes).toEqual(approved.writes);
+    expect(replay.counts.reviews['identity.unmatched']?.decided).toBe(1);
+    expect(await directory()).toHaveLength(1);
+  },
+);
 
 dbTest(
   'a partial commit preserves the retained Monday anchor, section choice, fact keys and same-board email split on retry',
@@ -1104,22 +1217,29 @@ dbTest(
   },
 );
 
+const auditionBoard = {
+  boardId: '2',
+  name: 'Auditions',
+  role: 'auditions',
+  state: 'active',
+  groups: [],
+  statusColumns: [],
+  cycles: [],
+} satisfies MondayBoard;
+
+function person(plan: MappingResult, id: string) {
+  return required(
+    plan.writes.find((w) => w.op === 'org_person.upsert' && w.key?.id === id),
+  );
+}
+
 dbTest(
-  'an audition after the reviewed roster end changes Monday contact fields without moving the person or overriding CG names',
+  'rosters outrank later, same-season and undated auditions through season edits and replay while CG names win',
   async ({ freshDb }) => {
     const f = await peopleFixture(freshDb, '1');
-    const auditionBoard = {
-      boardId: '2',
-      name: 'Auditions',
-      role: 'auditions',
-      state: 'active',
-      groups: [],
-      statusColumns: [],
-      cycles: [],
-    } satisfies MondayBoard;
     const singers = [
       ['Lin', { auditionDate: '2026-09-10' }],
-      ['Pat', { auditionDate: '2024-08-31' }],
+      ['Pat', { auditionDate: '2024-03-15' }],
       ['Sam', {}],
       ['Jo', { inquiryDate: '2026-09-10' }],
     ] as const;
@@ -1150,13 +1270,6 @@ dbTest(
       ]);
       await monday(f, rows, [board, auditionBoard], auditions);
     }
-    function person(plan: MappingResult, id: string) {
-      return required(
-        plan.writes.find(
-          (w) => w.op === 'org_person.upsert' && w.key?.id === id,
-        ),
-      );
-    }
     await snapshot();
     await f.map();
     const links = (await f.items()).filter((i) => i.kind === 'identity.link');
@@ -1171,15 +1284,9 @@ dbTest(
     await f.review();
     await f.save(links.map((i) => ({ reviewItemId: i.id, value: 'same' })));
     const approved = await f.map();
-    expect(person(approved, '10')).toMatchObject({
-      aliases: [{ id: '11' }],
-      input: {
-        givenName: 'Lin',
-        familyName: 'EXAMPLE',
-        email: 'lin.current@example.test',
-      },
-    });
+    expect(person(approved, '10').aliases).toMatchObject([{ id: '11' }]);
     for (const [id, name] of [
+      ['10', 'Lin'],
       ['20', 'Pat'],
       ['30', 'Sam'],
     ] as const) {
@@ -1192,10 +1299,10 @@ dbTest(
     expect(person(approved, '50').input).toMatchObject({
       givenName: 'Chris',
       familyName: 'Profile',
-      email: 'jo.current@example.test',
+      email: 'jo.prior@example.test',
     });
-    // The inclusive end can move across the audition, without re-asking
-    // the identity question or changing its elected key.
+    // Crossing the audition date cannot change the roster preference,
+    // reopen the match or change its elected key.
     const season = await item(f, 'structure.season');
     async function moveEnd(endsOn: string) {
       await f.review();
@@ -1212,11 +1319,7 @@ dbTest(
       return f.map();
     }
     const tied = await moveEnd('2026-09-10');
-    expect(person(tied, '10').input).toEqual({
-      givenName: 'Lin',
-      familyName: 'Example',
-      email: 'lin.prior@example.test',
-    });
+    expect(person(tied, '10')).toEqual(person(approved, '10'));
     const after = await moveEnd('2026-09-09');
     expect(after.counts.reviews['identity.link']?.decided).toBe(4);
     expect(person(after, '10')).toEqual(person(approved, '10'));
@@ -1234,7 +1337,114 @@ dbTest(
         .map((i) => i.proposal),
     ).toContainEqual({
       displayName: 'Lin Example',
-      emails: ['lin.current@example.test', 'lin.prior@example.test'],
+      emails: ['lin.prior@example.test', 'lin.current@example.test'],
     });
+  },
+);
+
+dbTest(
+  'a missing or invalid roster email falls back to older rosters, auditions and CG independently of the name',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    const older = {
+      ...board,
+      boardId: '3',
+      name: 'Roster 2022-23',
+      seasonLabel: '2022-23',
+    };
+    const singers = [
+      ['Lin', undefined, 'lin.audition@example.test'],
+      ['Pat', 'invalid', 'pat.audition@example.test'],
+      ['Sam', 'sam..roster@example.test', 'sam.audition@example.test'],
+      ['Jo', undefined, 'jo..audition@example.test'],
+      ['Kay', undefined, undefined],
+    ] as const;
+    const withoutEmail = { ...roster };
+    delete withoutEmail.email;
+    const rows = singers.map(([name, email], index) => ({
+      ...withoutEmail,
+      itemId: String(index + 1) + '0',
+      name: name + ' Example',
+      ...(email && { email }),
+    }));
+    const auditions = singers.map(([name, , email], index) => ({
+      boardId: auditionBoard.boardId,
+      itemId: String(index + 1) + '1',
+      name: name + ' EXAMPLE',
+      ...(email && { email }),
+      groupId: 'synthetic',
+      groupTitle: 'Auditions',
+      auditionDate: '2035-09-10',
+    }));
+    await accounts(f, [
+      {
+        ...account,
+        accountId: '99',
+        displayName: 'Jo Example',
+        nickname: 'Jay',
+        emails: ['jo.cg@example.test'],
+      },
+    ]);
+    await monday(
+      f,
+      [
+        ...rows,
+        {
+          ...roster,
+          boardId: older.boardId,
+          itemId: '32',
+          name: 'Sam EXAMPLE',
+          email: 'sam.older@example.test',
+        },
+      ],
+      [older, board, auditionBoard],
+      auditions,
+    );
+    await f.map();
+    const links = (await f.items()).filter((i) => i.kind === 'identity.link');
+    await f.review();
+    await f.save(links.map((i) => ({ reviewItemId: i.id, value: 'same' })));
+    const approved = await f.map();
+    expect(
+      approved.writes.filter((w) => w.op === 'org_person.upsert'),
+    ).toHaveLength(5);
+    const client = await freshDb.app();
+    const cluster = schema.importReviewCluster;
+    const cards = await asTenant(client, ORG_A, () =>
+      drizzle({ client })
+        .select({ card: cluster.preview })
+        .from(cluster)
+        .where(
+          and(eq(cluster.orgId, ORG_A), eq(cluster.runId, approved.runId)),
+        ),
+    );
+    expect(cards).toHaveLength(5);
+    for (const { card } of cards) {
+      expect(card.emails[0]).toEqual(
+        ProfileFields.parse(person(approved, card.clusterKey.id).input).email,
+      );
+    }
+    for (const [id, givenName, email] of [
+      ['10', 'Lin', 'lin.audition@example.test'],
+      ['20', 'Pat', 'pat.audition@example.test'],
+      ['30', 'Sam', 'sam.older@example.test'],
+    ] as const) {
+      expect(person(approved, id).input).toEqual({
+        givenName,
+        familyName: 'Example',
+        email,
+      });
+    }
+    expect(person(approved, '99').input).toMatchObject({
+      preferredName: 'Jay',
+      email: 'jo.cg@example.test',
+    });
+    expect(person(approved, '50').input).toEqual({
+      givenName: 'Kay',
+      familyName: 'Example',
+    });
+    await f.review();
+    await f.beginCommit();
+    expect((await f.commit(approved)).entities['org_person']?.created).toBe(5);
   },
 );

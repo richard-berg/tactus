@@ -141,12 +141,18 @@ export function createDecisionCollector(
 
           if (!proposal.success || !fallback.success) invalid();
 
+          const previous = stored.get(key);
           const match = matchDecision(
             kind,
             currentFingerprint,
-            opts.reopen ? undefined : stored.get(key),
+            opts.reopen ? undefined : previous,
           );
-          const blocking = opts.blocking || opts.reopen === true;
+          const blocking =
+            opts.blocking ||
+            opts.reopen === true ||
+            (!match.matched &&
+              previous !== undefined &&
+              kind.reopenOnChange?.(previous.value) === true);
 
           const item = MappingReviewItem.safeParse({
             kind: kind.kind,

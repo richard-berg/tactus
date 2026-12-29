@@ -191,6 +191,205 @@ test('unmatched records default to create, can be skipped and cannot repeat a ke
   expect(() => match([account, account])).toThrow(ImportError);
 });
 
+function manualLink(
+  result: ReturnType<typeof match>,
+  source: PersonCandidate,
+  target: PersonCandidate,
+) {
+  const cluster = result.reviewClusters.find(
+    (c) => c.clusterKey.id === target.key.id,
+  );
+  if (!cluster) throw new Error('Missing synthetic cluster');
+  return answer(
+    result.items.filter((item) => item.subjectKey === identityKey(source.key)),
+    'identity.unmatched',
+    {
+      action: 'link',
+      clusterKey: cluster.clusterKey,
+      clusterRevision: cluster.clusterRevision,
+    },
+  );
+}
+
+test('an unmatched row can link to an unrelated retained cluster with no previous review item', () => {
+  const target = candidate('unlisted', {
+    displayName: 'Alex Example',
+    givenName: 'Private',
+  });
+  const source = candidate('new', {
+    displayName: '<img onerror=alert(1)>',
+    precedence: 100,
+  });
+  const existing = new Map([[identityKey(target.key), 'protected']]);
+  const preview = match([source, target], [], existing);
+  expect(preview.items).toHaveLength(1);
+  expect(JSON.stringify(preview.reviewClusters)).not.toMatch(
+    /Private|protected/,
+  );
+  expect(preview.reviewClusters).toContainEqual(
+    expect.objectContaining({
+      clusterKey: source.key,
+      displayName: source.displayName,
+    }),
+  );
+  const link = manualLink(preview, source, target);
+  const applied = match([target, source], [link], existing);
+  expect(applied.reviewClusters).toHaveLength(1);
+  expect(applied.clusterOf(source.key)).toBe(applied.clusterOf(target.key));
+  expect(applied.clusters).toMatchObject([
+    {
+      existingEntityId: 'protected',
+      primaryKey: target.key,
+      keys: [source.key, target.key],
+    },
+  ]);
+  expect(applied.items).toMatchObject([
+    { kind: 'identity.unmatched', status: 'decided' },
+  ]);
+  // A wipe removes the bindings, not the saved election.
+  expect(match([source, target], [link]).clusters).toMatchObject([
+    { primaryKey: target.key },
+  ]);
+  for (const rows of [
+    [source],
+    [source, { ...target, displayName: 'New Name' }],
+    [{ ...source, emails: [email] }, target],
+  ]) {
+    const stale = match(rows, [link], existing);
+    expect(
+      stale.items.find((i) => i.subjectKey === link.subjectKey),
+    ).toMatchObject({
+      status: 'pending',
+      blocking: true,
+      defaultValue: 'create',
+    });
+    expect(stale.clusterOf(source.key)?.keys).toEqual([source.key]);
+  }
+  existing.set(identityKey(source.key), 'another');
+  expect(match([source, target], [link], existing).clusters).toHaveLength(2);
+});
+
+test('picker cards follow profile name and contact precedence without changing a retained key', () => {
+  const CG = candidate('c', {
+    displayName: 'Choir Singer',
+    context: 'ChoirGenius',
+    emails: [email, 'cg@example.test'],
+    precedence: 300,
+  });
+  const roster = candidate('r', {
+    displayName: 'Roster Singer',
+    emails: ['roster@example.test', email],
+    precedence: 200,
+    emailPrecedence: 200,
+  });
+  const audition = candidate('a', {
+    displayName: 'Audition Singer',
+    emails: ['audition@example.test', email],
+    precedence: 100,
+    emailPrecedence: 100,
+    contactDate: '2030-02-01',
+  });
+  const retained = new Map([[identityKey(audition.key), 'retained']]);
+  const records = [roster, audition];
+  expect(match(records, [], retained).reviewClusters).toMatchObject([
+    { displayName: roster.displayName, clusterKey: audition.key },
+  ]);
+  expect(match([...records, CG], [], retained).reviewClusters).toMatchObject([
+    {
+      displayName: CG.displayName,
+      context: CG.context,
+      clusterKey: audition.key,
+      emails: [
+        'roster@example.test',
+        email,
+        'audition@example.test',
+        'cg@example.test',
+      ],
+    },
+  ]);
+});
+
+test('manual links reject self-links, cycles, skipped targets and indirect saved splits on replay', () => {
+  const a = candidate('a', { displayName: 'Alex Example' });
+  const b = candidate('b', { displayName: 'Other Singer' });
+  const c = candidate('c', { displayName: 'Third Example' });
+  const initial = match([a, b, c]);
+  const ab = manualLink(initial, a, b);
+  const ba = manualLink(initial, b, a);
+  for (const decisions of [
+    [manualLink(initial, a, a)],
+    [ab, ba],
+    [ab, { ...ba, value: 'skip' }],
+  ]) {
+    const replay = match([c, b, a], decisions);
+    expect(replay.clusters).toHaveLength(3);
+    expect(
+      replay.items.find((item) => item.subjectKey === ab.subjectKey),
+    ).toMatchObject({
+      status: 'pending',
+      blocking: true,
+      proposal: { conflict: true },
+    });
+  }
+  const rows = [{ ...a, emails: [email] }, { ...b, emails: [email] }, c];
+  const split = answer(match(rows).items, 'identity.email_match', 'different');
+  const separate = match(rows, [split]);
+  const indirect = match(rows, [
+    split,
+    manualLink(separate, a, c),
+    manualLink(separate, b, c),
+  ]);
+  expect(indirect.clusters).toHaveLength(3);
+  expect(
+    indirect.items.filter((item) => item.status === 'pending'),
+  ).toHaveLength(2);
+});
+
+test('an explicitly linked pair from one source needs no new partition once both bindings are retained', () => {
+  const other = candidate('other', {
+    displayName: 'Other Example',
+    exclusiveGroup: 'cg',
+  });
+  const initial = match([account, other]);
+  const choice = manualLink(initial, account, other);
+  const approved = match([account, other], [choice]);
+  expect(approved.clusters).toMatchObject([{ primaryKey: other.key }]);
+  const bindings = new Map(
+    [account, other].map((row) => [identityKey(row.key), 'retained']),
+  );
+  const replay = match([other, account], [choice], bindings);
+  expect(replay.items).toEqual([]);
+  expect(replay.clusters).toHaveLength(1);
+});
+
+test('several links to a cluster are stable across permutations and reopen when its membership changes', () => {
+  const target = candidate('target', {
+    displayName: 'Taylor Example',
+    emails: [email],
+  });
+  const first = candidate('first', { displayName: 'Other Singer' });
+  const second = candidate('second', { displayName: 'Another Name' });
+  const records = [first, target, second];
+  const preview = match(records);
+  const answers = [first, second].map((row) =>
+    manualLink(preview, row, target),
+  );
+  const approved = match(records, answers);
+  expect(approved.clusters).toMatchObject([
+    {
+      primaryKey: target.key,
+      keys: [first.key, second.key, target.key],
+    },
+  ]);
+  expect(
+    JSON.stringify(match(records.toReversed(), answers.toReversed())),
+  ).toBe(JSON.stringify(approved));
+  const extra = candidate('z', { displayName: 'New Address', emails: [email] });
+  const replay = match([...records, extra], answers);
+  expect(replay.items.filter((i) => i.status === 'pending')).toHaveLength(2);
+  expect(replay.clusterOf(target.key)?.keys).toEqual([target.key, extra.key]);
+});
+
 test('external references win over precedence and different entities need explicit review', () => {
   const existing = new Map([[identityKey(account.key), 'anchor']]);
   expect(match([account, board], [], existing).clusters).toMatchObject([
@@ -215,6 +414,16 @@ test('external references win over precedence and different entities need explic
         blocking: true,
         defaultValue: 'different',
       },
+    ]);
+    const invalid = answer(result.items, 'identity.link', 'same');
+    const reopened = match(
+      [account, { ...board, emails }],
+      [invalid],
+      existing,
+    );
+    expect(reopened.clusters).toHaveLength(2);
+    expect(reopened.items).toMatchObject([
+      { status: 'pending', blocking: true },
     ]);
   }
 });
@@ -397,6 +606,7 @@ test('a partition keeps both original board attachments when a fifth record brid
     result.items.find((i) => i.kind === 'identity.partition'),
   ).toMatchObject({
     status: 'pending',
+    proposal: { memberKeys: [a.key, b.key, c.key, d.key, e.key] },
     defaultValue: [
       [a.key, b.key, e.key],
       [c.key, d.key],

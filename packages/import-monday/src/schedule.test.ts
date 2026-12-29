@@ -198,6 +198,26 @@ dbTest(
     });
     const gig = item('production', cycle('gig'));
     expect(gig).toMatchObject({
+      proposal: {
+        title: 'Gig Oct 20, 2026',
+        season: '2026-27',
+        source: 'monday',
+        events: [
+          {
+            date: '2026-10-11',
+            title: 'RETREAT day 2',
+            type: 'Rehearsal',
+            weight: '2.00',
+          },
+          { date: '2026-10-20', title: 'Gig', type: 'Gig', weight: '1.00' },
+          {
+            date: '2026-10-20',
+            title: 'Rehearsal',
+            type: 'Rehearsal',
+            weight: '1.00',
+          },
+        ],
+      },
       defaultValue: { name: 'Gig Oct 20, 2026', kind: 'cycle', include: true },
     });
     expect(required(data).productionOf('13')).toBeUndefined();
@@ -228,6 +248,19 @@ dbTest(
       },
     ]);
     const plan = await f.map();
+    const remapped = await f.items();
+    expect(remapped.find((r) => r.id === gig.id)?.proposal).toMatchObject({
+      events: [{ title: 'Gig' }, { title: 'Rehearsal' }],
+    });
+    const winter = item('production', cycle('two'));
+    expect(remapped.find((r) => r.id === winter.id)?.proposal).toMatchObject({
+      events: [
+        { title: 'RETREAT day 2', weight: '2.00' },
+        { title: 'Rehearsal' },
+        { title: 'Clock change', type: 'Studio' },
+        { title: 'Concert' },
+      ],
+    });
     expectNoCanaries([items, plan, logs.text()], [password, token]);
     const mapped = required(data);
     const one = mapped.cycleFor(board.id, 'one');

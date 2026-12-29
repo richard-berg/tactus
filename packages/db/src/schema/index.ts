@@ -57,6 +57,7 @@ export {
   importRun,
   importDecision,
   importReviewItem,
+  importReviewCluster,
   externalRef,
 } from './import.ts';
 export { pipelineSection } from './reports.ts';
