@@ -108,7 +108,12 @@ async function exercise() {
   expect(await Sentry.flush(2000)).toBe(true);
 }
 
-test('invariant 10: scrub the serialized browser envelopes for every sensitive column', async () => {
+test('invariant 10: scrub serialized browser envelopes for every sensitive column without URL.parse', async () => {
+  // Older browsers support the URL constructor without its static parse method.
+  class LegacyURL extends URL {}
+  Object.defineProperty(LegacyURL, 'parse', { value: undefined });
+  vi.stubGlobal('URL', LegacyURL);
+  expect(typeof URL.parse).toBe('undefined');
   // Capture the actual Fetch transport after serialization. Even the positive
   // control uses only this fake and a console with an in-memory error sink.
   const envelopes: string[] = [];
@@ -143,6 +148,10 @@ test('invariant 10: scrub the serialized browser envelopes for every sensitive c
   await window.fetch('/o/' + identity + '/events/' + id + '?note=' + identity);
   await window.fetch('/o/choir/people/' + identity);
   await window.fetch('/feeds/' + identity + '.ics');
+  await window.fetch('https://[' + identity);
+  await window.fetch(
+    'https://outside.example.test/o/choir/attendance?q=' + identity,
+  );
   reject(identity);
   Sentry.captureException(new Error(identity), {
     attachments: [{ filename: identity, data: identity }],
@@ -178,6 +187,7 @@ test('invariant 10: scrub the serialized browser envelopes for every sensitive c
   expect(sent).toContain('"category":"navigation"');
   expect(sent).toContain('/o/:slug/people/' + id);
   expect(sent).toContain('/o/:slug/events/' + id);
+  expect(sent).not.toContain('/o/:slug/attendance');
   expect(sent).toContain('/feeds/:token');
   expect(sent).toContain('/assets/index-12345678.js');
   expect(sent).toContain('"type":"TypeError"');

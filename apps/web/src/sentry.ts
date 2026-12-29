@@ -57,12 +57,23 @@ const pages = new Set([
   'attendance',
 ]);
 
+function sameOriginUrl(value: string): URL | null {
+  try {
+    const url = new URL(value, location.origin);
+    return url.protocol === location.protocol && url.origin === location.origin
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 // Only reviewed SPA path components and IDs may survive. Redact the org slug
 // itself and apply the shared fallback to any other URL, including feeds.
 function browserPath(value: unknown) {
   if (typeof value !== 'string') return stripUrl('');
-  const url = URL.parse(value, location.origin);
-  if (url?.origin === location.origin) {
+  const url = sameOriginUrl(value);
+  if (url) {
     const [, prefix, slug, ...parts] = url.pathname.split('/');
     if (
       prefix === 'o' &&
@@ -129,11 +140,9 @@ function browserException({
   stacktrace,
 }: Exception): Exception {
   const frames = stacktrace?.frames?.map(({ filename, lineno, colno }) => {
-    const url = filename && URL.parse(filename, location.origin);
+    const url = filename && sameOriginUrl(filename);
     const asset =
-      url &&
-      url.origin === location.origin &&
-      /^\/assets\/(index|sentry)-[\w-]{8}\.js$/.test(url.pathname);
+      url && /^\/assets\/(index|sentry)-[\w-]{8}\.js$/.test(url.pathname);
     return {
       filename: asset ? url.pathname : '/[redacted]',
       ...(typeof lineno === 'number' ? { lineno } : {}),
