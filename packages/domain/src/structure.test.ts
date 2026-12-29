@@ -7,6 +7,7 @@ import {
   HexColor,
   IsoInstant,
   seasonRange,
+  seasonTimeline,
   UpdateEnsembleInput,
   UpdateSeasonInput,
   UpdateSectionInput,
@@ -192,4 +193,17 @@ describe('the command inputs', () => {
         .success,
     ).toBe(false);
   });
+});
+
+test('the current season advances at local midnight and holds through gaps', () => {
+  const old = { id: 'a', startsOn: '2025-09-01', endsOn: '2026-06-30' };
+  const next = { id: 'b', startsOn: '2026-09-01', endsOn: '2027-06-30' };
+  const at = (value: string) =>
+    seasonTimeline([next, old], instant(value), 'America/New_York');
+  expect(at('2025-01-01T00:00:00Z').currentIndex).toBe(-1);
+  expect(at('2026-09-01T03:59:59Z')).toEqual({
+    ordered: [old, next],
+    currentIndex: 0,
+  });
+  expect(at('2026-09-01T04:00:00Z').currentIndex).toBe(1);
 });

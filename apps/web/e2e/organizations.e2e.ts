@@ -192,10 +192,12 @@ test('keyboard menus, skip link and responsive navigation', async ({
   const menu = page.getByRole('button', { name: 'Menu' });
   const link = page.getByRole('link', { name: 'Overview' });
   const people = page.getByRole('link', { name: 'People' });
+  const schedule = page.getByRole('link', { name: 'Schedule' });
   const mobile = (page.viewportSize()?.width ?? 0) < 1024;
   if (mobile) {
     await expect(link).toBeHidden();
     await expect(people).toBeHidden();
+    await expect(schedule).toBeHidden();
     await page.keyboard.press('Tab');
     await expect(menu).toBeFocused();
     await page.keyboard.press('Enter');
@@ -209,6 +211,10 @@ test('keyboard menus, skip link and responsive navigation', async ({
   await expect(link).toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('Tab');
   await expect(people).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(schedule).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(people).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(link).toBeFocused();
   if (mobile) {
@@ -220,6 +226,7 @@ test('keyboard menus, skip link and responsive navigation', async ({
     await expect(menu).toBeFocused();
     await expect(link).toBeHidden();
     await expect(people).toBeHidden();
+    await expect(schedule).toBeHidden();
   }
 });
 

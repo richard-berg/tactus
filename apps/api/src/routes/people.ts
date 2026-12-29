@@ -16,6 +16,7 @@ import {
 import { displayName, PostalAddress } from '@tactus/domain';
 import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import { field } from '../fields.ts';
 import type { AppEnv } from '../context.ts';
 import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
@@ -32,14 +33,6 @@ const {
   positionHolder,
   position,
 } = schema;
-
-// Keep provenance beside the contract. The schema test checks every leaf,
-// including derived values and both ends of each fact.
-export const peopleSources = new WeakMap<z.core.$ZodType, AnyPgColumn[]>();
-export function field<T extends z.ZodType>(type: T, ...columns: AnyPgColumn[]) {
-  peopleSources.set(type, columns);
-  return type;
-}
 
 const SectionRef = z
   .object({
