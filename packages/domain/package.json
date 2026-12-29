@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./edge": {
+      "@tactus/source": "./src/edge.ts",
+      "types": "./dist/edge.d.ts",
+      "default": "./dist/edge.js"
+    },
     "./import-wizard": {
       "@tactus/source": "./src/import-wizard.ts",
       "types": "./dist/import-wizard.d.ts",

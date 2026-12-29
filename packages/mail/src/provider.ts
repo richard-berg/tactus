@@ -48,7 +48,8 @@ function isAllowed(address: string, allowed: readonly string[]): boolean {
   });
 }
 
-async function prepare(
+/** Validate the envelope, enforce sender domains and build MIME before any transport I/O. */
+export async function prepareMail(
   input: unknown,
   allowed: readonly string[] | undefined,
 ): Promise<{ mail: OutboundMail; built: Built }> {
@@ -84,7 +85,7 @@ export function createProvider<K extends MailProvider['kind']>(
 
   async function send(input: OutboundMail): Promise<SendResult> {
     try {
-      const { mail, built } = await prepare(
+      const { mail, built } = await prepareMail(
         input,
         transport.allowedFromDomains,
       );
