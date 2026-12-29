@@ -1,8 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Outlet, useMatches, useRouteContext } from '@tanstack/react-router';
+import {
+  Outlet,
+  useMatches,
+  useParams,
+  useRouteContext,
+} from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useState, useContext } from 'react';
-import { useIntl } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
+import { Button } from '../components/ui/button.tsx';
 import { useSession } from '../auth/session.ts';
 import { I18nProvider } from '../i18n/I18nProvider.tsx';
 import { resolveLocale, SUPPORTED_LOCALES } from '../i18n/locale.ts';
@@ -10,6 +16,7 @@ import { PSEUDO_LOCALE } from '../i18n/pseudo.ts';
 import { OrgContext, useOrgCapabilities, useOrg } from '../org/index.ts';
 import {
   isForbidden,
+  MembershipUnavailable,
   membershipQuery,
   orgsQuery,
   type OrgSummary,
@@ -22,39 +29,120 @@ import {
   OutsideAccessPage,
 } from '../routes/Organizations.tsx';
 import { SkipLink } from '../routes/RootLayout.tsx';
+import { useSelection } from '../time-travel/hooks.ts';
+import { messages as travel } from '../time-travel/messages.ts';
+import { UnconfirmedTimeTravel } from '../time-travel/middleware.ts';
+import {
+  TimeTravelAnnouncement,
+  TimeTravelError,
+} from '../time-travel/TimeTravelBanner.tsx';
 import { shellBanners } from './banners.ts';
 import { Header } from './Header.tsx';
 import { messages } from './messages.ts';
 import { Navigation } from './Navigation.tsx';
 
-export function PageError({ error }: { error: unknown }) {
+export function PageError({
+  error,
+  reloadOnExit = true,
+}: {
+  error: unknown;
+  reloadOnExit?: boolean;
+}) {
   const org = useContext(OrgContext);
+  if (
+    error instanceof UnconfirmedTimeTravel ||
+    error instanceof MembershipUnavailable
+  )
+    return (
+      <TimeTravelError
+        orgId={error.orgId}
+        mismatch={error instanceof UnconfirmedTimeTravel}
+        reloadOnExit={reloadOnExit}
+      />
+    );
   if (!isForbidden(error)) return <ErrorPage />;
   return org ? <ForbiddenPage /> : <OutsideAccessPage />;
 }
 
-export function OrgLayout() {
-  const api = useApi();
+// Read the guard's result without starting a competing access query. The
+// pending view has no membership or capabilities and renders no tenant data.
+export function PendingOrg() {
+  const { orgSlug } = useParams({ strict: false });
+  const session = useSession();
+  const { data, isFetching, error } = useQuery({
+    ...orgsQuery(useApi()),
+    enabled: false,
+  });
+  if (!session || !orgSlug || isFetching || error) return null;
+  const org = data?.find((item) => item.slug === orgSlug);
+  return org ? <ApplyingTime orgId={org.id} /> : null;
+}
+
+function ApplyingTime({ orgId }: { orgId: string }) {
   const intl = useIntl();
+  const { state, asOf } = useSelection(orgId);
+  if (!asOf) return null;
+  return (
+    <div
+      role="region"
+      aria-label={intl.formatMessage(messages.notices)}
+      className="flex items-center justify-between gap-3 bg-surface p-4"
+    >
+      <FormattedMessage {...travel.applying} />
+      <Button
+        size="sm"
+        onClick={() => {
+          state.clear(orgId);
+        }}
+      >
+        <FormattedMessage {...travel.exit} />
+      </Button>
+    </div>
+  );
+}
+
+export function OrgLayout() {
   const { membership } = useRouteContext({
     from: '/signedIn/o/$orgSlug',
   });
+  return <OrgView key={membership.org.id} orgId={membership.org.id} />;
+}
+
+function OrgView({ orgId }: { orgId: string }) {
+  const selection = useSelection(orgId);
+  const [initialVersion] = useState(selection.version);
+  // Keep one live region mounted while replacing the org's query observers.
+  return (
+    <>
+      <TimeTravelAnnouncement
+        initialVersion={initialVersion}
+        selection={selection}
+      />
+      <Membership key={selection.version} orgId={orgId} />
+    </>
+  );
+}
+
+function Membership({ orgId }: { orgId: string }) {
+  const api = useApi();
+  const intl = useIntl();
   const session = useSession();
   const { data: orgs, error: orgsError } = useQuery({
     ...orgsQuery(api),
     enabled: Boolean(session),
   });
   const { data, error } = useQuery({
-    ...membershipQuery(api, membership.org.id),
+    ...membershipQuery(api, orgId),
     enabled: Boolean(session),
   });
-  if (
-    data === null ||
-    (orgs && !orgs.some((org) => org.id === membership.org.id))
-  )
+  if (data === null || (orgs && !orgs.some((org) => org.id === orgId)))
     return <OrgNotFound />;
-  if (orgsError || error) return <PageError error={orgsError ?? error} />;
-  if (!session || !orgs || !data) return null;
+  // A mounted OrgView refetches when the selection clears. A guard error
+  // instead needs to restart navigation because no such observer exists yet.
+  if (orgsError || error)
+    return <PageError error={orgsError ?? error} reloadOnExit={false} />;
+  if (!session || !orgs) return null;
+  if (!data) return <ApplyingTime orgId={orgId} />;
   const locale =
     intl.locale === PSEUDO_LOCALE
       ? intl.locale

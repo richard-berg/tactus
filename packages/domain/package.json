@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./phone": {
+      "@tactus/source": "./src/people/phone.ts",
+      "types": "./dist/people/phone.d.ts",
+      "default": "./dist/people/phone.js"
+    },
     "./org-slug": {
       "@tactus/source": "./src/people/org-slug.ts",
       "types": "./dist/people/org-slug.d.ts",

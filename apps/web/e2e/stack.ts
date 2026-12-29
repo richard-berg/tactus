@@ -56,7 +56,7 @@ async function serve(outDir: string, port: number) {
 export default async function globalSetup() {
   const db = await startTestStack();
   try {
-    await seed(db.migratorUrl);
+    await seed(db.migratorUrl, db.appUrl);
     const mail = await startMailpit();
     try {
       process.env['TACTUS_E2E_MAILPIT'] = mail.apiOrigin;

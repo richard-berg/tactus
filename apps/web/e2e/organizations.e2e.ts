@@ -152,7 +152,13 @@ test('keyboard menus, skip link and responsive navigation', async ({
   await skip.focus();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Tactus' })).toBeFocused();
-  for (const name of [/Synthetic Alpha/, /Synthetic Operator/]) {
+  for (const [name, organizations] of [
+    [
+      /Synthetic Alpha/,
+      [/Synthetic Alpha/, /Synthetic Beta/, /Synthetic Chorale/],
+    ],
+    [/Synthetic Operator/, null],
+  ] as const) {
     await page.keyboard.press('Tab');
     const trigger = page.getByRole('button', { name });
     await expect(trigger).toBeFocused();
@@ -160,17 +166,36 @@ test('keyboard menus, skip link and responsive navigation', async ({
       await page.keyboard.press(key);
       const options = page.getByRole('menuitem');
       await expect(options.first()).toBeFocused();
-      await page.keyboard.press('ArrowDown');
+      if (organizations) {
+        await expect(options).toHaveCount(organizations.length);
+        for (const [index, label] of organizations.entries()) {
+          await expect(options.nth(index)).toHaveAccessibleName(label);
+        }
+      } else {
+        await expect(
+          page.getByRole('menuitem', { name: 'Sign out', exact: true }),
+        ).toHaveCount(1);
+      }
+      const count = await options.count();
+      for (let index = 1; index < count; index++) {
+        await page.keyboard.press('ArrowDown');
+        await expect(options.nth(index)).toBeFocused();
+      }
+      if (count === 1) await page.keyboard.press('ArrowDown');
       await expect(options.last()).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(trigger).toBeFocused();
     }
   }
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'As of…' })).toBeFocused();
   const menu = page.getByRole('button', { name: 'Menu' });
   const link = page.getByRole('link', { name: 'Overview' });
+  const people = page.getByRole('link', { name: 'People' });
   const mobile = (page.viewportSize()?.width ?? 0) < 1024;
   if (mobile) {
     await expect(link).toBeHidden();
+    await expect(people).toBeHidden();
     await page.keyboard.press('Tab');
     await expect(menu).toBeFocused();
     await page.keyboard.press('Enter');
@@ -182,6 +207,10 @@ test('keyboard menus, skip link and responsive navigation', async ({
   await page.keyboard.press('Tab');
   await expect(link).toBeFocused();
   await expect(link).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press('Tab');
+  await expect(people).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(link).toBeFocused();
   if (mobile) {
     await page.keyboard.press('Escape');
     await expect(menu).toBeFocused();
@@ -190,6 +219,7 @@ test('keyboard menus, skip link and responsive navigation', async ({
     await link.click();
     await expect(menu).toBeFocused();
     await expect(link).toBeHidden();
+    await expect(people).toBeHidden();
   }
 });
 
@@ -225,10 +255,9 @@ for (const [name, email, path] of [
     await expect(page.locator('html')).toHaveAttribute('lang', 'en-XA');
     await expect(page.locator('h1')).toBeFocused();
     if (name === 'overview') {
-      await expect(page.locator('nav a')).toHaveAttribute(
-        'aria-current',
-        'page',
-      );
+      await expect(
+        page.locator('nav a[href="/o/synthetic-alpha"]'),
+      ).toHaveAttribute('aria-current', 'page');
     }
     await expectNoUnlocalizedText(page);
     await checkLayout(page);

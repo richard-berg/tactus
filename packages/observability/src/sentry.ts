@@ -2,9 +2,11 @@
 import {
   captureException,
   extraErrorDataIntegration,
-  onUnhandledRejectionIntegration,
+  flush,
+  isInitialized,
   type NodeOptions,
 } from '@sentry/node';
+import type { Logger } from './logger.ts';
 import type { RedactionPolicy } from './redact.ts';
 import { scrubBreadcrumb, scrubEvent, scrubSpan } from './sentry-scrub.ts';
 
@@ -19,6 +21,8 @@ export function sentryOptions(o: {
   const { policy, transport } = o;
   return {
     dsn: o.dsn,
+    // SENTRY_DEBUG would let the SDK print raw exceptions before beforeSend scrubs them.
+    debug: false,
     environment: o.environment,
     release: o.release,
     tracesSampleRate: o.tracesSampleRate,
@@ -34,11 +38,15 @@ export function sentryOptions(o: {
     // and the release, and no service of ours reads them.
     tracePropagationTargets: [],
     integrations: (defaults) => [
-      ...defaults.filter((integration) => integration.name !== 'Console'),
+      // The SDK's process handlers print the original reason to stderr, outside redaction.
+      // The composition roots install our own handlers even when there's no DSN.
+      ...defaults.filter(
+        ({ name }) =>
+          !['Console', 'OnUnhandledRejection', 'OnUncaughtException'].includes(
+            name,
+          ),
+      ),
       extraErrorDataIntegration({ depth: 3 }),
-      // Keeps Node's behaviour: an unhandled rejection ends the process. The default only warns,
-      // printing the reason with `console`.
-      onUnhandledRejectionIntegration({ mode: 'strict' }),
     ],
     beforeSend: (event, hint) => scrubEvent(event, hint, policy),
     beforeSendTransaction: (event, hint) => scrubEvent(event, hint, policy),
@@ -65,3 +73,45 @@ export function createSentryReporter(): ErrorReporter {
 }
 
 export const noopErrorReporter: ErrorReporter = { capture: () => undefined };
+
+/** Install once, before loading the API or worker. Never let Node print a thrown value. */
+export function installFatalHandlers(log: Logger): void {
+  let exiting = false;
+  const exit = () => process.exit(1);
+  function fatal(
+    reason: unknown,
+    origin: 'unhandledRejection' | 'uncaughtException',
+  ) {
+    if (exiting) return;
+    exiting = true;
+    // A worker flush deadline may already be pending and exit before ours.
+    process.exitCode = 1;
+    try {
+      const message =
+        origin === 'unhandledRejection'
+          ? 'unhandled rejection'
+          : 'uncaught exception';
+      log.fatal(message);
+      if (!isInitialized()) return exit();
+
+      // Preserve the SDK's fatal, unhandled event and its scrubbers. Arbitrary rejection
+      // values can include bare strings that key-based redaction cannot recognize.
+      captureException(
+        reason instanceof Error ? reason : new Error('non-Error thrown'),
+        {
+          captureContext: { level: 'fatal' },
+          mechanism: { handled: false, type: origin },
+        },
+      );
+      // Even a stuck transport or an open server must not keep the process alive.
+      setTimeout(exit, 2000);
+      void flush(2000).then(exit, exit);
+    } catch {
+      exit();
+    }
+  }
+  process.on('uncaughtException', fatal);
+  process.on('unhandledRejection', (reason) => {
+    fatal(reason, 'unhandledRejection');
+  });
+}

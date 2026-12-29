@@ -1,5 +1,6 @@
 export { operatorOr } from './authorize.ts';
 export { hasLoginAccess } from './login.ts';
+export { directoryListing } from './directory-listing.ts';
 export {
   createPermissions,
   targetKey as permissionTargetKey,

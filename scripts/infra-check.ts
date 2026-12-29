@@ -29,9 +29,12 @@ const cloudflare =
   '3dc1ca03b466f50eff15ae4f55e23135a0ea19ea46fe333a4fb51a9aeb6c6f0d';
 const deployment =
   '4f217ae91d48c265b3aff24a6287be40cc85ae05d3aee6b3a4f17b6e78a9a607';
+const ses = '249ad3361dffeca3968127ac497c279cbe959a9b2baa52993f431578615afd97';
 const locks = new Map([
+  ['modules/ses', ses],
   ['modules/gcp-bootstrap', google],
   ['modules/gcp-env', google],
+  ['modules/gcp-runtime', google],
   ['modules/cloudflare-zone', cloudflare],
   ['roots/bootstrap-production', google],
   ['roots/bootstrap-staging', google],
@@ -198,16 +201,17 @@ function check() {
       );
       if (tests && !tests.isDirectory())
         throw new Error('Expected a test directory.');
-      if (
-        !tests &&
-        (key.startsWith('modules/') || key.startsWith('roots/bootstrap-'))
-      ) {
+      if (!tests && key !== 'roots/cloudflare') {
         throw new Error('Missing required mock tests.');
       }
       if (tests) {
         const files = readdirSync(join(dir, 'tests'));
-        if (files.length === 0) throw new Error('Empty mock test directory.');
-        for (const file of files) {
+        const plansOnly = files.filter(
+          (file) => !(key === 'modules/ses' && file === 'names.golden.json'),
+        );
+        if (plansOnly.length === 0)
+          throw new Error('Empty mock test directory.');
+        for (const file of plansOnly) {
           if (!/^[a-z][a-z0-9_-]*\.tftest\.hcl$/.test(file))
             throw new Error('Unexpected mock test file.');
           const test = readRegular(join(dir, 'tests', file));
@@ -217,14 +221,21 @@ function check() {
           // Require a plan before any block comment or heredoc could supply a
           // run-shaped line. Later runs can include literal HCL fixture text.
           const prefix = test.split(/\/\*|<</, 1)[0] ?? '';
-          // These suites use a single default mock, never provider aliases,
+          // Mock each locked provider exactly once. No aliases,
           // real provider blocks, alternate modules or per-run overrides.
-          const provider =
-            locks.get(key) === cloudflare ? 'cloudflare' : 'google';
+          const lock = locks.get(key);
+          const prefixMocks =
+            lock === ses
+              ? 'mock_provider "cloudflare" {}\nmock_provider "aws" {'
+              : lock === deployment
+                ? 'mock_provider "google" {}\nmock_provider "random" {}\n'
+                : lock === cloudflare
+                  ? 'mock_provider "cloudflare" {'
+                  : 'mock_provider "google" {';
           if (
-            locks.get(key) === deployment ||
-            !test.startsWith('mock_provider "' + provider + '" {') ||
-            (test.match(/\bmock_provider\b/g) ?? []).length !== 1 ||
+            !test.startsWith(prefixMocks) ||
+            (test.match(/\bmock_provider\b/g) ?? []).length !==
+              (lock === deployment || lock === ses ? 2 : 1) ||
             /\b(?:alias|providers?)\b|(?<!\.)\bmodule\b(?![\\.])/.test(test) ||
             /[\r\u2028\u2029]/.test(test) ||
             !plan.test(prefix) ||

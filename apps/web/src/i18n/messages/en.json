@@ -143,6 +143,122 @@
     "defaultMessage": "Overview",
     "description": "Navigation label and browser page name."
   },
+  "people.address": {
+    "defaultMessage": "Address {value}",
+    "description": "Postal address on separate lines."
+  },
+  "people.all": {
+    "defaultMessage": "All sections",
+    "description": "Unfiltered section option."
+  },
+  "people.birthday": {
+    "defaultMessage": "Birthday · {date}",
+    "description": "Month and day of birth."
+  },
+  "people.child": {
+    "defaultMessage": "{parent}: {child}",
+    "description": "A section and its subdivision."
+  },
+  "people.contact": {
+    "defaultMessage": "Contact",
+    "description": "Heading of admin-only contact information."
+  },
+  "people.count": {
+    "defaultMessage": "{count, plural, one {# person} other {# people}}",
+    "description": "Number of people matching directory filters."
+  },
+  "people.current": {
+    "defaultMessage": "People in a section now",
+    "description": "Directory default excluding people without a current assignment."
+  },
+  "people.email": {
+    "defaultMessage": "Email · {value}",
+    "description": "Email address of the person."
+  },
+  "people.empty": {
+    "defaultMessage": "No people match these filters.",
+    "description": "No results in the directory."
+  },
+  "people.everyone": {
+    "defaultMessage": "Everyone",
+    "description": "Include people without a current section."
+  },
+  "people.groups": {
+    "defaultMessage": "Groups",
+    "description": "Current groups heading."
+  },
+  "people.history": {
+    "defaultMessage": "Sections over time",
+    "description": "Section history heading."
+  },
+  "people.loading": {
+    "defaultMessage": "Loading people… {loaded, number}",
+    "description": "Number of people loaded so far."
+  },
+  "people.loading-profile": {
+    "defaultMessage": "Loading profile…",
+    "description": "Waiting for a person."
+  },
+  "people.no-contact": {
+    "defaultMessage": "No contact details",
+    "description": "No contact information recorded."
+  },
+  "people.no-groups": {
+    "defaultMessage": "No groups",
+    "description": "No current group memberships."
+  },
+  "people.no-history": {
+    "defaultMessage": "No section history",
+    "description": "Person has no past or present sections."
+  },
+  "people.no-positions": {
+    "defaultMessage": "No positions",
+    "description": "No current positions."
+  },
+  "people.no-section": {
+    "defaultMessage": "No current section",
+    "description": "No active section assignment."
+  },
+  "people.open": {
+    "defaultMessage": "{from} – now",
+    "description": "Section continuing at the displayed instant."
+  },
+  "people.period": {
+    "defaultMessage": "From {from} to {to}",
+    "description": "Closed section history range."
+  },
+  "people.phone": {
+    "defaultMessage": "Phone · {value}",
+    "description": "Phone number of the person."
+  },
+  "people.positions": {
+    "defaultMessage": "Positions",
+    "description": "Current positions heading."
+  },
+  "people.profile": {
+    "defaultMessage": "Profile",
+    "description": "Person page title before loading."
+  },
+  "people.search": {
+    "defaultMessage": "Search by name",
+    "description": "Name search label."
+  },
+  "people.section": {
+    "defaultMessage": "Section",
+    "description": "Directory section filter label."
+  },
+  "people.show": {
+    "defaultMessage": "Show",
+    "description": "Scope of the directory."
+  },
+  "people.since": {
+    "defaultMessage": "Since {date}",
+    "description": "Start date of a current position or membership."
+  },
+  "people.title": {
+    "defaultMessage": "People",
+    "description": "Directory heading and navigation label."
+  },
   "problem.command-rejected": {
     "defaultMessage": "That change isn’t allowed right now.",
     "description": "API problem: a rule refused the change."
@@ -218,5 +334,97 @@
   "shell.title": {
     "defaultMessage": "{page} · {org} · Tactus",
     "description": "Browser tab title inside an organization."
+  },
+  "timetravel.applying": {
+    "defaultMessage": "Applying…",
+    "description": "Waiting for the server to confirm the instant."
+  },
+  "timetravel.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel choosing a time."
+  },
+  "timetravel.change": {
+    "defaultMessage": "Change",
+    "description": "Choose a different instant."
+  },
+  "timetravel.date": {
+    "defaultMessage": "Date",
+    "description": "Local date in the organization."
+  },
+  "timetravel.dismiss": {
+    "defaultMessage": "Dismiss",
+    "description": "Dismiss the reason time travel ended."
+  },
+  "timetravel.early": {
+    "defaultMessage": "Choose a time on or after January 1, 1970 UTC.",
+    "description": "Time is before the Unix epoch."
+  },
+  "timetravel.ended": {
+    "defaultMessage": "Time travel ended: {reason}",
+    "description": "Server refused the requested time."
+  },
+  "timetravel.entered": {
+    "defaultMessage": "Time travel started. This view is read-only.",
+    "description": "Announce entry into time travel."
+  },
+  "timetravel.exit": {
+    "defaultMessage": "Exit",
+    "description": "Return to live data."
+  },
+  "timetravel.exited": {
+    "defaultMessage": "Time travel ended. Showing live data.",
+    "description": "Announce a return to live data."
+  },
+  "timetravel.future": {
+    "defaultMessage": "Choose a time that isn’t in the future.",
+    "description": "Time is later than the wall clock."
+  },
+  "timetravel.invalid": {
+    "defaultMessage": "Enter a valid date and time.",
+    "description": "Missing or invalid date or time."
+  },
+  "timetravel.local": {
+    "defaultMessage": "{orgTime} ({viewerTime})",
+    "description": "Time in the organization followed by the viewer’s local time."
+  },
+  "timetravel.locked": {
+    "defaultMessage": "Exit time travel to make changes.",
+    "description": "Why a command is unavailable."
+  },
+  "timetravel.mismatch": {
+    "defaultMessage": "The server did not confirm the selected time. Exit time travel to return to live data.",
+    "description": "The response time was missing or unexpected."
+  },
+  "timetravel.open": {
+    "defaultMessage": "As of…",
+    "description": "Open the time travel picker."
+  },
+  "timetravel.submit": {
+    "defaultMessage": "View",
+    "description": "View the organization at this instant."
+  },
+  "timetravel.time": {
+    "defaultMessage": "Time",
+    "description": "Local time in the organization."
+  },
+  "timetravel.title": {
+    "defaultMessage": "View as of…",
+    "description": "Time travel picker heading."
+  },
+  "timetravel.unavailable": {
+    "defaultMessage": "We couldn’t load the selected time. Exit time travel to return to live data.",
+    "description": "The membership request failed while viewing the past."
+  },
+  "timetravel.viewing": {
+    "defaultMessage": "Viewing {org} as of {instant} · Read-only",
+    "description": "Confirmed historical view of the organization."
+  },
+  "timetravel.zone": {
+    "defaultMessage": "Choose a past date and time in {zone}.",
+    "description": "Which zone the inputs use."
+  },
+  "timetravel.zoned": {
+    "defaultMessage": "{time} {zone}",
+    "description": "Local date and time with its time zone."
   }
 }

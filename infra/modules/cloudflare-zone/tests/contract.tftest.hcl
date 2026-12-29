@@ -173,6 +173,8 @@ run "no_additional_dns_declarations_can_conflict_with_apex_policy" {
           "modules/cloudflare-zone/main.tf null_mx",
           "modules/cloudflare-zone/main.tf spf",
           "modules/cloudflare-zone/main.tf dmarc",
+          # The SES resource enforces its mail subdomain with a precondition.
+          "modules/ses/dns.tf sender",
       ])) == (extra == "")
     ])
     error_message = "Review every new DNS declaration against the apex lockdown."

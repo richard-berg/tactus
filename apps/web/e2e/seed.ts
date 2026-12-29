@@ -1,3 +1,7 @@
+import { FixedClock, timeContext } from '@tactus/clock';
+import { grantRoleCommand, runCommand } from '@tactus/commands';
+import { generateOrg, seedSyntheticOrgs } from '@tactus/synthetic';
+import { Pool } from 'pg';
 import { DEFAULT_POLICY_BINDINGS, POLICY_KINDS } from '@tactus/domain';
 import {
   ORG_A,
@@ -33,7 +37,7 @@ const nobody = {
   loginEmail: NOBODY,
 };
 
-export async function seed(migratorUrl: string) {
+export async function seed(migratorUrl: string, appUrl: string) {
   await withTestMigrator(migratorUrl, async (db, { person, org }) => {
     await db.insert(person).values([operator, member, nobody]);
     await db.insert(org).values(
@@ -83,6 +87,98 @@ export async function seed(migratorUrl: string) {
       },
       orgId,
     );
+  }
+  await seedChorale(migratorUrl, appUrl);
+}
+
+function choralePlan() {
+  const plan = generateOrg({
+    seed: 'chorale',
+    slug: 'synthetic-chorale',
+    name: 'Synthetic Chorale',
+  });
+  const { rows, handles } = plan;
+  const member = rows.orgPerson.find((p) => p.id === handles.member);
+  const global = rows.person.find((p) => p.id === member?.personId);
+  const previous = rows.sectionAssignment.find(
+    (a) => a.orgPersonId === handles.alum,
+  );
+  const alto = rows.section.find((s) => s.abbreviation === 'A1');
+  if (!member || !global || !previous || !alto)
+    throw new Error('Missing Chorale fixtures');
+  // Supply a change of part, accented name and optional fields absent from tiny.
+  rows.sectionAssignment.push({
+    ...previous,
+    id: '01920000-0000-7000-8000-000000000731',
+    orgPersonId: member.id,
+    sectionId: alto.id,
+  });
+  for (const row of [member, global]) {
+    row.familyName = 'Cónley';
+    row.pronouns = 'she/her';
+    row.bio = 'I sing with the chamber choir and help welcome new singers.';
+    row.address = {
+      lines: ['73 Example Lane'],
+      locality: 'Sampletown',
+      region: 'NY',
+      postalCode: '10001',
+      country: 'US',
+    };
+  }
+  return plan;
+}
+
+async function seedChorale(migratorUrl: string, appUrl: string) {
+  const pool = new Pool({ connectionString: appUrl });
+  try {
+    const [org] = await seedSyntheticOrgs(pool, [choralePlan()]);
+    if (!org) throw new Error('Missing Chorale');
+    const admin = org.rows.orgPerson.find(
+      (p) => p.id === org.handles.admin,
+    )?.personId;
+    const member = org.rows.orgPerson.find((p) => p.id === org.handles.member);
+    const account = org.rows.person.find((p) => p.id === member?.personId);
+    if (!admin || !account?.email) throw new Error('Missing Chorale accounts');
+    const loginEmail = account.email;
+    await withTestMigrator(migratorUrl, async (db, { person }) => {
+      await db
+        .insert(person)
+        .values(account)
+        .onConflictDoUpdate({
+          target: person.id,
+          set: { loginEmail, emailVerified: true },
+        });
+    });
+    await withTestMigrator(
+      migratorUrl,
+      async (db, { orgPerson }) => {
+        await db.insert(orgPerson).values({
+          orgId: org.orgId,
+          id: operator.id,
+          personId: operator.id,
+          givenName: operator.givenName,
+          familyName: operator.familyName,
+          sharedFields: ['name'],
+          overriddenFields: [],
+          custom: {},
+        });
+      },
+      org.orgId,
+    );
+    await runCommand(
+      pool,
+      {
+        ...timeContext(new FixedClock(SYNTHETIC_NOW), null),
+        orgId: org.orgId,
+        actor: { kind: 'person', id: admin },
+        requestId: '01920000-0000-7000-8000-000000000732',
+        source: 'admin',
+      },
+      grantRoleCommand,
+      { orgPersonId: operator.id, role: 'org_admin' },
+    );
+  } finally {
+    await pool.end();
   }
 }
 
