@@ -45,9 +45,12 @@ Each mode has a single LiquidJS engine. Every part receives a fresh context.
 Variables and filters are strict, property access is own-only, truthiness
 follows Liquid, and globals are empty. No dynamic partials, relative references
 or file reads are available. Each part allows 20,000 source characters, a
-100 ms Liquid render limit and 1,000,000 allocation units. Static output and
-substitutions also count toward the allocation limit. Rendering errors carry
-a fixed message and code. Never log the underlying Liquid errors.
+100 ms render limit and 1,000,000 allocation units. Static output and
+substitutions count toward the allocation limit. For org templates the body
+budget covers Liquid and Markdown conversion together, including the parser's
+line indexes and tokens and the resulting HTML. The deadline is checked during
+parsing and again on completion. Rendering errors carry a fixed message and
+code. Never log the underlying Liquid errors.
 
 - Tags are `if`, `elsif`, `else`, `unless`, `case`, `when`, `for`, `break`,
   `continue`, `assign`, `capture`, `comment`, `echo` and `liquid`.
