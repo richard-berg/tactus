@@ -178,6 +178,9 @@ importers:
       '@tactus/commands':
         specifier: workspace:*
         version: link:packages/commands
+      '@tactus/db':
+        specifier: workspace:*
+        version: link:packages/db
       '@tactus/eslint-plugin':
         specifier: workspace:*
         version: link:tooling/eslint-plugin-tactus
@@ -323,6 +326,9 @@ importers:
       '@tactus/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@tactus/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
       '@tactus/ui-tokens':
         specifier: workspace:*
         version: link:../../packages/ui-tokens
