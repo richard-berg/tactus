@@ -1,6 +1,6 @@
 import { Temporal } from '@tactus/clock';
 import { Link } from '@tanstack/react-router';
-import { FormattedMessage, useIntl } from 'react-intl';
+import { FormattedMessage, type IntlShape, useIntl } from 'react-intl';
 import {
   eventTimeContext,
   formatEventTime,
@@ -28,6 +28,20 @@ export function State({ state }: { state: Production['state'] }) {
   );
 }
 
+export function formatDateRange(
+  intl: IntlShape,
+  from: Temporal.PlainDate,
+  to: Temporal.PlainDate,
+) {
+  const first = formatPlainDate(from, intl);
+  return from.equals(to)
+    ? first
+    : intl.formatMessage(schedule.period, {
+        from: first,
+        to: formatPlainDate(to, intl),
+      });
+}
+
 export function DateRange({
   from,
   to,
@@ -35,20 +49,8 @@ export function DateRange({
   from: Temporal.PlainDate;
   to: Temporal.PlainDate;
 }) {
-  const { locale } = useIntl();
-  const first = formatPlainDate(from, { locale });
-  return (
-    <span data-i18n-exempt>
-      {from.equals(to) ? (
-        first
-      ) : (
-        <FormattedMessage
-          {...schedule.period}
-          values={{ from: first, to: formatPlainDate(to, { locale }) }}
-        />
-      )}
-    </span>
-  );
+  const intl = useIntl();
+  return <span data-i18n-exempt>{formatDateRange(intl, from, to)}</span>;
 }
 
 export function EventTime({ event }: { event: EventSummary }) {

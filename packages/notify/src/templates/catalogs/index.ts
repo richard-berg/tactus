@@ -110,12 +110,15 @@ export const CATALOGS: Readonly<Record<TemplateKind, MergeFieldCatalog>> =
       {
         ...field(
           'recipient.unanswered_events',
-          'Upcoming events where this recipient is expected and has no visible RSVP or attendance mark',
+          'Upcoming events where this recipient is expected and has no visible RSVP or attendance mark. Excludes calendar-only events.',
           [
             event.status,
             event.startsAt,
             event.id,
             event.eventTypeId,
+            event.invitationModeOverride,
+            production.invitationModeOverride,
+            schema.eventType.defaultInvitationMode,
             rsvp.recordedAt,
             rsvp.source,
             schema.attendance.recordedAt,

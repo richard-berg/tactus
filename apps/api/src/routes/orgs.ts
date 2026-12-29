@@ -10,6 +10,7 @@ import {
 import { commandContext, type AppEnv, type OrgContext } from '../context.ts';
 import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
 import { accessibleOrg, orgRead, requireOrg } from '../org.ts';
+import { attendanceScope } from '../reports.ts';
 import { problem, problemResponses } from '../problems.ts';
 
 const OrgSummary = z
@@ -59,6 +60,8 @@ export const getMyOrgMembership = createOrgRoute({
               org: OrgSummary,
               orgPersonId: z.uuid(),
               displayName: z.string(),
+              // A navigation hint only. The report operations check each event.
+              productionAttendance: z.boolean().optional(),
               capabilities: z.array(
                 z.enum(ROLE_CAPABILITIES.org_admin).openapi('Capability'),
               ),
@@ -94,9 +97,10 @@ export function registerOrgs(app: OpenAPIHono<AppEnv>): void {
   });
 
   app.openapi(getMyOrgMembership, async (c) => {
-    const { actor, org, orgPersonId, permissions } = requireOrg(c);
-    const profile = await orgRead(c, null, (db) =>
-      db.query.orgPerson.findFirst({
+    const ctx = requireOrg(c);
+    const { actor, org, orgPersonId } = ctx;
+    const result = await orgRead(c, null, async (db) => {
+      const profile = await db.query.orgPerson.findFirst({
         columns: { givenName: true, familyName: true, preferredName: true },
         where: (person, { and, eq }) =>
           and(
@@ -104,17 +108,17 @@ export function registerOrgs(app: OpenAPIHono<AppEnv>): void {
             eq(person.id, orgPersonId),
             eq(person.personId, actor.personId),
           ),
-      }),
-    );
-    if (!profile) throw new CommandNotFound();
-    return c.json(
-      {
+      });
+      if (!profile) throw new CommandNotFound();
+      const { capabilities, productionIds } = await attendanceScope(db, ctx);
+      return {
         org,
         orgPersonId,
         displayName: displayName(profile),
-        capabilities: [...(await permissions.orgCapabilities())].sort(),
-      },
-      200,
-    );
+        capabilities: [...capabilities].sort(),
+        ...(productionIds?.length && { productionAttendance: true }),
+      };
+    });
+    return c.json(result, 200);
   });
 }
