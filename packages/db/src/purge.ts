@@ -15,6 +15,7 @@ export const WIPE_POLICY: Policy = {
   policy_binding: 'keep',
   mail_allowlist_entry: 'keep',
   captured_mail: 'purge',
+  message_template: 'purge',
   import_profile: 'keep',
   import_source: 'keep',
   import_run: 'keep',

@@ -63,6 +63,16 @@ The directory loads all cursor pages in sequence under one organization query ke
 
 The profile uses the display name as the focused page heading. History shows the months covered by each half-open assignment in the organization’s zone. Groups and positions show their current start dates. Contact appears only for an admin who received personal data. The email and phone links require validated values, and birthdays omit the year. The profile query key includes the viewer’s admin capability and the query is discarded when the profile closes.
 
+## Schedule
+
+[Schedule](../../docs/screenshots/schedule/schedule-1280-light.png) at `/o/$orgSlug/schedule` requires `schedule:read`, as do [production](../../docs/screenshots/schedule/production-1280-light.png) and [event](../../docs/screenshots/schedule/event-1280-light.png) details. See the [mobile schedule](../../docs/screenshots/schedule/schedule-390-dark.png), [production](../../docs/screenshots/schedule/production-390-dark.png) and [event](../../docs/screenshots/schedule/event-390-dark.png) in dark mode.
+
+The latest season to start in the organization’s zone stays selected through gaps. Before the first season, the chooser defaults to the earliest one. Standalone events appear under Other events if their start falls within that season. The client follows all cursor pages and splits long seasons into windows of at most 400 days.
+
+- Production dates cover all events, including cancellations. Performance marks the last non-cancelled event. Upcoming events start after the API’s `asOf` instant. Time travel changes the split and the default season while retaining current definitions.
+- The event’s date and time use its own zone. Call time appears first when provided, followed by the scheduled start and end. A viewer in a different device zone also sees their local times, including the date when it differs. Aliases such as `US/Eastern` and `America/New_York` count as the same zone. Distinct zones still show both times when their offsets happen to match. During a repeated hour, the event time includes its zone abbreviation and the viewer time includes its UTC offset, even for a call time.
+- All-day events show the inclusive local dates in the event’s zone. They stay on those dates for every viewer. Text labels accompany event colors, and cancelled entries stay visible with a strike through the title and time.
+
 ## Adding a screen
 
 1. Write the page in `src/routes/`. Use `<PageHeading org={useOrg().name} />` to focus the heading and set the localized browser title. Define request options with `queryOptions()` like `src/org/queries.ts`.
@@ -96,7 +106,7 @@ A build with `VITE_TACTUS_PSEUDO_LOCALE=true` also supports `en-XA`, an accented
 
 `e2e/stack.ts` starts the real API (`apps/api/src/main.ts`), with its log in `test-results/api.log`, and `vite preview` in front of it. Chromium runs at 1280×800 and 390×844, each light and dark.
 
-The stack uses a fresh migrated Postgres database and Mailpit. The API gets only the app URL, and `e2e/seed.ts` uses `seed(migratorUrl, appUrl)` to create Synthetic Alpha, Beta and Chorale. The operator administers all three. Alpha and Chorale each have a member login. A separate account has no organization. Chorale uses the tiny synthetic generator with an accented name and a previous section for testing. Workers do not run. Use `messagesTo(address)` before sending and pass its count as `latestCode(address, {after})` to wait for the next captured code. The projects run one at a time because only the newest code for an account works.
+The stack uses a fresh migrated Postgres database and Mailpit. The API gets only the app URL, and `e2e/seed.ts` uses `seed(migratorUrl, appUrl)` to create Synthetic Alpha, Beta and Chorale. The operator administers all three. Alpha and Chorale each have a member login. A separate account has no organization. Chorale uses the tiny synthetic generator with an accented name and a previous section for testing. Schedule tests use time travel to verify the default season in October 2026 and in the preceding summer gap. Tests that need a particular concert in the live view explicitly select its fixture season. Workers do not run. Use `messagesTo(address)` before sending and pass its count as `latestCode(address, {after})` to wait for the next captured code. The projects run one at a time because only the newest code for an account works.
 
 Import `test` from `e2e/fixtures.ts`:
 
@@ -108,7 +118,7 @@ CI's `e2e` job uploads `test-results/` as an artifact.
 
 ## Content security policy
 
-The browser imports `OrgSlug` from `@tactus/domain/org-slug`. Loading the full domain entry point initializes unrelated object schemas, which triggers Zod's dynamic code probe under Trusted Types. Type-only imports can still use `@tactus/domain`. The non-modal Radix menus avoid the inline style tag used for scroll locking.
+The browser imports `OrgSlug` from `@tactus/domain/org-slug` and the season helpers from `@tactus/domain/seasons`. Loading the full domain entry point initializes unrelated object schemas, which triggers Zod's dynamic code probe under Trusted Types. Type-only imports can still use `@tactus/domain`. The non-modal Radix menus avoid the inline style tag used for scroll locking.
 
 [security-headers.ts](security-headers.ts) defines the production policy. Vite emits `dist/_headers` for static delivery. End-to-end tests run the production build through `vite preview` with the same headers. Trusted Types and `style-src 'self'` are enforced there. The development server omits the policy because hot reload injects inline scripts.
 
