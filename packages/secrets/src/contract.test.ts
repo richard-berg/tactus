@@ -67,6 +67,22 @@ async function failure(
   return error;
 }
 
+test('SecretStoreError forwards only Error causes and preserves explicit undefined', async () => {
+  const cause = new TypeError('backend');
+  expect(new SecretStoreError('backend', { cause }).cause).toBe(cause);
+  expect(new SecretStoreError('backend')).not.toHaveProperty('cause');
+  expect(new SecretStoreError('backend', {})).not.toHaveProperty('cause');
+  expect(new SecretStoreError('backend', { cause: undefined })).toHaveProperty(
+    'cause',
+    undefined,
+  );
+  for (const unsafe of [value, { name: 'Error', message: value }]) {
+    const error = new SecretStoreError('backend', { cause: unsafe });
+    await failure(Promise.reject(error), 'backend');
+    expect(error).not.toHaveProperty('cause');
+  }
+});
+
 test('credential keys are redacted even without schema columns', () => {
   const logs = captureLogs();
   const logger = createLogger({
