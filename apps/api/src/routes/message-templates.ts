@@ -40,7 +40,7 @@ const path = `${ORG_PATH_PREFIX}message-templates` as const;
 const item = `${path}/{templateId}` as const;
 const params = OrgParams.extend({ templateId: z.uuid() });
 // Domain schemas may be constructed before Hono extends Zod with openapi().
-const template = z
+export const template = z
   .strictObject(MessageTemplate.shape)
   .openapi('MessageTemplate');
 const field = z.object({
@@ -52,7 +52,12 @@ const catalog = z
   .object({
     kind: z.enum(TEMPLATE_KINDS),
     version: z.int().positive(),
-    fields: z.array(field.extend({ item: z.array(field).optional() })),
+    fields: z.array(
+      field.extend({
+        item: z.array(field).optional(),
+        skipRecipientIfEmpty: z.boolean().optional(),
+      }),
+    ),
   })
   .openapi('MergeFieldCatalog');
 
@@ -204,7 +209,7 @@ const testSend = createOrgRoute({
   },
 });
 
-function show({
+export function show({
   id,
   name,
   kind,

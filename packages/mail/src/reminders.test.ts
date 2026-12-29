@@ -1,6 +1,8 @@
 import { FixedClock, Temporal, timeContext } from '@tactus/clock';
 import {
   createMessageTemplateCommand,
+  defineCommand,
+  installReminderPresetCommand,
   createReminderRuleCommand,
   runCommand,
   runReminderRuleCommand,
@@ -33,10 +35,22 @@ import {
   ORG_A_PRODUCTIONS,
   ORG_A_EVENT_TYPES,
   ORG_A_LEAVES,
+  ORG_A_APPLICANT,
+  ORG_A_AUDITIONS,
+  ORG_A_AUDITION_STAGES,
+  ORG_A_ROSTER_STATES,
+  ORG_A_SEASONS,
+  seedAuditions,
   seedLeave,
 } from '@tactus/test-db/fixtures';
 import { expect } from 'vitest';
-import { setupNotifications } from './fixtures/notifications.ts';
+import { expectNoCanaries } from '@tactus/observability/testing';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { eq, and, inArray, sql } from 'drizzle-orm';
+import {
+  setupNotifications,
+  plantReminderCanaries,
+} from './fixtures/notifications.ts';
 import { setupReports } from './fixtures/reports.ts';
 
 const instant = (s: string) => Temporal.Instant.from(s);
@@ -56,6 +70,7 @@ const weekly: ReminderTrigger = {
   kind: 'recurring',
   cadence: { weekdays: [2], time: '07:30' },
   contextProduction: { kind: 'current' },
+  contextEventTypeIds: null,
 };
 const ids = ORG_A_PEOPLE.map((p) => p.id);
 const people = { kind: 'people', ids };
@@ -184,7 +199,11 @@ dbTest(
       );
     const check = async (rule: ReminderRuleRow, suppressed: boolean) => {
       const plan = await replay(rule, firesAt);
-      expect(plan.suppressed).toEqual({ leave: Number(suppressed), cap: 0 });
+      expect(plan.suppressed).toEqual({
+        leave: Number(suppressed),
+        cap: 0,
+        empty: 0,
+      });
       expect(plan.planned.map((item) => item.orgPersonId)).toEqual(
         suppressed ? ids.slice(1) : ids,
       );
@@ -254,6 +273,101 @@ dbTest(
       { outcome: 'nothing_to_send', recipientCount: 0, suppressedLeave: 1 },
     ]);
     expect(await f.jobs()).toEqual([]);
+  },
+);
+
+dbTest(
+  'an event reminder waits for a concurrent production move and replans for the new roster only',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, scheduledAt, plan, tick, readRuns } = await setup(f);
+    const eventId = ORG_A_EVENTS.winter.rehearsal1;
+    const firesAt = first.subtract({ hours: 24 });
+    const rule = await create(
+      'Production roster',
+      event,
+      {
+        audience: {
+          version: 1,
+          root: {
+            kind: 'roster',
+            production: { kind: 'subject' },
+            state: { category: 'on_roster' },
+          },
+        },
+      },
+      '{{ event.production.name }}',
+    );
+    // The shared singer is on leave. Winter reaches the alto, Spring the tenor and bass.
+    await asTenant(f.client, ORG_A, () =>
+      f.client.query(
+        'update org_person set email=$1 where org_id=$2 and id=$3',
+        ['tenor@example.org', ORG_A, ids[2]],
+      ),
+    );
+    const scheduled = await scheduledAt(rule, firesAt);
+    expect((await plan(rule, scheduled)).planned).toMatchObject([
+      { orgPersonId: ids[1], mail: { text: 'Synthetic Winter Concert' } },
+    ]);
+
+    const planned = Promise.withResolvers<undefined>();
+    const moved = Promise.withResolvers<undefined>();
+    const move = defineCommand({
+      ...updateEventCommand,
+      async handler(tx, ctx, input) {
+        const result = await updateEventCommand.handler(tx, ctx, input);
+        moved.resolve(undefined);
+        // Keep the move uncommitted until the reminder is waiting on its lock.
+        const waiting = async () => {
+          const { rows } = await tx.execute(sql`
+            select mode from pg_locks where locktype = 'advisory' and not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect
+          .poll(waiting, { timeout: 5000 })
+          .toEqual([{ mode: 'ShareLock' }]);
+        return result;
+      },
+    });
+    await Promise.all([
+      tick(firesAt, false, () => {
+        planned.resolve(undefined);
+        return moved.promise;
+      }),
+      planned.promise.then(() =>
+        runCommand(f.pool, f.ctx, move, {
+          eventId,
+          productionId: ORG_A_PRODUCTIONS.spring,
+        }),
+      ),
+    ]);
+    expect(await readRuns()).toEqual([]);
+    expect((await f.read()).notifications).toEqual([]);
+    expect(await f.jobs()).toEqual([]);
+
+    await expect(plan(rule, scheduled)).rejects.toThrow(
+      'Invalid reminder subject',
+    );
+    const later = firesAt.add({ minutes: 1 });
+    const replay = relativeOccurrence(later, { type: 'event', id: eventId });
+    expect((await plan(rule, replay)).planned).toMatchObject([
+      { orgPersonId: ids[2], mail: { text: 'Synthetic Spring Concert' } },
+      { orgPersonId: ids[3], mail: null },
+    ]);
+    await tick(later);
+    expect(await readRuns()).toMatchObject([
+      { occurrenceKey: 'event:' + eventId, recipientCount: 2, noAddress: 1 },
+    ]);
+    expect((await f.read()).notifications).toMatchObject([
+      {
+        recipientOrgPersonId: ids[2],
+        email: { text: 'Synthetic Spring Concert' },
+      },
+      { recipientOrgPersonId: ids[3], email: null },
+    ]);
+    expect(await f.jobs()).toHaveLength(1);
   },
 );
 
@@ -699,5 +813,260 @@ dbTest(
     expect((await f.read()).notifications).toHaveLength(1);
     expect(await f.jobs()).toHaveLength(1);
     expect((await replay(rule, t)).planned).toHaveLength(1);
+  },
+);
+
+dbTest(
+  'invariants 10 and 22: Tuesday nag lists only unanswered rehearsals at 07:30, excluding leave marks and the Partial singer’s off date',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { tick, replay, readRuns, capture } = await setup(f);
+    const { winter } = ORG_A_EVENTS;
+    const [lin, partial] = ORG_A_PEOPLE;
+    if (!lin || !partial) throw new Error('Missing synthetic members');
+    const at = tuesday.add({ minutes: 1 });
+    await seedAuditions(f.client);
+    await asTenant(f.client, ORG_A, async () => {
+      const db = drizzle({ client: f.client });
+      const { event, rsvp } = schema;
+      await db
+        .update(event)
+        .set({
+          title: '[x](javascript:bad)',
+          timeZone: 'Europe/London',
+        })
+        .where(and(eq(event.orgId, ORG_A), eq(event.id, winter.rehearsal4)));
+      // Lin's first rehearsal has a real mark and the second has a leave mark.
+      // The Partial singer has replied to every rehearsal except the second, when cast off.
+      await db.insert(rsvp).values(
+        [
+          { orgPersonId: lin.id, eventId: winter.retreat, recordedAt: at },
+          {
+            orgPersonId: partial.id,
+            eventId: winter.retreat,
+            recordedAt: tuesday,
+          },
+          {
+            orgPersonId: partial.id,
+            eventId: winter.rehearsal4,
+            recordedAt: tuesday,
+          },
+        ].map((answer) => ({
+          ...answer,
+          orgId: ORG_A,
+          id: uuidv7(f.ctx.clock),
+          value: 'yes',
+          source: 'self',
+        })),
+      );
+    });
+    const planted = await plantReminderCanaries(f.client);
+    const { rule } = await runCommand(
+      f.pool,
+      f.ctx,
+      installReminderPresetCommand,
+      {
+        preset: 'unanswered_rsvp_nag',
+        overrides: { contextEventTypeIds: [ORG_A_EVENT_TYPES.rehearsal] },
+      },
+    );
+    const plan = await replay(rule, tuesday);
+    expect(plan.suppressed.empty).toBe(1);
+    expect(plan.planned.map((item) => item.orgPersonId)).toEqual([lin.id]);
+    const mail = plan.planned[0]?.mail;
+    expect(mail?.subject).toBe('Lin, please answer your RSVPs');
+    expect(mail?.html?.match(/href="[^"]+"/gu)).toEqual(
+      [winter.retreat, winter.rehearsal4].map(
+        (id) => 'href="https://app.example.org/o/org-a/events/' + id + '"',
+      ),
+    );
+    expect(mail?.html).toContain('Saturday, November 21, 2026');
+    expect(mail?.html).toContain(
+      '[x](javascript:bad) (Tuesday, December 1, 2026)',
+    );
+    expect(mail?.html).toContain('December 4, 2026');
+    await tick(at);
+    expect(await readRuns()).toMatchObject([
+      { recipientCount: 1, suppressedEmpty: 1 },
+    ]);
+    for (const job of await f.jobs()) await f.attempt(job);
+    expect(await f.captured()).toMatchObject([{ subject: mail?.subject }]);
+    expectNoCanaries(
+      [
+        await f.read(),
+        await f.captured(),
+        f.provider.sent,
+        capture.text(),
+        f.logs.text(),
+        f.workerLogs.text(),
+      ],
+      planted,
+    );
+  },
+);
+
+dbTest(
+  'invariants 10 and 22: welcomes follow the production across rollover, skip cancelled predecessors and keep inbox delivery without an address',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { tick, replay, readRuns, capture, create } = await setup(f);
+    await seedAuditions(f.client);
+    const { winter, gig } = ORG_A_PRODUCTIONS;
+    const [, , uncommitted, returning] = ORG_A_PEOPLE;
+    if (!uncommitted || !returning)
+      throw new Error('Missing synthetic members');
+    const joining = ORG_A_APPLICANT;
+    await asTenant(f.client, ORG_A, async () => {
+      const db = drizzle({ client: f.client });
+      const { production, event, rosterEntry, audition, orgPerson } = schema;
+      // Earlier season production and a cancelled production between Winter and the gig.
+      const previous = uuidv7(f.ctx.clock);
+      for (const [id, date, state] of [
+        [previous, '2026-10-01T00:00:00Z', 'completed'],
+        [uuidv7(f.ctx.clock), '2026-12-20T00:00:00Z', 'cancelled'],
+      ] as const) {
+        await db.insert(production).values({
+          orgId: ORG_A,
+          id,
+          name: 'Synthetic production',
+          state,
+          ensembleId: ORG_A_ENSEMBLES.chorus,
+          seasonId: ORG_A_SEASONS['2026-27'],
+          cancelledAt: state === 'cancelled' ? f.ctx.clock.now() : null,
+        });
+        await db.insert(event).values({
+          orgId: ORG_A,
+          id: uuidv7(f.ctx.clock),
+          productionId: id,
+          eventTypeId: ORG_A_EVENT_TYPES.concert,
+          timeZone: 'UTC',
+          title: 'Synthetic performance',
+          status: 'scheduled',
+          startsAt: instant(date),
+          endsAt: instant(date).add({ hours: 2 }),
+        });
+      }
+      await db
+        .update(audition)
+        .set({
+          auditionStageDefId: ORG_A_AUDITION_STAGES.accepted,
+        })
+        .where(
+          and(
+            eq(audition.orgId, ORG_A),
+            inArray(audition.id, [
+              ORG_A_AUDITIONS.applicantChorus,
+              ORG_A_AUDITIONS.tenorChorus,
+            ]),
+          ),
+        );
+      await db
+        .update(orgPerson)
+        .set({ email: 'joining@example.org' })
+        .where(and(eq(orgPerson.orgId, ORG_A), eq(orgPerson.id, joining.id)));
+      await db
+        .delete(rosterEntry)
+        .where(
+          and(
+            eq(rosterEntry.orgId, ORG_A),
+            eq(rosterEntry.productionId, winter),
+            eq(rosterEntry.orgPersonId, uncommitted.id),
+          ),
+        );
+      await db.insert(rosterEntry).values(
+        [
+          { productionId: previous, orgPersonId: returning.id },
+          { productionId: gig, orgPersonId: returning.id },
+          { productionId: gig, orgPersonId: joining.id },
+        ].map((entry) => ({
+          ...entry,
+          orgId: ORG_A,
+          id: uuidv7(f.ctx.clock),
+          rosterStateDefId: ORG_A_ROSTER_STATES.yes,
+          validDuring: { from: instant('2026-09-01T00:00:00Z'), to: null },
+        })),
+      );
+    });
+    const planted = await plantReminderCanaries(f.client);
+    const { rule: welcome } = await runCommand(
+      f.pool,
+      f.ctx,
+      installReminderPresetCommand,
+      { preset: 'welcome_new' },
+    );
+    const { rule: back } = await runCommand(
+      f.pool,
+      f.ctx,
+      installReminderPresetCommand,
+      { preset: 'welcome_returner' },
+    );
+    const start = instant('2027-01-16T00:00:00Z');
+    const firesAt = start.subtract({ hours: 14 * 24 });
+    for (const days of [56, 14]) {
+      // Before and after the December performance, with identical subject-relative audiences.
+      const when = start.subtract({ hours: days * 24 });
+      const trigger = { ...production, offsetMinutes: -days * 1440 };
+      const newMembers = await replay({ ...welcome, trigger }, when);
+      const returners = await replay({ ...back, trigger }, when);
+      expect(newMembers.planned.map((p) => p.orgPersonId)).toEqual([
+        joining.id,
+      ]);
+      expect(newMembers.planned[0]?.mail?.html).toContain(
+        'Friday, January 15, 2027',
+      );
+      expect(newMembers.planned[0]?.mail?.html).toContain('January 17, 2027');
+      expect(returners.planned).toMatchObject([
+        { orgPersonId: returning.id, mail: null },
+      ]);
+      expect(returners.noAddress).toBe(1);
+    }
+    const byEvent = await create(
+      'Event welcome',
+      { ...event, offsetMinutes: -1440, eventTypeIds: null },
+      { audience: welcome.audience, active: false },
+    );
+    expect(
+      (await replay(byEvent, start.subtract({ hours: 24 }))).planned.map(
+        (p) => p.orgPersonId,
+      ),
+    ).toEqual([joining.id]);
+    expect(await f.jobs()).toEqual([]);
+    await f.allow('joining@example.org');
+    await tick(firesAt.add({ minutes: 1 }));
+    expect(await readRuns()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ruleId: welcome.id,
+          recipientCount: 1,
+          noAddress: 0,
+        }),
+        expect.objectContaining({
+          ruleId: back.id,
+          recipientCount: 1,
+          noAddress: 1,
+        }),
+      ]),
+    );
+    const { notifications } = await f.read();
+    expect(notifications).toMatchObject([
+      { recipientOrgPersonId: returning.id, email: null },
+      { recipientOrgPersonId: joining.id },
+    ]);
+    expect(await f.jobs()).toHaveLength(1);
+    for (const job of await f.jobs()) await f.attempt(job);
+    expect(f.provider.sent).toMatchObject([
+      { mail: { subject: 'Welcome to Synthetic Org A, Applicant!' } },
+    ]);
+    expectNoCanaries(
+      [
+        await f.read(),
+        await f.captured(),
+        f.provider.sent,
+        capture.text(),
+        f.logs.text(),
+        f.workerLogs.text(),
+      ],
+      planted,
+    );
   },
 );

@@ -202,7 +202,7 @@ export function registerReplays(
         capturedMailIds,
         recipientCount,
         noAddress,
-        suppressed,
+        suppressed: { leave: suppressed.leave, cap: suppressed.cap },
       },
       200,
     );

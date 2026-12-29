@@ -205,7 +205,7 @@ With current `admin:write`, call `POST /api/v1/orgs/{orgId}/replays` (`replaySch
 
 Use a `production` subject for a production-start rule. Omit the subject for recurring rules and for `report_schedule` targets. The instant follows the time travel input rules above. It overrides cadence and offset, even on inactive targets. Planning uses the current definition and the requested instant. The API needs the notification sender domain for rendering.
 
-The result gives the canonical UTC `asOf`, ordered `capturedMailIds`, recipient count, missing address count and leave and cap suppressions. If there is no email to capture, the outcome is `nothing_to_send`. Otherwise it is `captured`. The captured outbox includes these messages immediately, even during time travel. Neither live status nor an allowlist entry can cause delivery.
+The result gives the canonical UTC `asOf`, ordered `capturedMailIds`, recipient count, missing address count and leave and cap suppressions. Replays skip recipients whose required event list is empty. Only scheduled reminder runs expose the `suppressedEmpty` count. If there is no email to capture, the outcome is `nothing_to_send`. Otherwise it is `captured`. The captured outbox includes these messages immediately, even during time travel. Neither live status nor an allowlist entry can cause delivery.
 
 ## Org routes
 

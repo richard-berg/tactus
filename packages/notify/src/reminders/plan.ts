@@ -35,6 +35,7 @@ import {
   type TokenMinter,
 } from '../notifications/plan.ts';
 import { cadenceOccurrences, type TickWindow } from '../scheduling/cadence.ts';
+import { hasEmptyList } from '../templates/catalogs/define.ts';
 import { CATALOGS } from '../templates/catalogs/index.ts';
 import { compileTemplate } from '../templates/engine.ts';
 import { loadMergeData, renderForRecipient } from '../templates/loaders.ts';
@@ -45,13 +46,18 @@ export interface Occurrence {
   firesAt: Temporal.Instant;
   key: string;
   subject: { type: NotificationSubject; id: string } | null;
-  // Cron pins the event used for leave and rendering through to commit.
+  // Cron pins the event used for audience, leave and rendering through to commit.
   // A replay selects the effective event when planning at its chosen instant.
-  subjectEvent?: { id: string; startsAt: string; endsAt: string };
+  subjectEvent?: {
+    id: string;
+    productionId: string | null;
+    startsAt: string;
+    endsAt: string;
+  };
 }
 export interface ReminderPlan {
   planned: PlannedEmail[];
-  suppressed: { leave: number; cap: number };
+  suppressed: { leave: number; cap: number; empty: number };
   noAddress: number;
 }
 
@@ -122,6 +128,7 @@ async function eligibleSubjects(
         ...relativeOccurrence(from.add(offset), { type, id }),
         subjectEvent: {
           id: eventId,
+          productionId,
           startsAt: from.toString(),
           endsAt: to.toString(),
         },
@@ -209,7 +216,7 @@ export async function planReminderRun(
     throw new AppError('Reminder context mismatch');
   const result: ReminderPlan = {
     planned: [],
-    suppressed: { leave: 0, cap: 0 },
+    suppressed: { leave: 0, cap: 0, empty: 0 },
     noAddress: 0,
   };
   const { timeZone } = org;
@@ -239,7 +246,12 @@ export async function planReminderRun(
     throw new AppError('Invalid reminder subject');
   const range = eligibleSubject?.range;
   if (subject && !range) return result;
-  const ids = await evaluateAudience(tx, rule.audience, { orgId, now });
+  const productionId = eligibleSubject?.occurrence.subjectEvent.productionId;
+  const ids = await evaluateAudience(tx, rule.audience, {
+    orgId,
+    now,
+    ...(productionId && { subject: { productionId } }),
+  });
   if (!ids.length) return result;
   const personId = sql`${orgPerson.id}`;
   const fireLeave = onApprovedLeave(personId, fireDay, timeZone, now);
@@ -296,12 +308,21 @@ export async function planReminderRun(
       orgPersonIds: eligible.map((person) => person.id),
       ...(subject && { subject }),
       contextProduction,
+      contextEventTypeIds:
+        trigger.kind === 'recurring' ? trigger.contextEventTypeIds : null,
+      loadUnanswered: !!compiled.requiredLists?.has(
+        'recipient.unanswered_events',
+      ),
     },
   );
   const sender = await senderIdentity(tx, ctx, deps.config, rule);
   for (const { id, email } of eligible) {
     const merge = data.get(id);
     if (!merge) throw new AppError('Missing reminder recipient');
+    if (compiled.requiredLists && hasEmptyList(compiled.requiredLists, merge)) {
+      result.suppressed.empty++;
+      continue;
+    }
     const rendered = await renderForRecipient(compiled, merge, org);
     if (!email) result.noAddress++;
     result.planned.push({

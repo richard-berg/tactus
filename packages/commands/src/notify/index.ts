@@ -1,3 +1,5 @@
+import { installReminderPresetCommand } from './reminder-preset.ts';
+export * from './reminder-preset.ts';
 import {
   createReminderRuleCommand,
   updateReminderRuleCommand,
@@ -40,6 +42,7 @@ export * from './message-template.ts';
 export * from './delivery.ts';
 
 export const notifyCommands = [
+  installReminderPresetCommand,
   createReminderRuleCommand,
   updateReminderRuleCommand,
   deleteReminderRuleCommand,

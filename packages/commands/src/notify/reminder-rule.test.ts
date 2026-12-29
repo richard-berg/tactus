@@ -1,4 +1,6 @@
+import { FixedClock, Temporal } from '@tactus/clock';
 import { schema } from '@tactus/db';
+import { ReminderRuleInput } from '@tactus/domain';
 import { dbTest } from '@tactus/test-db';
 import {
   ORG_A,
@@ -7,19 +9,26 @@ import {
   PERSON_LINKED,
   PERSON_UNLINKED,
   seedTaxonomy,
+  SYNTHETIC_NOW,
   asTenant,
 } from '@tactus/test-db/fixtures';
 import { expect } from 'vitest';
 import { runCommand, withReadTransaction } from '../run.ts';
 import { systemActor } from '../system.ts';
 import { context } from '../testing/fixtures.ts';
-import { createMessageTemplateCommand } from './message-template.ts';
+import { commands } from '../registry.ts';
+import { installReminderPresetCommand } from './reminder-preset.ts';
+import {
+  createMessageTemplateCommand,
+  updateMessageTemplateCommand,
+} from './message-template.ts';
 import {
   createReminderRuleCommand,
   updateReminderRuleCommand,
   deleteReminderRuleCommand,
 } from './reminder-rule.ts';
 import {
+  pendingOccurrences,
   recordReminderFailureCommand,
   runReminderRuleCommand,
 } from './reminder-run.ts';
@@ -160,6 +169,130 @@ dbTest(
           { type: 'reminder_rule.deleted', payload: { ruleId } },
         ]),
       );
+    });
+  },
+);
+
+dbTest(
+  'install emits both creation events and the preset IDs, rolls back either collision and refuses time travel',
+  async ({ freshDb }) => {
+    await seedTaxonomy(await freshDb.migrator());
+    const pool = freshDb.appPool();
+    const admin = context({
+      orgId: ORG_A,
+      actor: { kind: 'person', id: PERSON_LINKED },
+    });
+    const preset = 'unanswered_rsvp_nag';
+    const install = () =>
+      runCommand(pool, admin, installReminderPresetCommand, { preset });
+    expect(commands).toContain(installReminderPresetCommand);
+    await expect(
+      runCommand(
+        pool,
+        { ...admin, timeTravel: { instant: SYNTHETIC_NOW } },
+        installReminderPresetCommand,
+        { preset },
+      ),
+    ).rejects.toMatchObject({ code: 'time_travel_active' });
+    const { rule, template } = await install();
+    const ruleId = rule.id;
+    const templateId = template.id;
+    expect(rule).toMatchObject({
+      active: true,
+      capCount: 1,
+      capDays: 6,
+      replyToPositionId: null,
+      trigger: {
+        kind: 'recurring',
+        cadence: { weekdays: [2], time: '07:30' },
+        contextProduction: { kind: 'current' },
+        contextEventTypeIds: null,
+      },
+    });
+    await expect(install()).rejects.toMatchObject({ code: 'name_taken' });
+    await runCommand(pool, admin, updateMessageTemplateCommand, {
+      templateId,
+      name: 'Renamed',
+    });
+    await expect(install()).rejects.toMatchObject({ code: 'name_taken' });
+    await withReadTransaction(pool, admin, async (tx) => {
+      expect(await tx.select().from(schema.messageTemplate)).toMatchObject([
+        { id: templateId, name: 'Renamed' },
+      ]);
+      expect(await tx.select().from(schema.reminderRule)).toHaveLength(1);
+      const e = schema.domainEvent;
+      expect(
+        await tx
+          .select({ type: e.type, payload: e.payload })
+          .from(e)
+          .orderBy(e.xactId, e.seq),
+      ).toEqual([
+        {
+          type: 'message_template.created',
+          payload: { templateId, kind: 'recurring' },
+        },
+        { type: 'reminder_rule.created', payload: { ruleId } },
+        {
+          type: 'reminder_preset.installed',
+          payload: { preset, ruleId, templateId },
+        },
+        { type: 'message_template.changed', payload: { templateId } },
+      ]);
+    });
+  },
+);
+
+dbTest(
+  'saving a legacy recurring rule unchanged preserves its revision, cutoff and pending occurrence',
+  async ({ freshDb }) => {
+    const db = await freshDb.migrator();
+    await seedTaxonomy(db);
+    const pool = freshDb.appPool();
+    const admin = context({
+      orgId: ORG_A,
+      actor: { kind: 'person', id: PERSON_LINKED },
+    });
+    const { rule } = await runCommand(
+      pool,
+      admin,
+      installReminderPresetCommand,
+      {
+        preset: 'unanswered_rsvp_nag',
+      },
+    );
+    const updatedAt = Temporal.Instant.from('2026-10-20T12:00:00Z');
+    const skippedThrough = Temporal.Instant.from('2026-10-27T11:30:00Z');
+    await asTenant(db, ORG_A, () =>
+      db.query(
+        `update reminder_rule set trigger = trigger - 'contextEventTypeIds',
+          updated_at = $1, skipped_through = $2 where org_id = $3 and id = $4`,
+        [updatedAt.toString(), skippedThrough.toString(), ORG_A, rule.id],
+      ),
+    );
+    // Save one minute after Tuesday's fire time, before the worker has run.
+    const now = Temporal.Instant.from('2026-11-03T12:31:00Z');
+    const saved = await runCommand(
+      pool,
+      context({ orgId: ORG_A, actor: admin.actor, clock: new FixedClock(now) }),
+      updateReminderRuleCommand,
+      { ...ReminderRuleInput.strip().parse(rule), ruleId: rule.id },
+    );
+    expect(saved.revision).toBe(rule.revision);
+    expect(saved.trigger).toEqual(rule.trigger);
+    await withReadTransaction(pool, admin, async (tx) => {
+      const [stored] = await tx.select().from(schema.reminderRule);
+      if (!stored) throw new Error('Missing reminder rule');
+      expect(stored.trigger).not.toHaveProperty('contextEventTypeIds');
+      expect(stored.revision).toBe(rule.revision);
+      expect(stored.updatedAt.equals(updatedAt)).toBe(true);
+      expect(stored.skippedThrough?.equals(skippedThrough)).toBe(true);
+      expect(await tx.select().from(schema.domainEvent)).toHaveLength(3);
+      expect(
+        await pendingOccurrences(tx, stored, {
+          after: now.subtract({ hours: 1 }),
+          upTo: now,
+        }),
+      ).toMatchObject([{ key: 'recurring:2026-11-03' }]);
     });
   },
 );
