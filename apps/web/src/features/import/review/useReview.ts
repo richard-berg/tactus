@@ -6,7 +6,12 @@ import { useOrg } from '../../../org/index.ts';
 import { useReadOnly } from '../../../time-travel/index.ts';
 import { useImportCommand } from '../commands.ts';
 import { pollInterval, reviewQuery, runQuery } from '../queries.ts';
-import { countsMatch, stillPending, type Answer } from './model.ts';
+import {
+  countsMatch,
+  stillCurrent,
+  type Answer,
+  type SaveMode,
+} from './model.ts';
 
 // Wait on the same cadence as the run page. Abort on navigation or viewer
 // change, including between batches. Never submit a later batch in a hidden tab.
@@ -71,10 +76,7 @@ export function useReview(runId: string) {
   const locked = updating || readOnly || status !== 'awaiting_review';
   const params = { path: { orgId, runId } };
 
-  function submit(
-    input: Answer[] | string,
-    mode: 'decision' | 'suggestions' = 'decision',
-  ) {
+  function submit(input: Answer[] | string, mode: SaveMode = 'decision') {
     const before = list.data;
     if (locked || !before) return;
     const total = typeof input === 'string' ? 1 : input.length;
@@ -130,21 +132,16 @@ export function useReview(runId: string) {
 
         let remaining = typeof input === 'string' ? [] : input;
         let done = 0;
-        // Refetch even for a single suggestion. Another admin's decision
-        // can retain the original ID and default between displaying and saving.
-        let rows = mode === 'suggestions' ? await readItems() : before;
+        let rows = await readItems();
         while (rows) {
-          if (
-            mode === 'suggestions' &&
-            !stillPending(remaining, before, rows)
-          ) {
+          await confirmViewer(true);
+          const intended = typeof input === 'string' ? input : remaining;
+          if (!stillCurrent(intended, before, rows, mode)) {
             setProgress({ done, total, stale: true });
-            await confirmViewer();
             await run.refetch({ throwOnError: true });
             return;
           }
           const batch = remaining.slice(0, 500);
-          await confirmViewer(true);
           try {
             const response =
               typeof input === 'string'

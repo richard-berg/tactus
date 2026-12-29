@@ -1,4 +1,10 @@
-import { createContext, useContext, useId, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useId,
+  useState,
+  type ReactNode,
+} from 'react';
 import { FormattedMessage } from 'react-intl';
 import { CommandButton } from '../../../time-travel/index.ts';
 import { CommandError } from '../Frame.tsx';
@@ -122,12 +128,17 @@ export function AlsoApplied({
   items: ReviewItem[];
   render: (items: ReviewItem[]) => ReactNode;
 }) {
-  const required = items.filter(
-    (item) => item.blocking || item.status === 'pending',
+  // Resolving a reopened conflict can clear its blocking flag. Keep cards
+  // already shown outside the disclosure in place until this view closes.
+  const [shown, setShown] = useState(() => new Set<string>());
+  const groups = Map.groupBy(
+    items,
+    (item) => item.blocking || item.status === 'pending' || shown.has(item.id),
   );
-  const optional = items.filter(
-    (item) => !item.blocking && item.status !== 'pending',
-  );
+  const required = groups.get(true) ?? [];
+  const optional = groups.get(false) ?? [];
+  if (required.some((item) => !shown.has(item.id)))
+    setShown(new Set(required.map((item) => item.id)));
   return (
     <>
       {required.length > 0 && render(required)}

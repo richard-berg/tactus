@@ -6,7 +6,7 @@ import {
   countsMatch,
   orderedMembers,
   screenOf,
-  stillPending,
+  stillCurrent,
   suggestions,
 } from './model.ts';
 
@@ -77,22 +77,18 @@ test('partition positions follow encoded source keys across interleaved suggesti
 
 test('bulk continuation excludes replaced, decided or changed choices and adds no new decisions', () => {
   const answers = suggestions([item]);
+  const canAccept = (after: ReviewItem[]) =>
+    stillCurrent(answers, [item], after, 'suggestions');
   expect(answers).toEqual([{ reviewItemId: id, value: item.defaultValue }]);
   const replacement = { ...item, id: '01920000-0000-7000-8000-000000000088' };
-  expect(stillPending(answers, [item], [item, replacement])).toBe(true);
-  expect(stillPending(answers, [item], [replacement])).toBe(false);
+  expect(canAccept([item, replacement])).toBe(true);
+  expect(canAccept([replacement])).toBe(false);
+  expect(canAccept([{ ...item, changedSinceDecision: true }])).toBe(false);
+  expect(canAccept([{ ...item, status: 'decided' }])).toBe(false);
   expect(
-    stillPending(answers, [item], [{ ...item, changedSinceDecision: true }]),
-  ).toBe(false);
-  expect(stillPending(answers, [item], [{ ...item, status: 'decided' }])).toBe(
-    false,
-  );
-  expect(
-    stillPending(
-      answers,
-      [item],
-      [{ ...item, defaultValue: { kind: 'identity.link', value: 'same' } }],
-    ),
+    canAccept([
+      { ...item, defaultValue: { kind: 'identity.link', value: 'same' } },
+    ]),
   ).toBe(false);
   expect(
     suggestions([
@@ -103,6 +99,32 @@ test('bulk continuation excludes replaced, decided or changed choices and adds n
       },
     ]),
   ).toEqual([]);
+});
+
+test('edits and resets compare the displayed answer and proposal without rejecting unrelated changes', () => {
+  if (item.proposal.kind !== 'identity.link')
+    throw new Error('Missing link fixture');
+  const updatedProposal: ReviewItem['proposal'] = {
+    kind: 'identity.link',
+    value: { ...item.proposal.value, reason: 'name' },
+  };
+  const decided: ReviewItem = {
+    ...item,
+    status: 'decided',
+    decidedValue: { kind: 'identity.link', value: 'different' },
+  };
+  const other = { ...item, id: '01920000-0000-7000-8000-000000000088' };
+  const value = { kind: 'identity.link', value: 'same' } as const;
+  for (const action of [id, [{ reviewItemId: id, value }]]) {
+    const canSave = (after: ReviewItem[]) =>
+      stillCurrent(action, [decided, other], after, 'decision');
+    expect(canSave([structuredClone(decided)])).toBe(true);
+    expect(canSave([other])).toBe(false);
+    expect(canSave([{ ...decided, proposal: updatedProposal }])).toBe(false);
+    expect(canSave([{ ...decided, decidedValue: value }])).toBe(false);
+    expect(canSave([{ ...decided, blocking: false }])).toBe(false);
+  }
+  expect(stillCurrent(id, [item], [item], 'decision')).toBe(false);
 });
 
 test('special cases route to people and unknown kinds have a generic home', () => {

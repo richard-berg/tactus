@@ -123,10 +123,10 @@ export function ReviewPage() {
                 )}
               {progress.stale && (
                 <p>
-                  <FormattedMessage {...r.stale} />
+                  <FormattedMessage {...(target ? r.staleItem : r.stale)} />
                 </p>
               )}
-              {ready && (
+              {ready && !progress.stale && (
                 <p className="text-success">
                   <FormattedMessage {...r.ready} />
                 </p>

@@ -91,6 +91,12 @@ const messages = defineMessages({
       'The suggestions changed. Check the remaining decisions before accepting them.',
     description: 'The proposals changed before or between batches.',
   },
+  staleItem: {
+    id: 'import.review.stale-item',
+    defaultMessage:
+      'This item changed. Your update wasn’t saved. Check the latest details before trying again.',
+    description: 'A proposal or saved answer changed before a save or reset.',
+  },
   unconfirmed: {
     id: 'import.review.unconfirmed',
     defaultMessage:

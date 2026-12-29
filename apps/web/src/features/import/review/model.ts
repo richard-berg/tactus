@@ -27,6 +27,7 @@ export function writable(value: ReviewItem['defaultValue']): value is Decision {
 }
 
 export type Answer = { reviewItemId: string; value: Decision };
+export type SaveMode = 'decision' | 'suggestions';
 
 // A run poll can miss the entire mapping phase of another admin's save.
 // Compare per-kind counts so a reset and an answer need not change the total.
@@ -54,23 +55,30 @@ export function suggestions(items: ReviewItem[]): Answer[] {
   );
 }
 
-// Accept only what the administrator saw. Each remap can replace subjects,
-// reopen decisions and introduce entirely new questions.
-export function stillPending(
-  answers: Answer[],
+// A review ID can outlive a changed grid match, partition constraint or
+// stored answer. Compare the entire displayed item for each intended write.
+export function stillCurrent(
+  input: Answer[] | string,
   before: ReviewItem[],
   after: ReviewItem[],
+  mode: SaveMode,
 ) {
   const previous = new Map(before.map((item) => [item.id, item]));
   const fresh = new Map(after.map((item) => [item.id, item]));
-  return answers.every(({ reviewItemId, value }) => {
-    const item = fresh.get(reviewItemId);
-    // A subject can retain its ID while its context (for example which
-    // records must stay together in a partition) changes between passes.
+  function unchanged(id: string) {
+    const item = fresh.get(id);
+    return item && JSON.stringify(item) === JSON.stringify(previous.get(id))
+      ? item
+      : undefined;
+  }
+  if (typeof input === 'string') return unchanged(input)?.status === 'decided';
+  return input.every(({ reviewItemId, value }) => {
+    const item = unchanged(reviewItemId);
     return (
-      item?.status === 'pending' &&
-      JSON.stringify(item.defaultValue) === JSON.stringify(value) &&
-      JSON.stringify(item) === JSON.stringify(previous.get(reviewItemId))
+      item?.kind === value.kind &&
+      (mode === 'decision' ||
+        (item.status === 'pending' &&
+          JSON.stringify(item.defaultValue) === JSON.stringify(value)))
     );
   });
 }

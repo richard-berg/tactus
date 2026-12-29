@@ -1067,6 +1067,10 @@
     "defaultMessage": "The suggestions changed. Check the remaining decisions before accepting them.",
     "description": "The proposals changed before or between batches."
   },
+  "import.review.stale-item": {
+    "defaultMessage": "This item changed. Your update wasn’t saved. Check the latest details before trying again.",
+    "description": "A proposal or saved answer changed before a save or reset."
+  },
   "import.review.standalone": {
     "defaultMessage": "Standalone",
     "description": "Review option for standalone."

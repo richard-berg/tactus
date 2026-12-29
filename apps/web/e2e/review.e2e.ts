@@ -154,13 +154,28 @@ test('optional emails, unmatched source text and grid matches use only the allow
   await inspect(page, 'grid');
 });
 
-test('replay identifies a saved grid alias absent from the available matches', async ({
-  page,
-}) => {
+function gridFixture() {
   const grid = reviews().find(
     (item) => item.kind === 'attendance.unresolved_row',
   );
-  if (!grid) throw new Error('Missing grid fixture');
+  if (grid?.proposal.kind !== 'attendance.unresolved_row')
+    throw new Error('Missing grid fixture');
+  return { grid, row: grid.proposal.value };
+}
+
+async function expectStaleItem(page: Page) {
+  const main = page.locator('main');
+  await expect(main).toContainText(
+    'This item changed. Your update wasn’t saved.',
+  );
+  await expect(main).not.toContainText('Updating…');
+  await expect(main).not.toContainText('All decisions complete');
+}
+
+test('replay identifies a saved grid alias absent from the available matches', async ({
+  page,
+}) => {
+  const { grid } = gridFixture();
   const alias = key('Alias-13');
   grid.status = 'decided';
   grid.decidedValue = {
@@ -176,6 +191,87 @@ test('replay identifies a saved grid alias absent from the available matches', a
   await expect(button(row, 'Drop')).toHaveAttribute('aria-pressed', 'false');
   await expect(button(row, 'Reset to suggestion')).toBeVisible();
   await inspect(page, 'grid-replay');
+});
+
+test('a grid assignment stops before writing if a match changed under the same name and review ID', async ({
+  page,
+}) => {
+  const { grid, row } = gridFixture();
+  const state = await open(page, 'people', [grid]);
+  await expand(page);
+  const candidate = page.getByRole('button', { name: /Ash Example/ });
+  await expect(candidate).toContainText('synthetic.account · B');
+  const match = row.matches.find(({ clusterKey }) => clusterKey.id === 'B');
+  if (!match) throw new Error('Missing grid candidate');
+  match.clusterKey = key('C');
+  await candidate.click();
+  await expectStaleItem(page);
+  await expect(candidate).toContainText('synthetic.account · C');
+  await expect(button(page, 'Drop')).toHaveAttribute('aria-pressed', 'true');
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'grid-stale-match');
+});
+
+test('a grid reset preserves a newer assignment without a POST when review counts are unchanged', async ({
+  page,
+}) => {
+  const { grid } = gridFixture();
+  grid.status = 'decided';
+  grid.decidedValue = {
+    kind: 'attendance.unresolved_row',
+    value: { action: 'assign', clusterKey: key('A') },
+  };
+  const state = await open(page, 'people', [grid]);
+  await expand(page);
+  const row = card(page, 'Grid rows');
+  await expect(row).toContainText('Assigned to Sky Example');
+  grid.decidedValue = {
+    kind: 'attendance.unresolved_row',
+    value: { action: 'assign', clusterKey: key('B') },
+  };
+  await button(row, 'Reset to suggestion').click();
+  await expectStaleItem(page);
+  await expect(row).toContainText('Assigned to Ash Example');
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'grid-stale-reset');
+});
+
+test('resolving a reopened grid conflict keeps keyboard focus outside Also applied when blocking clears', async ({
+  page,
+}) => {
+  const { grid, row } = gridFixture();
+  const other = gridFixture();
+  other.grid.id = '01920000-0000-7000-8000-000000009912';
+  other.row.rowName = 'Other Example';
+  // A saved assignment to a missing cluster reopens an otherwise optional row.
+  grid.blocking = true;
+  grid.status = 'pending';
+  row.conflict = true;
+  const state = await open(page, 'people', [grid, other.grid]);
+  state.holdMapping = true;
+  const current = card(page, 'Grid rows').filter({ hasText: row.rowName });
+  const assign = current.getByRole('button', { name: /Ash Example/ });
+  await expect(current).toContainText('This row conflicts with another entry.');
+  await assign.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => state.batches.length).toBe(1);
+  await expect(current).toContainText('Updating…');
+  grid.blocking = false;
+  delete row.conflict;
+  state.holdMapping = false;
+  state.runs = [preview(state.reviews)];
+  await page.clock.fastForward(2100);
+  await expect(current).toContainText('Assigned to Ash Example');
+  await expect(assign).toBeFocused();
+  await expect(assign).toBeInViewport();
+  await expect(button(current, 'Reset to suggestion')).toBeVisible();
+  const summary = page.locator('main details > summary');
+  await expect(summary).toHaveText('Also applied (1)');
+  await expect(page.getByText(other.row.rowName)).toBeHidden();
+  await inspect(page, 'grid-resolved');
+  await page.reload();
+  await expect(summary).toHaveText('Also applied (2)');
+  await inspect(page, 'grid-optional');
 });
 
 test('structure previews edits, shows season rejection inline and records a flag as a group', async ({
