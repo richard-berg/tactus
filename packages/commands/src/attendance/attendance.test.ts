@@ -782,13 +782,19 @@ describe('last writer wins (invariant 34)', () => {
         value: 'yes',
         source: 'self',
       });
-      expect(
-        await outcome(pool, importAttendanceCommand, {
-          orgPersonId: A_BASS,
-          eventId: SPRING.rehearsal4,
-          attendanceValueDefId: V.present,
-        }),
-      ).toBe('applied');
+      const mark = {
+        orgPersonId: A_BASS,
+        eventId: SPRING.rehearsal4,
+        attendanceValueDefId: V.present,
+      };
+      expect(await outcome(pool, importAttendanceCommand, mark)).toBe(
+        'applied',
+      );
+      const before = await snapshot(migrator);
+      expect(await outcome(pool, importAttendanceCommand, mark)).toBe(
+        'unchanged',
+      );
+      expect(await snapshot(migrator)).toEqual(before);
       const end = SYNTHETIC_EVENTS.find(
         (e) => e.id === SPRING.rehearsal4,
       )?.endsAt;
