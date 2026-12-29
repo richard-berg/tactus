@@ -4,10 +4,11 @@ import { seasonRange, EVENT_WINDOW_HOURS } from '@tactus/domain/seasons';
 import { queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { ApiClient } from '../app/health.ts';
-import { AccessDenied, orgQueryKey } from '../org/queries.ts';
+import { AccessDenied, orgAccessOptions, orgQueryKey } from '../org/queries.ts';
 
 export type Season = components['schemas']['Season'];
 export type Production = components['schemas']['ProductionSummary'];
+export type ProductionDetail = components['schemas']['ProductionDetail'];
 export type EventSummary = components['schemas']['EventSummary'];
 
 function failed(status: number): never {
@@ -31,6 +32,7 @@ async function allPages<T>(
 }
 
 const options = { gcTime: 0, retry: false } as const;
+const detailOptions = { ...orgAccessOptions, gcTime: 0 } as const;
 
 export function seasonsQuery(api: ApiClient, orgId: string) {
   return queryOptions({
@@ -130,7 +132,7 @@ export function productionQuery(
   productionId: string,
 ) {
   return queryOptions({
-    ...options,
+    ...detailOptions,
     queryKey: orgQueryKey(orgId, 'production', productionId),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(productionId).success) return null;
@@ -146,13 +148,53 @@ export function productionQuery(
 
 export function eventQuery(api: ApiClient, orgId: string, eventId: string) {
   return queryOptions({
-    ...options,
+    ...detailOptions,
     queryKey: orgQueryKey(orgId, 'event', eventId),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(eventId).success) return null;
       const { data, response } = await api.GET(
         '/api/v1/orgs/{orgId}/events/{eventId}',
         { params: { path: { orgId, eventId } }, signal },
+      );
+      if (response.status === 404) return null;
+      return data ?? failed(response.status);
+    },
+  });
+}
+
+export function attendanceQuery(
+  api: ApiClient,
+  orgId: string,
+  productionId: string,
+) {
+  return queryOptions({
+    ...detailOptions,
+    queryKey: orgQueryKey(orgId, 'attendance', productionId),
+    queryFn: async ({ signal }) => {
+      if (!z.uuid().safeParse(productionId).success) return null;
+      const { data, response } = await api.GET(
+        '/api/v1/orgs/{orgId}/productions/{productionId}/attendance',
+        { params: { path: { orgId, productionId } }, signal },
+      );
+      if (response.status === 404) return null;
+      return data ?? failed(response.status);
+    },
+  });
+}
+
+export function rosterQuery(
+  api: ApiClient,
+  orgId: string,
+  productionId: string,
+) {
+  return queryOptions({
+    ...detailOptions,
+    queryKey: orgQueryKey(orgId, 'roster', productionId),
+    queryFn: async ({ signal }) => {
+      if (!z.uuid().safeParse(productionId).success) return null;
+      const { data, response } = await api.GET(
+        '/api/v1/orgs/{orgId}/productions/{productionId}/roster',
+        { params: { path: { orgId, productionId } }, signal },
       );
       if (response.status === 404) return null;
       return data ?? failed(response.status);

@@ -64,10 +64,10 @@ Both environment roots keep [gcp-runtime](modules/gcp-runtime) at `count = 0`. T
 | --- | --- | --- | --- |
 | `tactus-api` | `tactus-api` | `--import ./apps/api/dist/instrument.js apps/api/dist/main.js` | 0–2 staging, 0–4 production, 80 concurrent, 60 s |
 | `tactus-worker` | `tactus-worker` | `apps/api/dist/worker.js` | Manual, zero instances |
-| `tactus-migrate` | `tactus-migrator` | `apps/api/dist/bin/migrate.js` (reserved for #45) | One task, no retries, 600 s |
+| `tactus-migrate` | `tactus-migrator` | `apps/api/dist/bin/migrate.js` | One task, no retries, 600 s |
 | `tactus-db-bootstrap` | `tactus-db-admin` | `apps/api/dist/bin/db-bootstrap.js` | One task, no retries, 300 s |
 
-The [image](../Dockerfile) retains the workspace paths and includes #50's instrumentation. Use the gated migration program after #45 ships it. The raw database CLI lacks that gate. The API and worker each get one CPU and 512 Mi. API startup and liveness use `GET /api/v1/health` on 8080. Verify that zero worker instances actually stop billing and that the service can suspend. A stopped worker processes neither queued nor periodic jobs.
+The [image](../Dockerfile) retains the workspace paths and includes #50's instrumentation. The [deployment migrator](../apps/api/README.md#deployment-migrations) checks the connected role before migration and RLS and audit coverage afterward. Any failure must stop promotion. The API and worker each get one CPU and 512 Mi. API startup and liveness use `GET /api/v1/health` on 8080. Verify that zero worker instances actually stop billing and that the service can suspend. A stopped worker processes neither queued nor periodic jobs.
 
 **Placeholder rule.** Never give the public hello image application secrets or runtime identities. Its digest, health response, job behavior and suitability for a separate, credential-free smoke test remain unverified. Decide the first deployment sequence with the operator and #45. The proposed credential-bearing resources accept only the environment's own `app@sha256:…` image. Verify its provenance before use. #45 owns later image and service traffic changes. After rollout compare `runtime` outputs (`apiService`, `apiUrl`, `workerPool`, `migrateJob`, `bootstrapJob`) with the deployed resources and review a matching inventory schema update. Never publish a mock URL.
 
@@ -87,8 +87,10 @@ Secret IDs below refer to version `latest` in this environment's Secret Manager.
 | Bootstrap | `DATABASE_URL` from `db-admin-url`. `TACTUS_APP_DATABASE_URL`, `TACTUS_MIGRATOR_DATABASE_URL` and `TACTUS_WORKER_DATABASE_URL` reference the three matching role URLs. |
 | API and worker, `mail_enabled` | `TACTUS_MAIL_PROVIDER=ses`, `TACTUS_MAIL_FROM_DOMAINS` from `mailDomain`, `TACTUS_SES_REGION` from `var.ses_region` (the roots must pass inventory `aws.region` at rollout), `TACTUS_SES_NAME_PREFIX=tactus-<env>`, `TACTUS_SES_ACCESS_KEY_ID` and `TACTUS_SES_SECRET_ACCESS_KEY` from the matching `ses-*` IDs. |
 | API and worker, `sentry_enabled` | `SENTRY_DSN` from `sentry-dsn`. |
+| API and worker, `r2_enabled` | `TACTUS_S3_ENDPOINT=https://<accountId>.r2.cloudflarestorage.com`, `TACTUS_S3_REGION=auto`, `TACTUS_S3_BUCKET_MEDIA=tactus-<env>-media`, `TACTUS_SECRET_STORE=gcp`, `TACTUS_SECRET_REGION=us-east1`. Each gets `TACTUS_S3_ACCESS_KEY_ID` and `TACTUS_S3_SECRET_ACCESS_KEY` from its [own pair](#r2-and-import-credentials). |
+| Worker only, `r2_enabled` | `TACTUS_S3_BUCKET_IMPORTS=tactus-<env>-imports`. |
 
-Mail and Sentry default off. Wait for #155's verified SES identity and send-only key, and #82's DSN respectively. The current [API parser](../apps/api/src/config.ts) requires mail configuration even with the gate off. Resolve that before deploying the API. Never enable external mail as a workaround. A sensitive variable would still persist operator addresses in plans and state. Decide how to deliver `BOOTSTRAP_EMAILS` privately before enabling provisioning. #47, #148 and #45 own future storage, edge and release variables.
+Mail, Sentry and R2 default off. Wait for #155's verified SES identity and send-only key, and #82's DSN respectively. The current [API parser](../apps/api/src/config.ts) requires mail configuration even with the gate off. Resolve that before deploying the API. Never enable external mail as a workaround. A sensitive variable would still persist operator addresses in plans and state. Decide how to deliver `BOOTSTRAP_EMAILS` privately before enabling provisioning. #148 and #45 own future edge and release variables.
 
 ### Rotating credentials
 
@@ -102,6 +104,34 @@ Coordinate a maintenance window for role rotation. Drain callers, update the mat
 - Use synthetic data only. Record the paired apply and an empty second plan, plus connectivity, role isolation, suspend and wake-up tests with idle pools, health checks and scheduled jobs. Keep credentials, SQL and tenant values out of evidence.
 - Before #83, demonstrate restricted emergency access, audited approval and revocation and provider alerts (#125). Test synthetic canaries against provider and server logs for credentials, parameters, statements and failed row values. Provider coverage and retention remain unverified.
 - Prove locked nightly dump retention and a successful isolated restore including per-tenant counts (#48). Record available PITR and test within its window if supported. Resolve control gaps with the operator before importing real data.
+
+## R2 and import credentials
+
+The [R2 module](modules/r2) is for offline review only (#47). No root calls it. Both `gcp-env.r2_secret_containers` and `gcp-runtime.r2_enabled` default to false. The [container tests](modules/gcp-env/tests/iam.tftest.hcl) plan four empty secrets with one `us-east1` replica and labels `tactus-env=<env>` and `tactus-purpose=r2`. All existing grants stay unchanged. No R2 token, secret version, new IAM role or deployment workflow is configured.
+
+For each of `staging` and `production`, the [mock plans](modules/r2/tests/contract.tftest.hcl) cover private `tactus-<env>-imports` (fetched sources and previews) and `tactus-<env>-media` (member files). Cloudflare 5.28.1 spells the ENAM location hint `enam`. It applies at first creation and does not guarantee placement. Verify the actual locations before use. Disable `r2.dev` on both. Keep custom domains and CORS absent. Abort incomplete multipart uploads after seven days. Tenant purge owns deletion of completed objects. Both production buckets have `prevent_destroy`.
+
+### Proposed access for operator review
+
+Keep the account-wide infrastructure tokens separate from the zone and Workers tokens (#151). Only `infra-plan` should receive the read-only `CLOUDFLARE_R2_TOKEN`. Only `infra-staging` and `infra-production` should receive the account-wide Workers R2 Storage Edit token under that name. Review the risk to unrelated buckets in the shared account, including production access from staging. The current deployment template has no R2 token path.
+
+After approval the operator mints two application tokens per environment by hand (#153). Select **Object Read & Write** for only the listed buckets. R2 application tokens are bucket-scoped. Never use an account-wide token for an application.
+
+| Token | Buckets in this environment | Secret Manager IDs for the key pair | Proposed sole reader |
+| --- | --- | --- | --- |
+| `tactus-<env>-api` | `tactus-<env>-media` | `r2-api-access-key-id`, `r2-api-secret-access-key` | `tactus-api` |
+| `tactus-<env>-worker` | `tactus-<env>-media`, `tactus-<env>-imports` | `r2-worker-access-key-id`, `r2-worker-secret-access-key` | `tactus-worker` |
+
+Import credentials are separate from those R2 key pairs. The proposed worker `roles/secretmanager.secretAccessor` and API `tactusImportSecretWriter` grants both require the exact condition `resource.name.startsWith("projects/<projectNumber>/secrets/tactus-import-")` using that project's number. Limit the writer to `secretmanager.versions.add`, `secretmanager.secrets.get` and `secretmanager.secrets.delete`. The API must never read credential values. The worker must never create or delete them.
+
+**Decision outstanding.** Verify whether Google evaluates `secretmanager.secrets.create` against the new secret name. The proposed API `tactusSecretCreator` contains only this permission. Apply the same condition if supported. If creation requires project-wide access, stop for explicit operator review. No create grant or policy exception is included here.
+
+### Future provisioning and rotation
+
+1. Obtain approval for provider bindings, token handling and IAM. Review both environment roots and locks, mock bindings, source policy and golden IAM lists together. Use inventory `cloudflare.accountId` for the R2 `account_id` and runtime `r2_account_id`. Keep runtime off while preparing buckets and empty containers. Verify bucket names, privacy and lifecycle settings, and require a second empty plan.
+2. Confirm the target project and each token's bucket scopes. Transfer the access key ID and secret access key directly to their respective containers via the [secure version procedure](#service-accounts-and-secrets). Keep values out of plans, logs, files and CLI arguments.
+3. Verify the [Secret Manager client and writer/reader wiring](../packages/secrets/README.md) before enabling runtime. Test with synthetic data under each approved identity. Verify access to each service's own key pair and denial on the other pair and `db-migrator-url`. Prove API create, add-version and delete with read denied, worker read with create and delete denied, and denial outside the import prefix. Verify the API cannot access imports and neither application token can access the other environment. Remove temporary access and record only outcomes in the rollout PR.
+4. For rotation, mint a replacement with identical scopes. Drain affected consumers to avoid mixing `latest` versions. Update both halves together, restart all affected revisions, verify access and then revoke the old token and retire both obsolete versions. On failure keep consumers stopped until a matching pair is restored. Rotate infrastructure tokens separately in their own GitHub Environments and check that Plan stays read-only.
 
 ## SES
 
@@ -201,7 +231,7 @@ All six environments are restricted to `main`. WIF checks numeric repository and
 | production | Application deployment after approval, with a separate Workers token. |
 | preview | Reserved for previews. No additional secrets here. |
 
-Scope both infrastructure zone tokens to `jointactus.com` only (#151). #47 adds an account-scoped `CLOUDFLARE_R2_TOKEN` with read in Plan and administration in the two Apply environments. Keep the Workers and R2 capabilities separate.
+Scope both infrastructure zone tokens to `jointactus.com` only (#151). Review [R2 token handling](#r2-and-import-credentials) separately before any activation.
 
 ### Proposed deployment workflow (inactive)
 
