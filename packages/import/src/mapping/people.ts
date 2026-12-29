@@ -163,7 +163,34 @@ export interface PeopleResult {
   auditions: MondayBoard[];
 }
 
-function profile({ accounts, roster, cluster }: MappedPerson): ProfileFields {
+/** The only dated contacts from these providers are auditions. Compare them
+ * with this person's approved roster seasons after resolving season edits.
+ * Keep the elected identity and its source order intact for all other uses. */
+function reviewedContact({
+  cluster,
+  roster,
+  bySeason,
+}: MappedPerson): IdentityCluster {
+  const latest = roster.at(-1);
+  if (!latest) return cluster;
+  let end = '';
+  if (cluster.datedContacts) {
+    for (const season of bySeason.keys())
+      if (season.endsOn > end) end = season.endsOn;
+  }
+  const later = cluster.datedContacts?.filter(({ date }) => date > end);
+  const contactName = later?.[0]?.displayName ?? latest.name;
+  if (!later?.length) {
+    return contactName === (cluster.contactName ?? cluster.displayName)
+      ? cluster
+      : { ...cluster, contactName };
+  }
+  const emails = new Set(later.flatMap((contact) => contact.emails));
+  for (const email of cluster.emails) emails.add(email);
+  return { ...cluster, contactName, emails: [...emails] };
+}
+
+function profile({ accounts, cluster }: MappedPerson): ProfileFields {
   const [account] = accounts;
   const email = cluster.emails[0];
   const fields = account
@@ -183,9 +210,7 @@ function profile({ accounts, roster, cluster }: MappedPerson): ProfileFields {
           },
         }),
       }
-    : splitName(
-        roster.at(-1)?.name ?? cluster.contactName ?? cluster.displayName,
-      );
+    : splitName(cluster.contactName ?? cluster.displayName);
   const parsed = ProfileFields.safeParse({
     ...fields,
     ...(email && { email }),
@@ -262,6 +287,7 @@ export const peopleStage = defineStage({
       mapped.bySeason = Map.groupBy(mapped.roster, (row) =>
         required(calendar.boardSeasons.get(row.boardId)),
       );
+      mapped.cluster = reviewedContact(mapped);
       const {
         primaryKey,
         keys,

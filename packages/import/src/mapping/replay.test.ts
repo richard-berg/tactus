@@ -3,6 +3,7 @@ import {
   ChoirGeniusRecords,
   MondayRecords,
   type ChoirGeniusAccount,
+  type MondayAuditionItem,
   type MondayBoard,
   type MondayRosterItem,
 } from '@tactus/domain';
@@ -16,6 +17,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { expect } from 'vitest';
+import type { MappingResult } from '../framework/index.ts';
 import { required } from './people.ts';
 import { peopleFixture } from './testing.ts';
 
@@ -63,10 +65,16 @@ async function accounts(f: Fixture, values: ChoirGeniusAccount[]) {
   await cg.close();
 }
 
-async function monday(f: Fixture, rows: MondayRosterItem[], boards = [board]) {
+async function monday(
+  f: Fixture,
+  rows: MondayRosterItem[],
+  boards = [board],
+  auditions: MondayAuditionItem[] = [],
+) {
   const source = f.snapshot.writer(f.mondayId, MondayRecords);
   for (const value of boards) await source.write('monday.board', value);
   for (const row of rows) await source.write('monday.roster_item', row);
+  for (const row of auditions) await source.write('monday.audition_item', row);
   await source.close();
 }
 
@@ -983,5 +991,140 @@ dbTest(
     expect(counts.entities['group_membership']?.created).toBe(3);
     expect(counts.entities['section_assignment']?.created).toBe(1);
     expect((await f.map('job.import.commit')).writes).toEqual(approved.writes);
+  },
+);
+
+dbTest(
+  'an audition after the reviewed roster end changes Monday contact fields without moving the person or overriding CG names',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    const auditionBoard = {
+      boardId: '2',
+      name: 'Auditions',
+      role: 'auditions',
+      state: 'active',
+      groups: [],
+      statusColumns: [],
+      cycles: [],
+    } satisfies MondayBoard;
+    const singers = [
+      ['Lin', { auditionDate: '2026-09-10' }],
+      ['Pat', { auditionDate: '2024-08-31' }],
+      ['Sam', {}],
+      ['Jo', { inquiryDate: '2026-09-10' }],
+    ] as const;
+    const rows = singers.map(([name], index) => ({
+      ...roster,
+      itemId: String(index + 1) + '0',
+      name: name + ' Example',
+      email: name.toLowerCase() + '.prior@example.test',
+    }));
+    const auditions = singers.map(([name, dates], index) => ({
+      boardId: auditionBoard.boardId,
+      itemId: String(index + 1) + '1',
+      name: name + ' EXAMPLE',
+      email: name.toLowerCase() + '.current@example.test',
+      groupId: 'synthetic',
+      groupTitle: 'Auditions',
+      ...dates,
+    }));
+    async function snapshot() {
+      await accounts(f, [
+        {
+          ...account,
+          accountId: '50',
+          displayName: 'Chris Profile',
+          emails: ['jo.prior@example.test'],
+          labels: [],
+        },
+      ]);
+      await monday(f, rows, [board, auditionBoard], auditions);
+    }
+    function person(plan: MappingResult, id: string) {
+      return required(
+        plan.writes.find(
+          (w) => w.op === 'org_person.upsert' && w.key?.id === id,
+        ),
+      );
+    }
+    await snapshot();
+    await f.map();
+    const links = (await f.items()).filter((i) => i.kind === 'identity.link');
+    expect(links).toHaveLength(4);
+    for (const link of links) {
+      expect(link).toMatchObject({
+        status: 'pending',
+        defaultValue: 'different',
+        proposal: { reason: 'name_email_mismatch' },
+      });
+    }
+    await f.review();
+    await f.save(links.map((i) => ({ reviewItemId: i.id, value: 'same' })));
+    const approved = await f.map();
+    expect(person(approved, '10')).toMatchObject({
+      aliases: [{ id: '11' }],
+      input: {
+        givenName: 'Lin',
+        familyName: 'EXAMPLE',
+        email: 'lin.current@example.test',
+      },
+    });
+    for (const [id, name] of [
+      ['20', 'Pat'],
+      ['30', 'Sam'],
+    ] as const) {
+      expect(person(approved, id).input).toMatchObject({
+        givenName: name,
+        familyName: 'Example',
+        email: name.toLowerCase() + '.prior@example.test',
+      });
+    }
+    expect(person(approved, '50').input).toMatchObject({
+      givenName: 'Chris',
+      familyName: 'Profile',
+      email: 'jo.current@example.test',
+    });
+    // The inclusive end can move across the audition, without re-asking
+    // the identity question or changing its elected key.
+    const season = await item(f, 'structure.season');
+    async function moveEnd(endsOn: string) {
+      await f.review();
+      await f.save([
+        {
+          reviewItemId: season.id,
+          value: {
+            name: '2023-24',
+            startsOn: '2023-09-01',
+            endsOn,
+          },
+        },
+      ]);
+      return f.map();
+    }
+    const tied = await moveEnd('2026-09-10');
+    expect(person(tied, '10').input).toEqual({
+      givenName: 'Lin',
+      familyName: 'Example',
+      email: 'lin.prior@example.test',
+    });
+    const after = await moveEnd('2026-09-09');
+    expect(after.counts.reviews['identity.link']?.decided).toBe(4);
+    expect(person(after, '10')).toEqual(person(approved, '10'));
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(after);
+    expect((await f.map('job.import.commit')).writes).toEqual(after.writes);
+    await f.nextRun(counts);
+    await snapshot();
+    const replay = await f.map();
+    expect(person(replay, '10')).toEqual(person(approved, '10'));
+    expect(
+      (await f.items())
+        .filter((i) => i.kind === 'people.emails')
+        .map((i) => i.proposal),
+    ).toContainEqual({
+      displayName: 'Lin Example',
+      emails: ['lin.current@example.test', 'lin.prior@example.test'],
+    });
   },
 );
