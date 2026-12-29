@@ -370,6 +370,7 @@ function Editor({ ensembleId }: { ensembleId: string }) {
           <label className="font-medium sm:col-span-2">
             <FormattedMessage {...m.guidance} />
             <textarea
+              data-i18n-exempt
               value={step.guidance}
               rows={2}
               maxLength={2000}

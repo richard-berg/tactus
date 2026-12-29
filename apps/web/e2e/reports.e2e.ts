@@ -337,6 +337,15 @@ test('report and policy pages localize and reflow', async ({ page }) => {
     await page.goto(pseudoUrl(path));
     await expect(page.locator('html')).toHaveAttribute('lang', 'en-XA');
     await expect(page.locator(ready).first()).toBeAttached();
+    if (path === policy) {
+      // Check a seeded ladder even when the save test hasn't run.
+      await page.locator('main select').first().selectOption(POLICY_ENSEMBLE);
+      const guidance = page.locator('main textarea');
+      const { steps } = ATTENDANCE_POLICY_PRESETS.cantori;
+      await expect(guidance).toHaveCount(steps.length);
+      for (const [index, step] of steps.entries())
+        await expect(guidance.nth(index)).toHaveValue(step.guidance);
+    }
     await expectNoUnlocalizedText(page);
     await expectNoHorizontalScroll(page);
   }
