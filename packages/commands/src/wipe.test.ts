@@ -436,3 +436,33 @@ test('platform commands cannot opt into wipe isolation', () => {
     'wipe isolation requires an org command',
   );
 });
+
+dbTest(
+  'a wipe preserves the allowlist and removes captured mail and its audit history',
+  async ({ freshDb }) => {
+    const { migrator, pool } = await start(freshDb);
+    await asTenant(migrator, ORG_A, async () => {
+      await migrator.query(
+        "insert into mail_allowlist_entry (org_id,id,address,created_at) values ($1,$2,'op@test.example',public.tactus_now())",
+        [ORG_A, id],
+      );
+      await migrator.query(
+        `insert into captured_mail (org_id,id,origin,reason,intended_recipients,from_header,reply_to,subject,text_body,headers,captured_at)
+      values ($1,$2,'report','not_allowlisted','{member@test.example}','op@test.example','{}','Report','Text','{}',public.tactus_now())`,
+        [ORG_A, id],
+      );
+    });
+    const result = await runCommand(pool, ctx, wipe(), {});
+    expect(result.deleted['captured_mail']).toBe(1);
+    await asTenant(migrator, ORG_A, async () => {
+      const { rows } = await migrator.query(
+        `select
+      (select count(*)::int from mail_allowlist_entry where org_id=$1) as entries,
+      (select count(*)::int from captured_mail where org_id=$1) as captures,
+      (select count(*)::int from audit_log where org_id=$1 and table_name='captured_mail') as history`,
+        [ORG_A],
+      );
+      expect(rows).toEqual([{ entries: 1, captures: 0, history: 0 }]);
+    });
+  },
+);

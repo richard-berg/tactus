@@ -545,6 +545,15 @@ importers:
       '@tactus/clock':
         specifier: workspace:*
         version: link:../clock
+      '@tactus/commands':
+        specifier: workspace:*
+        version: link:../commands
+      '@tactus/db':
+        specifier: workspace:*
+        version: link:../db
+      '@tactus/domain':
+        specifier: workspace:*
+        version: link:../domain
       '@tactus/http-guard':
         specifier: workspace:*
         version: link:../http-guard
@@ -554,6 +563,9 @@ importers:
       aws4fetch:
         specifier: ^1.0.20
         version: 1.0.20
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.10)(pg@8.23.1)
       nodemailer:
         specifier: ~10.6.7
         version: 10.6.8
@@ -561,6 +573,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@tactus/test-db':
+        specifier: workspace:*
+        version: link:../test-db
       postal-mime:
         specifier: ~4.2.1
         version: 4.2.1
@@ -647,6 +662,9 @@ importers:
       '@tactus/domain':
         specifier: workspace:*
         version: link:../domain
+      '@tactus/mail':
+        specifier: workspace:*
+        version: link:../mail
       '@tactus/observability':
         specifier: workspace:*
         version: link:../observability

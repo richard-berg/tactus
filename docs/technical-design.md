@@ -290,7 +290,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **SES adapter (interview, 2026-11-01, #66):** it signs requests with `aws4fetch` and builds raw MIME itself. It authenticates with a static IAM key limited to `ses:SendEmail`, read from Secret Manager. SES tenants and configuration sets are named by convention and created by OpenTofu (ADR-019). Revisit both before self-serve signup.
   - **SES infrastructure (interview, 2026-11-01):** OpenTofu manages the domain identity, DKIM, SPF, and DMARC on the mail subdomain, the per-org tenants and configuration sets, and the event destinations. Real sending in staging and production depends on it; the adapter's code doesn't.
   - **Mail package (2026-11, #66):** see [`packages/mail/README.md`](../packages/mail/README.md).
-    - `@tactus/mail` holds the interface and both transports, and only transports: the evaluation allowlist and captured mail are #60's. Every message says whether it's sent for an org or for the platform.
+    - **2026-11, #60.** `MailProvider` is a plain transport. The composition root wraps it in the evaluation gate for org mail and `platformOnly()` for platform mail.
     - One raw MIME builder (nodemailer's `MailComposer`) serves both transports.
     - Tenants and configuration sets are named `<prefix>-org-<orgId>` and `<prefix>-org-<orgId>-tx`, and `<prefix>-platform-tx` for platform mail, and OpenTofu creates them (ADR-019). `sesNames()` is the one definition.
     - SES requests are signed with `aws4fetch` and sent through the guarded HTTP client (ADR-021), though an operator-configured endpoint doesn't require it.
@@ -872,6 +872,16 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - Only an `evaluation` org can be wiped and re-imported.
   - **Mail allowlist:** while an org is in `evaluation`, outbound mail goes only to allowlisted addresses. Everything else is captured in an in-app outbox. The operator tests real sending from personal subdomains (ADR-012).
     - **Interview (2026-11-01):** the allowlist is a tenant table that org admins manage, capped at 50 addresses; revisit the cap before public signup. The outbox viewer shows a captured message's text part plus its HTML source, escaped; it never renders the HTML.
+    - **Built (2026-11, #60).** Org admins manage up to 50 addresses per org in `mail_allowlist_entry`. Revisit the cap before public signup. `OrgMailer` verifies the tenant, locks the lifecycle row against go-live and partitions the distinct normalized To, Cc and Bcc addresses.
+
+      | Case, in priority order | Send | Capture |
+      |---|---|---|
+      | Replay | None | Everyone with reason `replay` |
+      | Live | Everyone | None |
+      | Evaluation | Allowlisted | Everyone else with reason `not_allowlisted` |
+      | Unknown status | None | Everyone with reason `not_allowlisted` |
+
+      The command inserts one `captured_mail` row before sending. A provider error rolls back the capture. A non-null idempotency key identifies the same capture on retries within the org. The outbox ignores time travel so replay output appears immediately. Wipes preserve the allowlist and purge captures and their audit records. Platform mail is exempt and `platformOnly()` refuses org messages.
   - Native betas use a separate throwaway org seeded from an import.
 - **Fixtures (2026-12-27, #42).** Use a [catalog of fictional organizations](../packages/synthetic/README.md#fictional-organizations) across tests, previews, local development, load exercises, public demos and connector round trips. Select for contrasting operations, such as a quartet, a second ensemble, event cover or a large attendance grid. Verify those scenarios and the shared invariants. This supersedes the calibration decision. No real choir statistics, published reference sheet, measurement job or statistical fidelity gate is required.
   - **Seeding (interview, 2026-11-01):** the generator lives in `packages/synthetic` and seeds through the command layer, as the `system` actor, so domain events are emitted. Each connector renders its own source format from a generated org, for a round-trip test.
@@ -963,8 +973,9 @@ This covers everything except list mail, which follows ADR-023's per-list delive
 - **Pipeline:**
   1. Domain events (ADR-022) and the scheduled rule runs feed a **notification planner** job.
   2. The planner resolves recipients, preferences, urgency, quiet hours, and leave. Then, in one transaction, it writes one Notification per recipient and enqueues one delivery job per channel.
-  3. Delivery jobs send push (Expo), email (`MailProvider`), or add the notification to the digest.
+  3. Delivery jobs send push (Expo), email (`OrgMailer`), or add the notification to the digest.
   - **Evaluation orgs** send email only to allowlisted addresses and capture the rest as CapturedMail (ADR-024). Time-travel replays render with the pretend instant.
+  - **2026-11, #60.** The #68 delivery job uses the NotificationDelivery ID as the idempotency key and records `captured` from `OrgMailOutcome` for a captured recipient.
   - Push payloads and email bodies never carry `sensitive` values.
 
 ## ADR-027 Production ops (accepted 2026-10-11)

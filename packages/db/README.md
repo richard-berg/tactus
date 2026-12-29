@@ -434,6 +434,10 @@ It also reports a missing `btree_gist`, and a `tactus_fact_guard()` that's `SECU
 
 To prove invariants 3 and 42 for a new fact table, call `describeNoOverlap()` from [`@tactus/test-db`](../test-db).
 
+## Evaluation mail
+
+The tenant tables `mail_allowlist_entry` and `captured_mail` have forced RLS and audit triggers. The allowlist has a unique normalized address per org. A capture stores one message and its distinct blocked recipients. A non-null idempotency key is unique per org. Wipes preserve the allowlist and purge the outbox and its history.
+
 ## People and orgs
 
 The global `rate_limit_bucket` table holds a unique personal key (policy name plus HMAC), a `numeric(12,4)` token balance and a wall-clock `updated_at`. Its audit triggers record the pseudonymous key. The limiter never sends an email or IP address to Postgres.

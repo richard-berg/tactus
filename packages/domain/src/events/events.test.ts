@@ -389,6 +389,8 @@ describe('the product event union', () => {
         added: [ID],
         removed: [],
       },
+      'mail_allowlist_entry.added': { entryId: ID },
+      'mail_allowlist_entry.removed': { entryId: ID },
     };
     expect(types).toEqual(Object.keys(examples));
     for (const [type, payload] of Object.entries(examples)) {

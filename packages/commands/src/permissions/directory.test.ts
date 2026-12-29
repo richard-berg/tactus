@@ -69,6 +69,8 @@ const affected = (orgPersonId: string) => ({
 // Each sequence runs against one fresh org. Input IDs remain valid before
 // and after preceding operations, including when the whole sequence is denied.
 const admin = {
+  'mail_allowlist.add_entry': { address: 'op@test.example' },
+  'mail_allowlist.remove_entry': { entryId: lin },
   'org.update': { name: 'New name' },
   'org_settings.update': { rsvpVirtualEnabled: true },
   'policy_binding.set': {
@@ -268,6 +270,8 @@ for (const role of [
           (role === 'membership_coordinator' && Object.hasOwn(admin, type))
         ) {
           await expect(result, type).rejects.toBeInstanceOf(CommandForbidden);
+        } else if (type === 'mail_allowlist.remove_entry') {
+          await expect(result).rejects.toBeInstanceOf(CommandNotFound);
         } else if (type === 'org.go_live') {
           // Keep the production gates intact. The gated error proves the
           // registered command admitted this actor before checking readiness.

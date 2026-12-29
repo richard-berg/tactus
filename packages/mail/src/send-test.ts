@@ -1,4 +1,5 @@
 // The operator's real-send check (#77, #155): one plain-text platform message.
+import { platformOnly } from './evaluation/index.ts';
 import { parseArgs } from 'node:util';
 import { parseMailConfig } from './config.ts';
 import { createMailProvider } from './create.ts';
@@ -25,7 +26,7 @@ export async function sendTest(
   const config = parseMailConfig(env);
   const provider = createMailProvider(config, deps);
   try {
-    const result = await provider.send({
+    const result = await platformOnly(provider).send({
       origin: { kind: 'platform', purpose: 'auth' },
       stream: 'transactional',
       from: {

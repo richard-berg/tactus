@@ -1,6 +1,7 @@
 // The ordered pipelines (README, "Extending the pipelines").
 import { PARTICIPATION_STEPS } from './seed/participation.ts';
 import { SEED_STEPS as seedSteps, type SeedStep } from './seed/steps.ts';
+import { evaluationStage } from './stages/evaluation.ts';
 import { accessStage } from './stages/access.ts';
 import { attendanceStage } from './stages/attendance.ts';
 import { auditionsStage } from './stages/auditions.ts';
@@ -18,6 +19,7 @@ import { structureStage } from './stages/structure.ts';
 
 export const GENERATION_STAGES: readonly GenerationStage[] = [
   orgStage,
+  evaluationStage,
   structureStage,
   peopleStage,
   historyStage,

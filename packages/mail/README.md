@@ -2,14 +2,14 @@
 
 The one interface for sending email, with SES and SMTP transports and a recording double ([ADR-012](../../docs/technical-design.md#adr-012-email-amazon-ses-with-per-tenant-isolation-from-day-1)). Server-only. Callers never touch a vendor SDK.
 
-It only transports. The evaluation allowlist and captured mail are #60's, a gate in front of these providers. Templates are #67's, and jobs and retries #68's.
+Templates are #67's, and delivery jobs and retries are #68's.
 
 ## Usage
 
-The composition root reads the configuration once and builds the provider:
+The composition root configures the transport once and gives each caller its wrapper.
 
 ```ts
-import { createMailProvider, parseMailConfig } from '@tactus/mail';
+import { createMailProvider, createOrgMailer, parseMailConfig, platformOnly } from '@tactus/mail';
 
 const mail = createMailProvider(parseMailConfig(process.env), {
   clock, // the composition root's, never a request's time-travel clock
@@ -17,10 +17,17 @@ const mail = createMailProvider(parseMailConfig(process.env), {
   fetch: (request) => guardedClient.fetch(request), // @tactus/http-guard
 });
 
-const { providerMessageId, messageId } = await mail.send({
+const authMail = platformOnly(mail);
+const orgMail = createOrgMailer({ provider: mail, logger });
+
+// Inside the delivery command
+const outcome = await orgMail.send(tx, {
+  orgId, origin: 'notification', originId: notificationId,
+  idempotencyKey: deliveryId, replay: null,
+}, {
   origin: { kind: 'org', orgId },
   stream: 'transactional',
-  from: { address: 'notify@choir.jointactus.com', name: 'Choir via Tactus' },
+  from: { address: 'notify@choir.example.test', name: 'Choir via Tactus' },
   to: [{ address: 'member@example.test' }],
   subject: 'Rehearsal moved',
   text: 'The rehearsal is at seven.',
@@ -29,6 +36,16 @@ mail.close?.(); // SMTP holds pooled connections
 ```
 
 The guarded client needs a timeout, which is the only one SES sends have.
+
+## Evaluation gate
+
+Pass `OrgMailer` to org senders and only the `platformOnly()` wrapper to authentication. The gate checks the message origin, command tenant and transaction clock, then reads the org status under a shared lock. A concurrent go-live waits for the command.
+
+The gate trims and lowercases addresses for exact matches, preserving plus tags. It de-duplicates across To, Cc and Bcc in that order. Evaluation orgs send only to their allowlist. Live orgs send to everyone. Unknown statuses and replays capture everyone. Filtered messages may contain only Cc or Bcc recipients. A blind copy stays blind.
+
+The result contains `sentTo`, `capturedTo`, `capturedMailId` and the transport result `send`. Pass `replay: { asOf }` for a replay and use a stable opaque delivery ID for retries. The gate stores the captured subset before sending. Let errors abort the command so the capture rolls back. A repeated key reuses the capture ID within that org. The key does not deduplicate transport sends.
+
+Org admins can inspect the current outbox even when viewing a past instant. Treat captured addresses, headers and bodies as personal data. Show HTML only as escaped source. Never put sensitive fields in a message.
 
 ## Messages
 

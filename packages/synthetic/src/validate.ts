@@ -70,6 +70,8 @@ const REFERENCES: Readonly<Record<string, string>> = {
 /** Columns that record when something happened, so can't be after "now". */
 const RECORDED = [
   'wentLiveAt',
+  'createdAt',
+  'capturedAt',
   'scheduleChangedAt',
   'retiredAt',
   'recordedAt',

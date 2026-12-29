@@ -34,15 +34,26 @@ const tag = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 const header = z.exactOptional(oneLine);
 
-export const OutboundMailSchema = z
+// Strip surrounding spaces before email validation. Never trim CR, LF, or other controls.
+const recipient = address.extend({
+  address: z
+    .string()
+    .max(254)
+    .transform((value) => value.replace(/^ +| +$/g, ''))
+    .pipe(address.shape.address),
+});
+
+// Filtering may leave only Cc or Bcc. The transport still requires a nonempty envelope.
+export const FILTERED_ENVELOPE = Symbol('filtered envelope');
+export const EnvelopeSchema = z
   .strictObject({
     origin: MailOriginSchema,
     stream: z.literal('transactional'),
     from: address,
     replyTo: z.exactOptional(z.array(address).max(5)),
-    to: z.array(address).min(1).max(MAX_RECIPIENTS),
-    cc: z.exactOptional(z.array(address)),
-    bcc: z.exactOptional(z.array(address)),
+    to: z.array(recipient).max(MAX_RECIPIENTS),
+    cc: z.exactOptional(z.array(recipient)),
+    bcc: z.exactOptional(z.array(recipient)),
     subject: literal.max(998),
     text: z.string().min(1),
     html: z.exactOptional(z.string()),
@@ -59,6 +70,7 @@ export const OutboundMailSchema = z
       z.record(tag, tag).refine((tags) => Object.keys(tags).length <= 10),
     ),
   })
+  .refine((mail) => mail.to.length || mail.cc?.length || mail.bcc?.length)
   .refine(
     (mail) =>
       mail.to.length + (mail.cc?.length ?? 0) + (mail.bcc?.length ?? 0) <=
@@ -69,3 +81,7 @@ export const OutboundMailSchema = z
       Buffer.byteLength(mail.text) + Buffer.byteLength(mail.html ?? '') <=
       MAX_BODY_BYTES,
   );
+
+export const OutboundMailSchema = EnvelopeSchema.safeExtend({
+  to: z.array(recipient).min(1).max(MAX_RECIPIENTS),
+});

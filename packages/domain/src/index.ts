@@ -5,6 +5,7 @@ export * from './audience/index.ts';
 export * from './auditions.ts';
 export * from './custom-fields.ts';
 export { addDecimals, compareDecimals } from './decimal.ts';
+export * from './evaluation.ts';
 export * from './events/index.ts';
 export * from './import.ts';
 export * from './import-choirgenius.ts';

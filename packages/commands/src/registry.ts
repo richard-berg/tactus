@@ -5,6 +5,7 @@ import { attendanceCommands } from './attendance/index.ts';
 import { audienceCommands } from './audience/index.ts';
 import { auditionCommands } from './auditions/index.ts';
 import { customFieldCommands } from './custom-fields/index.ts';
+import { evaluationCommands } from './evaluation/index.ts';
 import { importCommands } from './import/index.ts';
 import { leaveCommands } from './leave/index.ts';
 import { peopleCommands } from './people/index.ts';
@@ -22,6 +23,7 @@ export const commands: readonly CommandDefinition[] = [
   ...(taxonomyCommands as readonly CommandDefinition[]),
   ...(attendanceCommands as readonly CommandDefinition[]),
   ...rateLimitCommands,
+  ...evaluationCommands,
   ...(rosterCommands as readonly CommandDefinition[]),
   ...(auditionCommands as readonly CommandDefinition[]),
   ...importCommands,

@@ -114,6 +114,8 @@ export function generateOrg(options: GenerateOrgOptions): SyntheticOrg {
       positionHolder: [],
       auditionStageDef: [],
       audition: [],
+      mailAllowlistEntry: [],
+      capturedMail: [],
     },
     handles,
     memberships: [],

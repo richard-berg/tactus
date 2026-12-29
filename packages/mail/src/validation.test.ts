@@ -68,6 +68,7 @@ const BAD: [string, Partial<OutboundMail> | Record<string, unknown>][] = [
     },
   ],
   ['no to', { to: [] }],
+  ['no initial to even with bcc', { to: [], bcc: people(1) }],
   ['51 recipients in to', { to: people(51) }],
   [
     '51 recipients across to, cc, and bcc',

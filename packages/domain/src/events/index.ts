@@ -1,3 +1,4 @@
+import { evaluationEvents } from './evaluation.ts';
 import { z } from 'zod';
 import { importEvents } from './import.ts';
 import { audienceEvents } from './audience.ts';
@@ -24,6 +25,7 @@ export * from './audience.ts';
 export * from './auditions.ts';
 export * from './custom-fields.ts';
 export * from './define.ts';
+export * from './evaluation.ts';
 export * from './import.ts';
 export * from './leave.ts';
 export { assertPayloadShape, directoryText } from './payload.ts';
@@ -50,6 +52,7 @@ const definitions = [
   ...importEvents,
   ...leaveEvents,
   ...audienceEvents,
+  ...evaluationEvents,
 ] as const satisfies readonly EventDefinition[];
 
 export const eventDefinitions: readonly EventDefinition[] = definitions;

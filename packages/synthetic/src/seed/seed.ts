@@ -150,6 +150,14 @@ async function readRows(
     positionHolder,
     auditionStageDef,
     audition,
+    mailAllowlistEntry: await db
+      .select()
+      .from(schema.mailAllowlistEntry)
+      .where(eq(schema.mailAllowlistEntry.orgId, orgId)),
+    capturedMail: await db
+      .select()
+      .from(schema.capturedMail)
+      .where(eq(schema.capturedMail.orgId, orgId)),
   };
 }
 

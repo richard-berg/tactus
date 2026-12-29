@@ -31,6 +31,8 @@ export const SYNTHETIC_TABLE_KEYS = [
   'positionHolder',
   'auditionStageDef',
   'audition',
+  'mailAllowlistEntry',
+  'capturedMail',
 ] as const;
 export type SyntheticTableKey = (typeof SYNTHETIC_TABLE_KEYS)[number];
 

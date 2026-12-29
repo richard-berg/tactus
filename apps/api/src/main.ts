@@ -4,7 +4,7 @@ import * as Sentry from '@sentry/node';
 import { SystemClock, type Clock } from '@tactus/clock';
 import { checkRolePosture, schema, sensitiveColumns } from '@tactus/db';
 import { createGuardedClient } from '@tactus/http-guard';
-import { createMailProvider } from '@tactus/mail';
+import { createMailProvider, platformOnly } from '@tactus/mail';
 import { redactionPolicy, type Logger } from '@tactus/observability';
 import { createSentryReporter } from '@tactus/observability/sentry';
 import { Pool } from 'pg';
@@ -84,7 +84,7 @@ export async function startApi(
       clock,
       logger,
       pool,
-      mail,
+      mail: platformOnly(mail),
       appOrigin: config.appOrigin,
       auth: config.auth,
       ...(Sentry.isInitialized()

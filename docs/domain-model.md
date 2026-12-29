@@ -78,7 +78,7 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 |---|---|---|---|
 | **Person** | Global | Login identity (Better Auth tables), shared core profile: name parts, pronouns, photo, email(s), phone, address, birthday, bio; display time zone (defaults to the device's); UI locale (nullable; overrides the org's); calendar preference "hide events I declined" | Removed when the account is deleted. |
 | **Org** | Global row; tenant root | slug, name, `home_region`, time zone, locale, **`status`** (`evaluation` / `live`) | `status` only moves from `evaluation` to `live` (ADR-024). Holds platform metadata, routing, and lifecycle only (interview, 2026-11-01). |
-| **OrgSettings** | Org; one row per org | Partial/Virtual RSVP enabled, leave approval required, leave attendance value, absence rounding (`none` / `floor`), help position (where members' "Get help" goes) | **Interview (2026-11-01):** org-controlled settings are a tenant table, not part of the global Org row, so they can reference tenant rows and keep their history in the org's own audit log. The mail allowlist is its own table (§10). |
+| **OrgSettings** | Org; one row per org | Partial/Virtual RSVP enabled, leave approval required, leave attendance value, absence rounding (`none` / `floor`), help position (where members' "Get help" goes) | **Interview (2026-11-01):** org-controlled settings are a tenant table, not part of the global Org row, so they can reference tenant rows and keep their history in the org's own audit log. MailAllowlistEntry stores each address in the tenant (§10). |
 | **PersonOrgLink** | Global | person, org, OrgPerson | **Interview (2026-11-01):** a mirror of every linked OrgPerson, written only by a trigger on OrgPerson. It finds a person's orgs (the org list, account deletion) without reading other tenants' rows. |
 | **PlatformOperator** | Global | person, granted at | **Interview (2026-11-01):** who may act as the platform operator (ADR-029). Only the migrator writes it. |
 | **PolicyBinding** | Org | policy (`login_access`, `directory_listing`, `attendance_tracked`, `dues_payable`, …) → audience | Replaces any built-in member/alum/guest status. |
@@ -99,7 +99,7 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 **Built (2026-11, #30):** the tables are `person`, `org`, `org_settings`, `org_person`, `person_org_link`, and `platform_operator`; see "People and orgs" in [`packages/db/README.md`](../packages/db/README.md#people-and-orgs) and [`packages/commands/README.md`](../packages/commands/README.md#people-and-orgs).
 - **Org is two tables.** The global `org` row has `slug` (unique; no command changes it), `name`, `home_region`, `time_zone`, `locale`, `status`, and `went_live_at` (NULL until live; set once). The tenant `org_settings` row (one per org: its `id` is the org's) has `rsvp_partial_enabled`, `rsvp_virtual_enabled`, `leave_approval_required`, and `absence_rounding`; #35 added `help_position_id` and #117 `leave_attendance_value_id`.
-- **Deferred columns** go to the tasks that own their targets: the mail allowlist (#60, its own table), help position (#35) and the leave attendance value (#117) on `org_settings`, tier, enforcement state, and `last_login_at` (a Phase 1 governance task), photo (the storage task), secondary emails, and the login identity (#71).
+- **Deferred columns** go to the tasks that own their targets: help position (#35) and the leave attendance value (#117) on `org_settings`, tier, enforcement state, and `last_login_at` (a Phase 1 governance task), photo (the storage task), secondary emails, and the login identity (#71).
 - **Person** has one profile email for now; the login identity is #71's. Name, pronouns, and bio are `directory`; email, phone, address, birthday, time zone, locale, and the calendar preference are `personal`.
 - **Shareable fields** (`SHARED_PROFILE_FIELDS`) are `name`, `pronouns`, `email`, `phone`, `address`, `birthday`, and `bio`. `name` is one unit covering the given, family, and preferred names. OrgPerson's per-field `shared` flag is `shared_fields`, a subset of that list, empty while unlinked; `overridden_fields` lists the fields an admin edited.
 - **An admin's edit marks the field overridden whether or not the OrgPerson is linked**, so a later link doesn't overwrite it. An import's edits don't.
@@ -536,8 +536,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | **ImportReviewItem** | one `import_review_item` per run, kind and subject key, with fingerprint, proposal, default, blocking flag, sort key and status (`pending`, `decided`, `defaulted`). Proposals exclude sensitive fields. |
 | **ExternalRef** | source, external type, external ID, Tactus entity type + id |
 | **ReportSchedule** | report kind (`rehearsal_debrief` / `pre_rehearsal` / `pipeline` / …), schedule, recipients (audience or position), send conditions, parameters (overrides of the ladder's at-risk threshold and whether projected absences count) |
-| **CapturedMail** | origin (report / reminder / list / notification), intended recipients, subject, body, `captured_at` |
-| **MailAllowlistEntry** | address. **Interview (2026-11-01):** a tenant table managed by org admins, at most 50 per org (revisit before public signup). It replaces the allowlist on Org. |
+| **CapturedMail** | `org_id`, `id`, `origin` (report / reminder / list / notification), `origin_id`, `reason` (not_allowlisted / replay), `as_of` (replays only), `intended_recipients`, `from_header`, `reply_to`, `subject`, `text_body`, `html_body`, `headers`, `idempotency_key`, `captured_at` |
+| **MailAllowlistEntry** | `org_id`, `id`, normalized `address`, optional `note`, `created_at`. **Interview (2026-11-01):** a tenant table managed by org admins, at most 50 per org (revisit before public signup). It replaces the allowlist on Org. |
 | **PipelineSection** | a saved audience shown in the next-production pipeline view, and its order (interview, 2026-11-01) |
 
 What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category. Report emails carry no member email addresses; names link to the app (interview, 2026-11-01).
@@ -547,7 +547,7 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 - **Fetched source data** is stored in object storage and parsed in the worker. An import commits only while the org's `status` is `evaluation` (interview, 2026-11-01).
 - Wipe-and-reimport is a wipe followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
   - **The wipe (interview, 2026-11-01)** keeps the import settings and the org admins linked to accounts, with their role assignments and external refs. Every other tenant table is purged unless it opts in to `keep` in the wipe policy. The org's audit rows are deleted too: a purge (ADR-022).
-- While an org is in `evaluation`, mail to any address not on its allowlist becomes a CapturedMail row instead of being sent.
+- **Built (2026-11, #60).** Evaluation mail goes only to allowlisted addresses. One CapturedMail row holds the other distinct recipients per message. Replays capture everyone, including in live orgs. The admin outbox always shows the current captures. Wipes preserve MailAllowlistEntry and purge CapturedMail.
 - **Time travel** is set per request (`Tactus-As-Of`), kept per tab. A current org admin can pin the domain clock to a past instant. Commands are rejected while it's set.
   - **Interview (2026-11-01).** Permission checks and role-assignment activity always use the wall clock (§5). A replay of a scheduled run is a command that takes its instant in the body, so it's never sent under time travel.
 
@@ -666,6 +666,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 13. Seasons don't overlap within an org.
     - The tests (2026-11, #31) are "invariant 13: seasons" in [`packages/test-db/src/structure.test.ts`](../packages/test-db/src/structure.test.ts) (the `season_no_overlap` exclusion constraint) and the `season_overlap` rejections in [`packages/commands/src/structure/structure.test.ts`](../packages/commands/src/structure/structure.test.ts).
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
+    - The seeded test “invariant 14” in [gate.test.ts](../packages/mail/src/evaluation/gate.test.ts) checks delivery and capture across 500 envelopes (2026-11, #60).
 15. Wipe-and-reimport is rejected for a `live` org. Both `requireEvaluation()` (#58) and the database function `tactus_purge_org_history()` check and lock the evaluation org (#128).
 16. Every command fails while a time-travel instant is set.
     - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock.

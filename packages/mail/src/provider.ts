@@ -2,7 +2,12 @@
 // let nothing but a MailSendError out.
 import type { Logger } from '@tactus/observability';
 import { buildMime } from './mime.ts';
-import { MailOriginSchema, OutboundMailSchema } from './schema.ts';
+import {
+  MailOriginSchema,
+  EnvelopeSchema,
+  OutboundMailSchema,
+  FILTERED_ENVELOPE,
+} from './schema.ts';
 import {
   MailSendError,
   type MailOrigin,
@@ -49,7 +54,9 @@ async function prepare(
 ): Promise<{ mail: OutboundMail; built: Built }> {
   // A thrown error here can quote the message, so none of it is kept.
   try {
-    const mail = OutboundMailSchema.parse(input);
+    const filtered =
+      typeof input === 'object' && input !== null && FILTERED_ENVELOPE in input;
+    const mail = (filtered ? EnvelopeSchema : OutboundMailSchema).parse(input);
     if (allowed === undefined || isAllowed(mail.from.address, allowed)) {
       const messageIdDomain = domainOf(mail.from.address);
       return { mail, built: await buildMime(mail, { messageIdDomain }) };

@@ -575,6 +575,27 @@
       "when": 1798496628198,
       "tag": "0081_rate_limit_bucket_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1798506146055,
+      "tag": "0082_evaluation_mail",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1798506149566,
+      "tag": "0083_mail_allowlist_entry_rls_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1798506153007,
+      "tag": "0084_captured_mail_rls_audit",
+      "breakpoints": true
     }
   ]
 }

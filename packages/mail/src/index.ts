@@ -21,3 +21,4 @@ export {
   type OutboundMail,
   type SendResult,
 } from './types.ts';
+export * from './evaluation/index.ts';

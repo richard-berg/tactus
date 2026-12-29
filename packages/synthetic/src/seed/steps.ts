@@ -1,7 +1,11 @@
 // This package's seed steps: the plan, played through the product commands' tx-level operations.
 // Inputs go through the product schemas, as the commands would parse them.
 import { Temporal } from '@tactus/clock';
+import { createOrgMailer } from '@tactus/mail';
+import { createLogger, redactionPolicy } from '@tactus/observability';
 import {
+  addMailAllowlistEntry,
+  AddMailAllowlistEntryInput,
   createEnsemble,
   createEvent,
   createEventType,
@@ -26,7 +30,8 @@ import {
   type CommandTx,
   type HandlerContext,
 } from '@tactus/commands';
-import { schema } from '@tactus/db';
+import { schema, uuidv7 } from '@tactus/db';
+import { evaluationMail } from '../stages/evaluation.ts';
 import {
   CreateEnsembleInput,
   CreateEventInput,
@@ -335,6 +340,59 @@ export const SEED_STEPS: readonly SeedStep[] = [
           to: state,
         });
       }
+    },
+  },
+  {
+    // Run before synthetic go-live so even a live fixture has an evaluation outbox.
+    name: 'evaluationMail',
+    order: 185,
+    async run(tx, ctx, plan, ids) {
+      const orgId = ids.get(plan.orgId);
+      const [allowed] = plan.rows.mailAllowlistEntry;
+      const [capture] = plan.rows.capturedMail;
+      if (!allowed || !capture?.originId)
+        throw new Error('Missing synthetic evaluation mail');
+      const { entry } = await addMailAllowlistEntry(
+        tx,
+        ctx,
+        AddMailAllowlistEntryInput.parse({ address: evaluationMail.allowed }),
+      );
+      ids.set(allowed.id, entry.id);
+      // Stand-in for the future report schedule. Each seeded tenant gets a distinct origin.
+      const originId = uuidv7(ctx.clock);
+      ids.set(capture.originId, originId);
+      const mailer = createOrgMailer({
+        provider: {
+          kind: 'recording',
+          send: () =>
+            Promise.reject(new Error('Synthetic mail must be captured')),
+        },
+        logger: createLogger({
+          clock: ctx.clock,
+          policy: redactionPolicy([]),
+          level: 'warn',
+        }),
+      });
+      const { capturedMailId } = await mailer.send(
+        tx,
+        {
+          orgId,
+          origin: 'report',
+          originId,
+          idempotencyKey: null,
+          replay: null,
+        },
+        {
+          origin: { kind: 'org', orgId },
+          stream: 'transactional',
+          from: { address: evaluationMail.from },
+          to: [{ address: evaluationMail.recipient }],
+          subject: evaluationMail.subject,
+          text: evaluationMail.text,
+        },
+      );
+      if (!capturedMailId) throw new Error('Missing synthetic capture');
+      ids.set(capture.id, capturedMailId);
     },
   },
   {

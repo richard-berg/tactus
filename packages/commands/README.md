@@ -150,6 +150,10 @@ export const nightly = defineCron({
 
 [`rate_limit.consume`](src/rate-limit/index.ts) is anonymous platform bookkeeping. It accepts a pseudonymous key, a positive integer capacity and hourly refill, and a positive integer cost up to capacity. One upsert refills the bucket and charges an affordable request. The wall-clock refill anchor advances in whole microsecond steps that produce exact four-decimal token amounts. The stored balance at that anchor can be negative when a charge spends credit earned since then. The effective balance includes all elapsed time up to the request. A denial leaves the anchor untouched. Each charge commits separately from authentication with the same request ID. It writes a global audit row and touches no tenant.
 
+## Evaluation mail
+
+`mail_allowlist.add_entry` and `mail_allowlist.remove_entry` use the org administration policy (`admin:write`) and refuse system actors. Adding an existing normalized address returns its original entry. The add command serializes the 50-entry cap check per org. The `mail_allowlist_entry.added` and `mail_allowlist_entry.removed` events carry only `entryId`. Captures belong to the sending command's transaction and event.
+
 ## People and orgs
 
 The people-and-orgs commands (#30) are in [`src/people/`](src/people). Each command's logic is also exported as a transaction-level operation, `(tx, ctx, input) => output`, so #41's seeding and #51's import commit can call several of them in one command; inside a platform command, call the org-scoped ones in `tx.forOrg()`. Inputs are the Zod contracts from `@tactus/domain` (`ProfileFields`, `ProfileFieldsPatch`, `OrgSlug`, `IanaTimeZone`, `LocaleTag`); an operation trusts its caller to have parsed them.

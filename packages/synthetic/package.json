@@ -23,6 +23,7 @@
     "@tactus/commands": "workspace:*",
     "@tactus/db": "workspace:*",
     "@tactus/domain": "workspace:*",
+    "@tactus/mail": "workspace:*",
     "@tactus/observability": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",

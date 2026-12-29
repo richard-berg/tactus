@@ -1,3 +1,6 @@
+import { ORG_A } from '@tactus/test-db/fixtures';
+import { dbTest } from '@tactus/test-db';
+import { setupGate } from './fixtures/evaluation.ts';
 // Invariant 10 for the mail transports (#66): what a message carries reaches no log line and no
 // error, whatever the remote server says back. packages/observability/README.md names this test.
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
@@ -212,3 +215,57 @@ describe('invariant 10: mail', () => {
     );
   });
 });
+
+dbTest(
+  'invariant 10: the gate refuses unexpected recipient data before capture or delivery',
+  async ({ freshDb }) => {
+    const { send, provider, captured, logs } = await setupGate(freshDb);
+    const privateNote = canary('private-note');
+    const source = {
+      name: 'Synthetic Member',
+      address: 'member@test.example',
+      privateNote,
+    };
+    const error: unknown = await send({ to: [source] }).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(MailSendError);
+    expect(error).toMatchObject({ code: 'invalid_message' });
+    expect(provider.sent).toEqual([]);
+    expect(await captured()).toEqual([]);
+    expectNoCanaries([error, logs.text()], [privateNote]);
+  },
+);
+
+dbTest(
+  'invariant 10: capture stores rendered personal fields without recipient display names or transport tags',
+  async ({ freshDb }) => {
+    const { send, provider, captured, logs } = await setupGate(freshDb);
+    const personal: OutboundMail = {
+      ...message,
+      origin: { kind: 'org', orgId: ORG_A },
+      from: { address: 'notify@test.example', name: 'Synthetic Choir' },
+    };
+    expectAll(JSON.stringify(personal), canaries);
+    await send(personal);
+    expect(provider.sent).toEqual([]);
+    const rows = await captured();
+    expect(rows).toMatchObject([
+      {
+        intendedRecipients: [
+          c.toLocal + '@example.test',
+          c.cc + '@example.test',
+          c.bcc + '@example.test',
+        ].sort(),
+        fromHeader: '"Synthetic Choir" <notify@test.example>',
+        replyTo: ['"Répondre" <' + c.replyTo + '@example.test>'],
+        headers: message.headers,
+        subject: message.subject,
+        textBody: message.text,
+        htmlBody: message.html,
+      },
+    ]);
+    expectNoCanaries(rows, [c.toName, c.tag]);
+    expectNoCanaries(logs.text(), canaries);
+  },
+);

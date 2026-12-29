@@ -110,6 +110,10 @@ describe('seeding', () => {
       expect(String(a.anchor)).toBe('2027-01-20T00:00:00Z');
       expectMatches(planA, a);
       expectMatches(planB, b);
+      expect(at(a.rows.capturedMail).originId).toBeTruthy();
+      expect(at(a.rows.capturedMail).originId).not.toBe(
+        at(b.rows.capturedMail).originId,
+      );
       expect(validateSyntheticOrg(a)).toEqual([]);
       expect(validateSyntheticOrg(b)).toEqual([]);
       expect(at(a.rows.org).status).toBe('evaluation');
@@ -139,6 +143,8 @@ describe('seeding', () => {
         const db = drizzle({ client, schema });
         // None of org B's rows are visible.
         for (const table of [
+          schema.mailAllowlistEntry,
+          schema.capturedMail,
           schema.orgPerson,
           schema.production,
           schema.event,
@@ -170,6 +176,15 @@ describe('seeding', () => {
         expect(emitted('event.created')).toBe(a.rows.event.length);
         expect(emitted('production.state_changed')).toBeGreaterThan(0);
         expect(emitted('org.created')).toBe(1);
+        expect(emitted('mail_allowlist_entry.added')).toBe(1);
+        expect(await db.select().from(schema.capturedMail)).toMatchObject([
+          {
+            orgId: ORG_A,
+            origin: 'report',
+            reason: 'not_allowlisted',
+            intendedRecipients: ['member@example.test'],
+          },
+        ]);
         expect(emitted('org.went_live')).toBe(0);
 
         const audit = await db.select().from(schema.auditLog);
@@ -188,6 +203,8 @@ describe('seeding', () => {
           expect(String(r.recordedAt)).toBe('2027-01-20T00:00:00Z');
         const tenant = {
           org_settings: a.rows.orgSettings,
+          mail_allowlist_entry: a.rows.mailAllowlistEntry,
+          captured_mail: a.rows.capturedMail,
           org_person: a.rows.orgPerson,
           ensemble: a.rows.ensemble,
           section: a.rows.section,
@@ -472,6 +489,7 @@ describe('seeding', () => {
       );
       // The values were stored.
       expect(canonical(org.rows)).toContain(secrets[0]);
+      expectNoCanaries(org.rows.capturedMail, secrets);
       const events = await asOrg(freshDb.appPool(), org.orgId, (client) =>
         drizzle({ client, schema }).select().from(schema.domainEvent),
       );

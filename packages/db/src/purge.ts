@@ -13,6 +13,8 @@ export const WIPE_POLICY: Policy = {
     clear: ['leave_attendance_value_id', 'help_position_id'],
   },
   policy_binding: 'keep',
+  mail_allowlist_entry: 'keep',
+  captured_mail: 'purge',
   import_profile: 'keep',
   import_source: 'keep',
   import_run: 'keep',

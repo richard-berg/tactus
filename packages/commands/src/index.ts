@@ -17,6 +17,7 @@ export type {
   CommandTx,
 } from './define.ts';
 export * from './errors.ts';
+export * from './evaluation/index.ts';
 export { defineTask, MAX_TASK_NAME_LENGTH, TASK_NAME_PATTERN } from './jobs.ts';
 export type {
   EnqueueOptions,
