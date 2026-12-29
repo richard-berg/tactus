@@ -1,9 +1,16 @@
+import { timeContext } from '@tactus/clock';
+import {
+  createGroupCommand,
+  runCommand,
+  updateCustomFieldCommand,
+} from '@tactus/commands';
 import { PipelineView } from '@tactus/domain';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { dbTest } from '@tactus/test-db';
 import {
   asTenant,
   ORG_A,
+  ORG_A_CUSTOM_FIELDS,
   ORG_A_ENSEMBLES,
   ORG_A_EVENT_TYPES,
   ORG_A_POSITIONS,
@@ -15,8 +22,10 @@ import {
   ORG_B_GROUPS,
   ORG_B_ENSEMBLES,
   seedAuditions,
+  seedCustomFields,
   seedRosters,
   SYNTHETIC_NOW,
+  SYNTHETIC_REQUEST_ID,
 } from '@tactus/test-db/fixtures';
 import { afterEach, expect, vi } from 'vitest';
 import { createApp } from './app.ts';
@@ -106,10 +115,98 @@ dbTest(
         write('PUT', { sections: [{ groupId, emphasis: 'info' }] }),
       );
     expect((await put(ORG_B_GROUPS.board)).status).toBe(404);
+    const invalid = await put(ORG_A_GROUPS.expression);
+    expect(invalid.status).toBe(422);
+    expect(await invalid.json()).toMatchObject({ code: 'invalid_audience' });
+    expect(await (await admin(path)).json()).toEqual(current);
     expect(await (await put(ORG_A_GROUPS.sopranos)).json()).toMatchObject({
       sections: [{ presetKey: null, members: [{ displayName: 'Lin Linked' }] }],
     });
     expectNoCanaries([current, before, logs.text()], [note]);
+  },
+);
+
+dbTest(
+  'a retired option blocks stale sections and preset installs until the invalid group is removed',
+  async ({ freshDb }) => {
+    const db = await seedOrgLogins(freshDb);
+    await seedRosters(db);
+    await seedCustomFields(db);
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: SYNTHETIC_NOW.epochMilliseconds,
+    });
+    const { app, pool, clock, logs } = setupWithDb(freshDb);
+    const ctx = {
+      ...timeContext(clock, null),
+      orgId: ORG_A,
+      actor: { kind: 'person', id: ADMIN },
+      requestId: SYNTHETIC_REQUEST_ID,
+      source: 'admin',
+    } as const;
+    const field = ORG_A_CUSTOM_FIELDS.voiceRange;
+    const name = canary('group');
+    const { groupId } = await runCommand(pool, ctx, createGroupCommand, {
+      kind: 'expression',
+      name,
+      expression: {
+        version: 1,
+        root: { kind: 'customField', field, test: { op: 'eq', value: 'high' } },
+      },
+    });
+    const admin = await orgRequest(app, { personId: ADMIN, orgId: ORG_A });
+    const path = 'reports/pipeline';
+    const put = (...ids: string[]) =>
+      admin(path + '/sections', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sections: ids.map((groupId) => ({ groupId, emphasis: 'info' })),
+        }),
+      });
+    const install = () =>
+      admin(path + '/presets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keys: ['returners'] }),
+      });
+    const valid = ORG_A_GROUPS.socialEmails;
+    expect(await (await put(valid, groupId)).json()).toMatchObject({
+      sections: [
+        { groupId: valid },
+        { groupId, members: [{ displayName: 'Lin Linked' }] },
+      ],
+    });
+    await runCommand(pool, ctx, updateCustomFieldCommand, {
+      fieldId: field,
+      retireOptions: ['high'],
+    });
+    for (const [response, status] of [
+      [await admin(path), 409],
+      [await put(valid, groupId), 422],
+      [await install(), 409],
+    ] as const) {
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({
+        type: 'https://jointactus.com/problems/command-rejected',
+        title: 'Command rejected',
+        detail: 'The change was refused.',
+        status,
+        instance: 'urn:uuid:' + String(response.headers.get('X-Request-Id')),
+        code: 'invalid_audience',
+      });
+    }
+    expectNoCanaries(logs.text(), [name]);
+    const repaired = await put(valid);
+    expect(repaired.status).toBe(200);
+    expect(await repaired.json()).toMatchObject({
+      sections: [{ groupId: valid }],
+    });
+    // The failed POST rolled back its group too, so its name is still free.
+    expect((await install()).status).toBe(200);
+    const restored: unknown = await (await admin(path)).json();
+    expect((await put(groupId)).status).toBe(422);
+    expect(await (await admin(path)).json()).toEqual(restored);
   },
 );
 

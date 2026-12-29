@@ -246,9 +246,11 @@ dbTest(
       { groupId: empty, emphasis: 'action' },
       { groupId, emphasis: 'action' },
     ];
-    await runCommand(pool, admin, set, { sections });
+    const saved = await runCommand(pool, admin, set, { sections });
+    expect(saved.changed).toBe(true);
     expect(await runCommand(pool, admin, set, { sections })).toEqual({
       changed: false,
+      view: saved.view,
     });
     const planned = await plan('2026-11-21T14:00:00Z');
     if (!planned.send) throw new Error('Expected pipeline');
@@ -380,6 +382,7 @@ dbTest(
     expect(await runCommand(pool, admin, install, {})).toEqual({
       groupIds: [],
       keys: [],
+      view: first.view,
     });
     await asTenant(client, orgId, () =>
       client.query('delete from person_group where org_id=$1 and id=$2', [
@@ -402,6 +405,14 @@ dbTest(
         sections: [{ ...section, groupId: ORG_B_GROUPS.board }],
       }),
     ).rejects.toMatchObject({ code: 'not_found' });
+    await expect(
+      runCommand(pool, admin, set, {
+        sections: [section, { ...section, groupId: ORG_A_GROUPS.expression }],
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_audience', status: 422 });
+    expect((await runCommand(pool, admin, install, {})).view).toEqual(
+      second.view,
+    );
     await runCommand(pool, admin, set, { sections: [section] });
     await runCommand(pool, admin, set, { sections: [] });
     const events = await withReadTransaction(pool, admin, (tx) =>
@@ -414,7 +425,12 @@ dbTest(
       events
         .filter((e) => e.type.startsWith('pipeline.'))
         .map((e) => e.payload),
-    ).toEqual([first, second, { groupIds: [groupId] }, { groupIds: [] }]);
+    ).toEqual([
+      { keys: first.keys, groupIds: first.groupIds },
+      { keys: second.keys, groupIds: second.groupIds },
+      { groupIds: [groupId] },
+      { groupIds: [] },
+    ]);
   },
 );
 
@@ -442,6 +458,7 @@ dbTest(
     expect(await runCommand(pool, admin, install, input)).toEqual({
       keys: [],
       groupIds: [],
+      view: first.view,
     });
     await expect(
       runCommand(pool, admin, install, { keys: ['departures'] }),
