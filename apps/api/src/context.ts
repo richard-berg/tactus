@@ -5,10 +5,13 @@ import type { Clock, TimeContext } from '@tactus/clock';
 import type { Logger } from '@tactus/observability';
 import type { ErrorReporter } from '@tactus/observability/sentry';
 
-import type { MailAddress, MailProvider, OrgMailer } from '@tactus/mail';
+import type { MailProvider, OrgMailer } from '@tactus/mail';
+import type { Context } from 'hono';
+import { matchedRoutes } from 'hono/route';
 import type { PoolClient } from 'pg';
 
 import type { SessionInfo } from './auth/auth.ts';
+import type { AppConfig } from './config.ts';
 
 export type Actor =
   | { readonly kind: 'anonymous' }
@@ -67,11 +70,7 @@ export interface AppDeps {
   readonly orgMailer: OrgMailer;
   readonly appOrigin: string;
   readonly notifyMailDomain?: string | undefined;
-  readonly auth: {
-    readonly secret: string;
-    readonly clientIpHeader?: string;
-    readonly mailFrom: MailAddress;
-  };
+  readonly auth: AppConfig['auth'];
   readonly errorReporter?: ErrorReporter;
 }
 
@@ -82,4 +81,10 @@ export interface AppEnv {
     pool: AppDeps['pool'];
     sessionInfo?: SessionInfo;
   };
+}
+
+/** The handler's registered pattern, safe to log even before it runs. */
+export function matchedRoute(c: Context<AppEnv>): string | null {
+  const handlers = matchedRoutes(c).filter((route) => route.method !== 'ALL');
+  return handlers.at(-1)?.path ?? null;
 }
