@@ -1,6 +1,7 @@
 import { FixedClock, Temporal, timeContext } from '@tactus/clock';
 import {
   createMessageTemplateCommand,
+  defineCommand,
   installReminderPresetCommand,
   createReminderRuleCommand,
   runCommand,
@@ -43,7 +44,7 @@ import {
 import { expect } from 'vitest';
 import { expectNoCanaries } from '@tactus/observability/testing';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { eq, and, inArray } from 'drizzle-orm';
+import { eq, and, inArray, sql } from 'drizzle-orm';
 import {
   setupNotifications,
   plantReminderCanaries,
@@ -261,6 +262,91 @@ dbTest(
       { outcome: 'nothing_to_send', recipientCount: 0, suppressedLeave: 1 },
     ]);
     expect(await f.jobs()).toEqual([]);
+  },
+);
+
+dbTest(
+  'an event reminder waits for a concurrent production move and replans for the new roster only',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, replay, tick, readRuns } = await setup(f);
+    const eventId = ORG_A_EVENTS.winter.rehearsal1;
+    const firesAt = first.subtract({ hours: 24 });
+    const rule = await create(
+      'Production roster',
+      event,
+      {
+        audience: {
+          version: 1,
+          root: {
+            kind: 'roster',
+            production: { kind: 'subject' },
+            state: { category: 'on_roster' },
+          },
+        },
+      },
+      '{{ event.production.name }}',
+    );
+    // The shared singer is on leave. Winter reaches the alto, Spring the tenor and bass.
+    await asTenant(f.client, ORG_A, () =>
+      f.client.query(
+        'update org_person set email=$1 where org_id=$2 and id=$3',
+        ['tenor@example.org', ORG_A, ids[2]],
+      ),
+    );
+    expect((await replay(rule, firesAt)).planned).toMatchObject([
+      { orgPersonId: ids[1], mail: { text: 'Synthetic Winter Concert' } },
+    ]);
+
+    const planned = Promise.withResolvers<undefined>();
+    const moved = Promise.withResolvers<undefined>();
+    const move = defineCommand({
+      ...updateEventCommand,
+      async handler(tx, ctx, input) {
+        const result = await updateEventCommand.handler(tx, ctx, input);
+        moved.resolve(undefined);
+        // Keep the move uncommitted until the reminder is waiting on its lock.
+        const waiting = async () => {
+          const { rows } = await tx.execute(sql`
+            select mode from pg_locks where locktype = 'advisory' and not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect
+          .poll(waiting, { timeout: 5000 })
+          .toEqual([{ mode: 'ShareLock' }]);
+        return result;
+      },
+    });
+    await Promise.all([
+      tick(firesAt, false, () => {
+        planned.resolve(undefined);
+        return moved.promise;
+      }),
+      planned.promise.then(() =>
+        runCommand(f.pool, f.ctx, move, {
+          eventId,
+          productionId: ORG_A_PRODUCTIONS.spring,
+        }),
+      ),
+    ]);
+    expect(await readRuns()).toEqual([]);
+    expect((await f.read()).notifications).toEqual([]);
+    expect(await f.jobs()).toEqual([]);
+
+    await tick(firesAt.add({ minutes: 1 }));
+    expect(await readRuns()).toMatchObject([
+      { occurrenceKey: 'event:' + eventId, recipientCount: 2, noAddress: 1 },
+    ]);
+    expect((await f.read()).notifications).toMatchObject([
+      {
+        recipientOrgPersonId: ids[2],
+        email: { text: 'Synthetic Spring Concert' },
+      },
+      { recipientOrgPersonId: ids[3], email: null },
+    ]);
+    expect(await f.jobs()).toHaveLength(1);
   },
 );
 
