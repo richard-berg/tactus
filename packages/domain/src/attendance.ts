@@ -197,7 +197,10 @@ export const RecordRsvpInput = z.object({
   note: Note('Invalid note').nullable().optional(),
   /** When the person answered; defaults to the command's instant and is clamped to it. */
   recordedAt: IsoInstant.optional(),
-  /** `import` only through `importRsvp()` (K12). */
+  /**
+   * For `import` (K12), `importRsvp()` and the grid writer both validate and write
+   * through the internal `importRsvpCell()` operation.
+   */
   source: z.enum(['self', 'admin', 'automation']).optional(),
 });
 export type RecordRsvpInput = z.infer<typeof RecordRsvpInput>;
@@ -206,7 +209,10 @@ export const RecordAttendanceInput = z.object({
   orgPersonId: id,
   eventId: id,
   attendanceValueDefId: id,
-  /** `leave` and `import` only through `writeLeaveMark()` and `importAttendance()`. */
+  /**
+   * Only `writeLeaveMark()` sets `leave`. For `import`, `importAttendance()` and the grid
+   * writer both validate and write through the internal `importAttendanceCell()` operation.
+   */
   source: z.enum(['admin', 'kiosk', 'qr']),
   /** `sensitive`: an admin's private note. */
   attendanceNote: Note('Invalid note').nullable().optional(),
