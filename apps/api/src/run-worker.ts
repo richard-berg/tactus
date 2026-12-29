@@ -5,7 +5,7 @@ import type { Clock } from '@tactus/clock';
 import type { CronHandler, TaskHandler } from '@tactus/commands';
 import { createJobRunner } from '@tactus/commands/jobs';
 import { checkRolePosture, type RoleKey } from '@tactus/db';
-import type { Logger } from '@tactus/observability';
+import type { Logger, Message } from '@tactus/observability';
 import { run, runOnce, type WorkerEvents } from 'graphile-worker';
 import { Pool } from 'pg';
 import { z } from 'zod';
@@ -13,6 +13,7 @@ import {
   authBootstrapCron,
   parseBootstrapEmails,
 } from './jobs/auth-bootstrap.ts';
+import { deadJobsCron } from './jobs/dead-jobs.ts';
 
 const DatabaseUrl = z.string().regex(/^postgres(ql)?:\/\/./);
 const Concurrency = z
@@ -28,6 +29,10 @@ export interface WorkerOptions {
   args: readonly string[];
   clock: Clock;
   log: Logger;
+  reportFailure?: <M extends string>(
+    message: Message<M>,
+    jobId?: string,
+  ) => void;
   /** `process`, for `SIGTERM` and `SIGINT`. */
   signals: { once(signal: 'SIGTERM' | 'SIGINT', stop: () => void): unknown };
   taskHandlers: readonly TaskHandler[];
@@ -83,13 +88,14 @@ function errorFields(error: unknown) {
   };
 }
 
-function openPool(connectionString: string, max: number, log: Logger): Pool {
+function openPool(
+  connectionString: string,
+  max: number,
+  failed: (error: Error) => void,
+): Pool {
   const pool = new Pool({ connectionString, max });
-  const failed = (error: unknown) => {
-    log.error(errorFields(error), 'a database connection failed');
-  };
-  // Both, or an idle connection's error ends the process, and graphile-worker warns on the console.
-  pool.on('error', failed);
+  // pg-pool forwards idle clients' errors. Handle the pool event without reporting twice.
+  pool.on('error', () => undefined);
   pool.on('connect', (client) => client.on('error', failed));
   return pool;
 }
@@ -110,10 +116,19 @@ async function postureProblems(pool: Pool, role: RoleKey) {
  */
 export async function runWorker(options: WorkerOptions): Promise<number> {
   const { clock, log, signals, taskHandlers, cronHandlers } = options;
+  let resultFailureReported = false;
+  function fail<M extends string>(
+    message: Message<M>,
+    fields: Record<string, unknown> = {},
+  ): number {
+    log.fatal(fields, message);
+    // A failed result write can itself stop the runner. Don't report that stop again.
+    if (!resultFailureReported) options.reportFailure?.(message);
+    return 1;
+  }
   const settings = parseSettings(options);
   if ('problem' in settings) {
-    log.fatal(settings.problem);
-    return 1;
+    return fail(settings.problem);
   }
   const { once, concurrency } = settings;
 
@@ -132,28 +147,80 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
     else signal.signal.addEventListener('abort', act, { once: true });
   };
 
+  const connectionErrors = new WeakSet<Error>();
+  const connectionFailed = (error: Error) => {
+    connectionErrors.add(error);
+    log.error(errorFields(error), 'a database connection failed');
+    options.reportFailure?.('a database connection failed');
+  };
+
   // graphile-worker holds one more connection to listen, and completes jobs on another.
-  const queue = openPool(settings.queueUrl, concurrency + 2, log);
-  const app = openPool(settings.appUrl, concurrency, log);
+  const queue = openPool(settings.queueUrl, concurrency + 2, connectionFailed);
+  const app = openPool(settings.appUrl, concurrency, connectionFailed);
   try {
     const problems = [
       ...(await postureProblems(queue, 'worker')),
       ...(await postureProblems(app, 'app')),
     ];
     if (problems.length > 0) {
-      log.fatal({ problems }, 'the database role posture check failed');
-      return 1;
+      return fail('the database role posture check failed', { problems });
     }
     const jobs = createJobRunner({
       pool: app,
       clock,
       log,
       taskHandlers,
-      cronHandlers: settings.emails.length
-        ? [...cronHandlers, authBootstrapCron(settings.emails, app)]
-        : cronHandlers,
+      cronHandlers: [
+        ...cronHandlers,
+        deadJobsCron(queue, log),
+        ...(settings.emails.length
+          ? [authBootstrapCron(settings.emails, app)]
+          : []),
+      ],
+      onCronError: () =>
+        options.reportFailure?.('failed to schedule cron jobs'),
+    });
+    const events: WorkerEvents = new EventEmitter();
+    let shuttingDown = false;
+    events.on('pool:gracefulShutdown', () => {
+      shuttingDown = true;
+    });
+    // Report the original event. During shutdown Graphile omits failed writes
+    // from the result, even though a job may still be locked in the queue.
+    const resultFailed = () => {
+      resultFailureReported = true;
+      const message = 'failed to record a job result';
+      log.error(message);
+      options.reportFailure?.(message);
+    };
+    events.on('pool:fatalError', resultFailed);
+    events.on('worker:fatalError', ({ worker }) => {
+      // Graphile also rejects and traces synchronous failures after a task.
+      void worker.release(true);
+      resultFailed();
+    });
+    events.on('job:error', ({ job }) => {
+      options.reportFailure?.('job failed', job.id);
+    });
+    // A long-running worker retries these failures without rejecting the runner's promise.
+    events.on('worker:getJob:error', ({ worker }) => {
+      // Unless it will retry, Graphile 0.18 rejects this idle worker after the event
+      // and prints the raw error via console.trace. Resolve it before that rejection.
+      if (once || shuttingDown) void worker.release(true);
+      const message = 'failed to acquire a job';
+      log.error(message);
+      options.reportFailure?.(message);
+    });
+    events.on('pool:listen:error', ({ error }) => {
+      // Graphile also forwards the LISTEN client's own error event.
+      if (error instanceof Error && connectionErrors.has(error)) return;
+      options.reportFailure?.('failed to listen for jobs');
+    });
+    events.on('resetLocked:failure', () => {
+      options.reportFailure?.('failed to reset stale job locks');
     });
     const shared = {
+      events,
       ...jobs.options,
       pgPool: queue,
       concurrency,
@@ -162,13 +229,12 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
     // graphile-worker checks the queue's schema here, and fails as tactus_worker can't migrate it.
     if (once) {
       // runOnce() has no stop(), so take its pool from the event.
-      const events: WorkerEvents = new EventEmitter();
       events.on('pool:create', ({ workerPool }) => {
         queueMicrotask(() => {
           whenStopped(async () => workerPool.gracefulShutdown());
         });
       });
-      await runOnce({ ...shared, events });
+      await runOnce(shared);
       return 0;
     }
     const running = await run({
@@ -181,13 +247,11 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
     await running.promise;
     await stopped;
     if (!signal.signal.aborted) {
-      log.fatal('the worker stopped on its own');
-      return 1;
+      return fail('the worker stopped on its own');
     }
     return 0;
   } catch (error) {
-    log.fatal(errorFields(error), 'the worker failed');
-    return 1;
+    return fail('the worker failed', errorFields(error));
   } finally {
     await Promise.all([queue.end(), app.end()]);
   }

@@ -46,6 +46,7 @@ import {
   type ProblemSlug,
 } from './problems.ts';
 import { registerOrgs } from './routes/orgs.ts';
+import { registerPeople } from './routes/people.ts';
 import { registerEvaluation } from './routes/evaluation.ts';
 import { orgContext } from './org.ts';
 import { registerHealth } from './routes/health.ts';
@@ -169,6 +170,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
     ),
   );
   registerOrgs(app);
+  registerPeople(app);
   registerEvaluation(app);
 
   app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));

@@ -11,7 +11,16 @@ import {
 } from 'node:fs';
 import { expect, test } from 'vitest';
 
-const publicAccessPaths = new Set<string>(); // #123 and #46 add reviewed paths.
+// Remove one exact proposal before scanning for all remaining public
+// principals. A second grant, different role or target must fail even here.
+const runtimeIam = 'infra/modules/gcp-runtime/iam.tf';
+const publicInvoker = `resource "google_cloud_run_v2_service_iam_member" "invoke_api" {
+  project  = google_cloud_run_v2_service.api.project
+  location = google_cloud_run_v2_service.api.location
+  name     = google_cloud_run_v2_service.api.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}`;
 const bootstrap = new Set(['bootstrap-staging', 'bootstrap-production']);
 
 // Avoid joining tokens across comments. Keep strings intact (including URLs).
@@ -143,17 +152,23 @@ const forbidden = [
   ['service account key', /\bgoogle_service_account_key\b/],
   ['authoritative IAM', /\bgoogle_\w+_iam_(?:binding|policy|audit_config)\b/],
   ['basic role', /\broles\/(?:owner|editor|viewer)\b/],
+  ['AWS access key', /\baws_iam_access_key\b/],
+  ['AWS console login', /\baws_iam_user_login_profile\b/],
+  ['AWS managed full access', /:iam::aws:policy\/[^"\s]*FullAccess\b/],
+  ['wildcard action', /\bactions?"?\s*[:=]\s*(?:"\*"|\[[^\]]*"\*")/i],
   ['Cloudflare token resource', /\bcloudflare_(?:api|account)_token\b/],
   // These arguments must not occur in providers. Keeping them out of other
   // blocks, too, prevents them being passed into a module under the same name.
   [
     'credential argument',
-    /\b(?:credentials|access_token|api_key|api_token)\s*=(?!=)/,
+    /\b(?:credentials|access_token|api_key|api_token|access_key|secret_key|token|profile|shared_credentials_files)\s*=(?!=)/,
   ],
   [
     'Cloud SQL',
-    /\bgoogle_sql_\w+|sqladmin\.googleapis\.com|\b(?:roles\/)?cloudsql\./i,
+    /\bgoogle_sql_\w+|cloud_?sql(?:_|\b)|sqladmin\.googleapis\.com/i,
   ],
+  ['hosted database provisioning', /\b(?:resource|data)\s+"?neon_/i],
+  ['literal database URL', /postgres(?:ql)?:\/\//i],
   [
     'Neon management secret',
     /\bneon_(?:[a-z0-9]+_)*(?:owner_url|management_token|api_key)\b/i,
@@ -171,11 +186,21 @@ function violations(path: string, hcl: string) {
     if (pattern.test(text)) findings.push(rule);
   }
   if (
-    !publicAccessPaths.has(path) &&
-    /\b(?:allUsers|allAuthenticatedUsers)\b/.test(text)
+    /\b(?:allUsers|allAuthenticatedUsers)\b/.test(
+      path === runtimeIam ? text.replace(publicInvoker, '') : text,
+    )
   ) {
     findings.push('public principal');
   }
+  // Require a literal path inside each user declaration. Computed paths
+  // and unfamiliar nested blocks need a separate review.
+  const users = text.replace(
+    /\bresource\s+"aws_iam_user"\s+"[\w-]+"\s*\{([^{}]*)\}/g,
+    (block: string, body: string) =>
+      /^\s*path\s*=\s*"\/tactus\/"\s*$/m.test(body) ? '' : block,
+  );
+  if (/\bresource\s+"?aws_iam_user\b/.test(users))
+    findings.push('AWS user path');
   if (unsafeProjectRole(path, text))
     findings.push('project Secret Manager access or unreviewed project role');
   return findings;
@@ -263,7 +288,11 @@ test('each forbidden declaration trips its own control', () => {
     ]);
   }
   expect(covered).toEqual(
-    new Set([...forbidden.map(([rule]) => rule), 'public principal']),
+    new Set([
+      ...forbidden.map(([rule]) => rule),
+      'public principal',
+      'AWS user path',
+    ]),
   );
 });
 
@@ -376,8 +405,8 @@ test('bootstrap cannot add a project secret role or transfer its metadata access
   }
 });
 
-// Deployment roots retain a second locked dependency and are only validated
-// by infra:check. Pin the inputs connecting them to the mock-tested plans.
+// Pin the inputs and require a separate reviewed change to activate the
+// proposal. No variable, credential or deployment input can enable it.
 test.each(['staging', 'production'])(
   '%s uses its matching inventory and WIF environment',
   (env) => {
@@ -391,9 +420,73 @@ test.each(['staging', 'production'])(
         ' }',
     );
     expect(root).toContain(
+      'module "runtime" { source = "../../modules/gcp-runtime" count = 0 depends_on = [module.env] env = "' +
+        env +
+        '" image_digest = null bootstrap_emails = "" }',
+    );
+    expect(root).toContain(
       'module "env" { source = "../../modules/gcp-env" env = "' +
         env +
         '" project_id = local.project.projectId region = local.project.region }',
     );
   },
 );
+
+test('only one exact public API invocation proposal is allowed', () => {
+  const rule = ['public principal'];
+  expect(violations(runtimeIam, publicInvoker)).toEqual([]);
+  expect(violations('infra/example.tf', publicInvoker)).toEqual(rule);
+  for (const change of [
+    publicInvoker + publicInvoker,
+    publicInvoker.replace('allUsers', 'allAuthenticatedUsers'),
+    publicInvoker.replace('run.invoker', 'run.developer'),
+    publicInvoker.replace('api.name', 'worker.name'),
+    publicInvoker.replace('api.project', 'other.project'),
+  ]) {
+    expect(violations(runtimeIam, change)).toEqual(rule);
+  }
+});
+
+test('only the image, client metadata and service traffic belong to the release process', () => {
+  const file = source(readSource('infra/modules/gcp-runtime/main.tf'));
+  const image = 'template[0].containers[0].image, client, client_version';
+  const job = 'template[0].' + image;
+  expect(
+    file
+      .split(/\bresource /)
+      .slice(1)
+      .map((resource) => [
+        resource.split(' {')[0],
+        ...[...resource.matchAll(/ignore_changes\s*=\s*\[(.*)\]/g)].map(
+          (match) => match[1],
+        ),
+      ]),
+  ).toEqual([
+    ['"google_cloud_run_v2_service" "api"', image + ', traffic'],
+    ['"google_cloud_run_v2_worker_pool" "worker"', image],
+    ['"google_cloud_run_v2_job" "migrate"', job],
+    ['"google_cloud_run_v2_job" "db_bootstrap"', job],
+  ]);
+  expect(file).toMatch(/manual_instance_count\s*=\s*var\.worker_instances/);
+  expect(file).not.toContain('us-docker.pkg.dev/cloudrun/container/hello');
+});
+
+test('runtime rejects credential values and has no default provisioning address', () => {
+  const variables = source(
+    readSource('infra/modules/gcp-runtime/variables.tf'),
+  );
+  const emails = /variable "bootstrap_emails" \{([\s\S]*?)\n\}/.exec(
+    variables,
+  )?.[1];
+  expect(emails).toMatch(/sensitive\s*=\s*true/);
+  expect(emails).not.toMatch(/default\s*=/);
+  const canary = 'canary-only-do-not-persist';
+  const example =
+    'resource "google_secret_manager_secret_version" "bad" { secret_data = "' +
+    canary +
+    '" }';
+  expect(violations('infra/example.tf', example)).toEqual([
+    'secret version',
+    'credential value',
+  ]);
+});

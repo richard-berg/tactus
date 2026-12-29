@@ -52,7 +52,7 @@ Fields, `child()` bindings, and `err` all pass through `redact()` first. It retu
 
 Two subpaths, so that the logger doesn't load the SDK:
 
-- **`@tactus/observability/sentry`:** `sentryOptions()` for `Sentry.init()`, `createSentryReporter()`, `noopErrorReporter`, and the `ErrorReporter` type. The options set `sendDefaultPii: false`, no local variables, no console integration, `extraErrorDataIntegration`, no trace headers on outgoing requests, a `tracesSampler` so that a caller's `sentry-trace` header can't override the sample rate, and the four hooks. An unhandled rejection still ends the process, as it does without the SDK.
+- **`@tactus/observability/sentry`:** `sentryOptions()` for `Sentry.init()`, `createSentryReporter()`, `noopErrorReporter`, and the `ErrorReporter` type. The options set `sendDefaultPii: false`, no local variables, no console integration, `extraErrorDataIntegration`, no trace headers on outgoing requests, a `tracesSampler` so that a caller's `sentry-trace` header can't override the sample rate, and the four hooks. The SDK's process handlers are disabled because they print raw errors. Call `installFatalHandlers(log)` once per process, even without a DSN, to safely report unhandled rejections and uncaught exceptions and exit 1.
 - **`@tactus/observability/sentry-scrub`:** `scrubEvent`, `scrubBreadcrumb`, `scrubSpan`, and `stripUrl`. It imports only types from `@sentry/core`, so browser error reporting (#147) reuses it: **use these scrubbers for every Sentry client**, never a second copy.
 
 The hooks are the only path to Sentry:

@@ -14,16 +14,18 @@ const orgTitle: MessageDescriptor = messages.title;
 export function PageHeading({
   org,
   title,
+  displayName,
 }: {
   org?: string;
   title?: MessageDescriptor;
+  displayName?: string;
 }) {
   const intl = useIntl();
   const heading = useRef<HTMLHeadingElement>(null);
   const match = useMatches({ select: (matches) => matches.at(-1) });
   const page = title ?? match?.staticData.title;
   if (!page) throw new Error('Missing page title');
-  const name = intl.formatMessage(page);
+  const name = displayName ?? intl.formatMessage(page);
   const tabTitle =
     org === undefined
       ? intl.formatMessage(globalTitle, { page: name })
@@ -41,7 +43,9 @@ export function PageHeading({
       tabIndex={-1}
       className="w-fit text-2xl font-bold tracking-tight wrap-anywhere focus:outline-none"
     >
-      {page.id === messages.overview.id && org !== undefined ? (
+      {displayName !== undefined ? (
+        <bdi data-i18n-exempt>{displayName}</bdi>
+      ) : page.id === messages.overview.id && org !== undefined ? (
         <bdi data-i18n-exempt>{org}</bdi>
       ) : (
         name

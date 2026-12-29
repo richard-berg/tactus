@@ -22,6 +22,7 @@ import {
   ORG_B_GROUPS,
   ORG_B_PEOPLE,
   ORG_B_SECTIONS,
+  PERSON_LINKED,
   PERSON_UNLINKED,
   seedRosters,
   seedTaxonomy,
@@ -497,6 +498,138 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
         expect(JSON.stringify(error)).not.toContain('planted-value');
         expect(await writes(t.migrator)).toEqual(before);
       }
+    },
+  );
+});
+
+describe('manual groups referenced during a range', () => {
+  const range = { kind: 'dates', from: '2026-01-01', through: null } as const;
+  const during = (group: string): Expr => ({
+    kind: 'inGroup',
+    group,
+    at: { kind: 'during', range },
+  });
+
+  dbTest(
+    'rejects conversion with only the affected directory IDs, preserving the group, memberships, refreshes and events',
+    async ({ freshDb }) => {
+      const t = await seeded(freshDb);
+      const { groupId } = await t.run(createGroupCommand, { name: 'Manual' });
+      const a = await t.group(
+        or(section(S.alto), during(groupId), during(groupId)),
+      );
+      const b = await t.group({
+        kind: 'performed',
+        within: range,
+        where: { kind: 'not', of: during(groupId) },
+        op: 'gte',
+        n: 1,
+      });
+      await t.group(inGroup(groupId));
+      await t.group(inGroup(a));
+      // The same manual ID in another tenant has a distinct dependent.
+      await rowsOf(
+        t.migrator,
+        `insert into person_group (org_id, id, name, kind)
+         values ($1, $2, 'Manual', 'manual')`,
+        [ORG_B, groupId],
+        ORG_B,
+      );
+      const foreign = await t.group(during(groupId), inOrg(ORG_B));
+
+      const before = await writes(t.migrator);
+      const members = await membersOf(t.migrator, a);
+      const state = await refreshOf(t.migrator, a);
+      expect(state?.status).toBe('ok');
+      const proposed = section(S.tenor);
+      for (const ctx of [
+        inOrg(),
+        { ...inOrg(), actor: { kind: 'person' as const, id: PERSON_LINKED } },
+      ]) {
+        const error = await rejection(
+          t.set(groupId.toUpperCase(), proposed, ctx),
+        );
+        expect(error.code).toBe('group_referenced_during');
+        expect(error.status).toBe(409);
+        expect(error.problemDetails).toEqual({ groupIds: [a, b].sort() });
+        expect(JSON.stringify(error)).not.toContain(foreign);
+      }
+      await expect(
+        t.set(groupId, proposed, {
+          ...inOrg(),
+          actor: { kind: 'person', id: PERSON_UNLINKED },
+        }),
+      ).rejects.toBeInstanceOf(CommandForbidden);
+      expect(await t.set(groupId, null)).toEqual({ changed: false });
+      expect(await writes(t.migrator)).toEqual(before);
+      expect(await refreshOf(t.migrator, groupId)).toBeUndefined();
+      expect(await refreshOf(t.migrator, a)).toEqual(state);
+      expect(await membersOf(t.migrator, a)).toEqual(members);
+      await t.refresh();
+      expect((await refreshOf(t.migrator, b))?.status).toBe('ok');
+
+      // Removing the last conflicting reference permits conversion, even
+      // while the other tenant still depends on its own manual group.
+      await t.set(a, inGroup(groupId));
+      await t.set(b, null);
+      expect(await t.set(groupId, proposed)).toEqual({ changed: true });
+      expect(await peopleOf(t.migrator, groupId)).toEqual([A_TENOR]);
+    },
+  );
+
+  dbTest(
+    'allows default time, now, asOf and during references to other groups',
+    async ({ freshDb }) => {
+      const t = await seeded(freshDb);
+      const { groupId } = await t.run(createGroupCommand, { name: 'Manual' });
+      const dependent = await t.group(
+        or(
+          inGroup(groupId),
+          { kind: 'inGroup', group: groupId, at: { kind: 'now' } },
+          {
+            kind: 'inGroup',
+            group: groupId,
+            at: { kind: 'asOf', date: '2026-06-01' },
+          },
+          during(ORG_A_GROUPS.board),
+        ),
+      );
+      expect(await t.set(groupId, section(S.tenor))).toEqual({ changed: true });
+      await t.refresh();
+      expect((await refreshOf(t.migrator, dependent))?.status).toBe('ok');
+      expect(await peopleOf(t.migrator, dependent)).toContain(A_TENOR);
+    },
+  );
+
+  dbTest(
+    'a concurrent conversion and during reference cannot both commit',
+    async ({ freshDb }) => {
+      const t = await seeded(freshDb);
+      const { groupId } = await t.run(createGroupCommand, { name: 'Manual' });
+      const dependent = await t.group(section(S.alto));
+      const [convert, reference] = await Promise.allSettled([
+        t.set(groupId, section(S.tenor)),
+        t.set(dependent, during(groupId)),
+      ]);
+      if (convert.status === 'fulfilled') {
+        expect(reference).toMatchObject({
+          status: 'rejected',
+          reason: {
+            code: 'invalid_audience',
+            problemDetails: {
+              issues: [{ code: 'expressionGroupDuring', path: ['root'] }],
+            },
+          },
+        });
+      } else {
+        expect(reference.status).toBe('fulfilled');
+        expect(convert.reason).toMatchObject({
+          code: 'group_referenced_during',
+          problemDetails: { groupIds: [dependent] },
+        });
+      }
+      await t.refresh();
+      expect((await refreshOf(t.migrator, dependent))?.status).toBe('ok');
     },
   );
 });

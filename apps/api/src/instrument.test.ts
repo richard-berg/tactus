@@ -1,14 +1,27 @@
 // `node --import ./dist/instrument.js` (#50): Sentry starts only with a DSN, and a bad setting ends
 // the process.
 import type { NodeOptions } from '@sentry/node';
+import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const sentry = vi.hoisted(() => ({
   init: vi.fn<(options: NodeOptions) => void>(),
+  captureMessage: vi.fn(),
+  flush: vi.fn(),
+  installFatalHandlers: vi.fn(),
 }));
 vi.mock('@sentry/node', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sentry/node')>()),
   init: sentry.init,
+  isInitialized: () => sentry.init.mock.calls.length > 0,
+  captureMessage: sentry.captureMessage,
+  flush: sentry.flush,
+}));
+
+// Each test loads a fresh entrypoint. Leave the test runner's process handlers alone.
+vi.mock('@tactus/observability/sentry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tactus/observability/sentry')>()),
+  installFatalHandlers: sentry.installFatalHandlers,
 }));
 
 const DSN = 'https://public@o0.ingest.invalid/0';
@@ -16,7 +29,7 @@ let written: string[];
 
 beforeEach(() => {
   vi.resetModules();
-  sentry.init.mockClear();
+  vi.clearAllMocks();
   written = [];
   vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
     written.push(String(chunk));
@@ -46,6 +59,7 @@ test.each([undefined, ''])(
     vi.stubEnv('SENTRY_DSN', dsn);
     await load();
     expect(sentry.init).not.toHaveBeenCalled();
+    expect(sentry.installFatalHandlers).toHaveBeenCalledOnce();
   },
 );
 
@@ -53,11 +67,13 @@ test('with a DSN, init gets sendDefaultPii: false and all four hooks', async () 
   vi.stubEnv('SENTRY_DSN', DSN);
   await load();
   expect(sentry.init).toHaveBeenCalledTimes(1);
+  expect(sentry.installFatalHandlers).toHaveBeenCalledOnce();
   expect(sentry.init.mock.calls[0]?.[0]).toMatchObject({
     dsn: DSN,
     environment: 'local',
     release: 'unknown',
     tracesSampleRate: 0,
+    debug: false,
     sendDefaultPii: false,
     beforeSend: expect.any(Function) as unknown,
     beforeSendTransaction: expect.any(Function) as unknown,
@@ -79,7 +95,18 @@ test('the environment, release, and sample rate come from the variables', async 
   });
 });
 
-test.each(['2', '-1', 'half', ''])(
+test.each([undefined, DSN])(
+  'an empty sample rate defaults to 0 with DSN %j',
+  async (dsn) => {
+    vi.stubEnv('SENTRY_DSN', dsn);
+    vi.stubEnv('SENTRY_TRACES_SAMPLE_RATE', '');
+    await load();
+    if (dsn) expect(sentry.init.mock.calls[0]?.[0].tracesSampleRate).toBe(0);
+    else expect(sentry.init).not.toHaveBeenCalled();
+  },
+);
+
+test.each(['2', '-1', 'half', ' '])(
   'SENTRY_TRACES_SAMPLE_RATE=%j logs a fatal record and exits 1',
   async (rate) => {
     vi.stubEnv('SENTRY_DSN', DSN);
@@ -135,4 +162,38 @@ test.each([
   vi.stubEnv('SENTRY_DSN', dsn);
   await load();
   expect(sentry.init.mock.calls[0]?.[0]).toMatchObject({ dsn: dsn.trim() });
+});
+
+test('the worker starts instrumentation and reports a caught failure without configuration values', async () => {
+  const secret = canary('database-url');
+  vi.stubEnv('SENTRY_DSN', DSN);
+  vi.stubEnv('GOOGLE_CLOUD_PROJECT', 'demo-project');
+  vi.stubEnv('DATABASE_URL_WORKER', secret);
+  const { argv, exitCode } = process;
+  // Keep the worker's shutdown deadline out of the Vitest process.
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  try {
+    process.argv = [process.execPath, 'worker.ts', '--once'];
+    await import('./worker.ts');
+    expect(process.exitCode).toBe(1);
+  } finally {
+    vi.useRealTimers();
+    process.argv = argv;
+    process.exitCode = exitCode;
+  }
+
+  const message = 'DATABASE_URL_WORKER must be a postgres:// connection string';
+  expect(sentry.init).toHaveBeenCalledOnce();
+  expect(sentry.installFatalHandlers).toHaveBeenCalledOnce();
+  expect(sentry.captureMessage).toHaveBeenCalledExactlyOnceWith(message, {
+    level: 'error',
+    tags: { component: 'worker' },
+  });
+  expect(sentry.flush).toHaveBeenCalledOnce();
+  expect(JSON.parse(written.join(''))).toMatchObject({
+    level: 'fatal',
+    severity: 'CRITICAL',
+    message,
+  });
+  expectNoCanaries([written, sentry.captureMessage.mock.calls], [secret]);
 });

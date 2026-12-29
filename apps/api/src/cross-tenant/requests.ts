@@ -10,6 +10,7 @@ export type RequestBuilder<K extends string = string> = (ids: IdSource<K>) => {
 export const REQUEST_BUILDERS: Readonly<
   Record<string, RequestBuilder<keyof typeof schema>>
 > = {
+  listPeople: () => ({ query: { limit: '5' } }),
   addMailAllowlistEntry: () => ({
     body: { address: 'cross-tenant@example.test' },
   }),

@@ -14,6 +14,16 @@ import { runWorker } from '../run-worker.ts';
 
 const ping = defineTask('synthetic.ping', { wait: z.boolean() });
 
+const tick = defineCron({
+  name: 'synthetic.tick',
+  pattern: '* * * * *',
+  backfillPeriodMs: 120_000,
+  handler: () => {
+    process.send?.('ticked');
+    return Promise.resolve();
+  },
+});
+
 const touch = defineCommand({
   type: 'synthetic.touch',
   scope: 'org',
@@ -44,6 +54,9 @@ function main(): Promise<number> {
     clock,
     log: createLogger({ clock, policy: redactionPolicy([]) }),
     signals: process,
+    reportFailure(message, jobId) {
+      process.send?.({ message, jobId });
+    },
     taskHandlers: [
       defineTaskHandler(ping, async ({ wait }, job) => {
         if (wait) {
@@ -51,26 +64,20 @@ function main(): Promise<number> {
           process.send?.('started');
           await latch;
         }
+        const failure = process.env['TEST_JOB_FAILURE'];
+        if (failure) throw new Error(failure);
         await job.run(touch, {});
       }),
     ],
-    cronHandlers: [
-      defineCron({
-        name: 'synthetic.tick',
-        pattern: '* * * * *',
-        backfillPeriodMs: 120_000,
-        handler: () => {
-          process.send?.('ticked');
-          return Promise.resolve();
-        },
-      }),
-    ],
+    cronHandlers: process.env['TEST_CRON'] === '1' ? [tick] : [],
   });
 }
 
 const running = main();
 // Registered after runWorker()'s own listener, so the worker has seen the signal by now.
-process.once('SIGTERM', () => process.send?.('signalled'));
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => process.send?.('signalled'));
+}
 process.exitCode = await running;
 // The IPC channel would otherwise keep the process alive.
 process.disconnect?.();

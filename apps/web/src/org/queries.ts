@@ -1,6 +1,10 @@
 import type { components } from '@tactus/api-client';
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 import { isProblem, type ApiClient } from '../app/health.ts';
+import {
+  StaleTimeTravelResponse,
+  UnconfirmedTimeTravel,
+} from '../time-travel/middleware.ts';
 
 export type OrgSummary = components['schemas']['OrgSummary'];
 export type OrgMembership = components['schemas']['OrgMembership'];
@@ -62,15 +66,33 @@ export function orgsQuery(api: ApiClient) {
   });
 }
 
+// On a direct visit the guard runs before OrgContext exists. Keep the
+// organization ID available for recovery without exposing stale membership.
+export class MembershipUnavailable extends Error {
+  constructor(readonly orgId: string) {
+    super('Could not load membership');
+  }
+}
+
 export function membershipQuery(api: ApiClient, orgId: string) {
   return queryOptions({
     queryKey: orgQueryKey(orgId, 'membership'),
     queryFn: async ({ signal }) => {
-      const { data, error, response } = await api.GET(
-        '/api/v1/orgs/{orgId}/me',
-        { params: { path: { orgId } }, signal },
-      );
+      const { data, error, response } = await api
+        .GET('/api/v1/orgs/{orgId}/me', { params: { path: { orgId } }, signal })
+        .catch((error: unknown) => {
+          if (
+            signal.aborted ||
+            error instanceof StaleTimeTravelResponse ||
+            error instanceof UnconfirmedTimeTravel ||
+            isForbidden(error)
+          )
+            throw error;
+          throw new MembershipUnavailable(orgId);
+        });
       if (response.status === 404) return null;
+      if (response.status >= 500 && !isForbidden(error))
+        throw new MembershipUnavailable(orgId);
       if (!data || data.org.id !== orgId) failed(error);
       return data;
     },

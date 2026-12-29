@@ -213,6 +213,302 @@
           "admin:read_sensitive"
         ]
       },
+      "PeoplePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonListItem"
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sectionOptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SectionOption"
+            },
+            "description": "First page only. Each section in ensemble and sibling order, with the IDs of itself and its descendants."
+          }
+        },
+        "required": ["items", "nextCursor", "asOf"]
+      },
+      "PersonListItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "givenName": {
+            "type": "string"
+          },
+          "familyName": {
+            "type": ["string", "null"]
+          },
+          "preferredName": {
+            "type": ["string", "null"]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "pronouns": {
+            "type": ["string", "null"]
+          },
+          "linked": {
+            "type": "boolean"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SectionRef"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "givenName",
+          "familyName",
+          "preferredName",
+          "displayName",
+          "pronouns",
+          "linked",
+          "sections"
+        ]
+      },
+      "SectionRef": {
+        "type": "object",
+        "properties": {
+          "ensembleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sectionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "abbreviation": {
+            "type": ["string", "null"]
+          },
+          "color": {
+            "type": ["string", "null"],
+            "pattern": "^#[0-9a-f]{6}$"
+          },
+          "parentSectionId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "ensembleId",
+          "sectionId",
+          "name",
+          "abbreviation",
+          "color",
+          "parentSectionId"
+        ]
+      },
+      "SectionOption": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SectionRef"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "matchingSectionIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              }
+            },
+            "required": ["matchingSectionIds"]
+          }
+        ]
+      },
+      "PersonDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "givenName": {
+            "type": "string"
+          },
+          "familyName": {
+            "type": ["string", "null"]
+          },
+          "preferredName": {
+            "type": ["string", "null"]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "pronouns": {
+            "type": ["string", "null"]
+          },
+          "linked": {
+            "type": "boolean"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SectionRef"
+            }
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bio": {
+            "type": ["string", "null"]
+          },
+          "personal": {
+            "type": ["object", "null"],
+            "properties": {
+              "email": {
+                "type": ["string", "null"]
+              },
+              "phone": {
+                "type": ["string", "null"]
+              },
+              "address": {
+                "type": ["object", "null"],
+                "properties": {
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "minItems": 1,
+                    "maxItems": 4
+                  },
+                  "locality": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "region": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "postalCode": {
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "country": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{2}$"
+                  }
+                },
+                "required": ["lines", "country"]
+              },
+              "birthday": {
+                "type": ["string", "null"],
+                "format": "date"
+              }
+            },
+            "required": ["email", "phone", "address", "birthday"]
+          },
+          "sectionHistory": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "section": {
+                  "$ref": "#/components/schemas/SectionRef"
+                },
+                "from": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "to": {
+                  "type": ["string", "null"],
+                  "format": "date-time"
+                }
+              },
+              "required": ["section", "from", "to"]
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "to": {
+                  "type": ["string", "null"],
+                  "format": "date-time"
+                }
+              },
+              "required": ["id", "name", "from", "to"]
+            }
+          },
+          "positions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "to": {
+                  "type": ["string", "null"],
+                  "format": "date-time"
+                }
+              },
+              "required": ["id", "name", "from", "to"]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "givenName",
+          "familyName",
+          "preferredName",
+          "displayName",
+          "pronouns",
+          "linked",
+          "sections",
+          "asOf",
+          "bio",
+          "personal",
+          "sectionHistory",
+          "groups",
+          "positions"
+        ]
+      },
       "MailAllowlistEntry": {
         "type": "object",
         "properties": {
@@ -729,6 +1025,144 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OrgMembership"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/people": {
+      "get": {
+        "operationId": "listPeople",
+        "tags": ["people"],
+        "summary": "List people with current section assignments",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor from the previous page."
+            },
+            "required": false,
+            "description": "Opaque cursor from the previous page.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Directory in ID order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeoplePage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/people/{orgPersonId}": {
+      "get": {
+        "operationId": "getPerson",
+        "tags": ["people"],
+        "summary": "Get a person, section history, groups and positions",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgPersonId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Profile with contact information for admins only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonDetail"
                 }
               }
             }

@@ -3,6 +3,7 @@
 // input, so a rejected email or phone number can't reach a log through a validation error.
 import { Temporal } from '@tactus/clock';
 import { z } from 'zod';
+import { Phone } from './phone.ts';
 
 /** An org's lifecycle (ADR-024). Only `evaluation` → `live` (#58). */
 export const ORG_STATUSES = ['evaluation', 'live'] as const;
@@ -140,12 +141,7 @@ const profileShape = {
         })
         .toLowerCase(),
     ),
-  /** Digits, spaces, and `+ ( ) - .`, with at least one digit. */
-  phone: z
-    .string({ error: 'Invalid phone' })
-    .trim()
-    .max(40, { error: 'Invalid phone' })
-    .regex(/^[0-9 +().-]*[0-9][0-9 +().-]*$/, { error: 'Invalid phone' }),
+  phone: Phone,
   address: PostalAddress,
   /** An ISO date, `YYYY-MM-DD`. */
   birthday: z.iso
