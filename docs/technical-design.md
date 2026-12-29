@@ -383,15 +383,17 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 | Env | Where | Data | Purpose |
 |---|---|---|---|
 | **Local** | Operator's homelab: a Proxmox VM running the Docker Compose file of ADR-016 (API, worker, web, Postgres, Garage, **Mailpit** to capture mail). Cloudflare Tunnel provides remote access. | Synthetic | Fast loop for the core app (not the whole product), self-host validation, k6 load tests |
-| **PR preview** | A separate Cloud Run service per PR in the staging project + a Neon branch per PR | Fictional profiles (ADR-024) | Agent PR review and screenshots |
+| **PR preview** | Each eligible PR gets a revision tag on the shared `tactus-preview` Cloud Run service in the staging project and an isolated Neon branch | Fictional profiles (ADR-024) | Agent PR review and screenshots |
 | **Staging** | Cloud Run + isolated Neon Postgres | Synthetic only | Matches production; migration rehearsal |
 | **Production** | Cloud Run + dedicated Neon Postgres | Synthetic until #83, then real | Cantori's `evaluation` org (Phase 0), then all tenants |
 
 - **Operator-led inspection (2026-12-24, #129).** The operator may explicitly authorize an interactive Codex session to inspect real member data for a specific task. The operator signs in directly. Keep passwords, session tokens and other credentials out of prompts, captures and logs. Limit the inspection to the approved task and close the browser session afterward.
 - Keep any necessary working files private, temporary and outside repositories. Delete them after inspection. Only synthetic examples may enter tests or fixtures. Keep real member data out of repositories, GitHub issues, PRs, CI, previews, staging and the homelab. Unattended agents have no access by default. This exception does not authorize an import into Tactus or change the production requirements for #83.
 - Agents (e.g., the Copilot coding agent) build and test in their own environments, using Testcontainers. They don't need homelab access.
-- **PR previews (interview, 2026-11-01):** a separate service rather than a revision tag of the staging service, so it runs as a service account with no permissions. Preview URLs are public, capped at 3 instances. The seed CLI ships in the production image behind its guard, and previews seed through it.
+- **PR previews (interview, 2026-11-01, #46).** The [offline proposal](../infra/README.md#pr-previews) keeps `tactus-preview` separate from the staging API. No root calls the module and rollout requires separate operator approval. The service would use a runtime account with no roles and share a three-instance cap across all public preview URLs.
+  - A future workflow on `main` would use `workflow_run` to accept successful same-repository PR builds only. Each deployment would reset the PR's Neon branch and seed synthetic data through the guarded seed CLI packaged in the production image.
   - **Dev mail (interview, 2026-11-01):** previews send no real mail. A preview-only transport stores platform mail (e.g., sign-in codes) in a preview-only table, shown at `/dev/mail`. It's enabled only when `TACTUS_ENV=preview`, and in that mode the app refuses to start if the database holds any non-synthetic or `live` org.
+  - **2026-12-29, #124, K16.** [Preview mail](../apps/api/README.md#preview-mail-inactive) requires explicit preview and dev settings and separate admin setup outside migrations. The API checks synthetic evaluation orgs and isolated storage before listening, sending or serving a page. Only provisioned synthetic login addresses can appear as hints. Deployment remains inactive.
 
 ## ADR-016 Self-host artifact
 - **Docker Compose stack:** app, worker, Postgres, Garage, Caddy. Built from the same images as production.

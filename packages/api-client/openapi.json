@@ -3068,7 +3068,12 @@
                     ]
                   }
                 },
-                "required": ["kind", "cadence", "contextProduction"],
+                "required": [
+                  "kind",
+                  "cadence",
+                  "contextEventTypeIds",
+                  "contextProduction"
+                ],
                 "additionalProperties": false
               }
             ]
@@ -3124,7 +3129,19 @@
             "format": "uuid"
           }
         },
-        "required": ["name", "trigger", "audience", "templateId", "id"],
+        "required": [
+          "name",
+          "trigger",
+          "audience",
+          "templateId",
+          "category",
+          "urgency",
+          "replyToPositionId",
+          "capCount",
+          "capDays",
+          "active",
+          "id"
+        ],
         "additionalProperties": false
       },
       "MessageTemplate": {

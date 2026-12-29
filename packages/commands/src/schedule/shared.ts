@@ -27,17 +27,17 @@ export async function findEventType(
   return row;
 }
 
-type OverrideLock = 'shared' | 'exclusive';
+type LockMode = 'shared' | 'exclusive';
 
 // Overrides share the lock on their target's parent. A move holds it exclusively through
 // commit. Wait in a separate statement so the lookup sees the preceding commit. Advisory
 // locks leave no-ops without a transaction ID (invariant 41). Limit single-transaction
 // seeds to 256 locks per org and kind, as for the overrides themselves.
-async function lockOverrideTarget(
+async function lockScheduleTarget(
   tx: CommandTx,
   scope: string,
   targetId: string,
-  mode: OverrideLock,
+  mode: LockMode,
 ): Promise<void> {
   const key = sql`hashtext(${scope.toLowerCase()}::text), hashtext(${targetId.toLowerCase()}::text) & 255`;
   await tx.execute(
@@ -52,10 +52,10 @@ export async function findProduction(
   tx: CommandTx,
   orgId: string,
   productionId: string,
-  ensembleLock?: OverrideLock,
+  ensembleLock?: LockMode,
 ): Promise<typeof production.$inferSelect> {
   if (ensembleLock !== undefined) {
-    await lockOverrideTarget(
+    await lockScheduleTarget(
       tx,
       `tactus.production.ensemble:${orgId}`,
       productionId,
@@ -76,12 +76,33 @@ export function lockEventProduction(
   tx: CommandTx,
   orgId: string,
   eventId: string,
-  mode: OverrideLock,
+  mode: LockMode,
 ) {
-  return lockOverrideTarget(
+  return lockScheduleTarget(
     tx,
     `tactus.event.production:${orgId}`,
     eventId,
+    mode,
+  );
+}
+
+/**
+ * Writers share this lock so independent edits can proceed together. A reminder
+ * commit takes it exclusively before rechecking the occurrence. Key by production
+ * (another event may become first) or by event for a standalone subject.
+ * Take the event-parent lock first, then timing/status, then this lock, before
+ * any row updates. A stale reminder must not take a row lock (invariant 41).
+ */
+export function lockReminderSchedule(
+  tx: CommandTx,
+  orgId: string,
+  scheduleId: string,
+  mode: LockMode,
+) {
+  return lockScheduleTarget(
+    tx,
+    `tactus.reminder.schedule:${orgId}`,
+    scheduleId,
     mode,
   );
 }
