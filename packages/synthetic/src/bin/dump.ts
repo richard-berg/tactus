@@ -3,11 +3,12 @@ import { createWriteStream } from 'node:fs';
 import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { syntheticOrgsOnly } from '@tactus/db';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Client, type Pool } from 'pg';
 import { z } from 'zod';
-import { checkDatabase, SeedRefused, unsafeOrg } from './guard.ts';
+import { checkDatabase, SeedRefused } from './guard.ts';
 import type { SeedOptions } from './options.ts';
 
 // The whole tiny plan, pinned by participation.test.ts. Update together.
@@ -84,7 +85,7 @@ async function withAdmin<T>(
         select current_setting('is_superuser')='on'
           and exists(select 1 from pg_stat_activity where pid=${marker.pid}
             and application_name=${marker.token} and datname=current_database() and usename='tactus_app')
-          and not ${unsafeOrg} as allowed
+          and ${syntheticOrgsOnly()} as allowed
       `);
       if (!permission.safeParse(check.rows[0]).success) throw new SeedRefused();
       return work(client);
