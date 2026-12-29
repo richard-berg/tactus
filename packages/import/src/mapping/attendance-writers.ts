@@ -6,6 +6,7 @@ import {
   createRosterStateDef,
   importAttendance,
   importRsvp,
+  lockLeaveSettings,
   recordRosterHistory,
   setRosterEventOverride,
   tenantOf,
@@ -27,11 +28,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { defineWriter, type EntityWriter } from '../framework/index.ts';
-import {
-  configuredLeaveValue,
-  lockLeaveSettings,
-  matchLeaveValue,
-} from '../leave-value.ts';
+import { configuredLeaveValue, matchLeaveValue } from '../leave-value.ts';
 import { history, recorded, resolve, updated } from './writers.ts';
 
 const { attendance, rosterEventOverride, rsvp } = schema;
@@ -137,7 +134,9 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
     input: CreateAttendanceValueDefInput.strict(),
     async write(tx, ctx, { input, existingId }) {
       // Recheck even on replay, when the first batch has already bound the local value.
-      const leave = await configuredLeaveValue(tx, tenantOf(ctx), 'commit');
+      const orgId = tenantOf(ctx);
+      await lockLeaveSettings(tx, orgId);
+      const leave = await configuredLeaveValue(tx, orgId, 'share');
       if (leave) {
         const match = matchLeaveValue(leave, input, existingId);
         if (match === 'conflict')
@@ -171,7 +170,7 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
       const id = tenantOf(ctx);
       const { leaveAttendanceValueId } = resolve(settingsRefs, refs);
       if (leaveAttendanceValueId) {
-        // Hold the settings row from the empty-value check through the update.
+        // Hold the same lock as the admin command across the empty-value check.
         await lockLeaveSettings(tx, id);
         if (!(await getOrgSettings(tx)).leaveAttendanceValueId)
           return updated(

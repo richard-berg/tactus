@@ -13,7 +13,7 @@ import {
   type OrgSettingField,
   type OrgUpdatableField,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { findAttendanceValueDef } from '../attendance/values.ts';
 import type { HandlerContext } from '../context.ts';
@@ -179,6 +179,15 @@ const SETTING_COLUMNS = {
   leaveAttendanceValueId: 'leave_attendance_value_id',
 } as const satisfies Record<keyof UpdateOrgSettingsInput, OrgSettingField>;
 
+/** Serialize leave selection and import checks even when leave is unset.
+ * Event rescheduling must still be able to read the configured value FOR SHARE. */
+export async function lockLeaveSettings(tx: CommandTx, orgId: string) {
+  const key = `tactus.leave_settings:${orgId.toLowerCase()}`;
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
+  );
+}
+
 /**
  * Changes the tenant's `org_settings`, only in the given settings that differ, and emits
  * `org_settings.updated` with their names. If nothing differs it writes and emits nothing. A help
@@ -190,6 +199,8 @@ export async function updateOrgSettings(
   input: UpdateOrgSettingsInput,
 ): Promise<{ changed: OrgSettingField[] }> {
   const orgId = tenantOf(ctx);
+  if (input.leaveAttendanceValueId !== undefined)
+    await lockLeaveSettings(tx, orgId);
   const [current] = await tx
     .select({
       rsvpPartialEnabled: orgSettings.rsvpPartialEnabled,
