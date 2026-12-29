@@ -391,6 +391,24 @@ test('literal list lookups, property filters, aliases and the event zone compose
   ).toBe('Show');
 });
 
+test('reversed works without an offset and still checks loop fields', async () => {
+  const loop = '{% for e in production.events reversed %}';
+  const t = compile(loop + '{{ e.title }}{% endfor %}');
+  const events = [{ title: 'First' }, { title: 'Second' }];
+  expect((await renderTemplate(t, { production: { events } }, opts)).text).toBe(
+    'SecondFirst',
+  );
+  expect(issues(loop + '{{ e.secret }}{% endfor %}')[0]).toMatchObject({
+    code: 'unknown_field',
+    path: 'e.secret',
+  });
+  expect(
+    issues(
+      '{% for e in production.events reversed limit:recipient.secret %}{% endfor %}',
+    )[0],
+  ).toMatchObject({ code: 'unknown_field', path: 'recipient.secret' });
+});
+
 test('offset:continue resumes the preceding loop over the same list', async () => {
   const t = compile(
     '{% for e in production.events limit:1 %}{{ e.title }}{% endfor %}' +

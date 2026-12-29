@@ -408,8 +408,11 @@ export function parsePart(
     for (const node of nodes) {
       if (--analysis.remaining < 0) throw exhausted;
       let value: Shape | undefined;
-      const args = node instanceof CaseTag ? [] : (node.arguments?.() ?? []);
+      // LiquidJS yields undefined for flags like reversed, despite its types.
+      const args: Iterable<Value | Token | undefined> =
+        node instanceof CaseTag ? [] : (node.arguments?.() ?? []);
       for (const arg of args) {
+        if (arg === undefined) continue;
         // Liquid supplies the previous loop position for offset:continue.
         // Keep every other argument and property read in the normal scope.
         if (
