@@ -7,6 +7,7 @@ import {
   formatNumber,
   formatPlainDate,
 } from '../format/index.ts';
+import { resolveTimeZone } from '../i18n/locale.ts';
 import { useOrg } from '../org/index.ts';
 import { schedule } from './messages.ts';
 import type { EventSummary, Production } from './queries.ts';
@@ -65,7 +66,7 @@ export function EventTime({ event }: { event: EventSummary }) {
         </span>
       </>
     );
-  const viewer = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const viewer = resolveTimeZone();
   const { date, showViewer } = eventTimeContext(
     Temporal.Instant.from(startsAt),
     timeZone,

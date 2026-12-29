@@ -5,6 +5,8 @@ import {
   redirect,
 } from '@tanstack/react-router';
 import pseudoMessages from 'virtual:tactus-pseudo-messages';
+import { Passkeys } from './auth/Passkeys.tsx';
+import { messages as authMessages } from './auth/messages.ts';
 import { SignIn } from './auth/SignIn.tsx';
 import {
   requireSession,
@@ -102,6 +104,13 @@ const standalone = createRoute({
   getParentRoute: () => signedIn,
   id: 'standalone',
   component: Standalone,
+});
+
+const passkeysRoute = createRoute({
+  getParentRoute: () => standalone,
+  path: '/account/passkeys',
+  component: Passkeys,
+  staticData: { title: authMessages.passkeys },
 });
 
 const homeRoute = createRoute({
@@ -245,6 +254,7 @@ export const routeTree = rootRoute.addChildren([
   signedIn.addChildren([
     standalone.addChildren([
       homeRoute,
+      passkeysRoute,
       pickerRoute,
       missingRoute,
       ...healthRoutes,

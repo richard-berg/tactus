@@ -50,7 +50,8 @@ async function serve(outDir: string, port: number) {
       strictPort: true,
     },
   });
-  return { server, url: `http://127.0.0.1:${String(port)}` };
+  // WebAuthn needs a relying-party hostname, even on loopback.
+  return { server, url: `http://localhost:${String(port)}` };
 }
 
 export default async function globalSetup() {
@@ -132,7 +133,7 @@ async function startSite(
       env: {
         PORT: String(port),
         DATABASE_URL: databaseUrl,
-        TACTUS_APP_ORIGIN: `http://127.0.0.1:${String(previewPort)}`,
+        TACTUS_APP_ORIGIN: `http://localhost:${String(previewPort)}`,
         TACTUS_AUTH_SECRET: secret,
         TACTUS_AUTH_MAIL_FROM: 'Tactus <login@mail.example.test>',
         TACTUS_MAIL_PROVIDER: 'smtp',

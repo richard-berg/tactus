@@ -23,6 +23,10 @@ Only `VITE_TACTUS_*` variables reach the bundle, and none of them may be secret.
 
 On acceptance the email form at `/sign-in` advances to the same code step for known and unknown accounts. Only the router's in-memory sign-in state holds the typed address. Reloading `/sign-in/code` starts over with the same return path. The API owns the HttpOnly cookie. On either sign-in step a 429 keeps the current form and shows the wait from `Retry-After` rounded up to minutes. The [Playwright case](e2e/auth.e2e.ts) for the sixth code request captures [both states](../../docs/screenshots/sign-in/).
 
+Use the **Passkeys** link in the account menu, on the organization picker, or on the **No organizations** page to add and remove passkeys at `/account/passkeys`. Registration requires a recent sign-in. On supported browsers, **Sign in with a passkey** uses a discoverable credential. The SPA uses `@simplewebauthn/browser` for WebAuthn JSON conversion and native prompts. Cancelling returns quietly.
+
+The [passkey Playwright fixture](e2e/passkeys.e2e.ts) enables Chromium's CDP WebAuthn domain and adds a virtual CTAP2 authenticator with resident credentials and user verification. Both previews use `localhost` so Chromium has a valid relying-party hostname. It keeps the authenticator across sign-out and removes it to exercise cancellation. [Screenshots](../../docs/screenshots/passkeys/) and accessibility checks cover the empty list, a named passkey and the confirmation dialog.
+
 Place every protected route under `signedIn`, which runs `beforeLoad: requireSession`. The guard uses `sessionQuery(api)`, treating 401 as a missing session. It redirects to sign-in with the current path and search in `next`. Pass any return destination through `safeNext()` to reject external URLs, controls, malformed escapes and ambiguous slashes. The shared client's middleware clears the query cache and returns to sign-in on a later 401. Sign-out and successful sign-in also clear the cache before navigation.
 
 ## Organizations and routes
