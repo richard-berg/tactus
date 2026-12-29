@@ -331,6 +331,18 @@ The root [`Dockerfile`](../../Dockerfile) builds one minimal image, `app`, which
 | DB bootstrap | `apps/api/dist/bin/db-bootstrap.js` | #49 |
 | Synthetic seed | `packages/synthetic/dist/bin/seed.js` | #122 (ships in the production image, behind its own guard) |
 
+### Deployment migrations
+
+The [migration job](src/bin/migrate.ts) runs once per deployment, before a new revision receives traffic. From a built workspace run `node apps/api/dist/bin/migrate.js`. The image already supplies Node and starts in `/app`, so its argument is `apps/api/dist/bin/migrate.js`. Run one migration job at a time.
+
+Set `DATABASE_URL` to the direct `tactus_migrator` PostgreSQL URL for the database created by [bootstrap](../../packages/db/README.md#database-bootstrap-49). Use the same role URL format as bootstrap. For a hosted database require verified TLS and inject the URL from Secret Manager inside the job. Keep it off the CI runner and command line.
+
+[`runMigrate({ env, clock, logger, connect })`](src/bin/migrate.ts) checks the connected role with `checkRolePosture()` before applying any migration. It runs the `migrate()` function from `@tactus/db`, then checks forced row-level security and audit coverage against the resulting catalog, even on a rerun with nothing pending. Success exits 0 and logs `migrations applied`, the number of new Drizzle journal entries in `applied`, and `durationMs`. Graphile Worker maintains a separate migration history.
+
+Missing or invalid configuration, connection errors, failed migrations and failed checks exit 1. Stop the deployment. Review the reported phase or catalog problems without logging the URL or raw database errors. A coverage failure occurs after commit. Repair it with a forward migration before retrying. The local `db:migrate` command and `packages/db/dist/bin/migrate.js` remain available for development and omit these deployment checks.
+
+To test the image argument from a built checkout with disposable Postgres, run `pnpm --filter '@tactus/api...' build` followed by `TACTUS_TEST_COMPILED_CLI=1 pnpm --filter @tactus/api exec vitest run src/bin/migrate.test.ts`.
+
 ### Build and run
 
 From the repo root, on a clean checkout:

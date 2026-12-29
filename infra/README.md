@@ -64,10 +64,10 @@ Both environment roots keep [gcp-runtime](modules/gcp-runtime) at `count = 0`. T
 | --- | --- | --- | --- |
 | `tactus-api` | `tactus-api` | `--import ./apps/api/dist/instrument.js apps/api/dist/main.js` | 0–2 staging, 0–4 production, 80 concurrent, 60 s |
 | `tactus-worker` | `tactus-worker` | `apps/api/dist/worker.js` | Manual, zero instances |
-| `tactus-migrate` | `tactus-migrator` | `apps/api/dist/bin/migrate.js` (reserved for #45) | One task, no retries, 600 s |
+| `tactus-migrate` | `tactus-migrator` | `apps/api/dist/bin/migrate.js` | One task, no retries, 600 s |
 | `tactus-db-bootstrap` | `tactus-db-admin` | `apps/api/dist/bin/db-bootstrap.js` | One task, no retries, 300 s |
 
-The [image](../Dockerfile) retains the workspace paths and includes #50's instrumentation. Use the gated migration program after #45 ships it. The raw database CLI lacks that gate. The API and worker each get one CPU and 512 Mi. API startup and liveness use `GET /api/v1/health` on 8080. Verify that zero worker instances actually stop billing and that the service can suspend. A stopped worker processes neither queued nor periodic jobs.
+The [image](../Dockerfile) retains the workspace paths and includes #50's instrumentation. The [deployment migrator](../apps/api/README.md#deployment-migrations) checks the connected role before migration and RLS and audit coverage afterward. Any failure must stop promotion. The API and worker each get one CPU and 512 Mi. API startup and liveness use `GET /api/v1/health` on 8080. Verify that zero worker instances actually stop billing and that the service can suspend. A stopped worker processes neither queued nor periodic jobs.
 
 **Placeholder rule.** Never give the public hello image application secrets or runtime identities. Its digest, health response, job behavior and suitability for a separate, credential-free smoke test remain unverified. Decide the first deployment sequence with the operator and #45. The proposed credential-bearing resources accept only the environment's own `app@sha256:…` image. Verify its provenance before use. #45 owns later image and service traffic changes. After rollout compare `runtime` outputs (`apiService`, `apiUrl`, `workerPool`, `migrateJob`, `bootstrapJob`) with the deployed resources and review a matching inventory schema update. Never publish a mock URL.
 
