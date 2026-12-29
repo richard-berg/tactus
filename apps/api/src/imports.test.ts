@@ -200,26 +200,56 @@ async function fixture(
 test('production and fixture contracts expose only their registered review kinds and write-only credentials', () => {
   const doc = openApiDocument(setup().app);
   expect(JSON.stringify(doc)).not.toMatch(/fake\.|secret[Rr]ef|secret_ref/);
+  const kinds = defaultImportRegistration().stages.flatMap((s) => s.kinds);
+  expect(kinds.map((k) => k.kind)).toEqual(
+    expect.arrayContaining([
+      'identity.unmatched',
+      'structure.season',
+      'taxonomy.monday_flag',
+      'schedule.event_type',
+      'schedule.production',
+      'schedule.weight_rules',
+      'rosters.status_label',
+      'rosters.partial_override',
+      'rsvp.values',
+      'attendance.unresolved_row',
+      'attendance.values',
+      'auditions.result_label',
+      'auditions.group_season',
+      'auditions.custom_fields',
+    ]),
+  );
   for (const key of ['ImportReviewProposal', 'ImportDecisionValue']) {
-    expect(doc.components?.schemas?.[key]).toMatchObject({
-      discriminator: {
-        propertyName: 'kind',
-        mapping: {
-          'identity.unmatched':
-            '#/components/schemas/' + key + '.identity.unmatched',
-          'structure.season':
-            '#/components/schemas/' + key + '.structure.season',
-          'taxonomy.monday_flag':
-            '#/components/schemas/' + key + '.taxonomy.monday_flag',
-        },
-      },
+    const included = kinds.filter(
+      (k) => key === 'ImportReviewProposal' || !k.readOnly,
+    );
+    const mapping = Object.fromEntries(
+      included.map(({ kind }) => [
+        kind,
+        '#/components/schemas/' + key + '.' + kind,
+      ]),
+    );
+    const union = doc.components?.schemas?.[key];
+    expect(union).toHaveProperty('discriminator', {
+      propertyName: 'kind',
+      mapping,
     });
-    expect(doc.components?.schemas?.[key]).toHaveProperty('oneOf');
+    expect(union).toHaveProperty(
+      'oneOf',
+      Object.values(mapping).map(($ref) => ({ $ref })),
+    );
   }
   type EmailPreview = { kind: 'people.emails' };
+  type Review = components['schemas']['ReviewItem'];
+  type Decision = components['schemas']['ImportDecisionValue'];
   expectTypeOf<
-    Extract<components['schemas']['ImportDecisionValue'], EmailPreview>
-  >().toBeNever();
+    Exclude<Review['proposal']['kind'], Decision['kind']>
+  >().toEqualTypeOf<
+    'people.emails' | 'schedule.unplaced_events' | 'attendance.skipped'
+  >();
+  expectTypeOf<Review['defaultValue']['kind']>().toEqualTypeOf<
+    Review['proposal']['kind']
+  >();
   expectTypeOf<
     Extract<components['schemas']['ReviewItem']['defaultValue'], EmailPreview>
   >().toEqualTypeOf<{ kind: 'people.emails'; value: 'first' }>();
@@ -341,7 +371,7 @@ function queueDrainer(
 }
 
 dbTest(
-  'the default API and worker share review kinds and validate season edits together',
+  'the default worker previews the full CG mapping and the API validates read-only counts and season edits',
   async ({ freshDb }) => {
     const f = await fixture(freshDb);
     const schedule = renderChoirGeniusSchedule(
@@ -368,7 +398,49 @@ dbTest(
     expect(preview.status).toBe('awaiting_review');
     expect(preview.counts.planned?.org_person).toBeGreaterThan(0);
     expect(preview.counts.planned?.ensemble).toBe(1);
+    for (const entity of [
+      'event_type',
+      'production',
+      'event',
+      'attendance',
+      'rsvp',
+    ])
+      expect(preview.counts.planned?.[entity], entity).toBeGreaterThan(0);
     expect(preview.counts.dropped?.['choirgenius.role']).toBeGreaterThan(0);
+    const decisions = run + '/decisions';
+    const byKind = async (
+      kind: components['schemas']['ReviewItem']['kind'],
+    ) => {
+      const { items } = await f.send<{
+        items: components['schemas']['ReviewItem'][];
+      }>(run + '/review-items?kind=' + kind);
+      return items;
+    };
+    for (const kind of [
+      'schedule.unplaced_events',
+      'attendance.skipped',
+    ] as const) {
+      const [summary] = await byKind(kind);
+      if (!summary) throw new Error('Missing synthetic summary');
+      expect(summary).toMatchObject({
+        blocking: false,
+        status: 'defaulted',
+        proposal: { kind },
+        defaultValue: { kind },
+      });
+      expect(
+        await f.send(
+          decisions,
+          'POST',
+          {
+            decisions: [
+              { reviewItemId: summary.id, value: summary.defaultValue },
+            ],
+          },
+          422,
+        ),
+      ).toMatchObject({ code: 'invalid_value', details: { index: 0 } });
+    }
     const kind = 'structure.season';
     const seasons = run + '/review-items?kind=' + kind;
     const page = await f.send<{ items: components['schemas']['ReviewItem'][] }>(
@@ -383,11 +455,20 @@ dbTest(
       reviewItemId: first.id,
       value: { kind, value: { ...earlier, name: later.name } },
     };
-    const decisions = run + '/decisions';
     expect(
       await f.send(decisions, 'POST', { decisions: [change] }, 422),
     ).toMatchObject({ code: 'invalid_value', details: { index: 0 } });
     expect(await f.send(seasons)).toEqual(page);
+    const [production] = await byKind('schedule.production');
+    if (production?.defaultValue.kind !== 'schedule.production')
+      throw new Error('Missing synthetic production');
+    const exclude = {
+      reviewItemId: production.id,
+      value: {
+        kind: 'schedule.production',
+        value: { ...production.defaultValue.value, include: false },
+      } satisfies components['schemas']['ImportDecisionValue'],
+    };
     // Neither rename is valid in isolation. The swap is valid as a batch.
     await f.send(
       decisions,
@@ -399,11 +480,17 @@ dbTest(
             reviewItemId: second.id,
             value: { kind, value: { ...later, name: earlier.name } },
           },
+          exclude,
         ],
       },
       202,
     );
     await drain();
+    const remapped = await f.send<components['schemas']['ImportRun']>(run);
+    expect(remapped.status).toBe('awaiting_review');
+    expect(remapped.counts.planned?.production ?? 0).toBe(
+      (preview.counts.planned?.production ?? 0) - 1,
+    );
     expect(await f.send(seasons + '&status=decided')).toMatchObject({
       items: [
         { decidedValue: change.value },
@@ -1420,66 +1507,84 @@ dbTest(
   },
 );
 
-dbTest(
-  'invariant 2: partition answers must refer to sources in the run’s org',
-  async ({ freshDb }) => {
-    const f = await fixture(freshDb);
-    const { sourceId, runId, rows } = await seedReview(f, 1);
-    const other = await orgRequest(f.app, { personId: ADMIN, orgId: ORG_B });
-    const request = (method: string, body: unknown) => ({
-      method,
-      body: JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json' },
-    });
-    expect(
-      (await other('imports/profile', request('PUT', profile))).status,
-    ).toBe(200);
-    const foreign = await other(
-      'imports/sources',
-      request('POST', importSourceBody),
-    );
-    expect(foreign.status).toBe(201);
-    const { id } = z.object({ id: z.uuid() }).parse(await foreign.json());
-    const value = (sourceId: string) => [
-      [{ sourceId, type: 'fake.person', id: '1' }],
-    ];
-    const kind = 'identity.partition';
-    const item = schema.importReviewItem;
-    await f.tenant(() =>
-      f.sql
-        .update(item)
-        .set({
-          kind,
-          defaultValue: value(sourceId),
-          proposal: {
-            members: [
-              { displayName: 'Synthetic', emails: [], context: 'source' },
+for (const kind of ['identity.partition', 'attendance.unresolved_row'] as const)
+  dbTest(
+    'invariant 2: ' + kind + ' answers must refer to sources in the run’s org',
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const { sourceId, runId, rows } = await seedReview(f, 1);
+      const other = await orgRequest(f.app, { personId: ADMIN, orgId: ORG_B });
+      const request = (method: string, body: unknown) => ({
+        method,
+        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json' },
+      });
+      expect(
+        (await other('imports/profile', request('PUT', profile))).status,
+      ).toBe(200);
+      const foreign = await other(
+        'imports/sources',
+        request('POST', importSourceBody),
+      );
+      expect(foreign.status).toBe(201);
+      const { id } = z.object({ id: z.uuid() }).parse(await foreign.json());
+      const value = (sourceId: string) => {
+        const key = { sourceId, type: 'cg.account', id: '1' };
+        return kind === 'identity.partition'
+          ? [[key]]
+          : { action: 'assign', clusterKey: key };
+      };
+      const item = schema.importReviewItem;
+      await f.tenant(() =>
+        f.sql
+          .update(item)
+          .set({
+            kind,
+            defaultValue:
+              kind === 'identity.partition'
+                ? value(sourceId)
+                : { action: 'drop' },
+            proposal:
+              kind === 'identity.partition'
+                ? {
+                    members: [
+                      {
+                        displayName: 'Synthetic',
+                        emails: [],
+                        context: 'source',
+                      },
+                    ],
+                  }
+                : {
+                    rowName: 'Synthetic',
+                    resolution: 'no_account',
+                    cellCount: 1,
+                    matches: [],
+                  },
+          })
+          .where(and(eq(item.orgId, ORG_A), eq(item.runId, runId))),
+      );
+      const submit = (target: string, status: number) =>
+        f.send(
+          'runs/' + runId + '/decisions',
+          'POST',
+          {
+            decisions: [
+              {
+                reviewItemId: rows[0]?.id,
+                value: { kind, value: value(target) },
+              },
             ],
           },
-        })
-        .where(and(eq(item.orgId, ORG_A), eq(item.runId, runId))),
-    );
-    const submit = (target: string, status: number) =>
-      f.send(
-        'runs/' + runId + '/decisions',
-        'POST',
-        {
-          decisions: [
-            {
-              reviewItemId: rows[0]?.id,
-              value: { kind, value: value(target) },
-            },
-          ],
-        },
-        status,
-      );
-    expect(await submit(id, 404)).toMatchObject({
-      type: problemTypeUri('not-found'),
-    });
-    await submit(VALID_ID, 404);
-    await submit(sourceId, 202);
-  },
-);
+          status,
+        );
+      expect(await submit(id, 404)).toMatchObject({
+        type: problemTypeUri('not-found'),
+      });
+      await submit(VALID_ID, 404);
+      await submit(sourceId, 202);
+    },
+  );
 
 dbTest(
   '1,000 review items page by sort key and ID, filter independently and distinguish changed proposals',

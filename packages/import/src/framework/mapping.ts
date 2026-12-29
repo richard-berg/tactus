@@ -133,8 +133,17 @@ async function readMappingState(
           createdInRunId: externalRef.createdInRunId,
           createdAsAlias: externalRef.createdAsAlias,
           personPrimary: externalRef.personPrimary,
+          eventStatus: schema.event.status,
         })
         .from(externalRef)
+        .leftJoin(
+          schema.event,
+          and(
+            eq(externalRef.entityType, 'event'),
+            eq(schema.event.orgId, externalRef.orgId),
+            eq(schema.event.id, externalRef.entityId),
+          ),
+        )
         .where(
           and(
             eq(externalRef.orgId, orgId),
@@ -157,6 +166,9 @@ async function readMappingState(
             createdInThisRun: ref.createdInRunId === runId.toLowerCase(),
             createdAsAlias: ref.createdAsAlias,
             personPrimary: ref.personPrimary,
+            ...(ref.eventStatus === 'cancelled' && {
+              eventCancelled: true as const,
+            }),
           }),
         );
       }

@@ -150,6 +150,39 @@
           },
           {
             "$ref": "#/components/schemas/ImportDecisionValue.taxonomy.monday_flag"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.schedule.event_type"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.schedule.production"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.schedule.weight_rules"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.auditions.result_label"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.auditions.group_season"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.auditions.custom_fields"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.rosters.status_label"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.rosters.partial_override"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.attendance.unresolved_row"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.rsvp.values"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.attendance.values"
           }
         ],
         "discriminator": {
@@ -167,7 +200,18 @@
             "structure.section_disagreement": "#/components/schemas/ImportDecisionValue.structure.section_disagreement",
             "taxonomy.cg_label": "#/components/schemas/ImportDecisionValue.taxonomy.cg_label",
             "taxonomy.cg_subgroup": "#/components/schemas/ImportDecisionValue.taxonomy.cg_subgroup",
-            "taxonomy.monday_flag": "#/components/schemas/ImportDecisionValue.taxonomy.monday_flag"
+            "taxonomy.monday_flag": "#/components/schemas/ImportDecisionValue.taxonomy.monday_flag",
+            "schedule.event_type": "#/components/schemas/ImportDecisionValue.schedule.event_type",
+            "schedule.production": "#/components/schemas/ImportDecisionValue.schedule.production",
+            "schedule.weight_rules": "#/components/schemas/ImportDecisionValue.schedule.weight_rules",
+            "auditions.result_label": "#/components/schemas/ImportDecisionValue.auditions.result_label",
+            "auditions.group_season": "#/components/schemas/ImportDecisionValue.auditions.group_season",
+            "auditions.custom_fields": "#/components/schemas/ImportDecisionValue.auditions.custom_fields",
+            "rosters.status_label": "#/components/schemas/ImportDecisionValue.rosters.status_label",
+            "rosters.partial_override": "#/components/schemas/ImportDecisionValue.rosters.partial_override",
+            "attendance.unresolved_row": "#/components/schemas/ImportDecisionValue.attendance.unresolved_row",
+            "rsvp.values": "#/components/schemas/ImportDecisionValue.rsvp.values",
+            "attendance.values": "#/components/schemas/ImportDecisionValue.attendance.values"
           }
         }
       },
@@ -551,6 +595,541 @@
                 "additionalProperties": false
               }
             ]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.schedule.event_type": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["schedule.event_type"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "tracksAttendance": {
+                "type": "boolean"
+              },
+              "defaultWeight": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,2})?$"
+                  },
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 999.99
+                  }
+                ]
+              },
+              "productionRole": {
+                "type": "string",
+                "enum": ["performance", "rehearsal", "standalone"]
+              }
+            },
+            "required": [
+              "name",
+              "color",
+              "tracksAttendance",
+              "defaultWeight",
+              "productionRole"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.schedule.production": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["schedule.production"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["cycle", "one_off"]
+              },
+              "include": {
+                "type": "boolean"
+              }
+            },
+            "required": ["name", "kind", "include"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.schedule.weight_rules": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["schedule.weight_rules"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "rules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "titleContains": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "weight": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["titleContains", "weight"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["rules"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.auditions.result_label": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["auditions.result_label"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "inquiry",
+                  "scheduled",
+                  "auditioned",
+                  "accepted",
+                  "waitlisted",
+                  "declined",
+                  "withdrawn"
+                ]
+              }
+            },
+            "required": ["name", "category"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.auditions.group_season": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["auditions.group_season"]
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "seasonName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "required": ["seasonName"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["skip"]
+                  }
+                },
+                "required": ["action"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.auditions.custom_fields": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["auditions.custom_fields"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "website": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["field"]
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": ["action", "label"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["drop"]
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "heard_about": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["field"]
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": ["action", "label"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["drop"]
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": ["website", "heard_about"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.rosters.status_label": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["rosters.status_label"]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  },
+                  "category": {
+                    "type": "string",
+                    "enum": ["candidate", "on_roster", "off_roster"]
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": ["state"]
+                  }
+                },
+                "required": ["name", "color", "category", "action"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["none"]
+                  }
+                },
+                "required": ["action"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.rosters.partial_override": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["rosters.partial_override"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["enabled", "label"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.attendance.unresolved_row": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["attendance.unresolved_row"]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["drop"]
+                  }
+                },
+                "required": ["action"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["assign"]
+                  },
+                  "clusterKey": {
+                    "type": "object",
+                    "properties": {
+                      "sourceId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "type": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["sourceId", "type", "id"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["action", "clusterKey"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.rsvp.values": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["rsvp.values"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "0": {
+                "type": "string",
+                "enum": ["yes", "no", "maybe", "partial", "virtual"]
+              },
+              "1": {
+                "type": "string",
+                "enum": ["yes", "no", "maybe", "partial", "virtual"]
+              },
+              "0.5": {
+                "type": "string",
+                "enum": ["yes", "no", "maybe", "partial", "virtual"]
+              },
+              "v": {
+                "type": "string",
+                "enum": ["yes", "no", "maybe", "partial", "virtual"]
+              }
+            },
+            "required": ["0", "1", "0.5", "v"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.attendance.values": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["attendance.values"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "defs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-f]{6}$"
+                    },
+                    "sortOrder": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100000
+                    },
+                    "category": {
+                      "type": "string",
+                      "enum": ["present", "partial", "absent", "excused"]
+                    },
+                    "credit": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(0(\\.\\d{1,3})?|1(\\.0{1,3})?)$"
+                        },
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "flagInDebrief": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["name", "color", "category", "credit"],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "map": {
+                "type": "object",
+                "properties": {
+                  "0": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "1": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "0.5": {
+                    "type": "object",
+                    "properties": {
+                      "normal": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
+                      },
+                      "weighted": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
+                      }
+                    },
+                    "required": ["normal", "weighted"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["0", "1", "0.5"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["defs", "map"],
+            "additionalProperties": false
           }
         },
         "required": ["kind", "value"],
@@ -3721,7 +4300,20 @@
               "structure.section_disagreement",
               "taxonomy.cg_label",
               "taxonomy.cg_subgroup",
-              "taxonomy.monday_flag"
+              "taxonomy.monday_flag",
+              "schedule.event_type",
+              "schedule.production",
+              "schedule.weight_rules",
+              "schedule.unplaced_events",
+              "auditions.result_label",
+              "auditions.group_season",
+              "auditions.custom_fields",
+              "rosters.status_label",
+              "rosters.partial_override",
+              "attendance.unresolved_row",
+              "rsvp.values",
+              "attendance.values",
+              "attendance.skipped"
             ]
           },
           "blocking": {
@@ -3776,7 +4368,46 @@
                 "$ref": "#/components/schemas/ImportDecisionValue.taxonomy.monday_flag"
               },
               {
+                "$ref": "#/components/schemas/ImportDecisionValue.schedule.event_type"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.schedule.production"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.schedule.weight_rules"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.auditions.result_label"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.auditions.group_season"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.auditions.custom_fields"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.rosters.status_label"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.rosters.partial_override"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.attendance.unresolved_row"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.rsvp.values"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.attendance.values"
+              },
+              {
                 "$ref": "#/components/schemas/ImportReviewDefault.people.emails"
+              },
+              {
+                "$ref": "#/components/schemas/ImportReviewDefault.schedule.unplaced_events"
+              },
+              {
+                "$ref": "#/components/schemas/ImportReviewDefault.attendance.skipped"
               }
             ]
           },
@@ -3841,6 +4472,45 @@
           },
           {
             "$ref": "#/components/schemas/ImportReviewProposal.taxonomy.monday_flag"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.schedule.event_type"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.schedule.production"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.schedule.weight_rules"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.schedule.unplaced_events"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.auditions.result_label"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.auditions.group_season"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.auditions.custom_fields"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.rosters.status_label"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.rosters.partial_override"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.attendance.unresolved_row"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.rsvp.values"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.attendance.values"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.attendance.skipped"
           }
         ],
         "discriminator": {
@@ -3859,7 +4529,20 @@
             "structure.section_disagreement": "#/components/schemas/ImportReviewProposal.structure.section_disagreement",
             "taxonomy.cg_label": "#/components/schemas/ImportReviewProposal.taxonomy.cg_label",
             "taxonomy.cg_subgroup": "#/components/schemas/ImportReviewProposal.taxonomy.cg_subgroup",
-            "taxonomy.monday_flag": "#/components/schemas/ImportReviewProposal.taxonomy.monday_flag"
+            "taxonomy.monday_flag": "#/components/schemas/ImportReviewProposal.taxonomy.monday_flag",
+            "schedule.event_type": "#/components/schemas/ImportReviewProposal.schedule.event_type",
+            "schedule.production": "#/components/schemas/ImportReviewProposal.schedule.production",
+            "schedule.weight_rules": "#/components/schemas/ImportReviewProposal.schedule.weight_rules",
+            "schedule.unplaced_events": "#/components/schemas/ImportReviewProposal.schedule.unplaced_events",
+            "auditions.result_label": "#/components/schemas/ImportReviewProposal.auditions.result_label",
+            "auditions.group_season": "#/components/schemas/ImportReviewProposal.auditions.group_season",
+            "auditions.custom_fields": "#/components/schemas/ImportReviewProposal.auditions.custom_fields",
+            "rosters.status_label": "#/components/schemas/ImportReviewProposal.rosters.status_label",
+            "rosters.partial_override": "#/components/schemas/ImportReviewProposal.rosters.partial_override",
+            "attendance.unresolved_row": "#/components/schemas/ImportReviewProposal.attendance.unresolved_row",
+            "rsvp.values": "#/components/schemas/ImportReviewProposal.rsvp.values",
+            "attendance.values": "#/components/schemas/ImportReviewProposal.attendance.values",
+            "attendance.skipped": "#/components/schemas/ImportReviewProposal.attendance.skipped"
           }
         }
       },
@@ -4522,6 +5205,475 @@
         "required": ["kind", "value"],
         "additionalProperties": false
       },
+      "ImportReviewProposal.schedule.event_type": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["schedule.event_type"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "typeId": {
+                "type": "string",
+                "maxLength": 512,
+                "pattern": "^[0-9]+$"
+              },
+              "name": {
+                "type": ["string", "null"],
+                "minLength": 1
+              },
+              "conflictingTarget": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  },
+                  "tracksAttendance": {
+                    "type": "boolean"
+                  },
+                  "defaultWeight": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,2})?$"
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 999.99
+                      }
+                    ]
+                  },
+                  "productionRole": {
+                    "type": "string",
+                    "enum": ["performance", "rehearsal", "standalone"]
+                  }
+                },
+                "required": [
+                  "name",
+                  "color",
+                  "tracksAttendance",
+                  "defaultWeight",
+                  "productionRole"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": ["typeId", "name"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.schedule.production": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["schedule.production"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "startsOn": {
+                "type": "string",
+                "format": "date"
+              },
+              "endsOn": {
+                "type": "string",
+                "format": "date"
+              }
+            },
+            "required": ["title", "startsOn", "endsOn"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.schedule.weight_rules": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["schedule.weight_rules"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "preset": {
+                "type": "string",
+                "enum": ["generic", "cantori"]
+              }
+            },
+            "required": ["preset"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.schedule.unplaced_events": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["schedule.unplaced_events"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["count"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.auditions.result_label": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["auditions.result_label"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "conflictingName": {
+                "type": "string"
+              }
+            },
+            "required": ["label"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.auditions.group_season": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["auditions.group_season"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "groupTitle": {
+                "type": "string"
+              },
+              "seasonNames": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                }
+              },
+              "conflictingSeason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "required": ["groupTitle", "seasonNames"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.auditions.custom_fields": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["auditions.custom_fields"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "website": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["field"]
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": ["action", "label"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["drop"]
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "heard_about": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["field"]
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": ["action", "label"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["drop"]
+                      }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": ["website", "heard_about"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.rosters.status_label": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["rosters.status_label"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "color": {
+                "type": ["string", "null"],
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "conflict": {
+                "type": "string",
+                "enum": ["duplicate_name", "multiple_states"]
+              }
+            },
+            "required": ["label", "color"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.rosters.partial_override": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["rosters.partial_override"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["enabled", "label"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.attendance.unresolved_row": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["attendance.unresolved_row"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "rowName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "resolution": {
+                "type": "string",
+                "enum": ["resolved", "no_account", "ambiguous"]
+              },
+              "cellCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "matches": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "clusterKey": {
+                      "type": "object",
+                      "properties": {
+                        "sourceId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["sourceId", "type", "id"],
+                      "additionalProperties": false
+                    },
+                    "displayName": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["clusterKey", "displayName"],
+                  "additionalProperties": false
+                }
+              },
+              "conflict": {
+                "type": "boolean"
+              }
+            },
+            "required": ["rowName", "resolution", "cellCount", "matches"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.rsvp.values": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["rsvp.values"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "preset": {
+                "type": "string",
+                "enum": ["generic", "cantori"]
+              }
+            },
+            "required": ["preset"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.attendance.values": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["attendance.values"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "preset": {
+                "type": "string",
+                "enum": ["generic", "cantori"]
+              }
+            },
+            "required": ["preset"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.attendance.skipped": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["attendance.skipped"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "untracked": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cancelled": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["untracked", "cancelled"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
       "ImportReviewDefault.people.emails": {
         "type": "object",
         "properties": {
@@ -4532,6 +5684,54 @@
           "value": {
             "type": "string",
             "enum": ["first"]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewDefault.schedule.unplaced_events": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["schedule.unplaced_events"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": ["standalone"]
+              }
+            },
+            "required": ["action"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewDefault.attendance.skipped": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["attendance.skipped"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "untracked": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cancelled": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["untracked", "cancelled"],
+            "additionalProperties": false
           }
         },
         "required": ["kind", "value"],
@@ -9298,7 +10498,20 @@
                 "structure.section_disagreement",
                 "taxonomy.cg_label",
                 "taxonomy.cg_subgroup",
-                "taxonomy.monday_flag"
+                "taxonomy.monday_flag",
+                "schedule.event_type",
+                "schedule.production",
+                "schedule.weight_rules",
+                "schedule.unplaced_events",
+                "auditions.result_label",
+                "auditions.group_season",
+                "auditions.custom_fields",
+                "rosters.status_label",
+                "rosters.partial_override",
+                "attendance.unresolved_row",
+                "rsvp.values",
+                "attendance.values",
+                "attendance.skipped"
               ]
             },
             "required": false,
