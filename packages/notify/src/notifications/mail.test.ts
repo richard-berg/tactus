@@ -2,6 +2,7 @@ import { AppError } from '@tactus/observability';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { ORG_A } from '@tactus/test-db/fixtures';
 import { expect, test } from 'vitest';
+import { NotificationContentError } from './mail.ts';
 import { buildOutboundMail } from './plan.ts';
 
 const sender = {
@@ -44,6 +45,32 @@ test('planned addresses are validated copies independent of the source objects',
   expect(mail.to[0]).not.toBe(input.to);
   expect(mail.from).not.toBe(sender.from);
   expect(mail.replyTo?.[0]).not.toBe(sender.replyTo[0]);
+});
+
+test('only content failures produce template issues, even when several fields fail', () => {
+  const secret = canary('rendered');
+  const rendered = { ...input.rendered, subject: secret + '\n', text: '' };
+  for (const to of [input.to, { address: secret }]) {
+    let error: unknown;
+    try {
+      buildOutboundMail({ ...input, rendered, to });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(AppError);
+    expectNoCanaries(error, [secret]);
+    if (to === input.to) {
+      expect(error).toBeInstanceOf(NotificationContentError);
+      expect(error).toMatchObject({
+        issues: [
+          { part: 'subject', code: 'syntax', line: 1, column: 1 },
+          { part: 'body', code: 'syntax', line: 1, column: 1 },
+        ],
+      });
+    } else {
+      expect(error).not.toBeInstanceOf(NotificationContentError);
+    }
+  }
 });
 
 test('the shared mail schema limits the combined UTF-8 bodies to one MiB', () => {

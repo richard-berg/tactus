@@ -3,7 +3,6 @@ import {
   createMessageTemplateCommand,
   deleteMessageTemplateCommand,
   getMessageTemplate,
-  invalidTemplate,
   listMergeFieldCatalogs,
   previewMessageTemplate,
   runCommand,
@@ -13,11 +12,7 @@ import {
   updateMessageTemplateCommand,
 } from '@tactus/commands';
 import type { schema } from '@tactus/db';
-import {
-  MailSendError,
-  OutboundMailSchema,
-  type OutboundMail,
-} from '@tactus/mail';
+import { MailSendError } from '@tactus/mail';
 import {
   MessageTemplate,
   MessageTemplateInput,
@@ -229,37 +224,6 @@ function show({
   };
 }
 
-// Check rendered content before capture or delivery. The transport can reject a
-// valid message for unrelated reasons, so never translate its exceptions here.
-function validateTestMessage(mail: OutboundMail) {
-  const result = OutboundMailSchema.safeParse(mail);
-  if (result.success) return;
-  // Neither Zod diagnostics nor rendered text belong in a public problem.
-  invalidTemplate(
-    result.error.issues.map(({ path, code }): TemplateIssue => {
-      const [field] = path;
-      if (
-        field === 'subject' &&
-        (code === 'custom' || code === 'invalid_format' || code === 'too_big')
-      )
-        return {
-          part: 'subject',
-          code: code === 'too_big' ? 'too_large' : 'syntax',
-          line: 1,
-          column: 1,
-        };
-      if (field === 'text' && (code === 'custom' || code === 'too_small'))
-        return {
-          part: 'body',
-          code: code === 'custom' ? 'too_large' : 'syntax',
-          line: 1,
-          column: 1,
-        };
-      throw new MailSendError('invalid_message');
-    }),
-  );
-}
-
 function adminContext(ctx: ReturnType<typeof requireOrg>) {
   return { ...commandContext(ctx, ctx.org.id), source: 'admin' as const };
 }
@@ -388,7 +352,6 @@ export function registerMessageTemplates(
           appOrigin: deps.appOrigin,
           mailDomain,
           send(tx, context, message) {
-            validateTestMessage(message);
             return deps.orgMailer.send(tx, context, message);
           },
         },

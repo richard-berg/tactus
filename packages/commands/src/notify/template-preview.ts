@@ -11,6 +11,7 @@ import {
   CATALOGS,
   formatMessage,
   loadMergeData,
+  NotificationContentError,
   renderForRecipient,
   senderIdentity,
   TemplateRenderError,
@@ -219,6 +220,20 @@ export async function testSendMessageTemplate(
   );
   const templateId =
     'id' in input.template ? input.template.id.toLowerCase() : null;
+  let message: OutboundMail;
+  try {
+    message = buildOutboundMail({
+      orgId,
+      category: 'reminders',
+      sender,
+      to: { address: author.email },
+      rendered: { ...rendered, subject: prefix + rendered.subject },
+    });
+  } catch (error) {
+    if (error instanceof NotificationContentError)
+      invalidTemplate(error.issues);
+    throw error;
+  }
   const { capturedMailId } = await mail.send(
     tx,
     {
@@ -228,13 +243,7 @@ export async function testSendMessageTemplate(
       idempotencyKey: null,
       replay: null,
     },
-    buildOutboundMail({
-      orgId,
-      category: 'reminders',
-      sender,
-      to: { address: author.email },
-      rendered: { ...rendered, subject: prefix + rendered.subject },
-    }),
+    message,
   );
   const outcome = capturedMailId === null ? 'sent' : 'captured';
   await tx.emit({ type: 'message_template.test_sent', templateId, outcome });
