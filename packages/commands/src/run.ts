@@ -63,6 +63,36 @@ function mapError(error: unknown): unknown {
 }
 
 /**
+ * A writer can be suspended outside Postgres when its job expires. Disconnect
+ * the transaction on abort and revoke every query path (including prepared
+ * Drizzle queries, emit and enqueue) before releasing the pool client.
+ */
+async function commandWork<T>(
+  client: PoolClient,
+  signal: AbortSignal | undefined,
+  work: (connection: PoolClient) => Promise<T>,
+): Promise<T> {
+  if (!signal) return work(client);
+  signal.throwIfAborted();
+  const query = Proxy.revocable(client.query.bind(client), {});
+  const connection = Object.create(client, {
+    query: { value: query.proxy },
+  }) as PoolClient;
+  const stopped = Promise.withResolvers<never>();
+  const abort = () => {
+    query.revoke();
+    stopped.reject(signal.reason);
+  };
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    return await Promise.race([work(connection), stopped.promise]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+    query.revoke();
+  }
+}
+
+/**
  * Runs a command (ADR-022): refuses under time travel, validates the input, then, in one
  * transaction with the session context set from one instant, authorizes it and runs its handler.
  * State and domain events commit or roll back together. It doesn't retry and logs nothing.
@@ -72,7 +102,7 @@ export async function runCommand<I, O, E extends { type: string }>(
   ctx: CommandContext,
   command: CommandDefinition<string, I, O, E>,
   input: unknown,
-  options: { events?: z.ZodType<E> } = {},
+  options: { events?: z.ZodType<E>; signal?: AbortSignal | undefined } = {},
 ): Promise<O> {
   // 1. Invariant 16: before parsing, connecting, or reading the clock.
   if (ctx.timeTravel !== null) throw new TimeTravelActiveError();
@@ -115,9 +145,11 @@ export async function runCommand<I, O, E extends { type: string }>(
   const eventSchema = (options.events ?? domainEventSchema) as z.ZodType<E>;
 
   // 5.
+  options.signal?.throwIfAborted();
   const client = await pool.connect();
   let destroy = false;
   try {
+    options.signal?.throwIfAborted();
     // The state and history deletes in a wipe must see the same committed rows.
     await client.query(
       command.scope === 'org' && command.wipeIsolation
@@ -125,36 +157,48 @@ export async function runCommand<I, O, E extends { type: string }>(
         : 'begin',
     );
     try {
-      await setSessionContext(client, sessionContext(ctx, now));
-      const tx = commandTx(client, command, handlerCtx, eventSchema);
+      const result = await commandWork(
+        client,
+        options.signal,
+        async (connection) => {
+          await setSessionContext(connection, sessionContext(ctx, now));
+          const tx = commandTx(connection, command, handlerCtx, eventSchema);
 
-      // 6.
-      if (extensions.authorizeOverride?.(registered, ctx) !== true) {
-        await command.authorize(tx, handlerCtx, parsed.data);
-      }
-      const result = await command.handler(tx, handlerCtx, parsed.data);
-      await runPostHandlerHooks(client, command.scope, tx, handlerCtx);
+          // 6.
+          if (extensions.authorizeOverride?.(registered, ctx) !== true) {
+            await command.authorize(tx, handlerCtx, parsed.data);
+          }
+          const result = await command.handler(tx, handlerCtx, parsed.data);
+          await runPostHandlerHooks(connection, command.scope, tx, handlerCtx);
 
-      // 7. Invariant 41: an org command that wrote must have emitted.
-      if (
-        command.scope === 'org' &&
-        !command.allowNoEvent &&
-        tx.emitted() === 0
-      ) {
-        const { rows } = await client.query<{ wrote: boolean }>(
-          'select pg_current_xact_id_if_assigned() is not null as wrote',
-        );
-        if (rows[0]?.wrote === true) throw new CommandWithoutEventError();
-      }
+          // 7. Invariant 41: an org command that wrote must have emitted.
+          if (
+            command.scope === 'org' &&
+            !command.allowNoEvent &&
+            tx.emitted() === 0
+          ) {
+            const { rows } = await connection.query<{ wrote: boolean }>(
+              'select pg_current_xact_id_if_assigned() is not null as wrote',
+            );
+            if (rows[0]?.wrote === true) throw new CommandWithoutEventError();
+          }
+          return result;
+        },
+      );
 
       // 8.
+      options.signal?.throwIfAborted();
       await client.query('commit');
       return result;
     } catch (error) {
       // 9.
-      await client.query('rollback').catch(() => {
-        destroy = true;
-      });
+      // A cancelled query might still be in flight. Discarding this connection
+      // rolls back the transaction without waiting behind that query.
+      if (options.signal?.aborted) destroy = true;
+      else
+        await client.query('rollback').catch(() => {
+          destroy = true;
+        });
       throw mapError(error);
     }
   } finally {

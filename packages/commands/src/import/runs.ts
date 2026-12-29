@@ -5,6 +5,7 @@ import {
   ImportRunCounts,
   ImportRunInput,
   ImportRunProgress,
+  ImportRunUploads,
   StartImportRunInput,
   canTransitionImportRun,
   type ImportRunStatus,
@@ -261,8 +262,8 @@ export const markImportFetchedCommand = defineCommand({
   authorize: refuseImportActor,
   system: ['job.import.fetch'],
   input: ImportRunInput.extend({
-    sourceId: z.uuid(),
-    uploadId: z.uuid().optional(),
+    sourceId: z.uuid().toLowerCase(),
+    uploadId: z.uuid().toLowerCase().optional(),
   }),
   async handler(tx, ctx, { runId, sourceId, uploadId }) {
     const row = await lockedRun(tx, ctx, runId);
@@ -280,6 +281,15 @@ export const markImportFetchedCommand = defineCommand({
       )
       .returning({ id: source.id });
     if (!updated.length) throw new CommandNotFound();
+    if (uploadId !== undefined) {
+      // Publish only a fully closed source. The locked run owns the snapshot
+      // index because an evaluation wipe removes all prior domain events.
+      const uploads = ImportRunUploads.parse({
+        ...row.uploads,
+        [sourceId]: uploadId,
+      });
+      await tx.update(run).set({ uploads }).where(target(row.orgId, runId));
+    }
     await tx.emit({ type: 'import.source_fetched', runId, sourceId, uploadId });
   },
 });

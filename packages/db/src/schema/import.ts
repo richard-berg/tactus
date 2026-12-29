@@ -15,6 +15,7 @@ import type {
   ImportRunMode,
   ImportRunProgress,
   ImportRunStatus,
+  ImportRunUploads,
   ImportSourceConfig,
   ProfilePreset,
   ReviewItemStatus,
@@ -115,6 +116,10 @@ export const importRun = tenantTable(
     progress: dataClass(
       'directory',
       jsonb('progress').$type<ImportRunProgress>().notNull(),
+    ),
+    uploads: dataClass(
+      'directory',
+      jsonb('uploads').$type<ImportRunUploads>().notNull().default({}),
     ),
     counts: dataClass(
       'directory',

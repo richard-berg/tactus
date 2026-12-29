@@ -47,6 +47,8 @@ export const createThing = defineCommand({
 
 It doesn't retry and logs nothing. Callers (the API's `onError`, the worker) log fixed fields.
 
+Workers can pass `{ signal }` as the fifth argument. If the signal aborts during the transaction, the runner revokes the handler's database access and discards its connection. A suspended handler can no longer write when it resumes. The final cancellation check happens immediately before sending `COMMIT`.
+
 ## Errors
 
 Every message is a fixed literal, and no error carries an input value.
@@ -397,6 +399,8 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 ## Import administration
 
 The org-wide `admin:write` policy covers `import.ensure_profile`, `import.create_source`, `import.update_source`, `import.set_source_secret`, `import.check_source`, `import.delete_source`, `import.start_run`, `import.record_decisions`, `import.reset_decisions`, `import.commit_run` and `import.cancel_run`. Pass the trusted registry from `createImportRegistry` as `CommandContext.imports`. The API stores a fresh secret first and destroys any returned `previousSecretRef` after commit. Never send this internal result to the browser.
+
+`import.ensure_profile` rejects preset changes with `run_active` from queueing through commit. Saving the same preset returns the current profile ID without a write or event.
 
 `import.update_source` rejects a change to the ChoirGenius site with `invalid_config` (422) when the source has a secret reference or any imported references. A trailing slash on `baseUrl` preserves the same origin. Admins can still edit the label and `historyFrom` while no run is active. Changing the configuration resets the connection status to `untested`.
 

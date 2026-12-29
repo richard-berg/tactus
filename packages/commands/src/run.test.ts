@@ -96,6 +96,71 @@ async function parents(pool: Pool, orgId: string) {
 
 describe('running a command', () => {
   dbTest(
+    'abort discards the transaction and revokes a suspended handler before the next checkout',
+    async ({ freshDb }) => {
+      const { pool } = await seeded(freshDb, 1);
+      const parentIds = async () =>
+        (await parents(pool, ORG_A)).map((row) => row.id).sort();
+      const before = await parentIds();
+      const controller = new AbortController();
+      const started = Promise.withResolvers<undefined>();
+      const resume = Promise.withResolvers<undefined>();
+      const late = Promise.withResolvers<PromiseSettledResult<unknown>[]>();
+      const suspended = defineCommand<
+        'synthetic.suspend',
+        z.infer<typeof addParent.input>,
+        { id: string },
+        SyntheticEvent
+      >({
+        type: 'synthetic.suspend',
+        scope: 'org',
+        input: addParent.input,
+        authorize: allow,
+        async handler(tx, ctx, input) {
+          const result = await addParent.handler(tx, ctx, input);
+          const prepared = tx.select().from(syntheticParent).prepare('late');
+          started.resolve(undefined);
+          await resume.promise;
+          late.resolve(
+            await Promise.allSettled([
+              prepared.execute(),
+              tx.emit({
+                type: 'synthetic.parent_added',
+                parentId: input.id,
+                label: 'late',
+              }),
+            ]),
+          );
+          return result;
+        },
+      });
+      const input = { id: NEW_PARENT, label: 'suspended' };
+      const interrupted = runCommand(pool, orgA, suspended, input, {
+        ...events,
+        signal: controller.signal,
+      });
+      try {
+        await Promise.race([started.promise, interrupted]);
+        controller.abort();
+        await expect(interrupted).rejects.toBe(controller.signal.reason);
+        expect(await parentIds()).toEqual(before);
+        expect(await eventRows(pool, ORG_A)).toEqual([]);
+        await runCommand(pool, orgA, addParent, input, events);
+        resume.resolve(undefined);
+        expect((await late.promise).map((r) => r.status)).toEqual([
+          'rejected',
+          'rejected',
+        ]);
+        expect(await parentIds()).toEqual([...before, NEW_PARENT].sort());
+        expect(await eventRows(pool, ORG_A)).toHaveLength(1);
+      } finally {
+        resume.resolve(undefined);
+        await Promise.allSettled([interrupted]);
+      }
+    },
+  );
+
+  dbTest(
     'commits state, one event, and audit rows that share its transaction',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);

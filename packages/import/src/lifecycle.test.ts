@@ -246,6 +246,19 @@ dbTest(
     expect(await f.row('import_run')).toMatchObject({
       status: 'awaiting_review',
     });
+    await expect(
+      f.execute(commands.ensureImportProfileCommand, { preset: 'cantori' }),
+    ).rejects.toMatchObject({ code: 'run_active' });
+    expect(
+      await f.execute(commands.ensureImportProfileCommand, {
+        preset: 'generic',
+      }),
+    ).toEqual({
+      profileId: (await f.row('import_run'))?.profile_id,
+    });
+    expect(await f.query('select preset from import_profile')).toEqual([
+      { preset: 'generic' },
+    ]);
     expect((await f.row('import_source'))?.last_fetched_at).toBeTruthy();
     expect(f.objects.keys()).toHaveLength(2);
     await expect(
@@ -293,6 +306,9 @@ dbTest(
     await f.drain();
     await f.execute(commands.commitImportRunCommand, { runId });
     await expect(
+      f.execute(commands.ensureImportProfileCommand, { preset: 'cantori' }),
+    ).rejects.toMatchObject({ code: 'run_active' });
+    await expect(
       f.execute(commands.cancelImportRunCommand, { runId }),
     ).rejects.toMatchObject({ code: 'run_not_cancellable' });
     await f.drain();
@@ -302,6 +318,11 @@ dbTest(
       counts: { entities: { synthetic_parent: { created: 1 } } },
     });
     expect(f.objects.keys()).toEqual([]);
+    expect(
+      await f.query(
+        "select id from domain_event where type='import.profile_saved'",
+      ),
+    ).toHaveLength(1);
     expect(
       (
         await f.query(
@@ -358,6 +379,58 @@ dbTest(
         { actor_purpose: 'import.commit' },
       ]),
     );
+  },
+);
+
+dbTest(
+  'commit reads the completed upload after an evaluation wipe removes the fetch event',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const { sourceId } = await f.ready();
+    const run = await f.start();
+    await f.drain();
+    const reviewItemId = (await f.row('import_review_item'))?.id;
+    await f.execute(commands.recordImportDecisionsCommand, {
+      ...run,
+      decisions: [{ reviewItemId, value: true }],
+    });
+    await f.drain();
+    await f.execute(commands.commitImportRunCommand, run);
+    const [fetched] = await f.query(
+      "select payload->>'uploadId' as upload from domain_event where type='import.source_fetched'",
+    );
+    expect(fetched?.upload).toBeTruthy();
+    const wipe = commands.defineCommand({
+      type: 'synthetic.wipe',
+      scope: 'org',
+      wipeIsolation: true,
+      input: commands.commitImportRunCommand.input,
+      authorize: (tx, ctx, input) =>
+        commands.commitImportRunCommand.authorize(tx, ctx, input),
+      async handler(tx) {
+        await commands.wipeOrgData(tx, ORG_A);
+        await tx.emit({
+          type: 'org_settings.updated',
+          changed: ['help_position_id'],
+        });
+      },
+    });
+    await f.execute(wipe, run);
+    expect(
+      await f.query(
+        "select id from domain_event where type='import.source_fetched'",
+      ),
+    ).toEqual([]);
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'committing',
+      uploads: { [sourceId]: fetched?.upload },
+    });
+    await f.drain();
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'committed',
+      counts: { entities: { synthetic_parent: { created: 1 } } },
+    });
+    expect(f.objects.keys()).toEqual([]);
   },
 );
 
@@ -536,6 +609,7 @@ dbTest(
     const { runId } = await f.start();
     for (const attempt of [
       f.start,
+      () => execute(commands.ensureImportProfileCommand, { preset: 'generic' }),
       () =>
         execute(commands.createImportSourceCommand, {
           ...create,
@@ -722,11 +796,20 @@ dbTest(
     ).toEqual([{ attempts: 1, max_attempts: 3 }]);
     await f.drain();
     expect(await f.row('import_run')).toMatchObject({ status: 'committed' });
+    // Publishing the upload is a separate audited write that retains the
+    // last progress report. Verify both reports and that publication.
     expect(
-      await f.query(
-        "select id from audit_log where table_name='import_run' and new_row->'progress'->>'sourceId' is not null",
-      ),
-    ).toHaveLength(2);
+      await f.query(`
+        select (new_row->'progress'->>'done')::int as done,
+          new_row->'uploads' is distinct from old_row->'uploads' as published
+        from audit_log
+        where table_name='import_run' and new_row->'progress'->>'sourceId' is not null
+        order by xact_id, xact_seq`),
+    ).toEqual([
+      { done: 1, published: false },
+      { done: 1001, published: false },
+      { done: 1001, published: true },
+    ]);
     expect(f.http).toHaveBeenCalledWith({
       timeoutMs: 120000,
       connectTimeoutMs: 10000,

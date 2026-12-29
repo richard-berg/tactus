@@ -124,6 +124,9 @@ export const ensureImportProfileCommand = defineCommand({
       .onConflictDoUpdate({ target: profile.orgId, set: { preset } })
       .returning({ profileId: profile.id });
     if (!saved) throw new CommandNotFound();
+    // The upsert holds the same profile lock as start_run, including when
+    // another admin created the profile after our initial no-op check.
+    await requireIdle(tx, orgId);
     await tx.emit({ type: 'import.profile_saved', ...saved, preset });
     return saved;
   },

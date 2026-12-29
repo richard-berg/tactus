@@ -130,6 +130,13 @@ export const ImportRunProgress = z
   );
 export type ImportRunProgress = z.infer<typeof ImportRunProgress>;
 
+/** Closed snapshot upload IDs keyed by source ID, retained across a wipe. */
+export const ImportRunUploads = z.record(
+  z.uuid().lowercase(),
+  z.uuid().lowercase(),
+);
+export type ImportRunUploads = z.infer<typeof ImportRunUploads>;
+
 export const ImportEntityCounts = z.strictObject({
   created: count,
   updated: count,

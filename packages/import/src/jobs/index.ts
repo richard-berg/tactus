@@ -13,14 +13,14 @@ import {
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
 import { schema, uuidv7 } from '@tactus/db';
-import type {
-  ConnectionStatus,
-  ImportRunCounts,
-  ImportRunStatus,
+import {
+  ImportRunUploads,
+  type ConnectionStatus,
+  type ImportRunCounts,
+  type ImportRunStatus,
 } from '@tactus/domain';
 import type { ObjectStore } from '@tactus/object-store';
 import { and, eq } from 'drizzle-orm';
-import { completedUploads } from '../framework/mapping.ts';
 import { choirGeniusConnector } from '../connectors/choirgenius/index.ts';
 import {
   commitPlan,
@@ -150,17 +150,13 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
     checkpoint: () => Promise<void>,
   ) {
     const { orgId, id: runId, profileId } = row;
-    const { sources, completed } = await withReadTransaction(
-      pool,
-      scoped(job),
-      async (db) => ({
-        completed: await completedUploads(db, orgId, runId),
-        sources: await db
-          .select()
-          .from(source)
-          .where(and(eq(source.orgId, orgId), eq(source.profileId, profileId)))
-          .orderBy(source.connector),
-      }),
+    const completed = ImportRunUploads.parse(row.uploads);
+    const sources = await withReadTransaction(pool, scoped(job), (db) =>
+      db
+        .select()
+        .from(source)
+        .where(and(eq(source.orgId, orgId), eq(source.profileId, profileId)))
+        .orderBy(source.connector),
     );
     let last = -Infinity;
     const plan = sources.map((current) => ({
@@ -175,7 +171,7 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
     for (const { current, connector } of plan) {
       await checkpoint();
       const sourceId = current.id;
-      if (completed.has(sourceId)) continue;
+      if (Object.hasOwn(completed, sourceId)) continue;
       let reports = Promise.resolve();
       const context = await contextFor(
         deps,

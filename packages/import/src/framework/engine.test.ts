@@ -15,6 +15,7 @@ import {
   type EntityWriter,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
+import { Deadline } from '../jobs/connector.ts';
 import { dataClass, schema, uuidv7 } from '@tactus/db';
 import { ExternalKey, type ImportDecisionValue } from '@tactus/domain';
 import { createMemoryObjectStore } from '@tactus/object-store/testing';
@@ -649,6 +650,59 @@ describe('mapping and profile replay', () => {
 });
 
 describe('commit and replay', () => {
+  for (const reason of ['cancelled', 'timeout'] as const) {
+    dbTest(
+      'a stalled writer rolls back and releases the run lock before retry on ' +
+        reason,
+      async ({ freshDb }) => {
+        const f = await fixture(freshDb);
+        const plan = await f.accepted();
+        const deadline = new Deadline(f.deps.clock);
+        const entered = Promise.withResolvers<undefined>();
+        const resume = Promise.withResolvers<undefined>();
+        const returned = Promise.withResolvers<undefined>();
+        const stalled: typeof fakeWriter = {
+          ...fakeWriter,
+          async write(tx, ctx, args) {
+            const result = await fakeWriter.write(tx, ctx, args);
+            entered.resolve(undefined);
+            await resume.promise;
+            returned.resolve(undefined);
+            return result;
+          },
+        };
+        f.deps.signal = deadline.signal;
+        const commit = f.commit(plan, { writers: [stalled] });
+        try {
+          await Promise.race([entered.promise, commit]);
+          if (reason === 'timeout') {
+            await expect(deadline.sleep(30 * 60 * 1000)).rejects.toMatchObject({
+              code: reason,
+            });
+          } else {
+            deadline.controller.abort(new ImportError(reason));
+          }
+          await expect(commit).rejects.toMatchObject({ code: reason });
+          expect(await f.state()).toEqual({ parents: [], refs: [] });
+          expect(await f.batches()).toEqual([]);
+          // The retry takes the same run lock before the old writer returns.
+          delete f.deps.signal;
+          await f.commit(plan);
+          const after = await f.state();
+          expect(after.parents).toHaveLength(plan.writes.length);
+          resume.resolve(undefined);
+          await returned.promise;
+          expect(await f.state()).toEqual(after);
+          expect(await f.batches()).toHaveLength(3);
+        } finally {
+          resume.resolve(undefined);
+          deadline.close();
+          await Promise.allSettled([commit]);
+        }
+      },
+    );
+  }
+
   dbTest(
     'five writes execute in stage order across three audited batches',
     async ({ freshDb }) => {
