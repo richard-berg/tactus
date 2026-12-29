@@ -129,6 +129,178 @@
         },
         "required": ["person", "session"]
       },
+      "PasskeyCreationOptions": {
+        "type": "object",
+        "properties": {
+          "rp": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "enum": ["Tactus"]
+              }
+            },
+            "required": ["id", "name"]
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "name": {
+                "type": "string"
+              },
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name", "displayName"]
+          },
+          "challenge": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "pubKeyCredParams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": ["public-key"]
+                },
+                "alg": {
+                  "type": "integer"
+                }
+              },
+              "required": ["type", "alg"]
+            }
+          },
+          "timeout": {
+            "type": "number"
+          },
+          "excludeCredentials": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": ["public-key"]
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "transports": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "ble",
+                      "cable",
+                      "hybrid",
+                      "internal",
+                      "nfc",
+                      "smart-card",
+                      "usb"
+                    ]
+                  }
+                }
+              },
+              "required": ["type", "id"]
+            }
+          },
+          "authenticatorSelection": {
+            "type": "object",
+            "properties": {
+              "residentKey": {
+                "type": "string",
+                "enum": ["required"]
+              },
+              "requireResidentKey": {
+                "type": "boolean",
+                "enum": [true]
+              },
+              "userVerification": {
+                "type": "string",
+                "enum": ["preferred"]
+              }
+            },
+            "required": [
+              "residentKey",
+              "requireResidentKey",
+              "userVerification"
+            ]
+          },
+          "attestation": {
+            "type": "string",
+            "enum": ["none"]
+          }
+        },
+        "required": [
+          "rp",
+          "user",
+          "challenge",
+          "pubKeyCredParams",
+          "timeout",
+          "excludeCredentials",
+          "authenticatorSelection",
+          "attestation"
+        ]
+      },
+      "PasskeySummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": ["string", "null"]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deviceType": {
+            "type": "string"
+          },
+          "backedUp": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id", "name", "createdAt", "deviceType", "backedUp"]
+      },
+      "PasskeyRequestOptions": {
+        "type": "object",
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "rpId": {
+            "type": "string"
+          },
+          "timeout": {
+            "type": "number"
+          },
+          "userVerification": {
+            "type": "string",
+            "enum": ["preferred"]
+          }
+        },
+        "required": ["challenge", "rpId", "timeout", "userVerification"]
+      },
       "OrgSummary": {
         "type": "object",
         "properties": {
@@ -423,6 +595,31 @@
             },
             "required": ["email", "phone", "address", "birthday"]
           },
+          "productions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "productionId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "stateDefId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "category": {
+                  "type": ["string", "null"],
+                  "enum": ["candidate", "on_roster", "off_roster", null]
+                }
+              },
+              "required": ["productionId", "name", "stateDefId", "category"]
+            },
+            "description": "Active production entries. Empty without rosters:read."
+          },
           "sectionHistory": {
             "type": "array",
             "items": {
@@ -504,10 +701,720 @@
           "asOf",
           "bio",
           "personal",
+          "productions",
           "sectionHistory",
           "groups",
           "positions"
         ]
+      },
+      "SeasonsPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Season"
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["items", "nextCursor", "asOf"]
+      },
+      "Season": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startsOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "endsOn": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": ["id", "name", "startsOn", "endsOn"]
+      },
+      "ProductionsPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductionSummary"
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["items", "nextCursor", "asOf"]
+      },
+      "ProductionSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "proposed",
+              "polling",
+              "confirmed",
+              "completed",
+              "cancelled"
+            ]
+          },
+          "seasonId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ensembleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "span": {
+            "type": ["object", "null"],
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": ["from", "to"]
+          },
+          "anchorAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "eventCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "seasonId",
+          "ensembleId",
+          "span",
+          "anchorAt",
+          "eventCount"
+        ]
+      },
+      "ProductionDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "proposed",
+              "polling",
+              "confirmed",
+              "completed",
+              "cancelled"
+            ]
+          },
+          "seasonId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ensembleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "span": {
+            "type": ["object", "null"],
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": ["from", "to"]
+          },
+          "anchorAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "eventCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "canReadRoster": {
+            "type": "boolean"
+          },
+          "canReadAttendance": {
+            "type": "boolean"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventSummary"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "seasonId",
+          "ensembleId",
+          "span",
+          "anchorAt",
+          "eventCount",
+          "canReadRoster",
+          "canReadAttendance",
+          "asOf",
+          "events"
+        ]
+      },
+      "EventSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "productionId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "eventType": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "tracksAttendance": {
+                "type": "boolean"
+              }
+            },
+            "required": ["id", "name", "color", "tracksAttendance"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["scheduled", "tentative", "cancelled"]
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "allDay": {
+            "type": "boolean"
+          },
+          "startDate": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "endDate": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "callAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "location": {
+            "type": ["string", "null"]
+          },
+          "public": {
+            "type": "boolean"
+          },
+          "weight": {
+            "type": "string",
+            "pattern": "^\\d{1,3}\\.\\d{2}$"
+          }
+        },
+        "required": [
+          "id",
+          "productionId",
+          "title",
+          "eventType",
+          "status",
+          "startsAt",
+          "endsAt",
+          "timeZone",
+          "allDay",
+          "startDate",
+          "endDate",
+          "callAt",
+          "location",
+          "public",
+          "weight"
+        ]
+      },
+      "EventsPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventSummary"
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["items", "nextCursor", "asOf"]
+      },
+      "EventDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "productionId": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "eventType": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "tracksAttendance": {
+                "type": "boolean"
+              }
+            },
+            "required": ["id", "name", "color", "tracksAttendance"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["scheduled", "tentative", "cancelled"]
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "allDay": {
+            "type": "boolean"
+          },
+          "startDate": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "endDate": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "callAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "location": {
+            "type": ["string", "null"]
+          },
+          "public": {
+            "type": "boolean"
+          },
+          "weight": {
+            "type": "string",
+            "pattern": "^\\d{1,3}\\.\\d{2}$"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "production": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"]
+          },
+          "scheduleChangedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "productionId",
+          "title",
+          "eventType",
+          "status",
+          "startsAt",
+          "endsAt",
+          "timeZone",
+          "allDay",
+          "startDate",
+          "endDate",
+          "callAt",
+          "location",
+          "public",
+          "weight",
+          "asOf",
+          "production",
+          "scheduleChangedAt"
+        ]
+      },
+      "RosterView": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "abbreviation": {
+                  "type": ["string", "null"]
+                },
+                "color": {
+                  "type": ["string", "null"],
+                  "pattern": "^#[0-9a-f]{6}$"
+                },
+                "parentSectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "order": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "abbreviation",
+                "color",
+                "parentSectionId",
+                "order"
+              ]
+            }
+          },
+          "stateDefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-f]{6}$"
+                },
+                "order": {
+                  "type": "integer"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": ["candidate", "on_roster", "off_roster"]
+                }
+              },
+              "required": ["id", "name", "color", "order", "category"]
+            }
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "orgPersonId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "givenName": {
+                  "type": "string"
+                },
+                "familyName": {
+                  "type": ["string", "null"]
+                },
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "sectionSource": {
+                  "type": ["string", "null"],
+                  "enum": ["override", "anchor", "span", null]
+                },
+                "stateDefId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "eventOverrides": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "eventId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "category": {
+                        "type": "string",
+                        "enum": ["on_roster", "off_roster"]
+                      }
+                    },
+                    "required": ["eventId", "category"]
+                  }
+                }
+              },
+              "required": [
+                "orgPersonId",
+                "displayName",
+                "givenName",
+                "familyName",
+                "sectionId",
+                "sectionSource",
+                "stateDefId",
+                "eventOverrides"
+              ]
+            }
+          }
+        },
+        "required": ["asOf", "sections", "stateDefs", "entries"]
+      },
+      "AttendanceGrid": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventSummary"
+            }
+          },
+          "valueDefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-f]{6}$"
+                },
+                "order": {
+                  "type": "integer"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": ["present", "partial", "absent", "excused"]
+                },
+                "credit": {
+                  "type": ["string", "null"]
+                },
+                "flagInDebrief": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "color",
+                "order",
+                "category",
+                "credit",
+                "flagInDebrief"
+              ]
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "orgPersonId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "givenName": {
+                  "type": "string"
+                },
+                "familyName": {
+                  "type": ["string", "null"]
+                },
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "cells": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "eventId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "rosterCategory": {
+                        "type": ["string", "null"],
+                        "enum": ["candidate", "on_roster", "off_roster", null]
+                      },
+                      "rsvp": {
+                        "type": ["string", "null"],
+                        "enum": [
+                          "yes",
+                          "no",
+                          "maybe",
+                          "partial",
+                          "virtual",
+                          null
+                        ]
+                      },
+                      "attendanceValueId": {
+                        "type": ["string", "null"],
+                        "format": "uuid"
+                      },
+                      "attendanceSource": {
+                        "type": ["string", "null"],
+                        "enum": [
+                          "admin",
+                          "kiosk",
+                          "qr",
+                          "leave",
+                          "import",
+                          null
+                        ]
+                      },
+                      "unmarked": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "eventId",
+                      "rosterCategory",
+                      "rsvp",
+                      "attendanceValueId",
+                      "attendanceSource",
+                      "unmarked"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "orgPersonId",
+                "displayName",
+                "givenName",
+                "familyName",
+                "sectionId",
+                "cells"
+              ]
+            }
+          }
+        },
+        "required": ["asOf", "events", "valueDefs", "rows"]
       },
       "MailAllowlistEntry": {
         "type": "object",
@@ -950,6 +1857,521 @@
         }
       }
     },
+    "/api/v1/passkeys/registration-options": {
+      "post": {
+        "operationId": "startPasskeyRegistration",
+        "tags": ["auth"],
+        "summary": "Prepare a discoverable passkey for the current person",
+        "responses": {
+          "200": {
+            "description": "WebAuthn creation options.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCreationOptions"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/passkeys": {
+      "post": {
+        "operationId": "finishPasskeyRegistration",
+        "tags": ["auth"],
+        "summary": "Verify and save a new passkey",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "response": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": ["public-key"]
+                      },
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "rawId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "authenticatorAttachment": {
+                        "type": "string",
+                        "enum": ["platform", "cross-platform"]
+                      },
+                      "clientExtensionResults": {
+                        "type": "object",
+                        "properties": {
+                          "appid": {
+                            "type": "boolean"
+                          },
+                          "credProps": {
+                            "type": "object",
+                            "properties": {
+                              "rk": {
+                                "type": "boolean"
+                              }
+                            }
+                          },
+                          "hmacCreateSecret": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "response": {
+                        "type": "object",
+                        "properties": {
+                          "clientDataJSON": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                          },
+                          "attestationObject": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                          },
+                          "authenticatorData": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                          },
+                          "transports": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "ble",
+                                "cable",
+                                "hybrid",
+                                "internal",
+                                "nfc",
+                                "smart-card",
+                                "usb"
+                              ]
+                            }
+                          },
+                          "publicKeyAlgorithm": {
+                            "type": "integer"
+                          },
+                          "publicKey": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                          }
+                        },
+                        "required": ["clientDataJSON", "attestationObject"]
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "id",
+                      "rawId",
+                      "clientExtensionResults",
+                      "response"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 60
+                  }
+                },
+                "required": ["response"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The registered passkey.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeySummary"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listPasskeys",
+        "tags": ["auth"],
+        "summary": "List the current person’s passkeys",
+        "responses": {
+          "200": {
+            "description": "Registered passkeys.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PasskeySummary"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/passkeys/{passkeyId}": {
+      "delete": {
+        "operationId": "deletePasskey",
+        "tags": ["auth"],
+        "summary": "Remove a passkey from the current account",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "passkeyId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Passkey removed."
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/passkey/options": {
+      "post": {
+        "operationId": "startPasskeySignIn",
+        "tags": ["auth"],
+        "summary": "Prepare a passkey sign-in without an email address",
+        "responses": {
+          "200": {
+            "description": "WebAuthn request options.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRequestOptions"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
+              },
+              "RateLimit-Policy": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The affected policy and hourly quota."
+              },
+              "RateLimit": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Available requests and window in seconds."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/passkey/verify": {
+      "post": {
+        "operationId": "finishPasskeySignIn",
+        "tags": ["auth"],
+        "summary": "Exchange a passkey assertion for a session",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "response": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": ["public-key"]
+                      },
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "rawId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "authenticatorAttachment": {
+                        "type": "string",
+                        "enum": ["platform", "cross-platform"]
+                      },
+                      "clientExtensionResults": {
+                        "type": "object",
+                        "properties": {
+                          "appid": {
+                            "type": "boolean"
+                          },
+                          "credProps": {
+                            "type": "object",
+                            "properties": {
+                              "rk": {
+                                "type": "boolean"
+                              }
+                            }
+                          },
+                          "hmacCreateSecret": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "response": {
+                        "type": "object",
+                        "properties": {
+                          "clientDataJSON": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                          },
+                          "authenticatorData": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                          },
+                          "signature": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                          },
+                          "userHandle": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[A-Za-z0-9_-]+$"
+                          }
+                        },
+                        "required": [
+                          "clientDataJSON",
+                          "authenticatorData",
+                          "signature"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "id",
+                      "rawId",
+                      "clientExtensionResults",
+                      "response"
+                    ]
+                  }
+                },
+                "required": ["response"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The signed-in person and session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "description": "Seconds to wait before retrying."
+              },
+              "RateLimit-Policy": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The affected policy and hourly quota."
+              },
+              "RateLimit": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Available requests and window in seconds."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/orgs": {
       "get": {
         "operationId": "listMyOrgs",
@@ -1163,6 +2585,521 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PersonDetail"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/seasons": {
+      "get": {
+        "operationId": "listSeasons",
+        "tags": ["schedule"],
+        "summary": "List seasons with inclusive local dates",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor from the previous page."
+            },
+            "required": false,
+            "description": "Opaque cursor from the previous page.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Seasons in ID order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonsPage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/productions": {
+      "get": {
+        "operationId": "listProductions",
+        "tags": ["schedule"],
+        "summary": "List productions, optionally filtered by season",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor from the previous page."
+            },
+            "required": false,
+            "description": "Opaque cursor from the previous page.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "seasonId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Productions in ID order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductionsPage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/productions/{productionId}": {
+      "get": {
+        "operationId": "getProduction",
+        "tags": ["schedule"],
+        "summary": "Show a production and its events",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "productionId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Production with events in start time and ID order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductionDetail"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/events": {
+      "get": {
+        "operationId": "listEvents",
+        "tags": ["schedule"],
+        "summary": "List events overlapping [from, to) within a window of at most 400 days",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor from the previous page."
+            },
+            "required": false,
+            "description": "Opaque cursor from the previous page.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "T\\d{2}:\\d{2}:\\d{2}"
+            },
+            "required": true,
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "T\\d{2}:\\d{2}:\\d{2}"
+            },
+            "required": true,
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false,
+            "name": "standalone",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events in ID order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsPage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/events/{eventId}": {
+      "get": {
+        "operationId": "getEvent",
+        "tags": ["schedule"],
+        "summary": "Show an event with its production and last schedule change",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "eventId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventDetail"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/productions/{productionId}/roster": {
+      "get": {
+        "tags": ["rosters"],
+        "operationId": "getProductionRoster",
+        "summary": "List active roster entries and event overrides by effective section",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "productionId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Roster and section definitions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RosterView"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/productions/{productionId}/attendance": {
+      "get": {
+        "tags": ["rosters"],
+        "operationId": "getProductionAttendance",
+        "summary": "Show attendance and RSVPs by person and event",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "productionId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One cell per event in start time and ID order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceGrid"
                 }
               }
             }

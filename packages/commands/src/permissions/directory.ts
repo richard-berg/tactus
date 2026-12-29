@@ -6,6 +6,7 @@ import { operatorOr, operatorOrCheck } from './authorize.ts';
 import { checkCustom } from './custom.ts';
 
 export const administerOrg = operatorOr('admin:write');
+export const manageTemplates = operatorOr('comms:write');
 export const manageDirectory = operatorOr('people:write');
 
 export function managePerson(

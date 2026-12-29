@@ -1,4 +1,12 @@
 {
+  "auth.add": {
+    "defaultMessage": "Add a passkey",
+    "description": "Register a new passkey."
+  },
+  "auth.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Keep this passkey."
+  },
   "auth.check": {
     "defaultMessage": "Check your email.",
     "description": "Code step heading."
@@ -6,6 +14,14 @@
   "auth.code": {
     "defaultMessage": "6-digit code",
     "description": "Code field label."
+  },
+  "auth.confirm": {
+    "defaultMessage": "Remove this passkey?",
+    "description": "Passkey removal dialog heading."
+  },
+  "auth.confirm-hint": {
+    "defaultMessage": "You won’t be able to sign in with this passkey. You can still use an email code.",
+    "description": "Effect of passkey removal."
   },
   "auth.different": {
     "defaultMessage": "Use a different email",
@@ -15,9 +31,21 @@
     "defaultMessage": "Email address",
     "description": "Email field label."
   },
+  "auth.empty": {
+    "defaultMessage": "You haven’t added any passkeys yet.",
+    "description": "Empty passkey list."
+  },
+  "auth.failed": {
+    "defaultMessage": "Your device couldn’t use this passkey. Please try again.",
+    "description": "Browser passkey error."
+  },
   "auth.hint": {
     "defaultMessage": "The code expires in 10 minutes. Can't find it? Check your spam folder.",
     "description": "When to request a new code."
+  },
+  "auth.home": {
+    "defaultMessage": "Back to Tactus",
+    "description": "Return to the home screen."
   },
   "auth.intro": {
     "defaultMessage": "Enter your email address. We'll send you a 6-digit code.",
@@ -27,9 +55,29 @@
     "defaultMessage": "That code didn't work. Check it, or send a new code.",
     "description": "The code was incorrect or expired."
   },
+  "auth.label": {
+    "defaultMessage": "Passkey name (optional)",
+    "description": "Label for an optional passkey name."
+  },
+  "auth.loading": {
+    "defaultMessage": "Loading passkeys…",
+    "description": "Loading state."
+  },
   "auth.offline": {
     "defaultMessage": "We can’t reach the server right now. Try again.",
     "description": "Network error without a response."
+  },
+  "auth.passkey-hint": {
+    "defaultMessage": "Use your device’s screen lock or a security key to sign in without an email code.",
+    "description": "Passkey explanation."
+  },
+  "auth.passkeys": {
+    "defaultMessage": "Passkeys",
+    "description": "Account menu link and page heading."
+  },
+  "auth.remove": {
+    "defaultMessage": "Remove",
+    "description": "Remove a passkey."
   },
   "auth.resend": {
     "defaultMessage": "Send a new code",
@@ -54,6 +102,18 @@
   "auth.title": {
     "defaultMessage": "Sign in",
     "description": "Email step heading and code submit button."
+  },
+  "auth.unavailable": {
+    "defaultMessage": "This browser can’t add passkeys. Try another browser or device.",
+    "description": "Passkeys are unsupported."
+  },
+  "auth.unnamed": {
+    "defaultMessage": "Unnamed passkey",
+    "description": "Fallback name for a passkey."
+  },
+  "auth.use-passkey": {
+    "defaultMessage": "Sign in with a passkey",
+    "description": "Start sign-in without entering an email address."
   },
   "auth.verifying": {
     "defaultMessage": "Signing in…",
@@ -279,6 +339,10 @@
     "defaultMessage": "We couldn’t find that.",
     "description": "API problem: the thing asked for doesn’t exist."
   },
+  "problem.passkey-failed": {
+    "defaultMessage": "Passkey sign-in failed. Try again or use an email code.",
+    "description": "Passkey verification failed."
+  },
   "problem.payload-too-large": {
     "defaultMessage": "That’s too big to send.",
     "description": "API problem: the request or file was too large."
@@ -306,6 +370,218 @@
   "problem.validation-failed": {
     "defaultMessage": "Some of what you entered isn’t valid.",
     "description": "API problem: input failed validation."
+  },
+  "rosters.attendance": {
+    "defaultMessage": "Attendance",
+    "description": "Production attendance link and scroll region."
+  },
+  "rosters.attendance-title": {
+    "defaultMessage": "{production} attendance",
+    "description": "Heading of a production attendance grid."
+  },
+  "rosters.cancelled": {
+    "defaultMessage": "No attendance: cancelled",
+    "description": "Cancelled event cell."
+  },
+  "rosters.caption": {
+    "defaultMessage": "{production} as of {date}",
+    "description": "Caption with observation date in the organization time zone."
+  },
+  "rosters.cell": {
+    "defaultMessage": "{name}, {event}: {details}",
+    "description": "Accessible grid cell name with row and event headers."
+  },
+  "rosters.changed": {
+    "defaultMessage": "(section changed for this production)",
+    "description": "Section override on this production."
+  },
+  "rosters.dash": {
+    "defaultMessage": "—",
+    "description": "Visible dash replacing attendance for a cancellation."
+  },
+  "rosters.date": {
+    "defaultMessage": "{date} · {event}",
+    "description": "Date and event name in a list of overrides."
+  },
+  "rosters.dates-only": {
+    "defaultMessage": "Individual dates only",
+    "description": "Person with overrides and no production entry."
+  },
+  "rosters.different": {
+    "defaultMessage": "Different on {count, plural, one {# date} other {# dates}}",
+    "description": "Event override disclosure."
+  },
+  "rosters.leave": {
+    "defaultMessage": "(leave)",
+    "description": "Mark recorded for approved leave."
+  },
+  "rosters.legend": {
+    "defaultMessage": "Legend",
+    "description": "Key to attendance values and RSVP markers."
+  },
+  "rosters.marker": {
+    "defaultMessage": "{value, select, yes {Y} no {N} maybe {?} partial {P} virtual {V} other {}}",
+    "description": "Abbreviated RSVP values in grid and legend."
+  },
+  "rosters.muted": {
+    "defaultMessage": "Not on the roster for this date",
+    "description": "Off-roster cell for an upcoming event."
+  },
+  "rosters.none": {
+    "defaultMessage": "No visible productions.",
+    "description": "No productions are visible to the viewer on this profile."
+  },
+  "rosters.off": {
+    "defaultMessage": "Off the roster ({count, number})",
+    "description": "Collapsed list of people off the roster."
+  },
+  "rosters.off-as-of": {
+    "defaultMessage": "Off the roster as of {date}",
+    "description": "Roster status at the observation date and time for an event that has started."
+  },
+  "rosters.person": {
+    "defaultMessage": "Name",
+    "description": "Grid first column."
+  },
+  "rosters.roster": {
+    "defaultMessage": "Roster",
+    "description": "Production roster link."
+  },
+  "rosters.roster-title": {
+    "defaultMessage": "{production} roster",
+    "description": "Heading of a production roster."
+  },
+  "rosters.rsvp": {
+    "defaultMessage": "RSVP {value, select, yes {yes} no {no} maybe {maybe} partial {partial} virtual {virtual} other {}}",
+    "description": "Full RSVP value."
+  },
+  "rosters.summary": {
+    "defaultMessage": "{on, number} on the roster · {candidates, plural, one {# candidate} other {# candidates}} · {off, number} off",
+    "description": "Roster counts by category."
+  },
+  "rosters.unassigned": {
+    "defaultMessage": "No section",
+    "description": "People without an effective section."
+  },
+  "rosters.unmarked": {
+    "defaultMessage": "Unmarked",
+    "description": "Expected but not marked after an event ended."
+  },
+  "rosters.unmarked-expected": {
+    "defaultMessage": "Unmarked (expected at event start)",
+    "description": "Accessible attendance flag based on the roster when the event started."
+  },
+  "rosters.upcoming": {
+    "defaultMessage": "Upcoming events show RSVPs only.",
+    "description": "Note during a production."
+  },
+  "schedule.all-day": {
+    "defaultMessage": "All day",
+    "description": "Event without an hourly schedule."
+  },
+  "schedule.call": {
+    "defaultMessage": "Call {time}",
+    "description": "Time performers must arrive."
+  },
+  "schedule.changed": {
+    "defaultMessage": "Schedule changed {date}",
+    "description": "Last change to event timing."
+  },
+  "schedule.count": {
+    "defaultMessage": "{count, plural, one {# event} other {# events}}",
+    "description": "Events in this production, including cancellations."
+  },
+  "schedule.empty": {
+    "defaultMessage": "No seasons yet.",
+    "description": "Organization has no seasons."
+  },
+  "schedule.empty-events": {
+    "defaultMessage": "No events.",
+    "description": "Empty event list."
+  },
+  "schedule.empty-productions": {
+    "defaultMessage": "No productions this season.",
+    "description": "Season without productions."
+  },
+  "schedule.event": {
+    "defaultMessage": "Event",
+    "description": "Event page title."
+  },
+  "schedule.loading": {
+    "defaultMessage": "Loading schedule…",
+    "description": "Waiting for the schedule."
+  },
+  "schedule.other": {
+    "defaultMessage": "Other events",
+    "description": "Events without a production."
+  },
+  "schedule.past": {
+    "defaultMessage": "Past",
+    "description": "Events that have already started."
+  },
+  "schedule.performance": {
+    "defaultMessage": "Performance",
+    "description": "The production anchor."
+  },
+  "schedule.period": {
+    "defaultMessage": "{from} – {to}",
+    "description": "Range of dates or times."
+  },
+  "schedule.production": {
+    "defaultMessage": "Production",
+    "description": "Production link or page title."
+  },
+  "schedule.productions": {
+    "defaultMessage": "Productions",
+    "description": "Productions for this season."
+  },
+  "schedule.public": {
+    "defaultMessage": "{visible, select, true {Public} other {Organization only}}",
+    "description": "Event listing audience."
+  },
+  "schedule.season": {
+    "defaultMessage": "Season",
+    "description": "Season chooser."
+  },
+  "schedule.state": {
+    "defaultMessage": "{state, select, proposed {Proposed} polling {Polling} confirmed {Confirmed} completed {Completed} cancelled {Cancelled} other {Unknown}}",
+    "description": "Production state badge."
+  },
+  "schedule.status": {
+    "defaultMessage": "{status, select, tentative {Tentative} cancelled {Cancelled} other {Scheduled}}",
+    "description": "Event status."
+  },
+  "schedule.title": {
+    "defaultMessage": "Schedule",
+    "description": "Navigation and schedule heading."
+  },
+  "schedule.type": {
+    "defaultMessage": "Event type",
+    "description": "Event type and attendance weight."
+  },
+  "schedule.upcoming": {
+    "defaultMessage": "Upcoming",
+    "description": "Events that start after the displayed instant."
+  },
+  "schedule.viewer": {
+    "defaultMessage": "({time} your time)",
+    "description": "Additional time in the viewer’s zone."
+  },
+  "schedule.visibility": {
+    "defaultMessage": "Visibility",
+    "description": "Public listing status."
+  },
+  "schedule.weight": {
+    "defaultMessage": "Counts {weight}×",
+    "description": "Event attendance weight."
+  },
+  "schedule.when": {
+    "defaultMessage": "When",
+    "description": "Event date and time."
+  },
+  "schedule.where": {
+    "defaultMessage": "Location",
+    "description": "Event venue."
   },
   "shell.admin": {
     "defaultMessage": "Administration",

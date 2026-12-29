@@ -2,11 +2,14 @@ import type { components } from '@tactus/api-client';
 import type { Page } from '@playwright/test';
 import {
   appUrl,
+  denyAccess,
   expect,
   expectAccessible,
   expectNoUnlocalizedText,
   expectNoHorizontalScroll,
+  holdReplies,
   pseudoUrl,
+  refocusWindow,
   setLoginRole,
   test,
 } from './fixtures.ts';
@@ -33,6 +36,7 @@ test('choose, remember, switch, and forget on sign-out', async ({ page }) => {
   await signIn(page);
   await expect(page).toHaveURL(appUrl('/orgs'));
   await checkPage(page, 'Choose an organization');
+  await expect(page.getByRole('link', { name: 'Passkeys' })).toBeVisible();
   await expectAccessible(page, 'orgs');
   await page.evaluate(() => {
     localStorage.setItem('tactus:lastOrgSlug', 'no-longer-listed');
@@ -95,11 +99,23 @@ test('one organization, foreign and unknown slugs, capability guard', async ({
   await overview(page, 'Synthetic Alpha');
 });
 
-test('no organizations', async ({ page }) => {
+test('people with no organizations can reach passkeys by keyboard', async ({
+  page,
+}) => {
   await signIn(page, NOBODY);
   await checkPage(page, 'No organizations');
   await expectAccessible(page, 'no-orgs');
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Passkeys' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(appUrl('/account/passkeys'));
+  await checkPage(page, 'Passkeys');
+  await expect(
+    page.getByRole('button', { name: 'Add a passkey' }),
+  ).toBeEnabled();
+  await page.getByRole('link', { name: 'Back to Tactus' }).press('Enter');
+  await checkPage(page, 'No organizations');
 });
 
 test('only the e2e bundle serves the guarded screen to an admin', async ({
@@ -192,10 +208,12 @@ test('keyboard menus, skip link and responsive navigation', async ({
   const menu = page.getByRole('button', { name: 'Menu' });
   const link = page.getByRole('link', { name: 'Overview' });
   const people = page.getByRole('link', { name: 'People' });
+  const schedule = page.getByRole('link', { name: 'Schedule' });
   const mobile = (page.viewportSize()?.width ?? 0) < 1024;
   if (mobile) {
     await expect(link).toBeHidden();
     await expect(people).toBeHidden();
+    await expect(schedule).toBeHidden();
     await page.keyboard.press('Tab');
     await expect(menu).toBeFocused();
     await page.keyboard.press('Enter');
@@ -209,6 +227,10 @@ test('keyboard menus, skip link and responsive navigation', async ({
   await expect(link).toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('Tab');
   await expect(people).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(schedule).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(people).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(link).toBeFocused();
   if (mobile) {
@@ -220,6 +242,7 @@ test('keyboard menus, skip link and responsive navigation', async ({
     await expect(menu).toBeFocused();
     await expect(link).toBeHidden();
     await expect(people).toBeHidden();
+    await expect(schedule).toBeHidden();
   }
 });
 
@@ -287,21 +310,7 @@ test('a forbidden problem replaces the current screen with the access page', asy
   problems,
 }) => {
   await signIn(page);
-  problems.expected.push(
-    /^Failed to load resource: the server responded with a status of 403 /,
-  );
-  await page.route('**/api/v1/health', (route) =>
-    route.fulfill({
-      status: 403,
-      contentType: 'application/problem+json',
-      json: {
-        type: 'https://jointactus.com/problems/forbidden',
-        title: 'Forbidden',
-        status: 403,
-        instance: 'urn:uuid:01920000-0000-7000-8000-000000000072',
-      },
-    }),
-  );
+  await denyAccess(page, problems, '**/api/v1/health');
   await page.goto(new URL(alpha + '/test-admin', pseudoUrl()).href);
   await checkPage(page, denied, denied + ' · Synthetic Alpha');
   await page.getByRole('link', { name: 'Go to overview' }).click();
@@ -330,43 +339,6 @@ test('long names still fit at narrow widths and enlarged text', async ({
   await expect(page.locator('h1')).toHaveText(longName);
   await checkLayout(page);
 });
-
-// A switch between two visible windows produces no visibilitychange.
-async function refocusWindow(page: Page) {
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('focus'));
-  });
-}
-
-// Hold real, successful replies until the next focus check. A refetch that
-// merely joins these requests would accept the old cookie or access policy.
-async function holdReplies(
-  page: Page,
-  paths: string[],
-  start: () => Promise<unknown> = () => refocusWindow(page),
-) {
-  const release = Promise.withResolvers<boolean>();
-  const replies = [];
-  for (const path of paths) {
-    const reply = Promise.withResolvers<number>();
-    replies.push(reply.promise);
-    await page.route(
-      path,
-      async (route) => {
-        const response = await route.fetch();
-        reply.resolve(response.status());
-        await release.promise;
-        await route.fulfill({ response });
-      },
-      { times: 1 },
-    );
-  }
-  await start();
-  for (const reply of replies) expect(await reply).toBe(200);
-  return () => {
-    release.resolve(true);
-  };
-}
 
 test('a second focus replaces pending list and membership replies after revocation', async ({
   page,

@@ -10,6 +10,7 @@ import {
   readFileSync,
 } from 'node:fs';
 import { expect, test } from 'vitest';
+import { inventory } from './infra-inventory.ts';
 
 // Remove one exact proposal before scanning for all remaining public
 // principals. A second grant, different role or target must fail even here.
@@ -209,20 +210,41 @@ function violations(path: string, hcl: string) {
 function backendBlocks(file: string) {
   return [
     ...source(file).matchAll(
-      /(?:^|[\n{])\s*backend\b\s*("[^"]*"|[\w-]+)\s*\{([^{}]*)/g,
+      /(?:^|[\n{])\s*backend\b\s*("[^"]*"|[\w-]+)\s*\{([^{}]*)([{}]|$)/g,
     ),
   ];
 }
 
-function validBackend(root: string, files: string[]) {
-  const declarations = files.flatMap(backendBlocks);
-  if (bootstrap.has(root)) return declarations.length === 0;
-  const [backend] = declarations;
-  return (
-    declarations.length === 1 &&
-    backend?.[1] === '"gcs"' &&
-    /\bbucket\s*=\s*"[a-z0-9._-]+-tfstate"/.test(backend[2] ?? '')
-  );
+function backendPolicy(
+  projects: Record<'staging' | 'production', { projectId: string }>,
+) {
+  return (root: string, files: string[]) => {
+    const declarations = files.flatMap(backendBlocks);
+    if (bootstrap.has(root)) return declarations.length === 0;
+    const project = root === 'cloudflare' ? 'production' : root;
+    if (project !== 'staging' && project !== 'production') return false;
+    const [backend] = declarations;
+    if (
+      declarations.length !== 1 ||
+      backend?.[1] !== '"gcs"' ||
+      backend[3] !== '}'
+    )
+      return false;
+
+    // The operator's first initialization uses these literals directly. Only
+    // the two reviewed arguments are allowed, in either order, once each.
+    const args = (backend[2] ?? '')
+      .split('\n')
+      .map((line) => line.trim().replace(/\s*=\s*/, '='))
+      .filter(Boolean)
+      .sort();
+    const prefix = root === 'cloudflare' ? 'cloudflare' : 'env';
+    return (
+      args.length === 2 &&
+      args[0] === 'bucket="' + projects[project].projectId + '-tfstate"' &&
+      args[1] === 'prefix="' + prefix + '"'
+    );
+  };
 }
 
 function readSource(path: string) {
@@ -268,8 +290,14 @@ function scan(dir: string, roots: Map<string, string[]>) {
 test('every infrastructure source follows the access and state policy', () => {
   const roots = new Map<string, string[]>();
   scan('infra', roots);
+  const parsed = inventory.safeParse(
+    JSON.parse(readSource('infra/environments.json')),
+  );
+  if (!parsed.success)
+    throw new Error('Expected valid infrastructure inventory.');
+  const checkBackend = backendPolicy(parsed.data);
   for (const [root, files] of roots) {
-    expect(validBackend(root, files), root).toBe(true);
+    expect(checkBackend(root, files), root).toBe(true);
   }
 });
 
@@ -300,19 +328,67 @@ test('comments, URLs and narrowly scoped access are permitted', () => {
   expect(violations('infra/example.tf', fixture('allowed'))).toEqual([]);
 });
 
-test('only bootstrap starts locally and every other root needs one GCS state bucket', () => {
-  const good = fixture('gcs');
-  for (const root of ['staging', 'production', 'cloudflare', 'future']) {
+const validBackend = backendPolicy({
+  staging: { projectId: 'example-staging' },
+  production: { projectId: 'example' },
+});
+
+test('each deployment root uses only its own project bucket and state prefix', () => {
+  const production = fixture('gcs');
+  const staging = production.replace(
+    'example-tfstate',
+    'example-staging-tfstate',
+  );
+  const cloudflare = production.replace('"env"', '"cloudflare"');
+  for (const [root, good] of Object.entries({
+    staging,
+    production,
+    cloudflare,
+  })) {
     expect(validBackend(root, [good])).toBe(true);
+    for (const other of [staging, production, cloudflare]) {
+      if (other !== good) expect(validBackend(root, [other])).toBe(false);
+    }
+    for (const change of [
+      good.replace(/prefix = .*/, 'prefix = "bootstrap"'),
+      good.replace(/prefix = .*/, 'prefix = "env/other"'),
+      good.replace(/(prefix = "[^"]+)"/, '$1/"'),
+      good.replace(/prefix = .*/, 'prefix = var.prefix'),
+      good.replace('prefix =', '# prefix ='),
+      good.replace('prefix =', 'prefix = "bootstrap"\n    prefix ='),
+      good.replace('bucket =', 'bucket = "other-tfstate"\n    # bucket ='),
+      good.replace(
+        'prefix =',
+        'storage_custom_endpoint = "https://example.invalid"\n    prefix =',
+      ),
+    ]) {
+      expect(validBackend(root, [change])).toBe(false);
+    }
     expect(validBackend(root, [fixture('allowed')])).toBe(false);
     expect(validBackend(root, [fixture('wrong-bucket')])).toBe(false);
     expect(validBackend(root, [fixture('local')])).toBe(false);
     expect(validBackend(root, [fixture('compact')])).toBe(false);
     expect(validBackend(root, [good, good])).toBe(false);
   }
+  expect(validBackend('future', [production])).toBe(false);
+});
+
+test('GCS argument order, spacing and comments do not change the target', () => {
+  const file = `terraform {
+    backend "gcs" {
+      prefix="env" // prefix = "bootstrap"
+      /* bucket = "example-staging-tfstate" */
+      bucket    =    "example-tfstate"
+    }
+  }`;
+  expect(validBackend('production', [file])).toBe(true);
+  expect(validBackend('staging', [file])).toBe(false);
+});
+
+test('only bootstrap starts locally', () => {
   for (const root of ['bootstrap-staging', 'bootstrap-production']) {
     expect(validBackend(root, [fixture('allowed')])).toBe(true);
-    expect(validBackend(root, [good])).toBe(false);
+    expect(validBackend(root, [fixture('gcs')])).toBe(false);
     expect(validBackend(root, [fixture('compact')])).toBe(false);
   }
 });

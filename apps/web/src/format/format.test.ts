@@ -1,7 +1,9 @@
 import { FixedClock, Temporal } from '@tactus/clock';
 import { expect, test } from 'vitest';
 import {
+  eventTimeContext,
   formatInstant,
+  formatEventTime,
   formatNumber,
   formatPlainDate,
   formatPlainTime,
@@ -82,4 +84,58 @@ test.each([
 ] as const)('formatNumber preserves the exact decimal %s', (value, en, de) => {
   expect(formatNumber(value, { locale: 'en' })).toBe(en);
   expect(formatNumber(value, { locale: 'de' })).toBe(de);
+});
+
+test('event time shows the repeated hour and the viewer’s calendar date after midnight', () => {
+  const eventDate = Temporal.PlainDate.from('2026-11-01');
+  const options = {
+    locale: 'en-US',
+    eventDate,
+    timeZone: NEW_YORK,
+    showZone: true,
+  };
+  expect(plain(formatEventTime(at('2026-11-01T05:30:00Z'), options))).toBe(
+    '1:30 AM EDT',
+  );
+  expect(plain(formatEventTime(at('2026-11-01T06:30:00Z'), options))).toBe(
+    '1:30 AM EST',
+  );
+  expect(
+    plain(
+      formatEventTime(at('2026-11-02T00:30:00Z'), {
+        ...options,
+        timeZone: LONDON,
+        showZone: false,
+      }),
+    ),
+  ).toBe('Nov 2, 2026, 12:30 AM');
+});
+
+test('zone aliases share one display, while distinct zones with matching offsets show both', () => {
+  const start = at('2026-11-01T05:45:00Z');
+  expect(eventTimeContext(start, 'US/Eastern', NEW_YORK).showViewer).toBe(
+    false,
+  );
+  expect(eventTimeContext(start, NEW_YORK, 'America/Toronto').showViewer).toBe(
+    true,
+  );
+});
+
+test('a London rehearsal across the New York fallback disambiguates both viewer times and the call', () => {
+  const start = at('2026-11-01T05:45:00Z');
+  const { date, showViewer } = eventTimeContext(start, LONDON, NEW_YORK);
+  expect(showViewer).toBe(true);
+  const viewer = (instant: Temporal.Instant) =>
+    plain(
+      formatEventTime(instant, {
+        locale: 'en-US',
+        eventDate: date,
+        timeZone: NEW_YORK,
+        showZone: false,
+      }),
+    );
+  expect(viewer(at('2026-11-01T05:30:00Z'))).toBe('1:30 AM GMT-4');
+  expect(viewer(start)).toBe('1:45 AM GMT-4');
+  expect(viewer(at('2026-11-01T06:15:00Z'))).toBe('1:15 AM GMT-5');
+  expect(viewer(at('2026-11-01T07:15:00Z'))).toBe('2:15 AM');
 });

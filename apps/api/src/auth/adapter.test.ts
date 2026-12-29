@@ -135,6 +135,42 @@ dbTest(
   },
 );
 
+dbTest(
+  'a request scope alone cannot read, register or change passkeys',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const model = 'passkey';
+    const where = byId(f.operatorLink);
+    const actor = { kind: 'person', personId: OPERATOR } as const;
+    await f.denied(() =>
+      f.adapter.findOne({
+        model,
+        where: [{ field: 'credentialID', value: 'synthetic' }],
+      }),
+    );
+    await f.denied(
+      () =>
+        f.adapter.findMany({
+          model,
+          where: [{ field: 'userId', value: OPERATOR }],
+        }),
+      actor,
+    );
+    await f.denied(
+      () =>
+        f.adapter.create({
+          model,
+          data: { userId: OPERATOR, credentialID: 'synthetic' },
+        }),
+      actor,
+    );
+    await f.denied(() =>
+      f.adapter.update({ model, where, update: { counter: 1 } }),
+    );
+    await f.denied(() => f.adapter.delete({ model, where }), actor);
+  },
+);
+
 dbTest('the adapter rejects an unmapped model', async ({ freshDb }) => {
   const f = await fixture(freshDb);
 

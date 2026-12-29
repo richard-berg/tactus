@@ -43,7 +43,7 @@ export function policyPhaseSql(startsAt: SQL, endsAt: SQL, at: At): SQL {
 }
 
 /** Decision 2: a production's event counts unless cancelled, or its type doesn't track attendance. */
-const countedEvent = (status: SQL, tracksAttendance: SQL): SQL =>
+export const countedEvent = (status: SQL, tracksAttendance: SQL): SQL =>
   sql`${status} <> 'cancelled' and ${tracksAttendance}`;
 
 /**

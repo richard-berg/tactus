@@ -14,12 +14,23 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `GET /api/docs` | No | Swagger UI, sandboxed (see below) |
 | `POST /api/v1/auth/email-code` | Yes (`requestEmailCode`) | Request an email code |
 | `POST /api/v1/auth/email-code/verify` | Yes (`verifyEmailCode`) | Exchange a code for a session |
+| `POST /api/v1/passkeys/registration-options` | Yes (`startPasskeyRegistration`) | Get WebAuthn creation options |
+| `POST /api/v1/passkeys` | Yes (`finishPasskeyRegistration`) | Verify a passkey and save its optional label |
+| `GET /api/v1/passkeys` | Yes (`listPasskeys`) | List the signed-in person's passkeys |
+| `DELETE /api/v1/passkeys/{passkeyId}` | Yes (`deletePasskey`) | Remove an owned passkey |
+| `POST /api/v1/auth/passkey/options` | Yes (`startPasskeySignIn`) | Get a usernameless WebAuthn challenge |
+| `POST /api/v1/auth/passkey/verify` | Yes (`finishPasskeySignIn`) | Verify an assertion and issue the session |
 | `GET /api/v1/session` | Yes (`getSession`) | Read the person and session |
 | `DELETE /api/v1/session` | Yes (`signOut`) | Sign out and clear the cookie |
 | `GET /api/v1/me/orgs` | Yes (`listMyOrgs`) | List my accessible orgs by name |
 | `GET /api/v1/orgs/{orgId}/me` | Yes (`getMyOrgMembership`) | My OrgPerson ID, display name, org summary and sorted org-wide capabilities |
 | `GET /api/v1/orgs/{orgId}/people` | Yes (`listPeople`) | Directory with active sections |
 | `GET /api/v1/orgs/{orgId}/people/{orgPersonId}` | Yes (`getPerson`) | Profile, section history, current groups and positions |
+| `GET /api/v1/orgs/{orgId}/seasons` | Yes (`listSeasons`) | Seasons with inclusive local dates |
+| `GET /api/v1/orgs/{orgId}/productions` | Yes (`listProductions`) | Production summaries, optionally filtered by `seasonId` |
+| `GET /api/v1/orgs/{orgId}/productions/{productionId}` | Yes (`getProduction`) | Production with events ordered by start and ID |
+| `GET /api/v1/orgs/{orgId}/events` | Yes (`listEvents`) | Events overlapping a time window |
+| `GET /api/v1/orgs/{orgId}/events/{eventId}` | Yes (`getEvent`) | Event, parent production and last schedule change |
 | Anything else | No | A 404 `not-found` problem, for any method. There's no 405. |
 
 The app serves the full `/api/v1` path itself, so local, self-host, preview, and production URLs match. The spec has no `servers` entry; a client's `baseUrl` is just the origin.
@@ -43,11 +54,17 @@ Leave `TACTUS_CLIENT_IP_HEADER` unset to use the socket address. Set it to one f
 
 ## Authentication
 
-Only the four auth and session operations expose Better Auth. Send JSON with `email` to request a code. Within the rate limits, the response is an empty 202 for known and unknown addresses and for mail delivery failures. Only a provisioned login receives mail. Inline mail can still affect timing. Set `TACTUS_BOOTSTRAP_EMAILS` on the long-running worker to a comma-separated list. Every five minutes, `auth.bootstrap_people` provisions missing people through `person.create`. An absent or blank list disables provisioning. Remove an address from the list before deprovisioning its login.
+The auth and session operations wrap Better Auth. Send JSON with `email` to request a code. Within the rate limits, the response is an empty 202 for known and unknown addresses and for mail delivery failures. Only a provisioned login receives mail. Inline mail can still affect timing. Set `TACTUS_BOOTSTRAP_EMAILS` on the long-running worker to a comma-separated list. Every five minutes, `auth.bootstrap_people` provisions missing people through `person.create`. An absent or blank list disables provisioning. Remove an address from the list before deprovisioning its login.
+
+The [passkey routes](src/routes/passkeys.ts) use Better Auth's passkey plugin for registration, verification and session creation. Return the signed HttpOnly challenge cookie with the response within five minutes. Verification consumes the challenge even on ordinary failures. Send the browser's WebAuthn JSON as `response` with an optional registration `name` of up to 60 characters. The request body limit is 16 KiB. Registration requires a session created within the last 24 hours. The API decodes the attestation with `@simplewebauthn/server` before plugin verification and accepts only `fmt: none` with an empty statement. This keeps verification offline. Rejected attestation objects also consume their signed challenge. On a 401, sign in again before requesting new options. No email or credential list is needed to start sign-in. Both sign-in operations have separate 30-per-hour IP budgets.
+
+Expired challenges cannot be used. A bounded cleanup job for abandoned challenges remains follow-up work.
 
 [Sign-in policies](src/auth/limits.ts) charge the IP and normalized email before account lookup. Requests allow a burst of 20 per IP and 5 per email. Verification allows 30 per IP and 10 per email. Each refills continuously at that many tokens per hour. All instances share Postgres buckets. Rotating `TACTUS_AUTH_SECRET` changes their HMAC keys and starts fresh budgets.
 
 Verify with `email` and a six-digit `code`. A new code replaces the old one. The code expires after ten minutes or five wrong attempts. Success and session lookup return the person and session. The signed `__Host-tactus_session` cookie lasts 30 days, uses Secure, HttpOnly and SameSite=Lax, and has path `/` and no Domain. Local HTTP uses `tactus_session` without Secure. Sign-out returns 204 even without a session.
+
+The adapter stores email codes under a keyed identifier derived from the normalized login. Apply migration `0089_first_verification_audit` before switching all API instances to this format. Avoid running mixed versions or secrets. Users with an outstanding code must request another after the switch or after rotating `TACTUS_AUTH_SECRET`. The new adapter ignores legacy identifiers. Updating or deleting those rows would copy the original address into a new audit snapshot, so this change leaves them and existing audit history untouched. Keep the migration in place and fix forward. Reverting the adapter would resume writing plaintext identifiers and could accept an unexpired legacy code.
 
 For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person with a login and pass the app and person ID to [`sessionCookieFor(app, personId)`](src/fixtures/auth.ts). Use its return value as the Cookie header. The fixture never registers an HTTP sign-in shortcut.
 
@@ -124,7 +141,7 @@ After session lookup, [`orgContext`](src/org.ts) requires a signed-in person (40
 
 Use `requireOrg(c)` for a context with `org`, `orgPersonId` and `permissions` present. [`ctx.permissions`](src/permissions.ts) implements `can`, `assert`, `orgCapabilities` and `isSelf`. Each uncached check uses a short tenant transaction, the wall clock and the live scope resolver. Only this request shares answers. A missing or foreign target raises 404 on assertion. A visible target without the grant raises 403.
 
-For a read, `orgRead(c, capability, fn)` checks the org-wide capability and runs the callback in a tenant read transaction using the request's domain clock. Pass `null` for a read open to anyone with login access. Include explicit org filters in queries. For a write, call `runCommand` with the session actor and org from the request. The command's `authorize` step checks permissions independently inside its own transaction.
+For a read, `orgRead(c, capability, fn)` checks the org-wide capability and runs the callback in a tenant read transaction using the request's domain clock. For a scoped read, pass the target as the fourth argument. Its wall-clock permission check shares the callback's database snapshot so a concurrent event move cannot change the production between authorization and lookup. Pass `null` for a read open to anyone with login access. Include explicit org filters in queries. For a write, call `runCommand` with the session actor and org from the request. The command's `authorize` step checks permissions independently inside its own transaction.
 
 ```ts
 // Read handler
@@ -154,13 +171,17 @@ Use the target rules in [domain model §5](../../docs/domain-model.md#5-groups-p
 1. Take one `asOf = ctx.clock.now()` for a browsing response. Include its RFC 3339 string in the body. Select current facts with `activeAt(validDuring, asOf)` and apply `timeTravelFilter(table, ctx.timeTravel)` to RSVP and attendance reads. Definitions retain their current names and colors. Authorization always uses wall time.
 2. Omit history starting after `asOf`. An end after that instant appears as `to: null`. A fact ending exactly at the instant is historical, and one starting there is current.
 3. Use [PageQuery, pageSchema and page](src/pagination.ts) for `?cursor=&limit=`. The limit defaults to 100 and accepts 1–500. In the current org, read up to `limit + 1` rows in ascending UUIDv7 ID order strictly after the decoded cursor. Return `{ items, nextCursor, asOf }`. The opaque cursor encodes the last returned UUID in base64url, or is null on the last page. An invalid cursor yields 422 at `/query/cursor`. Clients load each page sequentially and sort locally.
-4. Select explicit columns. Declare their sources beside the [response schema](src/routes/people.ts) and check every mapping against `dataClassOf` in the [schema test](src/people.test.ts). Exclude sensitive columns. Until per-field visibility exists, only `admin:read` holders receive personal columns, grouped under `personal`. Everyone else receives `personal: null`.
+4. Select explicit columns. Declare their sources beside the [response schema](src/routes/people.ts) and check every mapping against `dataClassOf` in the [schema test](src/fields.test.ts). Exclude sensitive columns. Until per-field visibility exists, only `admin:read` holders receive personal columns, grouped under `personal`. Everyone else receives `personal: null`.
 5. Return the uniform 404 for foreign resource IDs in paths and queries. Missing capabilities yield 403 `forbidden`.
 6. Register each resource parameter in [PARAM_RESOURCES](src/cross-tenant/resources.ts) and each query or body builder in [REQUEST_BUILDERS](src/cross-tenant/requests.ts).
 
 Both people reads require `people:read`. Callers with `admin:read` can browse everyone. For other callers, compile the org’s current `directory_listing` audience inside the read transaction and apply it before pagination and profile lookup. A missing or unresolvable binding lists nobody. An unlisted person returns the uniform 404. A group-scoped grant covers the directory, while an individual profile also requires the grant on that person (invariant 52). A listed person outside that scope returns 403.
 
 The first directory page also includes `sectionOptions` so a parent with no direct assignments remains selectable. Each option carries `matchingSectionIds` from the canonical `sectionSubtree()` query. These are directory-visible definitions, ordered by default ensemble first, then ensemble name and section sort order. The web client nests children under their parents. Profiles use the org’s copy of the fields and never expose the linked account ID.
+
+All [schedule reads](src/routes/schedule.ts) require `schedule:read`. The production span includes cancelled events. The performance anchor excludes them. A production without events has no span or anchor. Schedule definitions stay current during time travel.
+
+`listEvents` requires RFC 3339 `from` and `to` instants. Its half-open window must be positive and at most 400 days long. An event ending at `from` or starting at `to` falls outside the window. Use `standalone=true` to exclude events that belong to a production.
 
 ## Request IDs
 
@@ -214,6 +235,7 @@ Every error is an RFC 9457 `application/problem+json` body matching the `Problem
 | Slug | Status | When |
 |---|---|---|
 | `invalid-code` | 400 | The code is wrong, expired, exhausted, unknown or already used |
+| `passkey-failed` | 400 | The passkey or challenge could not be verified |
 | `unauthenticated` | 401 | The request needs a valid session |
 | `cross-site-request` | 403 | An unsafe request with cookies or to a login endpoint lacks a valid same-origin signal or supplies a conflicting one |
 | `malformed-request` | 400 | The body can't be parsed as JSON |

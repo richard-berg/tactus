@@ -22,7 +22,15 @@ export class SecretStoreError extends Error {
     | 'backend';
 
   constructor(code: SecretStoreError['code'], options?: ErrorOptions) {
-    super('Secret store operation failed', options);
+    const cause = options?.cause;
+    super(
+      'Secret store operation failed',
+      options &&
+        'cause' in options &&
+        (cause instanceof Error || cause === undefined)
+        ? { cause }
+        : undefined,
+    );
     this.name = 'SecretStoreError';
     this.code = code;
   }

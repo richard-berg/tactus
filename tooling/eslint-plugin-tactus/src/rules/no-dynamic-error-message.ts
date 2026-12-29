@@ -1,6 +1,12 @@
-import { AST_NODE_TYPES } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ASTUtils,
+  ESLintUtils,
+} from '@typescript-eslint/utils';
 import { TSESLint } from '@typescript-eslint/utils';
 import type { TSESTree } from '@typescript-eslint/utils';
+import { resolve } from 'node:path';
+import ts from 'typescript';
 import { createRule } from '../utils.ts';
 
 /** Constructors whose call sites are checked: the built-ins, node:assert's, and AppError (#104). */
@@ -23,6 +29,12 @@ const MESSAGE_INDEX: Readonly<Record<string, number>> = {
   AggregateError: 1,
   SuppressedError: 2,
 };
+
+const GENERIC_KEYS = new Set(['value', 'input', 'message', 'text', 'data']);
+const SENTRY_SCRUB = resolve(
+  import.meta.dirname,
+  '../../../../packages/observability/src/sentry-scrub.ts',
+);
 
 const ERROR_LIKE = /Error$/;
 
@@ -100,6 +112,49 @@ function hasStringOperand(node: TSESTree.Node): boolean {
   return false;
 }
 
+function unwrap(node: TSESTree.Node): TSESTree.Node {
+  while (
+    node.type === AST_NODE_TYPES.TSAsExpression ||
+    node.type === AST_NODE_TYPES.TSTypeAssertion ||
+    node.type === AST_NODE_TYPES.TSSatisfiesExpression ||
+    node.type === AST_NODE_TYPES.TSNonNullExpression
+  ) {
+    node = node.expression;
+  }
+  return node;
+}
+
+function isTypeReference(type: ts.Type): type is ts.TypeReference {
+  return (
+    'objectFlags' in type &&
+    typeof type.objectFlags === 'number' &&
+    (type.objectFlags & ts.ObjectFlags.Reference) !== 0
+  );
+}
+
+/** Look for the standard library's Error in the ancestry. Structural assignability
+ * alone would also accept a plain object with name and message properties. */
+function isCause(program: ts.Program, type: ts.Type): boolean {
+  if (type.isUnion()) return type.types.every((t) => isCause(program, t));
+  if (type.isIntersection()) return type.types.some((t) => isCause(program, t));
+  if (type.flags & ts.TypeFlags.TypeParameter) {
+    const constraint = type.getConstraint();
+    return !!constraint && isCause(program, constraint);
+  }
+  if (type.flags & ts.TypeFlags.Undefined) return true;
+  const symbol = type.getSymbol();
+  if (
+    symbol?.name === 'Error' &&
+    symbol.declarations?.some((d) =>
+      program.isSourceFileDefaultLibrary(d.getSourceFile()),
+    )
+  )
+    return true;
+  // Instantiated generics such as AppError<'inner'> expose bases on their target.
+  const target = isTypeReference(type) ? type.target : type;
+  return target.getBaseTypes()?.some((t) => isCause(program, t)) ?? false;
+}
+
 export default createRule({
   name: 'no-dynamic-error-message',
   meta: {
@@ -112,12 +167,19 @@ export default createRule({
     messages: {
       dynamic:
         'Error messages must be string literals; put values in properties (AppError `details`), where redaction can see them (ADR-017, #104).',
+      cause:
+        'Use an Error as the cause. Narrow a caught value with instanceof Error or omit the cause.',
+      generic:
+        'Use the source field name in AppError details so redaction can recognize it.',
       noConstructor:
         'A class that extends an Error must declare a constructor that calls super() with a literal message, unless it extends AppError (#104).',
     },
   },
   create(context) {
     const { sourceCode } = context;
+    const typed = sourceCode.parserServices?.program
+      ? ESLintUtils.getParserServices(context)
+      : undefined;
 
     /** A literal, a template with no expressions, a const bound to one, or a conditional of two. */
     function isAllowed(
@@ -160,31 +222,194 @@ export default createRule({
       }
     }
 
-    /** An argument at the message position: absent, allowed, or an object literal whose `message` is. */
+    function keyOf(node: TSESTree.Property | TSESTree.MemberExpression) {
+      const key = ASTUtils.getPropertyName(node, sourceCode.getScope(node));
+      if (key !== null || !node.computed) return key;
+      const expression =
+        node.type === AST_NODE_TYPES.Property ? node.key : node.property;
+      const type = typed?.getTypeAtLocation(expression);
+      return type?.isStringLiteral() ? type.value : null;
+    }
+
+    function checkWrite(key: string | null, value: TSESTree.Node) {
+      if ((key === 'message' || key === 'stack') && !isAllowed(value)) {
+        context.report({ node: value, messageId: 'dynamic' });
+      }
+    }
+
+    // Only the existing top-level scrub function's own guarded redaction.
+    function isSentryWrite(node: TSESTree.AssignmentExpression) {
+      if (context.physicalFilename !== SENTRY_SCRUB) return false;
+      const guard = node.parent.parent;
+      return (
+        node.parent.type === AST_NODE_TYPES.ExpressionStatement &&
+        guard?.type === AST_NODE_TYPES.IfStatement &&
+        guard.consequent === node.parent &&
+        sourceCode.getText(guard.test) === 'out.message !== undefined' &&
+        guard.parent.type === AST_NODE_TYPES.BlockStatement &&
+        guard.parent.parent.type === AST_NODE_TYPES.FunctionDeclaration &&
+        guard.parent.parent.id?.name === 'scrub' &&
+        guard.parent.parent.parent.type === AST_NODE_TYPES.Program &&
+        sourceCode.getText(node) === 'out.message = safe(out.message, policy)'
+      );
+    }
+
+    function checkAssign(node: TSESTree.CallExpression) {
+      const callee = node.callee;
+      if (
+        callee.type !== AST_NODE_TYPES.MemberExpression ||
+        calleeName(callee.object) !== 'Object' ||
+        keyOf(callee) !== 'assign'
+      )
+        return;
+      for (const source of node.arguments.slice(1)) {
+        const literal = unwrap(source);
+        if (literal.type !== AST_NODE_TYPES.ObjectExpression) continue;
+        for (const prop of literal.properties) {
+          if (prop.type === AST_NODE_TYPES.Property)
+            checkWrite(keyOf(prop), prop.value);
+        }
+      }
+    }
+
+    // TypeScript can collapse a conditional with an Error-shaped object to Error.
+    function isAllowedCause(value: TSESTree.Node): boolean {
+      const node = unwrap(value);
+      if (node.type === AST_NODE_TYPES.ConditionalExpression) {
+        return (
+          isAllowedCause(node.consequent) && isAllowedCause(node.alternate)
+        );
+      }
+      const services = ESLintUtils.getParserServices(context);
+      return isCause(services.program, services.getTypeAtLocation(node));
+    }
+
+    /** Inspect literals at their source, including shorthand and spread properties.
+     * For indirect options use the checker at the call site, after control flow narrowing. */
+    function checkOptions(
+      arg: TSESTree.Node,
+      app: boolean,
+      details = false,
+    ): void {
+      const node = unwrap(arg);
+      if (node.type === AST_NODE_TYPES.ConditionalExpression) {
+        checkOptions(node.consequent, app, details);
+        checkOptions(node.alternate, app, details);
+        return;
+      }
+      if (node.type === AST_NODE_TYPES.ObjectExpression) {
+        for (const prop of node.properties) {
+          if (prop.type === AST_NODE_TYPES.SpreadElement) {
+            checkOptions(prop.argument, app, details);
+            continue;
+          }
+          const key = keyOf(prop);
+          if (details) {
+            if (key && GENERIC_KEYS.has(key))
+              context.report({ node: prop.key, messageId: 'generic' });
+          } else if (key === 'cause') {
+            if (!isAllowedCause(prop.value)) {
+              context.report({ node: prop.value, messageId: 'cause' });
+            }
+          } else if (app && key === 'details') {
+            checkOptions(prop.value, app, true);
+          }
+        }
+        return;
+      }
+      const services = ESLintUtils.getParserServices(context);
+      const checker = services.program.getTypeChecker();
+      const location = services.esTreeNodeToTSNodeMap.get(node);
+      function inspect(type: ts.Type, inDetails: boolean): void {
+        if (type.isUnion()) {
+          for (const member of type.types) inspect(member, inDetails);
+          return;
+        }
+        if (inDetails) {
+          for (const key of GENERIC_KEYS) {
+            if (type.getProperty(key))
+              context.report({ node, messageId: 'generic' });
+          }
+          return;
+        }
+        const cause = type.getProperty('cause');
+        if (
+          type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
+          (cause &&
+            !isCause(
+              services.program,
+              checker.getTypeOfSymbolAtLocation(cause, location),
+            ))
+        ) {
+          context.report({ node, messageId: 'cause' });
+        }
+        const metadata = app && type.getProperty('details');
+        if (metadata)
+          inspect(checker.getTypeOfSymbolAtLocation(metadata, location), true);
+      }
+      inspect(services.getTypeAtLocation(node), details);
+    }
+
+    /** A subclass without its own constructor inherits AppError's options.
+     * A subclass with an unrelated signature is checked at its super() instead. */
+    function checkInheritedOptions(
+      node: TSESTree.NewExpression | TSESTree.CallExpression,
+    ) {
+      const first = node.arguments[0];
+      if (!node.arguments[1] && first?.type !== AST_NODE_TYPES.SpreadElement)
+        return;
+      const declaration = typed?.getResolvedSignature(node)?.declaration;
+      if (
+        !declaration ||
+        !ts.isConstructorDeclaration(declaration) ||
+        declaration.parent.name?.text !== 'AppError'
+      )
+        return;
+      if (first?.type === AST_NODE_TYPES.SpreadElement) {
+        context.report({ node: first, messageId: 'cause' });
+        return;
+      }
+      checkErrorOptions('AppError', node.arguments);
+    }
+
+    function checkErrorOptions(
+      name: string,
+      args: TSESTree.CallExpressionArgument[],
+    ) {
+      if (
+        !CHECKED_CONSTRUCTORS.has(name) ||
+        name === 'AssertionError' ||
+        name === 'SuppressedError'
+      )
+        return;
+      const options = args[messageIndex(name) + 1];
+      if (!options) return;
+      if (options.type === AST_NODE_TYPES.SpreadElement) {
+        context.report({ node: options, messageId: 'cause' });
+        return;
+      }
+      checkOptions(options, name === 'AppError');
+    }
+
+    /** Check the message itself or the `message` property of an options object. */
     function checkMessage(
-      arg: TSESTree.CallExpressionArgument | undefined,
+      arg: TSESTree.CallExpressionArgument,
       objectMessage: boolean,
     ): void {
-      if (!arg) return;
       if (objectMessage && arg.type === AST_NODE_TYPES.ObjectExpression) {
         for (const prop of arg.properties) {
           if (prop.type === AST_NODE_TYPES.SpreadElement) {
             context.report({ node: prop, messageId: 'dynamic' });
             continue;
           }
-          const key =
-            !prop.computed && prop.key.type === AST_NODE_TYPES.Identifier
-              ? prop.key.name
-              : prop.key.type === AST_NODE_TYPES.Literal
-                ? String(prop.key.value)
-                : null;
+          const key = keyOf(prop);
           if (key === 'message' && !isAllowed(prop.value)) {
             context.report({ node: prop.value, messageId: 'dynamic' });
           }
         }
         return;
       }
-      if (arg.type === AST_NODE_TYPES.SpreadElement || !isAllowed(arg)) {
+      if (!isAllowed(arg)) {
         context.report({ node: arg, messageId: 'dynamic' });
       }
     }
@@ -193,8 +418,20 @@ export default createRule({
       node: TSESTree.NewExpression | TSESTree.CallExpression,
     ): void {
       const name = calleeName(node.callee);
-      if (name === null || !CHECKED_CONSTRUCTORS.has(name)) return;
-      // Any spread before the message position hides where the message is.
+      if (name === null || !CHECKED_CONSTRUCTORS.has(name)) {
+        if (node.type === AST_NODE_TYPES.NewExpression)
+          checkInheritedOptions(node);
+        return;
+      }
+      checkArguments(name, node);
+    }
+
+    /** A spread up to and including the message slot can hide both message and options. */
+    function checkArguments(
+      name: string,
+      node: TSESTree.NewExpression | TSESTree.CallExpression,
+      subclass?: ClassNode,
+    ): void {
       const index = messageIndex(name);
       const spread = node.arguments
         .slice(0, index + 1)
@@ -203,7 +440,16 @@ export default createRule({
         context.report({ node: spread, messageId: 'dynamic' });
         return;
       }
-      checkMessage(node.arguments[index], true);
+      const arg = node.arguments[index];
+      if (!arg) return;
+      checkErrorOptions(name, node.arguments);
+      if (
+        subclass &&
+        (name === 'AppError' || subclass.id?.name === 'AppError') &&
+        isPassThrough(arg, node)
+      )
+        return;
+      checkMessage(arg, !subclass || name === 'AssertionError');
     }
 
     /** `super(param)` passing a constructor parameter that is never reassigned. */
@@ -225,27 +471,28 @@ export default createRule({
 
     return {
       NewExpression: checkConstructorCall,
+      AssignmentExpression(node) {
+        if (node.operator !== '=') return;
+        const target = unwrap(node.left);
+        if (
+          target.type === AST_NODE_TYPES.MemberExpression &&
+          !isSentryWrite(node)
+        ) {
+          checkWrite(keyOf(target), node.right);
+        }
+      },
       CallExpression(node) {
         if (node.callee.type !== AST_NODE_TYPES.Super) {
+          checkAssign(node);
           checkConstructorCall(node);
           return;
         }
         const cls = enclosingClass(node);
         const base = cls?.superClass ? calleeName(cls.superClass) : null;
+        if (base === null || !CHECKED_CONSTRUCTORS.has(base))
+          checkInheritedOptions(node);
         if (!cls || base === null || !ERROR_LIKE.test(base)) return;
-        const index = messageIndex(base);
-        const arg = node.arguments[index];
-        if (!arg) return;
-        const passThroughAllowed =
-          base === 'AppError' || cls.id?.name === 'AppError';
-        if (
-          arg.type !== AST_NODE_TYPES.SpreadElement &&
-          passThroughAllowed &&
-          isPassThrough(arg, node)
-        ) {
-          return;
-        }
-        checkMessage(arg, base === 'AssertionError');
+        checkArguments(base, node, cls);
       },
       'ClassDeclaration, ClassExpression'(node: ClassNode) {
         const base = node.superClass ? calleeName(node.superClass) : null;

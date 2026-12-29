@@ -23,6 +23,10 @@ Only `VITE_TACTUS_*` variables reach the bundle, and none of them may be secret.
 
 On acceptance the email form at `/sign-in` advances to the same code step for known and unknown accounts. Only the router's in-memory sign-in state holds the typed address. Reloading `/sign-in/code` starts over with the same return path. The API owns the HttpOnly cookie. On either sign-in step a 429 keeps the current form and shows the wait from `Retry-After` rounded up to minutes. The [Playwright case](e2e/auth.e2e.ts) for the sixth code request captures [both states](../../docs/screenshots/sign-in/).
 
+Use the **Passkeys** link in the account menu, on the organization picker, or on the **No organizations** page to add and remove passkeys at `/account/passkeys`. Registration requires a recent sign-in. On supported browsers, **Sign in with a passkey** uses a discoverable credential. The SPA uses `@simplewebauthn/browser` for WebAuthn JSON conversion and native prompts. Cancelling returns quietly.
+
+The [passkey Playwright fixture](e2e/passkeys.e2e.ts) enables Chromium's CDP WebAuthn domain and adds a virtual CTAP2 authenticator with resident credentials and user verification. Both previews use `localhost` so Chromium has a valid relying-party hostname. It keeps the authenticator across sign-out and removes it to exercise cancellation. [Screenshots](../../docs/screenshots/passkeys/) and accessibility checks cover the empty list, a named passkey and the confirmation dialog.
+
 Place every protected route under `signedIn`, which runs `beforeLoad: requireSession`. The guard uses `sessionQuery(api)`, treating 401 as a missing session. It redirects to sign-in with the current path and search in `next`. Pass any return destination through `safeNext()` to reject external URLs, controls, malformed escapes and ambiguous slashes. The shared client's middleware clears the query cache and returns to sign-in on a later 401. Sign-out and successful sign-in also clear the cache before navigation.
 
 ## Organizations and routes
@@ -63,6 +67,28 @@ The directory loads all cursor pages in sequence under one organization query ke
 
 The profile uses the display name as the focused page heading. History shows the months covered by each half-open assignment in the organization’s zone. Groups and positions show their current start dates. Contact appears only for an admin who received personal data. The email and phone links require validated values, and birthdays omit the year. The profile query key includes the viewer’s admin capability and the query is discarded when the profile closes.
 
+## Schedule
+
+[Schedule](../../docs/screenshots/schedule/schedule-1280-light.png) at `/o/$orgSlug/schedule` requires `schedule:read`, as do [production](../../docs/screenshots/schedule/production-1280-light.png) and [event](../../docs/screenshots/schedule/event-1280-light.png) details. See the [mobile schedule](../../docs/screenshots/schedule/schedule-390-dark.png), [production](../../docs/screenshots/schedule/production-390-dark.png) and [event](../../docs/screenshots/schedule/event-390-dark.png) in dark mode.
+
+The latest season to start in the organization’s zone stays selected through gaps. Before the first season, the chooser defaults to the earliest one. Standalone events appear under Other events if their start falls within that season. The client follows all cursor pages and splits long seasons into windows of at most 400 days.
+
+- Production dates cover all events, including cancellations. Performance marks the last non-cancelled event. Upcoming events start after the API’s `asOf` instant. Time travel changes the split and the default season while retaining current definitions.
+- The event’s date and time use its own zone. Call time appears first when provided, followed by the scheduled start and end. A viewer in a different device zone also sees their local times, including the date when it differs. Aliases such as `US/Eastern` and `America/New_York` count as the same zone. Distinct zones still show both times when their offsets happen to match. During a repeated hour, the event time includes its zone abbreviation and the viewer time includes its UTC offset, even for a call time.
+- All-day events show the inclusive local dates in the event’s zone. They stay on those dates for every viewer. Text labels accompany event colors, and cancelled entries stay visible with a strike through the title and time.
+
+## Production roster and attendance
+
+Open a production from Schedule to see its [roster](../../docs/screenshots/rosters/roster-1280-light.png) with `rosters:read` or [attendance](../../docs/screenshots/rosters/attendance-1280-light.png) with `attendance:read`. Production and event detail links work for an assigned production manager even without organization-wide schedule access. Both the production page and direct roster and attendance routes use the access flags returned by the production detail API. Profiles show active productions to viewers with roster access for that person. The [mobile roster](../../docs/screenshots/rosters/roster-390-dark.png) groups people by their effective section for this production, then by family name. Each chip names the organization’s roster state. Expand a date count to see event overrides or open **Off the roster** to see the remaining people.
+
+The [mobile attendance table](../../docs/screenshots/rosters/attendance-390-dark.png) scrolls in its own labelled region. Press Tab to focus it and use the arrow keys to scroll. The [event headings and names stay in view](../../docs/screenshots/rosters/attendance-scrolled-390-dark.png). The caption gives the production and as-of date. Column headers identify events in their local zones, group headers span sections and row headers identify people. Each cell’s accessible name includes the person, event and full values.
+
+- RSVP records intent. **Y**, **N**, **?**, **P** and **V** stand for yes, no, maybe, partial and virtual.
+- Attendance uses the first three characters of the organization’s value. The abbreviation title and legend give its full name. A leave mark includes **(leave)**.
+- **Unmarked** means a person who was on the roster when a tracked event started has no mark when it ends. Later roster changes affect the displayed category but leave that expectation intact. This counts as an absence under R3. The table shows no score.
+- Off-roster cells are muted. Once an event starts, screen readers announce the roster status with its as-of date and time. Someone who left after rehearsal can be off that roster and still have an **Unmarked** flag for a rehearsal they were expected to attend. Cancelled dates show a dash. Upcoming dates and events without attendance tracking show only RSVPs. A pre-recorded mark, including leave, becomes visible in the grid when the event starts.
+- Time travel hides later marks and replies. Imported RSVPs remain visible at every instant. The grid includes people with visible responses even when they have no roster entry. Neither RSVP notes nor attendance notes are included.
+
 ## Adding a screen
 
 1. Write the page in `src/routes/`. Use `<PageHeading org={useOrg().name} />` to focus the heading and set the localized browser title. Define request options with `queryOptions()` like `src/org/queries.ts`.
@@ -96,7 +122,7 @@ A build with `VITE_TACTUS_PSEUDO_LOCALE=true` also supports `en-XA`, an accented
 
 `e2e/stack.ts` starts the real API (`apps/api/src/main.ts`), with its log in `test-results/api.log`, and `vite preview` in front of it. Chromium runs at 1280×800 and 390×844, each light and dark.
 
-The stack uses a fresh migrated Postgres database and Mailpit. The API gets only the app URL, and `e2e/seed.ts` uses `seed(migratorUrl, appUrl)` to create Synthetic Alpha, Beta and Chorale. The operator administers all three. Alpha and Chorale each have a member login. A separate account has no organization. Chorale uses the tiny synthetic generator with an accented name and a previous section for testing. Workers do not run. Use `messagesTo(address)` before sending and pass its count as `latestCode(address, {after})` to wait for the next captured code. The projects run one at a time because only the newest code for an account works.
+The stack uses a fresh migrated Postgres database and Mailpit. The API gets only the app URL, and `e2e/seed.ts` uses `seed(migratorUrl, appUrl)` to create Synthetic Alpha, Beta and Chorale. The operator administers all three. Alpha and Chorale each have a member login. A separate account has no organization. Chorale uses the tiny synthetic generator with an accented name and a previous section for testing. Schedule tests use time travel to verify the default season in October 2026 and in the preceding summer gap. Tests that need a particular concert in the live view explicitly select its fixture season. Workers do not run. Use `messagesTo(address)` before sending and pass its count as `latestCode(address, {after})` to wait for the next captured code. The projects run one at a time because only the newest code for an account works.
 
 Import `test` from `e2e/fixtures.ts`:
 
@@ -108,7 +134,7 @@ CI's `e2e` job uploads `test-results/` as an artifact.
 
 ## Content security policy
 
-The browser imports `OrgSlug` from `@tactus/domain/org-slug`. Loading the full domain entry point initializes unrelated object schemas, which triggers Zod's dynamic code probe under Trusted Types. Type-only imports can still use `@tactus/domain`. The non-modal Radix menus avoid the inline style tag used for scroll locking.
+The browser imports `OrgSlug` from `@tactus/domain/org-slug` and the season helpers from `@tactus/domain/seasons`. Loading the full domain entry point initializes unrelated object schemas, which triggers Zod's dynamic code probe under Trusted Types. Type-only imports can still use `@tactus/domain`. The non-modal Radix menus avoid the inline style tag used for scroll locking.
 
 [security-headers.ts](security-headers.ts) defines the production policy. Vite emits `dist/_headers` for static delivery. End-to-end tests run the production build through `vite preview` with the same headers. Trusted Types and `style-src 'self'` are enforced there. The development server omits the policy because hot reload injects inline scripts.
 
