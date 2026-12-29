@@ -30,12 +30,17 @@ or unreadable diff, unsupported file mode such as a symlink, or missing base
 selector falls back to full CI.
 
 Affected selection requires complete history, the base as an ancestor of the
-tested merge, and every PR path present in the merge diff. Look in the Turbo
-logs for the workspaces in scope. Turbo compares the base with the tested
-merge and includes transitive dependents, which can bring in the entire repo.
-Each test shard intersects that scope with its own filters. A shard can run
-zero package tasks and still succeed. Root TypeScript, lint including hard
-rules, formatting and cross-package structure checks still run.
+tested merge, and every PR path present in the merge diff. Affected jobs
+fetch full history and pass the event base and tested merge SHAs to Turbo
+as `TURBO_SCM_BASE` and `TURBO_SCM_HEAD`, including for forks. Turbo's
+`--affected` includes transitive dependents, which can bring in the entire
+repo. Each test shard intersects that scope with its own filters.
+
+Look for `Packages in scope` and the `Tasks` total in each Turbo log.
+The root marker `//` can appear alongside a single package task. CI runs
+root TypeScript, ESLint including hard rules, and formatting separately.
+Even with zero package tasks, the affected `commands` shard checks imports
+and go-live calls across workspaces, and `rest` runs the script tests.
 
 ## Reading the required checks
 
@@ -51,7 +56,52 @@ still pass.
 
 ## Hosted CI baseline
 
-These application PRs and their merge groups all ran full CI on 2026-12-29.
+For the successful runs below (2026-12-29), elapsed time runs from workflow
+creation to the last job's completion, including queueing. Active runner
+minutes sum successful jobs' start-to-finish seconds and divide by 60,
+counting parallel jobs separately without billing rounding. Separate workflows
+and earlier attempts are excluded.
+
+### Affected PR and full merge group
+
+PR #348 (`a0ef4b8d`) changed only `apps/web/src/lint.test.ts`. All 15 CI
+jobs passed on the first attempt in each run.
+
+| CI run | Base | Tested merge | Elapsed (s) | Active seconds | Active minutes |
+| --- | --- | --- | ---: | ---: | ---: |
+| [Affected PR](https://github.com/tactus-project/tactus/actions/runs/52509703146) | `e811d40a` | `431a2017` | 372 | 911 | 15.18 |
+| [Full merge group](https://github.com/tactus-project/tactus/actions/runs/52510802963) | `3a91c64d` | `2525570c` | 356 | 1,417 | 23.62 |
+
+The PR used **8.43 fewer active runner minutes** (506 seconds) and took
+**16 seconds longer** to finish. Both runs limited `rest` to one concurrent
+Turbo task. The same patch ran against a newer `main` in the merge group
+after #338 landed, so this pair cannot isolate the effect of filtering.
+
+The logs show these package tasks, omitting the `@tactus/` prefix. Times
+cover the entire job, including checkout, installation and separate checks.
+
+| Job or test shard | PR packages | PR (s) | Merge group packages | Merge group (s) |
+| --- | --- | ---: | --- | ---: |
+| `typecheck` | `web` | 45 | All 19 | 89 |
+| `lint` | `web` | 44 | All 19 | 92 |
+| `commands` | None | 20 | `commands`, `audience` | 119 |
+| `db` | None | 25 | `test-db` | 92 |
+| `synthetic` | None | 21 | `synthetic` | 91 |
+| `rest` | `web` | 31 | Remaining 15, including `db` and `web` | 179 |
+
+Those six jobs accounted for 186 active seconds on the PR and 662 in the
+group. On the PR, `typecheck`, `lint` and the required `test` check all
+finished within 76 seconds of workflow creation.
+
+**Browser tests determined elapsed time.** The `e2e` job finished last
+in both runs, starting 33 seconds after creation on the PR and 17 seconds
+after creation in the group. It took 339 seconds each time. The PR's
+`image` (160 s) and `compose-smoke` (114 s) jobs also individually exceeded
+the 90-second goal for small changes.
+
+### Full CI comparisons
+
+These application PRs and their merge groups all ran full CI.
 Each link shows elapsed seconds and active runner minutes for one successful run.
 
 | Change | PR (s / min) | Merge group (s / min) |
@@ -61,11 +111,8 @@ Each link shows elapsed seconds and active runner minutes for one successful run
 | #329 API isolation tests | [198 / 19.20](https://github.com/tactus-project/tactus/actions/runs/52430724845) | [260 / 18.62](https://github.com/tactus-project/tactus/actions/runs/52431864980) |
 | #335 Web source changes | [325 / 20.98](https://github.com/tactus-project/tactus/actions/runs/52473303320) | [339 / 20.28](https://github.com/tactus-project/tactus/actions/runs/52482278282) |
 
-Elapsed time runs from workflow creation to the last successful job's completion,
-including queueing. Active minutes sum successful jobs' start-to-finish seconds
-and divide by 60, counting parallel jobs separately without billing rounding.
-Separate workflows and earlier attempts are excluded. The #329 merge group
-succeeded on retry after a web lint timeout. An [earlier merge group for #335](https://github.com/tactus-project/tactus/actions/runs/52474274783)
+The #329 merge group succeeded on retry after a web lint timeout.
+An [earlier merge group for #335](https://github.com/tactus-project/tactus/actions/runs/52474274783)
 also hit a web lint timeout.
 
 The last job was `image` or `e2e` in every run. Both still run for source-only
@@ -74,8 +121,15 @@ They cannot establish savings from workspace filtering or predict prose PR times
 
 ### Why #335 ran full CI
 
-The PR changed only four web source files. But `main` advanced from the event
-base (`efdd9ec3`) to the first parent (`d0456e32`) of the tested merge
+An [earlier affected run](https://github.com/tactus-project/tactus/actions/runs/52452101094/attempts/1)
+at `5d69183e` had the same package selection as #348. Turbo ran zero tasks
+in `commands`, but both separate structure checks timed out. The shard and
+required `test` check failed. The [cache study](ci-cache.md) includes that
+failed attempt. #340 later sped up the scans.
+
+The successful #335 PR run used a newer base. The PR changed only four web
+source files, but `main` advanced from the event base (`efdd9ec3`) to the
+first parent (`d0456e32`) of the tested merge
 (`60f1583b`). The diff from the event base to that merge also included the
 Dockerfile, docs, the lockfile and a new secrets package, triggering full CI.
 
