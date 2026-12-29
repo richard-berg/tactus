@@ -84,6 +84,35 @@ test('rejects invalid syntax, oversize input, and undeclared reads even through 
     expect(issues(body)[0]?.code, body).toBe('dynamic_access');
 });
 
+test('recurring templates require the unanswered list only when it is read, including via aliases and property filters', () => {
+  function required(body: string, subject = 'Subject') {
+    const t = compileTemplate({ subject, body }, CATALOGS.recurring);
+    if ('issues' in t) throw new Error('Expected valid recurring template');
+    return t.requiredLists;
+  }
+  const lists = new Set(['recipient.unanswered_events']);
+  expect(required('Body', '{{ recipient.unanswered_events | size }}')).toEqual(
+    lists,
+  );
+  expect(
+    required(
+      '{% assign who = recipient %}{{ who.unanswered_events[0].title }}',
+    ),
+  ).toEqual(lists);
+  for (const filter of ['map', 'sort', 'where']) {
+    expect(
+      required(
+        `{{ recipient | sort | ${filter}: 'unanswered_events' | size }}`,
+      ),
+    ).toEqual(lists);
+  }
+  expect(
+    required(
+      '{% for recipient in context_production.events %}{{ recipient.title }}{% endfor %}',
+    ),
+  ).toEqual(new Set());
+});
+
 test('invariant 21: only declared primitives survive projection, even in lists or an alias', async () => {
   const privateValue = canary('secret');
   const data = {

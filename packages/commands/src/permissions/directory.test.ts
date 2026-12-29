@@ -169,6 +169,7 @@ test('every product command has its expected capability and target or an explici
       system: [],
     });
   const templates = [
+    'reminder_preset.install',
     'reminder_rule.create',
     'reminder_rule.update',
     'reminder_rule.delete',

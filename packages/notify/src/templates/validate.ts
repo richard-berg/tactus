@@ -57,7 +57,7 @@ function shape(fields: readonly MergeField[]): Shape {
 function lookup(
   root: Shape,
   path: (string | number)[],
-  requiredLists?: Set<string>,
+  requiredLists: Set<string> | undefined,
 ): Shape | undefined {
   let node: Shape | undefined = root;
   for (const key of path) {
@@ -261,7 +261,8 @@ export function parsePart(
         const key = filter.args[0];
         if (key && !Array.isArray(key) && TypeGuards.isQuotedToken(key)) {
           const path = evalQuotedToken(key);
-          const field = result.item && lookup(result.item, path.split('.'));
+          const field =
+            result.item && lookup(result.item, path.split('.'), requiredLists);
           if (!field) issue('unknown_field', key, path);
           if (filter.name === 'map')
             result = { item: field ?? {}, presence: presence(result) };
