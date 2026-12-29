@@ -17,7 +17,7 @@ import {
   Loading,
   MailTime,
 } from '../evaluation/shared.tsx';
-import { orgQueryKey, useCan, useOrg } from '../org/index.ts';
+import { useCan, useOrg } from '../org/index.ts';
 import { PageHeading } from '../shell/PageHeading.tsx';
 import { CommandButton, useReadOnly } from '../time-travel/index.ts';
 
@@ -35,19 +35,14 @@ export function Allowlist() {
   const [address, setAddress] = useState('');
   const [note, setNote] = useState('');
   const [removing, setRemoving] = useState<Entry>();
-  const change = useMutation({
-    ...allowlistMutation(api, orgId, client),
-    onSuccess: async (status) => {
-      if (status !== 204) {
-        setAddress('');
-        setNote('');
-      }
-      await client.invalidateQueries({
-        queryKey: orgQueryKey(orgId, 'evaluation', 'allowlist'),
-      });
-      input.current?.focus();
-    },
-  });
+  const change = useMutation(allowlistMutation(api, orgId, client));
+  function saved(status: number) {
+    if (status !== 204) {
+      setAddress('');
+      setNote('');
+    }
+    input.current?.focus();
+  }
   const problem =
     change.error instanceof EvaluationError ? change.error.problem : undefined;
   const invalid =
@@ -73,10 +68,10 @@ export function Allowlist() {
             onSubmit={(event) => {
               event.preventDefault();
               if (!locked)
-                change.mutate({
-                  address: address.trim(),
-                  ...(note && { note }),
-                });
+                change.mutate(
+                  { address: address.trim(), ...(note && { note }) },
+                  { onSuccess: saved },
+                );
             }}
           >
             <div className="min-w-0 flex-1 basis-56">
@@ -196,7 +191,10 @@ export function Allowlist() {
               disabled={change.isPending}
               onClick={() => {
                 if (!locked)
-                  change.mutate({ mailAllowlistEntryId: removing.id });
+                  change.mutate(
+                    { mailAllowlistEntryId: removing.id },
+                    { onSuccess: saved },
+                  );
               }}
             >
               <FormattedMessage {...allowlist.remove} />

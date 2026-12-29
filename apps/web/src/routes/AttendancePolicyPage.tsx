@@ -8,13 +8,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
-import { orgQueryKey, useOrg } from '../org/index.ts';
+import { useOrg } from '../org/index.ts';
 import { policy as m, reports } from '../reports/messages.ts';
 import {
   ensemblesQuery,
+  policyMutation,
   policyQuery,
   ReportError,
-  savePolicy,
   type PolicyInput,
 } from '../reports/queries.ts';
 import {
@@ -140,24 +140,7 @@ function Editor({ ensembleId }: { ensembleId: string }) {
   const [draft, setDraft] = useState<PolicyInput>();
   const [preset, showPreset] = useState(false);
   const [checked, check] = useState(false);
-  const write = useMutation({
-    // Never queue a historical request for replay after the user returns to live data.
-    networkMode: 'always',
-    mutationFn: (input: PolicyInput) =>
-      savePolicy(api, org.id, ensembleId, input),
-    onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({
-          queryKey: orgQueryKey(org.id, 'attendance-policy', ensembleId),
-        }),
-        client.invalidateQueries({
-          queryKey: orgQueryKey(org.id, 'reports', 'debrief'),
-        }),
-      ]);
-      setDraft(undefined);
-    },
-    gcTime: 0,
-  });
+  const write = useMutation(policyMutation(api, org.id, ensembleId, client));
   const value = draft ?? data ?? blank;
   const { steps } = value;
   const rejected = stepRejection(write.error);
@@ -202,7 +185,11 @@ function Editor({ ensembleId }: { ensembleId: string }) {
           document.getElementById(issue)?.focus();
           return;
         }
-        write.mutate(editable(value));
+        write.mutate(editable(value), {
+          onSuccess: () => {
+            setDraft(undefined);
+          },
+        });
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">

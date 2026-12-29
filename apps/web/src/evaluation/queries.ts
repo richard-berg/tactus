@@ -6,16 +6,15 @@ import {
   mutationOptions,
   queryOptions,
   type QueryClient,
-  type QueryFilters,
 } from '@tanstack/react-query';
 import { z } from 'zod';
 import { isProblem, type ApiClient } from '../app/health.ts';
 import { allPages } from '../app/pagination.ts';
 import {
   AccessDenied,
-  isForbidden,
-  membershipQuery,
   orgQueryKey,
+  recheckOnDenial,
+  refreshQueries,
 } from '../org/queries.ts';
 import type { EventSummary, Production } from '../schedule/queries.ts';
 
@@ -70,35 +69,10 @@ function failed(status: number, error: unknown): never {
   throw new EvaluationError(status, error);
 }
 
-function refresh(client: QueryClient, filters: QueryFilters) {
-  // Invalidation alone can join an initial read started before the write.
-  void client.cancelQueries(filters, { silent: true });
-  return client.invalidateQueries(filters);
-}
-
 function writeOptions(api: ApiClient, orgId: string, client: QueryClient) {
   return {
     ...options,
-    async onError(error: Error) {
-      const mail = { queryKey: orgQueryKey(orgId, 'evaluation') };
-      const membership = membershipQuery(api, orgId);
-      if (isForbidden(error)) {
-        client.removeQueries(mail);
-        return client.resetQueries(membership);
-      }
-      if (error instanceof EvaluationError && error.status === 404) {
-        // Revoked login access and a missing target both return 404. Keep
-        // the form mounted to show the target error if access is confirmed.
-        await refresh(client, membership);
-        const access = client.getQueryState(membership.queryKey);
-        if (
-          access?.status !== 'success' ||
-          access.isInvalidated ||
-          !access.data?.capabilities.includes('admin:read')
-        )
-          client.removeQueries(mail);
-      }
-    },
+    onError: recheckOnDenial(api, orgId, client, 'admin:read', ['evaluation']),
   } as const;
 }
 
@@ -126,6 +100,10 @@ export function allowlistMutation(
       if (!response.ok) failed(response.status, error);
       return response.status;
     },
+    onSuccess: () =>
+      refreshQueries(client, {
+        queryKey: orgQueryKey(orgId, 'evaluation', 'allowlist'),
+      }),
   });
 }
 
@@ -144,7 +122,7 @@ export function replayMutation(
       return data ?? failed(response.status, error);
     },
     onSuccess: () =>
-      refresh(client, { queryKey: orgQueryKey(orgId, 'evaluation') }),
+      refreshQueries(client, { queryKey: orgQueryKey(orgId, 'evaluation') }),
   });
 }
 

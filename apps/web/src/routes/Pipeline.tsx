@@ -3,13 +3,13 @@ import { formatInstant } from '../format/index.ts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
-import { orgQueryKey, useCan, useOrg } from '../org/index.ts';
+import { useCan, useOrg } from '../org/index.ts';
 import { reports as m } from '../reports/messages.ts';
 import {
+  pipelineMutation,
   pipelineQuery,
   pipelineSectionsOperation,
   ReportError,
-  updatePipeline,
   type PipelineView,
 } from '../reports/queries.ts';
 import {
@@ -24,8 +24,6 @@ import { Loading } from '../schedule/Events.tsx';
 import { PageHeading } from '../shell/PageHeading.tsx';
 import { PageError } from '../shell/Shell.tsx';
 import { CommandButton } from '../time-travel/CommandButton.tsx';
-
-type Sections = PipelineView['sections'];
 
 // As in the pipeline email, production dates use the organization zone.
 // Individual rehearsal times use the event's own zone.
@@ -100,16 +98,7 @@ export function Pipeline() {
   const client = useQueryClient();
   const admin = useCan('admin:write');
   const { data, error } = useQuery(pipelineQuery(api, org.id));
-  const write = useMutation({
-    networkMode: 'always',
-    gcTime: 0,
-    mutationFn: (next: 'install' | Sections) =>
-      updatePipeline(api, org.id, next),
-    onSuccess: () =>
-      client.invalidateQueries({
-        queryKey: orgQueryKey(org.id, 'reports', 'pipeline'),
-      }),
-  });
+  const write = useMutation(pipelineMutation(api, org.id, client));
   const failure = error ?? write.error;
   if (
     failure instanceof ReportError &&
