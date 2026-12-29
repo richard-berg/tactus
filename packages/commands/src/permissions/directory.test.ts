@@ -156,6 +156,7 @@ test('every product command has its expected capability and target or an explici
   for (const [type, [authorize]] of Object.entries(participationCases))
     expect(registered(type), type).toMatchObject({ authorize });
   const reportConfiguration = [
+    'evaluation.replay_scheduled_run',
     'report_schedule.create',
     'report_schedule.update',
     'report_schedule.delete',

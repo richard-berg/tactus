@@ -60,19 +60,21 @@ const {
   messageTemplate: t,
 } = schema;
 
-// Filter on event start so an offset doesn't preclude using the event index.
-async function relativeOccurrences(
+// Cron discovers subjects by fire window. A replay selects one subject
+// directly, but both paths still apply all non-time trigger conditions.
+async function eligibleSubjects(
   tx: DbExecutor,
   rule: ReminderRuleRow,
-  window: TickWindow,
+  scope: TickWindow | { subjectId: string },
 ) {
   const { orgId, trigger } = rule;
   if (trigger.kind === 'recurring') return [];
   const offset = { minutes: trigger.offsetMinutes };
   const tenant = sql`${orgId}::uuid`;
   const eventRule = trigger.kind === 'event_relative';
-  const rows = await tx
-    .select({ id: eventRule ? e.id : p.id, from: e.startsAt })
+  const id = eventRule ? e.id : p.id;
+  return tx
+    .select({ id, from: e.startsAt, to: e.endsAt })
     .from(e)
     .leftJoin(p, and(eq(p.orgId, orgId), eq(p.id, e.productionId)))
     .leftJoin(
@@ -84,8 +86,12 @@ async function relativeOccurrences(
         eq(e.orgId, orgId),
         ne(e.status, 'cancelled'),
         or(isNull(e.productionId), ne(p.state, 'cancelled')),
-        gt(e.startsAt, window.after.subtract(offset)),
-        lte(e.startsAt, window.upTo.subtract(offset)),
+        'subjectId' in scope
+          ? eq(id, scope.subjectId)
+          : and(
+              gt(e.startsAt, scope.after.subtract(offset)),
+              lte(e.startsAt, scope.upTo.subtract(offset)),
+            ),
         eventRule
           ? trigger.eventTypeIds
             ? inArray(e.eventTypeId, trigger.eventTypeIds)
@@ -99,11 +105,6 @@ async function relativeOccurrences(
       ),
     )
     .orderBy(e.startsAt, e.id);
-  const type: NotificationSubject = eventRule ? 'event' : 'production';
-  return rows.map(({ id, from }) => {
-    if (!id) throw new AppError('Missing reminder subject');
-    return relativeOccurrence(from.add(offset), { type, id });
-  });
 }
 
 export function relativeOccurrence(
@@ -130,51 +131,22 @@ export async function findOccurrences(
 ): Promise<Occurrence[]> {
   if (ctx.orgId !== rule.orgId) throw new AppError('Reminder tenant mismatch');
   if (Temporal.Instant.compare(window.after, window.upTo) >= 0) return [];
-  if (rule.trigger.kind !== 'recurring')
-    return relativeOccurrences(tx, rule, window);
+  const { trigger } = rule;
+  if (trigger.kind !== 'recurring') {
+    const rows = await eligibleSubjects(tx, rule, window);
+    const type = trigger.kind === 'event_relative' ? 'event' : 'production';
+    return rows.map(({ id, from }) => {
+      if (!id) throw new AppError('Missing reminder subject');
+      return relativeOccurrence(from.add({ minutes: trigger.offsetMinutes }), {
+        type,
+        id,
+      });
+    });
+  }
   const { timeZone } = await getOrg(tx);
-  return cadenceOccurrences(rule.trigger.cadence, timeZone, window).map(
-    (firesAt) => recurringOccurrence(firesAt, timeZone),
+  return cadenceOccurrences(trigger.cadence, timeZone, window).map((firesAt) =>
+    recurringOccurrence(firesAt, timeZone),
   );
-}
-
-export class ReminderSubjectNotFound extends AppError<'Missing reminder subject'> {
-  constructor() {
-    super('Missing reminder subject');
-  }
-}
-
-// Discovery determines when a rule is due. For leave, use the subject's
-// actual interval even if an admin replays it at a different offset.
-async function subjectRange(
-  tx: DbExecutor,
-  orgId: string,
-  subject: NonNullable<Occurrence['subject']>,
-) {
-  const interval = { from: e.startsAt, to: e.endsAt };
-  if (subject.type === 'event') {
-    const [event] = await tx
-      .select(interval)
-      .from(e)
-      .where(and(eq(e.orgId, orgId), eq(e.id, subject.id)));
-    if (!event) throw new ReminderSubjectNotFound();
-    return event;
-  }
-  const tenant = sql`${orgId}::uuid`;
-  const [production] = await tx
-    .select({ id: p.id, interval })
-    .from(p)
-    .leftJoin(
-      e,
-      and(
-        eq(e.orgId, orgId),
-        eq(e.productionId, p.id),
-        sql`${e.id} in (select event_id from ${productionFirstEvents(tenant)} first_events)`,
-      ),
-    )
-    .where(and(eq(p.orgId, orgId), eq(p.id, subject.id)));
-  if (!production) throw new ReminderSubjectNotFound();
-  return production.interval;
 }
 
 export async function cappedReminderRecipients(
@@ -234,7 +206,10 @@ export async function planReminderRun(
       subject?.type !== 'production')
   )
     throw new AppError('Invalid reminder subject');
-  const range = subject ? await subjectRange(tx, orgId, subject) : null;
+  const [range] = subject
+    ? await eligibleSubjects(tx, rule, { subjectId: subject.id })
+    : [];
+  if (subject && !range) return result;
   const ids = await evaluateAudience(tx, rule.audience, { orgId, now });
   if (!ids.length) return result;
   const personId = sql`${orgPerson.id}`;

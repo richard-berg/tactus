@@ -183,7 +183,10 @@ Planning errors produce a terminal `failed` run with a fixed error code.
 The worker discovers due occurrences with `findOccurrences` and passes
 `noTokenMinter`. A replay constructs one `relativeOccurrence` for the
 requested subject or one `recurringOccurrence` for the org-local date.
-It ignores the active flag, cadence and offset. Both paths call
+It ignores the active flag, cadence and offset. Cancelled events or
+productions, productions without a non-cancelled first event and subjects
+outside the rule's event type or ensemble filter yield an empty plan.
+Both paths call
 `planReminderRun` in a read-only tenant transaction pinned to the fire
 instant. A replay uses `inertTokenMinter`, just like a report replay.
 The API then runs `evaluation.replay_scheduled_run` at the wall clock.

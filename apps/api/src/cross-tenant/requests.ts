@@ -42,6 +42,12 @@ export const REQUEST_BUILDERS: Readonly<
       'Changed reminder',
     ),
   }),
+  replayScheduledRun: (ids) => ({
+    body: {
+      target: { kind: 'report_schedule', id: ids('reportSchedule') },
+      asOf: '2026-03-03T23:30:00Z',
+    },
+  }),
   createReportSchedule: (ids) => ({
     body: reportBody(ids('position'), 'Second'),
   }),

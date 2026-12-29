@@ -8,7 +8,9 @@ import {
   recordAttendanceCommand,
   recordRsvpCommand,
   runCommand,
+  setEventStatusCommand,
   taskHandlers,
+  transitionProductionCommand,
   type CommandContext,
 } from '@tactus/commands';
 import { createJobRunner } from '@tactus/commands/jobs';
@@ -21,7 +23,9 @@ import {
   asTenant,
   ORG_A,
   ORG_A_ATTENDANCE_VALUES,
+  ORG_A_ENSEMBLES,
   ORG_A_EVENTS,
+  ORG_A_EVENT_TYPES,
   ORG_A_LEAVES,
   ORG_A_PEOPLE,
   ORG_A_POSITIONS,
@@ -520,6 +524,80 @@ dbTest(
 );
 
 dbTest(
+  'relative replays respect event type and ensemble filters even off cadence',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    const concerts = await f.rule({
+      ...relative,
+      eventTypeIds: [ORG_A_EVENT_TYPES.concert],
+    });
+    const chamber = await f.rule({
+      ...start,
+      ensembleId: ORG_A_ENSEMBLES.chamber,
+    });
+    for (const target of [
+      { ...concerts, subject: event },
+      { ...chamber, subject: production },
+    ]) {
+      expect(await f.replay(target)).toMatchObject({
+        outcome: 'nothing_to_send',
+        capturedMailIds: [],
+        noAddress: 0,
+        suppressed: { leave: 0, cap: 0 },
+      });
+    }
+    expect(await f.captured()).toEqual([]);
+    expect(
+      await f.replay({
+        ...concerts,
+        subject: { type: 'event', id: ORG_A_EVENTS.spring.concert },
+      }),
+    ).toMatchObject({ recipientCount: 2 });
+  },
+);
+
+dbTest(
+  'cancelled events, cancelled productions and productions without a first event produce no replay mail',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    const events = await f.rule(relative);
+    const productions = await f.rule(start);
+    const ctx = context(ORG_A, SYNTHETIC_NOW);
+    const winter = ORG_A_EVENTS.winter;
+    await runCommand(f.pool, ctx, transitionProductionCommand, {
+      productionId: ORG_A_PRODUCTIONS.winter,
+      to: 'cancelled',
+    });
+    for (const id of Object.values(ORG_A_EVENTS.gig)) {
+      await runCommand(f.pool, ctx, setEventStatusCommand, {
+        eventId: id,
+        status: 'cancelled',
+      });
+    }
+    for (const target of [
+      { ...events, subject: { type: 'event', id: ORG_A_EVENTS.gig.first } },
+      { ...events, subject: { type: 'event', id: winter.rehearsal1 } },
+      {
+        ...productions,
+        subject: { type: 'production', id: ORG_A_PRODUCTIONS.winter },
+      },
+      {
+        ...productions,
+        subject: { type: 'production', id: ORG_A_PRODUCTIONS.gig },
+      },
+    ]) {
+      expect(await f.replay(target)).toMatchObject({
+        outcome: 'nothing_to_send',
+        recipientCount: 0,
+        capturedMailIds: [],
+      });
+    }
+    expect(await f.captured()).toEqual([]);
+    expect(await f.events()).toHaveLength(4);
+  },
+);
+
+dbTest(
   'nothing to send emits once, a writing planner fails read-only with 25006 and leaves no trace',
   async ({ freshDb }) => {
     const f = await setup(freshDb);
@@ -604,16 +682,24 @@ dbTest(
     for (const target of [
       await schedule(true, ORG_B),
       await rule(recurring, {}, ORG_B),
-      {
-        ...eventRule,
-        subject: { type: 'event', id: ORG_B_EVENTS.spring.rehearsal1 },
-      },
-      {
-        ...productionRule,
-        subject: { type: 'production', id: ORG_B_PRODUCTIONS.spring },
-      },
     ])
       expect((await admin('replays', post(target))).status).toBe(404);
+    // Even a disallowed or mismatched subject must be visible before the
+    // rule can report a validation error.
+    for (const target of [eventRule, productionRule, weekly]) {
+      for (const subject of [
+        { type: 'event', id: ORG_B_EVENTS.spring.rehearsal1 },
+        { type: 'production', id: ORG_B_PRODUCTIONS.spring },
+        { type: 'event', id: uuidv7(f.clock) },
+        { type: 'production', id: uuidv7(f.clock) },
+      ]) {
+        const response = await admin('replays', post({ ...target, subject }));
+        expect(response.status).toBe(404);
+        expect(await response.json()).toMatchObject({
+          type: problemTypeUri('not-found'),
+        });
+      }
+    }
     for (const [target, code] of [
       [eventRule, 'replay_subject_required'],
       [productionRule, 'replay_subject_required'],

@@ -16,7 +16,6 @@ import {
   planReportRun,
   recurringOccurrence,
   relativeOccurrence,
-  ReminderSubjectNotFound,
   type ReportKindRegistry,
 } from '@tactus/notify';
 import { commandContext, type AppDeps, type AppEnv } from '../context.ts';
@@ -136,6 +135,22 @@ export function registerReplays(
         }
         const rule = await requireRule(tx, orgId, target.id);
         const { subject } = target;
+        // Resolve visibility before reporting whether the subject fits this rule.
+        if (subject) {
+          const row =
+            subject.type === 'event'
+              ? await tx.query.event.findFirst({
+                  columns: { id: true },
+                  where: (e, { and, eq }) =>
+                    and(eq(e.orgId, orgId), eq(e.id, subject.id)),
+                })
+              : await tx.query.production.findFirst({
+                  columns: { id: true },
+                  where: (p, { and, eq }) =>
+                    and(eq(p.orgId, orgId), eq(p.id, subject.id)),
+                });
+          if (!row) throw new CommandNotFound();
+        }
         const { kind } = rule.trigger;
         if (kind === 'recurring' && subject)
           throw new CommandRejected('replay_subject_not_allowed', {
@@ -156,13 +171,7 @@ export function registerReplays(
               id: subject.id.toLowerCase(),
             })
           : recurringOccurrence(instant, timeZone);
-        try {
-          return await planReminderRun(planCtx, tx, rule, occurrence, planner);
-        } catch (error) {
-          if (error instanceof ReminderSubjectNotFound)
-            throw new CommandNotFound();
-          throw error;
-        }
+        return planReminderRun(planCtx, tx, rule, occurrence, planner);
       },
     );
     const capturedMailIds = await runCommand(
