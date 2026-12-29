@@ -295,15 +295,17 @@ run "only_reviewed_iam_and_api_resources_are_declared" {
       for addition in [
         "",
         "resource \"google_project_iam_member\" \"unreviewed\" { role = \"roles/storage.admin\" }",
+        "resource \"google_project_iam_audit_config\" \"unreviewed\" { service = \"allServices\" }",
         "resource \"google_project_service\" \"unreviewed\" { service = \"sqladmin.googleapis.com\" }",
         ] : (sort(flatten([
           for name in fileset("${path.module}/../..", "{modules,roots}/*/*.{tf,tofu,tf.json,tofu.json}") : [
             for match in regexall(
-              "\\b(google_[a-z0-9_]+_iam_(?:member|binding|policy)|google_project_iam_custom_role|google_service_account_key|google_project_services?)\\b(?:[^.]|$)",
+              "\\b(google_[a-z0-9_]+_iam_(?:member|binding|policy|audit_config)|google_project_iam_custom_role|google_service_account_key|google_project_services?)\\b(?:[^.]|$)",
               join("\n", [file("${path.module}/../../${name}"), name == "modules/gcp-bootstrap/outputs.tf" ? addition : ""])
             ) : "${name} ${match[0]}"
           ]
           ])) == sort([
+          "modules/alerts/audit.tf google_project_iam_audit_config",
           "modules/gcp-bootstrap/main.tf google_project_service",
           "modules/gcp-bootstrap/main.tf google_project_iam_custom_role",
           "modules/gcp-bootstrap/main.tf google_project_iam_member",
@@ -321,7 +323,7 @@ run "only_reviewed_iam_and_api_resources_are_declared" {
           "modules/gcp-env/main.tf google_service_account_iam_member",
       ])) == (addition == "")
     ])
-    error_message = "Include every grant in both golden comparisons and every API in the corresponding allowlist."
+    error_message = "Keep the single reviewed audit config, every grant in both golden comparisons and every API in the corresponding allowlist."
   }
 }
 

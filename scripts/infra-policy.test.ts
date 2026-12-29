@@ -25,8 +25,24 @@ const publicInvoker = `resource "google_cloud_run_v2_service_iam_member" "invoke
 const bootstrap = new Set(['bootstrap-staging', 'bootstrap-production']);
 const r2Module = 'infra/modules/r2/main.tf';
 
+// This resource is authoritative for the service's audit settings. Pin the
+// entire file so no second resource, dynamic block or exemption can ride along.
+const auditPath = 'infra/modules/alerts/audit.tf';
+const secretAudit = `resource "google_project_iam_audit_config" "secret_manager" {
+  project = local.project.projectId
+  service = "secretmanager.googleapis.com"
+
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+
+  audit_log_config {
+    log_type = "ADMIN_READ"
+  }
+}`;
+
 // Avoid joining tokens across comments. Keep strings intact (including URLs).
-function source(hcl: string) {
+function source(hcl: string, blocks?: string[]) {
   // A heredoc can contain comment delimiters and backend-shaped text. Until
   // the policy can parse it, fail closed before attempting to strip comments.
   if (/<<-?\S+[ \t]*\r?$/m.test(hcl)) {
@@ -38,6 +54,15 @@ function source(hcl: string) {
   let braces = 0;
   const templates: number[] = [];
   let code = '';
+  // Also collect the direct fields of each declaration when requested.
+  // Replace nested maps, conditions and template expressions with '?' so
+  // their fields cannot mask a grant. Keep literal suffixes for matching.
+  let fields = '';
+  let start = 0;
+  function openBrace() {
+    if (blocks && braces === 1) fields += code.slice(start) + '?';
+    braces++;
+  }
   for (let i = 0; i < hcl.length; i++) {
     const c = hcl.charAt(i);
     if (quoted) {
@@ -52,7 +77,7 @@ function source(hcl: string) {
       }
       if ((c === '$' || c === '%') && hcl[i + 1] === '{') {
         templates.push(braces);
-        braces++;
+        openBrace();
         quoted = false;
         code += c + '{';
         i++;
@@ -73,9 +98,14 @@ function source(hcl: string) {
         code += ' ';
         continue;
       }
-      if (c === '{') braces++;
+      if (c === '{') openBrace();
       if (c === '}') {
         braces--;
+        if (blocks && braces === 0) {
+          blocks.push(fields + code.slice(start));
+          fields = '';
+        }
+        if (braces <= 1) start = code.length + 1;
         if (templates.at(-1) === braces) {
           templates.pop();
           quoted = true;
@@ -208,14 +238,70 @@ const forbidden = [
   ],
 ] as const;
 
-function violations(path: string, hcl: string) {
-  const text = source(hcl).replace(
+function decodeEscapes(text: string) {
+  return text.replace(
     /\\(?:u([a-f0-9A-F]{4})|U([a-f0-9A-F]{8}))/g,
     (_token: string, short: string | undefined, long: string) =>
       String.fromCodePoint(Number.parseInt(short ?? long, 16)),
   );
+}
+
+// Authoritative bindings and policies are already forbidden everywhere.
+// For additive grants, require either an unrelated bucket or a role that
+// cannot be one of the three storage roles. Review unresolved pairs.
+function unsafeDumpGrant(block: string) {
+  const open = block.indexOf('{');
+  if (
+    !/^\s*resource\s*"?google_storage_bucket_iam_member\b/.test(
+      decodeEscapes(block.slice(0, open)),
+    )
+  )
+    return false;
+  const body = block.slice(open + 1);
+  const bucket = /^\s*bucket\s*=\s*"([a-z0-9_.?-]+)"[ \t]*$/m.exec(body)?.[1];
+  if (bucket) {
+    // An interpolation can supply part of the suffix, as in `${var.name}-dumps`.
+    const last = bucket.lastIndexOf('?');
+    const suffix = bucket.slice(last + 1);
+    if (
+      !suffix.endsWith('-db-dumps') &&
+      (last < 0 || !'-db-dumps'.endsWith(suffix))
+    )
+      return false;
+  }
+  const role = /^\s*role\s*=\s*"(roles\/[\w.]+)"[ \t]*$/m.exec(body)?.[1];
+  if (role)
+    return /^roles\/storage\.(objectAdmin|admin|legacyBucketOwner)$/.test(role);
+  // The bootstrap state grants use project-qualified custom role names.
+  return !/^\s*role\s*=\s*"projects\/[\w?-]+\/roles\/[\w?-]+"[ \t]*$/m.test(
+    body,
+  );
+}
+
+// Even with disabled notifications a module call could change audit settings.
+// Require a literal source to rule out indirect calls through another module.
+function unsafeModuleSource(block: string) {
+  if (!/^\s*module\b/.test(block)) return false;
+  const sources = [
+    ...block.matchAll(/(?:^|\{)\s*source\s*=\s*(?:"([\w./-]+)"[ \t]*$)?/gm),
+  ];
+  const target = sources[0]?.[1];
+  return (
+    sources.length !== 1 || !target || /(?:^|\/)alerts(?:\/|$)/i.test(target)
+  );
+}
+
+function violations(path: string, hcl: string) {
+  const blocks: string[] = [];
+  const text = decodeEscapes(source(hcl, blocks));
   const findings: string[] = [];
   for (const [rule, pattern] of forbidden) {
+    if (
+      rule === 'authoritative IAM' &&
+      path === auditPath &&
+      hcl.trim() === secretAudit
+    )
+      continue;
     if (pattern.test(text)) findings.push(rule);
   }
   if (
@@ -236,6 +322,9 @@ function violations(path: string, hcl: string) {
     findings.push('AWS user path');
   if (unsafeProjectRole(path, text))
     findings.push('project Secret Manager access or unreviewed project role');
+  if (blocks.some(unsafeDumpGrant)) findings.push('dump bucket administration');
+  if (blocks.some(unsafeModuleSource))
+    findings.push('alerts or unresolved module source');
   if (!reviewedR2(path, text)) findings.push('unreviewed R2 resource');
   return findings;
 }
@@ -353,6 +442,7 @@ test('each forbidden declaration trips its own control', () => {
       ...forbidden.map(([rule]) => rule),
       'public principal',
       'AWS user path',
+      'alerts or unresolved module source',
       'unreviewed R2 resource',
     ]),
   );
@@ -360,6 +450,173 @@ test('each forbidden declaration trips its own control', () => {
 
 test('comments, URLs and narrowly scoped access are permitted', () => {
   expect(violations('infra/example.tf', fixture('allowed'))).toEqual([]);
+});
+
+test('only the exact Secret Manager audit declaration in the alerts proposal is permitted', () => {
+  const proposal = readSource(auditPath);
+  const rule = ['authoritative IAM'];
+  expect(proposal.trim()).toBe(secretAudit);
+  expect(violations(auditPath, proposal)).toEqual([]);
+  for (const path of [
+    'infra/modules/alerts/override.tf',
+    'infra/modules/gcp-env/main.tf',
+    'infra/roots/staging/main.tf',
+    'infra/roots/production/main.tf',
+  ]) {
+    expect(violations(path, proposal), path).toEqual(rule);
+  }
+  for (const shadow of [
+    proposal,
+    proposal.replace('"secret_manager"', '"other"'),
+    'resource"google_project_iam_audit_config""extra"{}',
+    'resource "google_project_iam_\\u0061udit_config" "extra" {}',
+    'resource "google_organization_iam_audit_config" "org" {}',
+    'resource "google_folder_iam_audit_config" "folder" {}',
+    'resource "google_project_iam_binding" "extra" {}',
+    'resource "google_project_iam_policy" "extra" {}',
+  ]) {
+    expect(violations(auditPath, proposal + shadow), shadow).toEqual(rule);
+    expect(violations('infra/modules/alerts/main.tf', shadow), shadow).toEqual(
+      rule,
+    );
+  }
+});
+
+test('audit settings reject other targets, log levels, exemptions and computed configuration', () => {
+  const service = '"secretmanager.googleapis.com"';
+  for (const candidate of [
+    secretAudit.replace('"secret_manager"', '"other"'),
+    secretAudit.replace('local.project.projectId', '"another-project"'),
+    secretAudit.replace('local.project.projectId', 'var.project_id'),
+    secretAudit.replace(service, '"allServices"'),
+    secretAudit.replace(service, '"storage.googleapis.com"'),
+    secretAudit.replace(service, 'var.service'),
+    secretAudit.replace(
+      /audit_log_config \{[\s\S]*$/,
+      'dynamic "audit_log_config" {\n    for_each = var.logs\n    content { log_type = audit_log_config.value }\n  }\n}',
+    ),
+    secretAudit.replace(
+      '  project',
+      '  count = var.enabled ? 1 : 0\n  project',
+    ),
+    secretAudit.replace('  project', '  for_each = var.projects\n  project'),
+    secretAudit.replace(
+      /\n}$/,
+      '\n  audit_log_config { log_type = "DATA_WRITE" }\n}',
+    ),
+    ...['DATA_READ', 'ADMIN_READ'].flatMap((level) => {
+      const field = 'log_type = "' + level + '"';
+      return [
+        secretAudit.replace(field, 'log_type = "DATA_WRITE"'),
+        secretAudit.replace(field, 'log_type = local.log_type'),
+        secretAudit.replace(
+          field,
+          field + '\n    exempted_members = ["user:reader@example.invalid"]',
+        ),
+        secretAudit.replace(
+          field,
+          field + '\n    exempted_members = var.exemptions',
+        ),
+        secretAudit.replace('  audit_log_config {\n    ' + field + '\n  }', ''),
+      ];
+    }),
+  ]) {
+    expect(violations(auditPath, candidate), candidate).toEqual([
+      'authoritative IAM',
+    ]);
+  }
+});
+
+test('no root or intermediate module can call the alerts proposal', () => {
+  for (const target of [
+    '"../../modules/alerts"',
+    '"../alerts/."',
+    '"../\\u0061lerts"',
+    '"../${var.component}"',
+    'local.target',
+    '"local" == var.mode ? "../alerts" : "../gcp-env"',
+  ]) {
+    const call = 'module"other"{source=' + target + '}';
+    for (const path of [
+      'infra/roots/production/main.tf',
+      'infra/modules/gcp-env/main.tf',
+    ]) {
+      expect(violations(path, call), call).toEqual([
+        'alerts or unresolved module source',
+      ]);
+    }
+  }
+});
+
+test.each(['objectAdmin', 'admin', 'legacyBucketOwner'])(
+  'rejects storage.%s on any dumps bucket regardless of the grant name or field order',
+  (role) => {
+    const grant = fixture('dump-admin').replace(
+      'storage.admin',
+      'storage.' + role,
+    );
+    for (const bucket of [
+      '"example-db-dumps"',
+      '"${var.project_id}-db-dumps"',
+      '"${var.name}-dumps"',
+      '"example-db-\\u0064umps"',
+      'google_storage_bucket.dumps.name',
+      'module.backups.bucket',
+      'each.value.bucket',
+      '"${each.value.bucket}"',
+    ]) {
+      const candidate = grant.replace('"example-db-dumps"', bucket);
+      for (const text of [
+        candidate,
+        candidate.replace(
+          /([ \t]*bucket.*)\n([ \t]*member.*)\n([ \t]*role.*)/,
+          '$3\n$2\n$1',
+        ),
+        candidate.replace(
+          'resource "google_storage_bucket_iam_member" "unsafe"',
+          'resource"google_storage_bucket_iam_member""other"',
+        ),
+      ]) {
+        expect(
+          violations('infra/example.tf', fixture('allowed') + text),
+        ).toEqual(['dump bucket administration']);
+      }
+    }
+  },
+);
+
+test('unresolved dump roles need review and nested fields cannot mask a grant', () => {
+  const grant = fixture('dump-admin');
+  for (const candidate of [
+    grant.replace('"roles/storage.admin"', 'each.value.role'),
+    grant.replace('storage.admin', 'storage.\\u0061dmin'),
+    grant.replace('storage.admin', 'storage.${var.role}'),
+    grant.replace('  role', '  # role = "roles/storage.objectCreator"\n  role'),
+    grant.replace(
+      '  bucket',
+      '  for_each = {\n    bucket = "example-media"\n    role = "roles/storage.objectCreator"\n  }\n  bucket',
+    ),
+    grant.replace(
+      '  role',
+      '  condition {\n    expression = "true"\n    title = "}"\n  }\n  role',
+    ),
+  ]) {
+    expect(violations('infra/example.tf', candidate)).toEqual([
+      'dump bucket administration',
+    ]);
+  }
+  expect(
+    violations(
+      'infra/example.tf',
+      grant.replace('storage.admin', 'storage.objectCreator'),
+    ),
+  ).toEqual([]);
+  expect(
+    violations(
+      'infra/example.tf',
+      grant.replace('example-db-dumps', '${var.project_id}-media'),
+    ),
+  ).toEqual([]);
 });
 
 test('only the private R2 proposal is allowed and production is protected', () => {
