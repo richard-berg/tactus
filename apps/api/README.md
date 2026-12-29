@@ -331,6 +331,7 @@ The root [`Dockerfile`](../../Dockerfile) builds one minimal image, `app`, which
 | Worker | `apps/api/dist/worker.js` | #156 |
 | Migrator | `apps/api/dist/bin/migrate.js` | #45 |
 | DB bootstrap | `apps/api/dist/bin/db-bootstrap.js` | #49 |
+| Local restore verifier | `apps/api/dist/bin/verify-restore.js` | #48 |
 | Synthetic seed | `packages/synthetic/dist/bin/seed.js` | #122 (ships in the production image, behind its own guard) |
 
 ### Deployment migrations
@@ -344,6 +345,17 @@ Set `DATABASE_URL` to the direct `tactus_migrator` PostgreSQL URL for the databa
 Missing or invalid configuration, connection errors, failed migrations and failed checks exit 1. Stop the deployment. Review the reported phase or catalog problems without logging the URL or raw database errors. A coverage failure occurs after commit. Repair it with a forward migration before retrying. The local `db:migrate` command and `packages/db/dist/bin/migrate.js` remain available for development and omit these deployment checks.
 
 To test the image argument from a built checkout with disposable Postgres, run `pnpm --filter '@tactus/api...' build` followed by `TACTUS_TEST_COMPILED_CLI=1 pnpm --filter @tactus/api exec vitest run src/bin/migrate.test.ts`.
+
+### Local restore verification
+
+Run `node apps/api/dist/bin/verify-restore.js` against **synthetic, disposable databases**. Keep writes frozen from before the dump through verification. The verifier opens a separate read-only, repeatable-read transaction on each database. It cannot recover the source snapshot from an earlier export.
+
+- Set `SOURCE_DATABASE_URL` and `DATABASE_URL` (the restored copy) to direct `tactus_migrator` URLs for different databases on the same `127.0.0.1` server. Use the [bootstrap URL format](../../packages/db/README.md#database-bootstrap-49) without query parameters. Unset `PG*` connection settings. Keep credentials in the environment and out of command arguments.
+- Pin the intended destination independently with `RESTORE_DRILL_TARGET` in the exact form `127.0.0.1:5432/drill_copy`, including the port even when using the default. The CLI rejects non-loopback hosts, sockets, missing pins and mismatches before connecting.
+- [`runVerifyRestore`](src/bin/verify-restore.ts) takes two idle migrator clients, checks both roles, forced RLS and audit coverage, and compares the Drizzle journals and public table inventories. It counts global rows and compares tenant counts separately under each org's session context. The caller retains both clients.
+- Exit 1 indicates a configuration, connection, check or comparison failure. Exit 0 logs `restore verified` with counts of tables checked, rows counted and tables skipped. When there are no org IDs, including on schemas predating `org`, tenant tables are skipped. The sole flag, `--schema-only`, skips all row counts.
+
+Any skip leaves completeness unproved. Matching counts cannot detect substitutions within a table and org. This local check does not run an export, restore or PITR drill. Hosted verification remains disabled pending a staging-only allowlist, verified TLS and an isolated restore job.
 
 ### Build and run
 
