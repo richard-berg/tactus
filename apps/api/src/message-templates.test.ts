@@ -658,6 +658,26 @@ dbTest(
 );
 
 dbTest(
+  'a rolling-limit refusal that spends the last token waits for the next refill',
+  async ({ freshDb }) => {
+    const { admin, clock, events } = await setup(freshDb);
+    expect((await admin(send, post(render))).status).toBe(202);
+    const now = vi.spyOn(clock, 'now');
+    now.mockReturnValue(SYNTHETIC_NOW.add({ minutes: 58 }));
+    for (let i = 0; i < 9; i++)
+      expect((await admin(send, post(render))).status).toBe(202);
+    // The first send expires in two minutes, but the next token takes six.
+    await expectLimited(await admin(send, post(render)), 360);
+    now.mockReturnValue(SYNTHETIC_NOW.add({ minutes: 60 }));
+    await expectLimited(await admin(send, post(render)), 240);
+    expect(await events(ORG_A)).toHaveLength(10);
+    now.mockReturnValue(SYNTHETIC_NOW.add({ minutes: 64 }));
+    expect((await admin(send, post(render))).status).toBe(202);
+    expect(await events(ORG_A)).toHaveLength(11);
+  },
+);
+
+dbTest(
   'failed attempts spend tokens but leave the rolling send window open after the 360-second refill',
   async ({ freshDb }) => {
     const { admin, clock, events } = await setup(freshDb);

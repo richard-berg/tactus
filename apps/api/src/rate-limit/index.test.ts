@@ -44,6 +44,38 @@ dbTest(
 );
 
 dbTest(
+  'the next equal charge accounts for stored tokens, clock rollback and fractional refill',
+  async ({ freshDb }) => {
+    const pool = freshDb.appPool();
+    const secret = randomBytes(32);
+    const consume = (seconds: number, cost = 1) =>
+      createPostgresRateLimiter({
+        pool,
+        secret,
+        wallClock: new FixedClock(SYNTHETIC_NOW.add({ seconds })),
+      }).consumeWithRefill(policy, subject, cost);
+    expect(await consume(0, 3)).toMatchObject({
+      allowed: true,
+      remaining: 2,
+      retryAfterSeconds: 0,
+      nextChargeSeconds: 720,
+    });
+    expect((await consume(-1)).nextChargeSeconds).toBe(0);
+    expect(await consume(-1)).toMatchObject({
+      allowed: true,
+      retryAfterSeconds: 0,
+      nextChargeSeconds: 721,
+    });
+    expect(await consume(726)).toMatchObject({
+      allowed: true,
+      retryAfterSeconds: 0,
+      nextChargeSeconds: 714,
+    });
+    expect((await consume(726)).retryAfterSeconds).toBe(714);
+  },
+);
+
+dbTest(
   'successful debits preserve fractional refill through the exact next token boundary',
   async ({ freshDb }) => {
     const pool = freshDb.appPool();
