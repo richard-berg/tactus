@@ -8,6 +8,8 @@ type Source = Schemas['ImportSource'];
 type Run = Schemas['ImportRun'];
 type Connectors =
   paths['/api/v1/orgs/{orgId}/imports/connectors']['get']['responses'][200]['content']['application/json'];
+type UpdateSource =
+  paths['/api/v1/orgs/{orgId}/imports/sources/{sourceId}']['patch']['requestBody']['content']['application/json'];
 type Runs =
   paths['/api/v1/orgs/{orgId}/imports/runs']['get']['responses'][200]['content']['application/json'];
 
@@ -306,8 +308,19 @@ export async function mockImports(page: Page) {
       if (action === 'POST ' + address + '/check')
         return route.fulfill({ status: 202 });
       if (action === 'PATCH ' + address) {
-        state.sourceBody = request.postDataJSON() as unknown;
-        item.label = 'Updated source';
+        const body = request.postDataJSON() as UpdateSource;
+        state.sourceBody = body;
+        item.label = body.label ?? item.label;
+        if (
+          item.connector === 'choirgenius' &&
+          body.config &&
+          'historyFrom' in body.config &&
+          body.config.historyFrom !== item.config.historyFrom
+        ) {
+          item.config = body.config;
+          item.connectionStatus = 'untested';
+          item.connectionCheckedAt = null;
+        }
         return reply(item);
       }
       if (action === 'DELETE ' + address) {

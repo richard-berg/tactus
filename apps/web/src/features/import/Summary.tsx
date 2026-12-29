@@ -64,6 +64,11 @@ function Counts({ items }: { items: [MessageDescriptor, number][] }) {
 export function Entities({ run }: { run: Run }) {
   const final = run.status === 'committed';
   const { counts } = run;
+  const empty = final
+    ? m.noRecords
+    : counts.planned === undefined
+      ? m.noPreview
+      : m.noPlanned;
   const entities = final
     ? Object.entries(counts.entities)
     : Object.entries(counts.planned ?? {});
@@ -75,7 +80,7 @@ export function Entities({ run }: { run: Run }) {
       </h2>
       {entities.length === 0 ? (
         <p className="text-muted">
-          <FormattedMessage {...(final ? m.noRecords : m.noPreview)} />
+          <FormattedMessage {...empty} />
         </p>
       ) : (
         <ul className="divide-y divide-line/25 rounded-lg border border-line/35">

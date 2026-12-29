@@ -87,6 +87,26 @@ function Connection({ source }: { source: Source }) {
   );
 }
 
+// A connector can be reused after another admin removes a source. Bind
+// in-progress actions to the actual source and its configured destination.
+function sourceKey(source: Source) {
+  return JSON.stringify([source.id, source.connector, source.config]);
+}
+
+interface Check {
+  target: string;
+  checkedAt: string | null;
+  manual: boolean;
+}
+
+function pending(check: Check, source: Source) {
+  return (
+    check.target === sourceKey(source) &&
+    (check.checkedAt === source.connectionCheckedAt ||
+      (!check.manual && source.connectionCheckedAt === null))
+  );
+}
+
 function SourceCard({
   connector,
   source,
@@ -101,21 +121,32 @@ function SourceCard({
   enabled: boolean;
   blocked: boolean;
   refresh: () => void;
-  check: (source: Source) => void;
+  check: (source: Source, manual: boolean) => void;
   checking: boolean;
 }) {
   const { id: orgId } = useOrg();
   const api = useApi();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [mode, setMode] = useState<'view' | 'config' | 'credentials'>('view');
+  const target = source ? sourceKey(source) : connector;
+  const [previous, setPrevious] = useState(target);
+  const [form, setForm] = useState<{
+    target: string;
+    mode: 'config' | 'credentials';
+  }>();
+  if (previous !== target) {
+    setPrevious(target);
+    if (form && form.target !== target) setForm(undefined);
+  }
+  const mode = form?.target === target ? form.mode : 'view';
   const { submit, busy, failure, clear } = useImportCommand();
   const name = <bdi data-i18n-exempt>{connectorNames[connector]}</bdi>;
   function close() {
-    setMode('view');
+    setForm(undefined);
   }
   const unavailable = !enabled || source?.connectorEnabled === false;
   return (
     <section
+      key={target}
       aria-labelledby={connector}
       className="min-w-0 space-y-4 rounded-lg border border-line/35 p-5 md:only:col-span-2"
     >
@@ -134,7 +165,15 @@ function SourceCard({
           close={close}
           saved={(updated) => {
             refresh();
-            setMode(updated.hasCredentials ? 'view' : 'credentials');
+            // Continue only for the precise source returned by create/edit.
+            setForm(
+              updated.hasCredentials
+                ? undefined
+                : {
+                    target: sourceKey(updated),
+                    mode: 'credentials',
+                  },
+            );
           }}
         />
       ) : !unavailable && !blocked && mode === 'credentials' ? (
@@ -143,7 +182,7 @@ function SourceCard({
             source={source}
             close={close}
             saved={() => {
-              refresh();
+              check(source, false);
               close();
             }}
           />
@@ -160,7 +199,7 @@ function SourceCard({
               disabled={unavailable || blocked || busy}
               onClick={() => {
                 clear();
-                setMode('config');
+                setForm({ target, mode: 'config' });
               }}
             >
               <FormattedMessage {...m.edit} />
@@ -171,7 +210,7 @@ function SourceCard({
               disabled={unavailable || blocked || busy}
               onClick={() => {
                 clear();
-                setMode('credentials');
+                setForm({ target, mode: 'credentials' });
               }}
             >
               <FormattedMessage
@@ -197,7 +236,7 @@ function SourceCard({
                       },
                     ),
                   () => {
-                    check(source);
+                    check(source, true);
                   },
                 );
               }}
@@ -268,7 +307,7 @@ function SourceCard({
             variant="outline"
             disabled={blocked || unavailable}
             onClick={() => {
-              setMode('config');
+              setForm({ target, mode: 'config' });
             }}
           >
             <FormattedMessage {...m.addSource} values={{ connector: name }} />
@@ -287,7 +326,7 @@ export function Sources() {
   const profile = useQuery(profileQuery(api, org.id));
   const connectors = useQuery(connectorsQuery(api, org.id));
   const runs = useQuery(runsQuery(api, org.id));
-  const [checks, setChecks] = useState<Record<string, string | null>>({});
+  const [checks, setChecks] = useState<Check[]>([]);
   const sources = useQuery({
     ...sourcesQuery(api, org.id),
     refetchInterval: ({ state }) =>
@@ -296,13 +335,18 @@ export function Sources() {
         (source) =>
           source.connectorEnabled &&
           source.hasCredentials &&
-          (source.connectionStatus === 'untested' ||
-            checks[source.id] === source.connectionCheckedAt),
+          checks.some((check) => pending(check, source)),
       )
         ? pollInterval
         : false,
     refetchIntervalInBackground: false,
   });
+  // An edit can reset a completed check's timestamp to null without
+  // queueing a job. Retire each check as soon as its result arrives.
+  const activeChecks = checks.filter((check) =>
+    sources.data?.some((source) => pending(check, source)),
+  );
+  if (activeChecks.length !== checks.length) setChecks(activeChecks);
   const initial = useStartRun();
   const error =
     profile.error ?? sources.error ?? runs.error ?? connectors.error;
@@ -352,13 +396,15 @@ export function Sources() {
                   void sources.refetch();
                 }}
                 checking={
-                  !!source && checks[source.id] === source.connectionCheckedAt
+                  !!source &&
+                  checks.some((check) => check.manual && pending(check, source))
                 }
-                check={(item) => {
-                  setChecks((previous) => ({
-                    ...previous,
-                    [item.id]: item.connectionCheckedAt,
-                  }));
+                check={(item, manual) => {
+                  const target = sourceKey(item);
+                  setChecks((previous) => [
+                    ...previous.filter((check) => check.target !== target),
+                    { target, checkedAt: item.connectionCheckedAt, manual },
+                  ]);
                   void sources.refetch();
                 }}
               />

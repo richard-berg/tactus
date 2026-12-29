@@ -455,6 +455,10 @@
     "defaultMessage": "No imports yet. Connect a source to start your first import.",
     "description": "Empty run list."
   },
+  "import.no-planned": {
+    "defaultMessage": "No records are planned for import.",
+    "description": "The server returned an empty plan before commit."
+  },
   "import.no-preview": {
     "defaultMessage": "Record counts aren’t available for this preview.",
     "description": "No entity counts returned yet."

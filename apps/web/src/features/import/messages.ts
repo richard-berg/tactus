@@ -601,6 +601,11 @@ const messages = defineMessages({
     defaultMessage: 'Record counts aren’t available for this preview.',
     description: 'No entity counts returned yet.',
   },
+  noPlanned: {
+    id: 'import.no-planned',
+    defaultMessage: 'No records are planned for import.',
+    description: 'The server returned an empty plan before commit.',
+  },
   noRecords: {
     id: 'import.no-records',
     defaultMessage: 'No records were imported.',

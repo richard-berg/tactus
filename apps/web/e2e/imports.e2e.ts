@@ -183,6 +183,11 @@ test('site validation, pointer errors, transient credentials, polling and initia
   await expect(phase(page)).toContainText('Untested');
   await noCredentials(page);
   await inspect(page, 'untested');
+  const beforeAutomaticCheck = state.sourceReads;
+  await page.clock.fastForward(2100);
+  await expect
+    .poll(() => state.sourceReads)
+    .toBeGreaterThan(beforeAutomaticCheck);
   await button(page, 'Check connection').click();
   await expect.poll(() => state.commands.at(-1)).toMatch(/\/check$/);
   const reads = state.sourceReads;
@@ -265,6 +270,99 @@ test('enabled Monday uses a fresh token, clears rejections, and preserves board 
   await dialog.getByRole('button', { name: 'Remove' }).click();
   await expect(button(page, 'Add Monday')).toBeVisible();
   await inspect(page, 'removed');
+});
+
+test('source refetch discards credentials and removal consent when the target changes', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  const refocus = async () => {
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+  };
+  await page.goto(new URL(sources, pseudoUrl()).href);
+  await button(page, 'Replace credentials').click();
+  const username = page.getByLabel('Username');
+  const password = page.getByLabel('Password');
+  await username.fill(credentials.username);
+  await password.fill(credentials.password);
+
+  // The same connector now refers to another source, even at the same site.
+  const replacement = source();
+  replacement.id = '01920000-0000-7000-8000-000000005709';
+  replacement.label = 'Replacement source';
+  state.sources = [replacement];
+  await refocus();
+  await expect(page.getByText(replacement.label)).toBeVisible();
+  await expect(password).toHaveCount(0);
+  await noCredentials(page);
+  await button(page, 'Replace credentials').click();
+  await expect(username).toHaveValue('');
+  await expect(password).toHaveValue('');
+  await button(page, 'Cancel').click();
+
+  await button(page, 'Remove').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  const another = source('untested');
+  another.label = 'Another site';
+  another.hasCredentials = false;
+  if (another.connector === 'choirgenius')
+    another.config.baseUrl = 'https://another.choirgenius.com';
+  state.sources = [another];
+  await refocus();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText(another.label)).toBeVisible();
+
+  // An uncredentialed site can also be changed without replacing its ID.
+  await button(page, 'Enter credentials').click();
+  await password.fill(credentials.password);
+  another.label = 'Moved site';
+  if (another.connector === 'choirgenius')
+    another.config.baseUrl = 'https://moved.choirgenius.com';
+  await refocus();
+  await expect(page.getByText(another.label)).toBeVisible();
+  await expect(password).toHaveCount(0);
+  await noCredentials(page);
+  expect(state.commands).toHaveLength(0);
+  await inspect(page, 'source-replaced');
+});
+
+test('editing history after a completed connection check permits rechecking without idle polling', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  state.sources = [source('untested')];
+  await page.goto(appUrl(sources));
+  const check = button(page, 'Check connection');
+  await check.click();
+  await expect(button(page, 'Checking connection…')).toBeDisabled();
+  state.sources = [source()];
+  await page.clock.fastForward(2100);
+  await expect(phase(page)).toContainText('Connected');
+  await expect(check).toBeEnabled();
+  await button(page, 'Edit').click();
+  await page.getByLabel('History start date').fill('2023-01-01');
+  await button(page, 'Save changes').click();
+  await expect(phase(page)).toContainText('Untested');
+  await expect(check).toBeEnabled();
+  const reads = state.sourceReads;
+  await page.clock.fastForward(6100);
+  expect(state.sourceReads).toBe(reads);
+  await check.click();
+  await expect(button(page, 'Checking connection…')).toBeDisabled();
+  expect(
+    state.commands.filter((action) => action.endsWith('/check')),
+  ).toHaveLength(2);
+  const connected = source();
+  connected.connectionCheckedAt = '2026-11-01T12:01:30Z';
+  if (connected.connector === 'choirgenius')
+    connected.config.historyFrom = '2023-01-01';
+  state.sources = [connected];
+  await page.clock.fastForward(2100);
+  await expect(phase(page)).toContainText('Connected');
+  await expect(check).toBeEnabled();
+  await inspect(page, 'rechecked');
 });
 
 test('all connection failures are identified by text', async ({ page }) => {
@@ -356,6 +454,28 @@ test('active redirect and visible-only polling follow fetch, mapping, review and
   await page.clock.fastForward(6100);
   expect(state.readRun).toBe(stopped);
   await inspect(page, 'committed');
+});
+
+test('empty import plans are distinct from legacy previews without counts', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  const preview = run('awaiting_review');
+  preview.counts.planned = {};
+  state.runs = [preview];
+  await page.goto(appUrl(runPath));
+  const empty = page.getByText('No records are planned for import.');
+  const missing = page.getByText(
+    'Record counts aren’t available for this preview.',
+  );
+  await expect(empty).toBeVisible();
+  await expect(missing).toHaveCount(0);
+  await inspect(page, 'preview-empty');
+  delete preview.counts.planned;
+  await page.clock.fastForward(2100);
+  await expect(missing).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await inspect(page, 'preview-legacy');
 });
 
 test('cancel requires confirmation and returns to sources, with the cancelled run still in history', async ({
