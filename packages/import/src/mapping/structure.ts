@@ -98,33 +98,41 @@ interface Voice {
   label: string;
   fromMonday: boolean;
   color: string | null;
+  sourceOrder: number;
+  startsOn: string;
+  position: number;
 }
 
-/** Prefer the latest board's display order, then older and CG-only labels.
+/** Prefer the latest approved season's display order, then older and CG-only labels.
  * Some catalog labels have no members, and some rows lack a catalog entry. */
 async function voices(
   input: StageInput,
-  { boards, auditions, people }: PeopleResult,
+  { boards, auditions, people, calendar }: PeopleResult,
 ) {
   const entries = new Map<string, Voice>();
   const monday = input.sources.find((s) => s.connector === 'monday');
   const cg = input.sources.find((s) => s.connector === 'choirgenius');
+  let position = 0;
   function add(
     sourceId: string,
     type: string,
     id: string,
     raw?: string | null,
+    startsOn = '',
   ) {
     const key = catalogKey(sourceId, type, id);
     const name = identityKey(key);
-    const color = HexColor.safeParse(raw);
-    if (!entries.has(name))
-      entries.set(name, {
-        key,
-        label: id,
-        fromMonday: type === 'monday.voice_part',
-        color: color.data ?? null,
-      });
+    const previous = entries.get(name);
+    if (previous && previous.startsOn >= startsOn) return;
+    entries.set(name, {
+      key,
+      label: id,
+      fromMonday: type === 'monday.voice_part',
+      color: HexColor.safeParse(raw).data ?? null,
+      sourceOrder: previous?.sourceOrder ?? entries.size,
+      startsOn,
+      position: position++,
+    });
   }
   if (monday) {
     const title = (
@@ -133,6 +141,7 @@ async function voices(
       .trim()
       .toLowerCase();
     for (const board of [...boards.toReversed(), ...auditions]) {
+      const startsOn = calendar.boardSeasons.get(board.boardId)?.startsOn;
       const column = board.statusColumns.findLast(
         (c) => c.title.trim().toLowerCase() === title,
       );
@@ -143,7 +152,7 @@ async function voices(
             a.index - b.index,
         ) ?? [];
       for (const { label, color } of labels)
-        add(monday.id, 'monday.voice_part', label, color);
+        add(monday.id, 'monday.voice_part', label, color, startsOn);
     }
     for (const person of people) {
       for (const { voicePart: voice } of [
@@ -168,7 +177,9 @@ async function voices(
       }
     }
   }
-  return entries.values();
+  return [...entries.values()].sort(
+    (a, b) => b.startsOn.localeCompare(a.startsOn) || a.position - b.position,
+  );
 }
 
 function rosterParts<T>(rows: MondayRosterItem[], sections: Map<string, T>) {
@@ -209,10 +220,7 @@ async function mapSections(
   writes: PlannedWrite[],
 ) {
   const roots = new Map<string, ExternalKey>();
-  const leaves = new Map<
-    string,
-    { key: ExternalKey; aliases: ExternalKey[] }
-  >();
+  const leaves = new Map<string, Voice[]>();
   const monday = new Map<string, ExternalKey>();
   const choirgenius = new Map<string, ExternalKey>();
   // Preserve board order and source keys, but let an edit on *any* alias
@@ -223,28 +231,27 @@ async function mapSections(
   >();
   const conflicts = new Set<string>();
   const names = new Map<string, string>();
-  const entries = [...(await voices(input, data))].map(
-    ({ key, label, fromMonday, color }) => {
-      const subject = { label, color };
-      const id = identityKey(key);
-      const saved = input.savedDecision?.(voicePart, id, subject);
-      const fallback = parseLabel(label, color);
-      const value = saved ?? fallback;
-      if (value.action === 'section') {
-        const prior = choices.get(value.name);
-        if (
-          saved &&
-          prior?.edited &&
-          canonicalJson(prior.value) !== canonicalJson(value)
-        )
-          conflicts.add(value.name);
-        if (saved || !prior)
-          choices.set(value.name, { value, edited: saved !== undefined });
-        if (fromMonday) names.set(label, value.name);
-      }
-      return { key, id, subject, saved, fallback, fromMonday };
-    },
-  );
+  const entries = (await voices(input, data)).map((voice) => {
+    const { key, label, fromMonday, color } = voice;
+    const subject = { label, color };
+    const id = identityKey(key);
+    const saved = input.savedDecision?.(voicePart, id, subject);
+    const fallback = parseLabel(label, color);
+    const value = saved ?? fallback;
+    if (value.action === 'section') {
+      const prior = choices.get(value.name);
+      if (
+        saved &&
+        prior?.edited &&
+        canonicalJson(prior.value) !== canonicalJson(value)
+      )
+        conflicts.add(value.name);
+      if (saved || !prior)
+        choices.set(value.name, { value, edited: saved !== undefined });
+      if (fromMonday) names.set(label, value.name);
+    }
+    return { voice, id, subject, saved, fallback };
+  });
   // Section names are unique across the whole ensemble, including roots.
   // Check the effective choices after edits on aliases have been resolved.
   const parentConflicts = new Map<string, string>();
@@ -259,10 +266,10 @@ async function mapSections(
   const incompatible = incompatibleParts(data.people, names);
   for (const [
     index,
-    { key, id, subject, saved, fallback, fromMonday },
+    { voice, id, subject, saved, fallback },
   ] of entries.entries()) {
     const { label } = subject;
-    const others = fromMonday ? incompatible.get(label) : undefined;
+    const others = voice.fromMonday ? incompatible.get(label) : undefined;
     const selected = saved ?? fallback;
     const conflictingParent =
       selected.action === 'section'
@@ -289,45 +296,47 @@ async function mapSections(
     });
     if (reopen || value.action === 'none') continue;
 
-    // Section names are unique within the ensemble. "S1" and "Soprano 1"
-    // resolve to the same product row. Bind both source keys to that row.
-    let leaf = leaves.get(value.name);
-    if (!leaf) {
-      const { name, abbreviation, color, parent } = required(
-        choices.get(value.name),
-      ).value;
-      let parentSectionId: ExternalKey | undefined;
-      if (parent) {
-        parentSectionId = roots.get(parent);
-        if (!parentSectionId) {
-          parentSectionId = {
-            sourceId: ensembleId.sourceId,
-            type: 'import.section_parent',
-            id: parent,
-          };
-          const parentTint = parentColor(parent, roots.size);
-          roots.set(parent, parentSectionId);
-          writes.push({
-            op: 'section.upsert',
-            key: parentSectionId,
-            input: { name: parent, color: parentTint, sortOrder: roots.size },
-            refs: { ensembleId },
-          });
-        }
+    const parts = leaves.get(value.name) ?? [];
+    parts.push(voice);
+    leaves.set(value.name, parts);
+  }
+  let sortOrder = 0;
+  for (const [name, parts] of leaves) {
+    // Keep the original key for aliases like S1 and Soprano 1. Assignment
+    // keys include it and must survive changes to the display order.
+    parts.sort((a, b) => a.sourceOrder - b.sourceOrder);
+    const key = required(parts[0]).key;
+    const { abbreviation, color, parent } = required(choices.get(name)).value;
+    let parentSectionId: ExternalKey | undefined;
+    if (parent) {
+      parentSectionId = roots.get(parent);
+      if (!parentSectionId) {
+        parentSectionId = {
+          sourceId: ensembleId.sourceId,
+          type: 'import.section_parent',
+          id: parent,
+        };
+        const parentTint = parentColor(parent, roots.size);
+        roots.set(parent, parentSectionId);
+        writes.push({
+          op: 'section.upsert',
+          key: parentSectionId,
+          input: { name: parent, color: parentTint, sortOrder: roots.size },
+          refs: { ensembleId },
+        });
       }
-      leaf = { key, aliases: [] };
-      leaves.set(name, leaf);
-      writes.push({
-        op: 'section.upsert',
-        ...leaf,
-        input: { name, abbreviation, color, sortOrder: leaves.size },
-        refs: { ensembleId, ...(parentSectionId && { parentSectionId }) },
-      });
-    } else {
-      leaf.aliases.push(key);
     }
-    const catalog = fromMonday ? monday : choirgenius;
-    catalog.set(label, leaf.key);
+    writes.push({
+      op: 'section.upsert',
+      key,
+      aliases: parts.slice(1).map((part) => part.key),
+      input: { name, abbreviation, color, sortOrder: ++sortOrder },
+      refs: { ensembleId, ...(parentSectionId && { parentSectionId }) },
+    });
+    for (const { label, fromMonday } of parts) {
+      const catalog = fromMonday ? monday : choirgenius;
+      catalog.set(label, key);
+    }
   }
   return { monday, choirgenius };
 }
