@@ -714,3 +714,10 @@ customIndex(t, 'org_person'),
 The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign keys and audit triggers. Each org has at most one `import_profile`, one `import_source` per connector and one active `import_run`. The partial unique index releases the slot on commit, cancellation or failure.
 
 `import_decision` keeps saved choices by profile, kind and subject. The command layer replaces `import_review_item` rows and run counts together. A unique `external_ref` maps a source, external type and external ID to an entity within the org. The writer checks that polymorphic target. Subject keys, proposals and external IDs are personal data. Store only an opaque credential reference and keep source snapshots outside Postgres. See the [import engine](../import/README.md) for replay and batch semantics.
+
+## Notifications
+
+`message_template` (#67) holds org-authored Liquid source, its trigger kind
+and catalog version, and the last update instant. Names are unique within an
+org. All columns are directory data. Merge data exists only at render time.
+The evaluation wipe purges templates.

@@ -390,6 +390,14 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 
 - **Sensitive notes.** `auditionNotes` is redacted by key in logs. No event payload has a notes field, rejection messages are fixed, and a unique violation (whose Drizzle error quotes the insert's parameters) becomes a plain `audition_exists`. The notes reach `audit_log`'s `old_row`/`new_row` by design (#27). [`src/auditions/auditions.test.ts`](src/auditions/auditions.test.ts) checks each path with canaries.
 
+## Notifications
+
+`message_template.create`, `message_template.update` and `message_template.delete`
+require org-wide `comms:write`. Create and update compile the full source against
+the current catalog and reject `invalid_template` with issue locations or
+`name_taken` on collisions. Updates preserve kind. The events carry only the
+template ID and, on creation, kind.
+
 ## Extension points
 
 [`src/internal.ts`](src/internal.ts) holds the pre-connect checks, the authorization override, the `CommandTx` operations, and the post-handler hooks (run per org that got events; #40's refresh trigger). #114 registers the `system` opt-in ([`src/system-purposes.ts`](src/system-purposes.ts)) and `enqueue()` ([`src/jobs.ts`](src/jobs.ts)) there, and `run.ts` loads both. The package root doesn't export it, and a structure test fails if anything outside `packages/commands/src/` imports it.
