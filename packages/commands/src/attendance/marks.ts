@@ -33,11 +33,11 @@ async function markableEvent(
   input: Pick<
     RecordAttendanceInput,
     'eventId' | 'orgPersonId' | 'attendanceValueDefId'
-  >,
+  > & { source?: AttendanceSource },
   lock?: 'share',
 ) {
-  // Resolve the four parents in one round trip. Left joins preserve the
-  // event checks before rejection of an unknown person or value.
+  // Left joins let imports and direct marks check the same four parents
+  // in one round trip while preserving their different rejection order.
   const query = tx
     .select({
       status: event.status,
@@ -64,15 +64,22 @@ async function markableEvent(
     )
     .where(and(eq(event.orgId, orgId), eq(event.id, input.eventId)));
   // Only the event needs locking. PostgreSQL cannot lock nullable join rows.
-  const [target] = await (lock ? query.for(lock, { of: event }) : query);
+  const lookup = lock ? query.for(lock, { of: event }) : query;
+  let [target] = await lookup;
+  // A concurrent reschedule can change event_type_id while FOR SHARE waits.
+  // PostgreSQL then rechecks the locked event against the old joined type
+  // and drops the row. A new statement sees the new type under that lock.
+  if (!target && lock) [target] = await lookup;
   if (!target) throw new CommandNotFound();
+  const missingParent = !target.person || !target.value;
+  if (input.source === 'import' && missingParent) throw new CommandNotFound();
   if (!target.tracksAttendance) {
     throw new CommandRejected('event_not_attendance_tracked', { status: 409 });
   }
   if (target.status === 'cancelled') {
     throw new CommandRejected('event_cancelled', { status: 409 });
   }
-  if (!target.person || !target.value) throw new CommandNotFound();
+  if (missingParent) throw new CommandNotFound();
   return target;
 }
 
@@ -291,7 +298,8 @@ export interface ImportAttendanceInput {
 
 /**
  * Writes an imported mark (#51, #132): `source = 'import'`, `recorded_at` = the event's end
- * (ADR-024), clamped to the command's instant, with last-writer-wins. Checks as `attendance.record`.
+ * (ADR-024), clamped to the command's instant, with last-writer-wins. An unknown person or value
+ * is `CommandNotFound` even if the event is cancelled or does not track attendance.
  */
 export async function importAttendance(
   tx: CommandTx,

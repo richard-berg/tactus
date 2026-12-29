@@ -389,7 +389,7 @@ describe.each(CASES)('$command.type', (c) => {
 
 describe('rejections', () => {
   dbTest(
-    'import cells reject foreign parents and check markability before the person and value',
+    'imports reject foreign parents first, while direct marks check event eligibility first',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
       const before = await snapshot(migrator);
@@ -417,12 +417,20 @@ describe('rejections', () => {
         [ORG_A_EVENTS.social, 'event_not_attendance_tracked'],
       ]) {
         await expect(
-          run(pool, importAttendanceCommand, {
-            eventId,
-            orgPersonId: B_LIN,
-            attendanceValueDefId: ORG_B_ATTENDANCE_VALUES.present,
-          }),
+          run(pool, importAttendanceCommand, { ...mark, eventId }),
         ).rejects.toMatchObject({ code, status: 409 });
+        for (const foreign of [
+          { orgPersonId: B_LIN },
+          { attendanceValueDefId: ORG_B_ATTENDANCE_VALUES.present },
+        ]) {
+          const invalid = { ...mark, eventId, ...foreign };
+          await expect(
+            run(pool, importAttendanceCommand, invalid),
+          ).rejects.toBeInstanceOf(CommandNotFound);
+          await expect(
+            run(pool, recordAttendanceCommand, { ...invalid, source: 'admin' }),
+          ).rejects.toMatchObject({ code, status: 409 });
+        }
       }
       expect(await snapshot(migrator)).toEqual(before);
     },
