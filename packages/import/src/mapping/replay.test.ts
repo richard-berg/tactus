@@ -477,6 +477,90 @@ dbTest(
 );
 
 dbTest(
+  'the latest approved roster supplies voice order and colors without changing shared keys or unrelated edits',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    const voices = (...parts: [string, string][]) => [
+      {
+        columnId: 'voice',
+        title: 'Voice Part',
+        labels: parts.map(([label, color], index) => ({
+          label,
+          color,
+          index,
+          position: index,
+        })),
+      },
+    ];
+    await accounts(f, []);
+    await monday(
+      f,
+      [{ ...roster, boardId: '2' }],
+      [
+        {
+          ...board,
+          statusColumns: voices(['Soprano 1', '#112233'], ['S2', '#AABBCC']),
+        },
+        {
+          ...board,
+          boardId: '2',
+          name: 'Roster 2024-25',
+          seasonLabel: '2024-25',
+          statusColumns: voices(['S2', '#334455'], ['S1', '#556677']),
+        },
+      ],
+    );
+    const initial = await f.map();
+    const season = await item(f, 'structure.season', '/2023-24');
+    const s1 = await item(f, 'structure.voice_part', '/S1');
+    const s2 = await item(f, 'structure.voice_part', '/S2');
+    expect(s2.proposal).toEqual({ label: 'S2', color: '#334455' });
+    await f.review();
+    await f.save([
+      {
+        reviewItemId: season.id,
+        value: {
+          name: '2025-26',
+          startsOn: '2025-09-01',
+          endsOn: '2026-08-31',
+        },
+      },
+      {
+        reviewItemId: s1.id,
+        value: {
+          action: 'section',
+          name: 'Soprano 1',
+          abbreviation: 'S1',
+          parent: 'Soprano',
+          color: '#778899',
+        },
+      },
+    ]);
+    const edited = await f.map();
+    expect(edited.writes.filter((w) => w.refs?.parentSectionId)).toMatchObject([
+      {
+        key: { id: 'S1' },
+        aliases: [{ id: 'Soprano 1' }],
+        input: { color: '#778899', sortOrder: 1 },
+      },
+      { key: { id: 'S2' }, input: { color: '#aabbcc', sortOrder: 2 } },
+    ]);
+    expect(await item(f, 'structure.voice_part', '/S2')).toMatchObject({
+      subjectKey: s2.subjectKey,
+      proposal: { label: 'S2', color: '#aabbcc' },
+      sortKey: '000002',
+    });
+    const assignment = (plan: MappingResult) =>
+      required(plan.writes.find((w) => w.op === 'section_assignment.record'));
+    expect(assignment(edited)).toEqual(assignment(initial));
+    await f.review();
+    await f.beginCommit();
+    await f.commit(edited);
+    expect((await f.map('job.import.commit')).writes).toEqual(edited.writes);
+  },
+);
+
+dbTest(
   'a CG alias edit sets the shared leaf metadata and incompatible explicit choices reopen for correction',
   async ({ freshDb }) => {
     const f = await peopleFixture(freshDb, '1');

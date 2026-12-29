@@ -359,6 +359,33 @@ test('check requires a valid personal token and the requested workspace', async 
   expect(queries.Check).toContain('workspaces(ids: [$ws])');
 });
 
+test('fetch rejects an unknown workspace even when board discovery succeeds with no rows', async () => {
+  const f = fixture();
+  f.ctx.config.workspaceId = '999999';
+  await expect(f.snapshot()).rejects.toMatchObject({
+    code: 'unexpected_response',
+  });
+  expect(f.calls.map((c) => c.operationName)).toEqual(['Boards', 'Check']);
+});
+
+test('fetch shares the complexity budget when confirming an empty workspace', async () => {
+  const f = fixture(
+    { budget: 1_000_000, resetSeconds: 8 },
+    { workspaceId: '700000', boards: [] },
+  );
+  expect(await f.snapshot()).toEqual({ boards: [], roster: [], auditions: [] });
+  expect(f.calls.map((c) => c.operationName)).toEqual(['Boards', 'Check']);
+  expect(f.sleeps).toEqual([8000]);
+});
+
+test('an empty page after 50 boards ends discovery without a workspace check', async () => {
+  const scenario = renderMonday(plan, { otherBoards: 50 });
+  scenario.boards = scenario.boards.slice(-50);
+  const f = fixture({}, scenario);
+  expect((await f.snapshot()).boards).toHaveLength(50);
+  expect(f.calls.map((c) => c.operationName)).toEqual(['Boards', 'Boards']);
+});
+
 test('fake rejects unrecognized text even with a known operation name', async () => {
   const f = fixture();
   const response = await f.ctx.http.fetch('https://api.monday.com/v2', {
