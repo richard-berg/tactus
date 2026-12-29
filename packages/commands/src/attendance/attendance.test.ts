@@ -388,6 +388,46 @@ describe.each(CASES)('$command.type', (c) => {
 });
 
 describe('rejections', () => {
+  dbTest(
+    'import cells reject foreign parents and check markability before the person and value',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const before = await snapshot(migrator);
+      const local = { orgPersonId: A_BASS, eventId: SPRING.rehearsal1 };
+      const mark = { ...local, attendanceValueDefId: V.present };
+      for (const foreign of [
+        { orgPersonId: B_LIN },
+        { eventId: ORG_B_EVENTS.spring.rehearsal1 },
+      ]) {
+        await expect(
+          run(pool, importRsvpCommand, { ...local, ...foreign, value: 'yes' }),
+        ).rejects.toBeInstanceOf(CommandNotFound);
+        await expect(
+          run(pool, importAttendanceCommand, { ...mark, ...foreign }),
+        ).rejects.toBeInstanceOf(CommandNotFound);
+      }
+      await expect(
+        run(pool, importAttendanceCommand, {
+          ...local,
+          attendanceValueDefId: ORG_B_ATTENDANCE_VALUES.present,
+        }),
+      ).rejects.toBeInstanceOf(CommandNotFound);
+      for (const [eventId, code] of [
+        [WINTER.cancelledRehearsal, 'event_cancelled'],
+        [ORG_A_EVENTS.social, 'event_not_attendance_tracked'],
+      ]) {
+        await expect(
+          run(pool, importAttendanceCommand, {
+            eventId,
+            orgPersonId: B_LIN,
+            attendanceValueDefId: ORG_B_ATTENDANCE_VALUES.present,
+          }),
+        ).rejects.toMatchObject({ code, status: 409 });
+      }
+      expect(await snapshot(migrator)).toEqual(before);
+    },
+  );
+
   const cases: [string, CommandDefinition, Record<string, unknown>, string][] =
     [
       [

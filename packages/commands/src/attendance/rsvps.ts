@@ -12,13 +12,28 @@ import {
 import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
-import { CommandRejected } from '../errors.ts';
+import { CommandNotFound, CommandRejected } from '../errors.ts';
 import { manageRsvp } from '../permissions/participation.ts';
 import { tenantOf } from '../people/profile.ts';
-import { findEvent } from '../schedule/shared.ts';
-import { requireOrgPerson } from '../structure/shared.ts';
 
-const { rsvp } = schema;
+const { event, orgPerson, rsvp } = schema;
+
+async function rsvpTarget(
+  tx: CommandTx,
+  orgId: string,
+  input: Pick<RecordRsvpInput, 'eventId' | 'orgPersonId'>,
+) {
+  const [target] = await tx
+    .select({ status: event.status })
+    .from(event)
+    .innerJoin(
+      orgPerson,
+      and(eq(orgPerson.orgId, orgId), eq(orgPerson.id, input.orgPersonId)),
+    )
+    .where(and(eq(event.orgId, orgId), eq(event.id, input.eventId)));
+  if (!target) throw new CommandNotFound();
+  return target;
+}
 
 /** What a write did: changed the row, lost to a newer one, or repeated it exactly. */
 export type WriteOutcome = 'applied' | 'superseded' | 'unchanged';
@@ -167,8 +182,7 @@ export async function recordRsvp(
   input: RecordRsvpInput,
 ): Promise<{ outcome: WriteOutcome }> {
   const orgId = tenantOf(ctx);
-  const target = await findEvent(tx, orgId, input.eventId);
-  await requireOrgPerson(tx, orgId, input.orgPersonId);
+  const target = await rsvpTarget(tx, orgId, input);
   if (target.status === 'cancelled') {
     throw new CommandRejected('event_cancelled', { status: 409 });
   }
@@ -222,8 +236,7 @@ export async function importRsvp(
   input: ImportRsvpInput,
 ): Promise<{ outcome: WriteOutcome }> {
   const orgId = tenantOf(ctx);
-  await findEvent(tx, orgId, input.eventId);
-  await requireOrgPerson(tx, orgId, input.orgPersonId);
+  await rsvpTarget(tx, orgId, input);
   const outcome = await writeRsvp(
     tx,
     ctx,

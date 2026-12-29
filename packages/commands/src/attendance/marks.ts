@@ -16,27 +16,60 @@ import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
 import { markAttendance } from '../permissions/participation.ts';
 import { tenantOf } from '../people/profile.ts';
-import { findEvent, findEventType } from '../schedule/shared.ts';
-import { requireOrgPerson } from '../structure/shared.ts';
 import { clampRecordedAt, type WriteOutcome } from './rsvps.ts';
 import { asCategory, findAttendanceValueDef } from './values.ts';
 
-const { attendance, event, leave } = schema;
+const { attendance, attendanceValueDef, event, eventType, leave, orgPerson } =
+  schema;
 
 /**
  * The tenant's event, checked for marking: its type must track attendance
  * (`event_not_attendance_tracked`, invariant 5) and it mustn't be cancelled (`event_cancelled`,
  * invariant 19). Both 409; another org's event is `CommandNotFound`.
  */
-async function markableEvent(tx: CommandTx, orgId: string, eventId: string) {
-  const target = await findEvent(tx, orgId, eventId);
-  const type = await findEventType(tx, orgId, target.eventTypeId);
-  if (!type.tracksAttendance) {
+async function markableEvent(
+  tx: CommandTx,
+  orgId: string,
+  input: Pick<
+    RecordAttendanceInput,
+    'eventId' | 'orgPersonId' | 'attendanceValueDefId'
+  >,
+) {
+  // Resolve the four parents in one round trip. Left joins preserve the
+  // event checks before rejection of an unknown person or value.
+  const [target] = await tx
+    .select({
+      status: event.status,
+      endsAt: event.endsAt,
+      tracksAttendance: eventType.tracksAttendance,
+      person: orgPerson.id,
+      value: attendanceValueDef.id,
+    })
+    .from(event)
+    .innerJoin(
+      eventType,
+      and(eq(eventType.orgId, orgId), eq(eventType.id, event.eventTypeId)),
+    )
+    .leftJoin(
+      orgPerson,
+      and(eq(orgPerson.orgId, orgId), eq(orgPerson.id, input.orgPersonId)),
+    )
+    .leftJoin(
+      attendanceValueDef,
+      and(
+        eq(attendanceValueDef.orgId, orgId),
+        eq(attendanceValueDef.id, input.attendanceValueDefId),
+      ),
+    )
+    .where(and(eq(event.orgId, orgId), eq(event.id, input.eventId)));
+  if (!target) throw new CommandNotFound();
+  if (!target.tracksAttendance) {
     throw new CommandRejected('event_not_attendance_tracked', { status: 409 });
   }
   if (target.status === 'cancelled') {
     throw new CommandRejected('event_cancelled', { status: 409 });
   }
+  if (!target.person || !target.value) throw new CommandNotFound();
   return target;
 }
 
@@ -203,9 +236,7 @@ export async function recordAttendance(
   input: RecordAttendanceInput,
 ): Promise<{ outcome: WriteOutcome }> {
   const orgId = tenantOf(ctx);
-  await markableEvent(tx, orgId, input.eventId);
-  await requireOrgPerson(tx, orgId, input.orgPersonId);
-  await findAttendanceValueDef(tx, orgId, input.attendanceValueDefId);
+  await markableEvent(tx, orgId, input);
   const outcome = await writeMark(tx, ctx, {
     orgId,
     orgPersonId: input.orgPersonId,
@@ -245,9 +276,7 @@ export async function importAttendance(
   input: ImportAttendanceInput,
 ): Promise<{ outcome: WriteOutcome }> {
   const orgId = tenantOf(ctx);
-  const target = await markableEvent(tx, orgId, input.eventId);
-  await requireOrgPerson(tx, orgId, input.orgPersonId);
-  await findAttendanceValueDef(tx, orgId, input.attendanceValueDefId);
+  const target = await markableEvent(tx, orgId, input);
   const outcome = await writeMark(tx, ctx, {
     orgId,
     orgPersonId: input.orgPersonId,
@@ -281,9 +310,7 @@ export async function writeLeaveMark(
   input: WriteLeaveMarkInput,
 ): Promise<{ outcome: WriteOutcome }> {
   const orgId = tenantOf(ctx);
-  await markableEvent(tx, orgId, input.eventId);
-  await requireOrgPerson(tx, orgId, input.orgPersonId);
-  await findAttendanceValueDef(tx, orgId, input.attendanceValueDefId);
+  await markableEvent(tx, orgId, input);
   const [real] = await tx
     .select({ source: attendance.source })
     .from(attendance)
