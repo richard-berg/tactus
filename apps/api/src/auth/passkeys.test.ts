@@ -13,7 +13,7 @@ import { expect, vi } from 'vitest';
 import { z } from 'zod';
 import { createApp } from '../app.ts';
 import { setupWithDb } from '../fixtures/app.ts';
-import { sessionCookieFor } from '../fixtures/auth.ts';
+import { captureAuthAudit, sessionCookieFor } from '../fixtures/auth.ts';
 import { problemTypeUri } from '../problems.ts';
 import { SessionInfoSchema } from './auth.ts';
 import { creationOptions, requestOptions, summary } from './passkeys.ts';
@@ -25,6 +25,7 @@ const keys = '/api/v1/passkeys';
 const options = keys + '/registration-options';
 const login = '/api/v1/auth/passkey/options';
 const verify = '/api/v1/auth/passkey/verify';
+const ip = '203.0.113.7';
 
 function sha256(value: string | Buffer) {
   return createHash('sha256').update(value).digest();
@@ -157,15 +158,21 @@ async function setup(freshDb: FreshDb) {
   });
   const device = authenticator();
   function request(path: string, token = '', body?: unknown, method = 'POST') {
-    return app.request(path, {
-      method,
-      headers: {
-        Origin: origin,
-        'Content-Type': 'application/json',
-        ...(token ? { cookie: token } : {}),
+    return app.request(
+      path,
+      {
+        method,
+        headers: {
+          Origin: origin,
+          'Content-Type': 'application/json',
+          ...(token ? { cookie: token } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
       },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
+      {
+        incoming: { socket: { remoteAddress: ip } },
+      },
+    );
   }
 
   async function audit(
@@ -283,6 +290,7 @@ dbTest(
     expect(
       await (await f.request(keys, f.member, undefined, 'GET')).json(),
     ).toEqual({ items: [key] });
+    const readAudit = await captureAuthAudit(f.db);
     const { token, challenge } = await f.startLogin();
     const assertion = f.device.assertion(challenge);
     const signed = await f.request(verify, token, { response: assertion });
@@ -292,6 +300,14 @@ dbTest(
       'auth_passkey.update',
       'auth_session.insert',
     ]);
+    const audits = await readAudit();
+    expect(
+      audits.filter((row) => row.table_name === 'rate_limit_bucket'),
+    ).toHaveLength(2);
+    const buckets = await f.db.query('select * from rate_limit_bucket');
+    for (const value of ['member@example.test', ip]) {
+      expect(JSON.stringify([buckets.rows, audits])).not.toContain(value);
+    }
     expect((await rows()).rows).toEqual([
       { person_id: MEMBER, credential_id: f.device.id, counter: '1' },
     ]);

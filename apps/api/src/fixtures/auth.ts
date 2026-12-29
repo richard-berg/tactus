@@ -1,6 +1,7 @@
 import { timeContext } from '@tactus/clock';
 import { authStore, uuidv7 } from '@tactus/db';
 import { createRecordingMailProvider, decodeMime } from '@tactus/mail/testing';
+import type { Client } from 'pg';
 import { createAuth } from '../auth/auth.ts';
 import type { createApp } from '../app.ts';
 import { authClient, withAuthScope } from '../auth/scope.ts';
@@ -11,6 +12,20 @@ const fixtures = new WeakMap<App, AppDeps>();
 
 export function registerAuthFixture(app: App, deps: AppDeps): void {
   fixtures.set(app, deps);
+}
+
+/** Exclude only pre-existing history, including the audited person fixtures. */
+export async function captureAuthAudit(db: Client) {
+  const before = await db.query<{ id: string }>(
+    'select id from global_audit_log',
+  );
+  return async () => {
+    const result = await db.query<{ table_name: string; op: string }>(
+      'select * from global_audit_log where id <> all($1::uuid[])',
+      [before.rows.map((row) => row.id)],
+    );
+    return result.rows;
+  };
 }
 
 /** Issue a signed test session without giving the production adapter a bypass. */

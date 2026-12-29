@@ -624,6 +624,13 @@
       "when": 1798512541517,
       "tag": "0088_auth_passkey_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1798515317699,
+      "tag": "0089_first_verification_audit",
+      "breakpoints": true
     }
   ]
 }
