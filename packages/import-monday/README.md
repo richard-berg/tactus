@@ -59,6 +59,8 @@ The test answers only blocking identity reviews by following the plan IDs behind
 | Attendance | All 7,024 resolved RSVPs and 7,098 resolved marks are compared by person and event. R2 maps 232 half marks to flagged Late and 5 at double-weight retreats to unflagged Partial. Both have credit 0.500. The test compares exact points for counted marks using the SQL attendance query and the plan's per-event `absencePoints()` with floor rounding. The omitted rows and changed cycle assignments make 309 person-production totals differ from the original plan. |
 | Auditions | The 151 items supply result labels, season groups, voice, scheduled local date and time, and private notes. Their inquiry dates omit the time of day. Result labels map back to stage categories. |
 
+The fixture creates a separate account-linked admin before import. Both passes verify the same account link and open-ended org-wide grant. Only that admin is excluded from the 224 imported people.
+
 The unchanged replay must wipe once, commit with no pending items, reproduce the entire counts object and pass the same row comparisons. Failures identify rules and keys only.
 
 ### Removal

@@ -3,7 +3,10 @@ import {
   commitImportRunCommand,
   createImportSourceCommand,
   createOrgCommand,
+  createOrgPersonCommand,
   ensureImportProfileCommand,
+  grantRoleCommand,
+  linkOrgPersonCommand,
   recordImportDecisionsCommand,
   runCommand,
   setImportSourceSecretCommand,
@@ -25,6 +28,7 @@ import type { SyntheticOrg } from '@tactus/synthetic';
 import type { FreshDb } from '@tactus/test-db';
 import {
   asTenant,
+  PERSON_LINKED,
   seedOrgs,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
@@ -88,6 +92,20 @@ export async function roundTripFixture(
   const [tenant] = org.rows.org;
   if (!tenant) throw new Error('Missing synthetic tenant');
   await runCommand(pool, { ...ctx, orgId: null }, createOrgCommand, tenant);
+  // Keep a login independent of both import sources through the replay wipe.
+  const { orgPersonId } = await runCommand(pool, ctx, createOrgPersonCommand, {
+    givenName: 'Synthetic admin',
+  });
+  await runCommand(pool, ctx, linkOrgPersonCommand, {
+    orgPersonId,
+    personId: PERSON_LINKED,
+    sharedFields: [],
+  });
+  const { roleAssignmentId } = await runCommand(pool, ctx, grantRoleCommand, {
+    orgPersonId,
+    role: 'org_admin',
+  });
+  if (!roleAssignmentId) throw new Error('Missing synthetic admin grant');
   await runCommand(pool, ctx, ensureImportProfileCommand, {
     preset: 'cantori',
   });
@@ -177,6 +195,7 @@ export async function roundTripFixture(
   }
   return {
     pool,
+    admin: { orgPersonId, roleAssignmentId },
     logs,
     objects,
     retry: result,
@@ -257,6 +276,7 @@ export async function importedRows(
           .from(externalRef)
           .where(eq(externalRef.orgId, orgId)),
         people: await read(schema.orgPerson),
+        roles: await read(schema.roleAssignment),
         ensembles: await read(schema.ensemble),
         seasons: await read(schema.season),
         sections: await read(schema.section),

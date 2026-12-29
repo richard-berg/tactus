@@ -1,7 +1,8 @@
 import { Temporal } from '@tactus/clock';
 import { compareDecimals, seasonRange } from '@tactus/domain';
-import { importedRows } from '@tactus/import/testing';
+import { importedRows, type roundTripFixture } from '@tactus/import/testing';
 import type { SyntheticOrg } from '@tactus/synthetic';
+import { PERSON_LINKED } from '@tactus/test-db/fixtures';
 import { byId, project } from './projection.ts';
 import { required } from './roundtrip.ts';
 
@@ -64,6 +65,7 @@ export async function expectImported(
   pool: Parameters<typeof importedRows>[0],
   orgId: string,
   org: SyntheticOrg,
+  admin?: Awaited<ReturnType<typeof roundTripFixture>>['admin'],
 ): Promise<string[]> {
   const result = await importedRows(pool, orgId);
   const expected = project(org);
@@ -82,6 +84,24 @@ export async function expectImported(
   }
 
   const people = byId(result.people);
+  if (admin) {
+    const [grant] = result.roles;
+    check(
+      'retained org admin',
+      orgId,
+      people.get(admin.orgPersonId)?.personId === PERSON_LINKED &&
+        result.roles.length === 1 &&
+        grant?.id === admin.roleAssignmentId &&
+        grant.orgPersonId === admin.orgPersonId &&
+        grant.role === 'org_admin' &&
+        grant.scopeGroupId === null &&
+        grant.productionId === null &&
+        grant.validDuring.from.equals(org.anchor) &&
+        grant.validDuring.to === null,
+    );
+    // Every other person must match a source identity, including any extra linked account.
+    people.delete(admin.orgPersonId);
+  }
   const personRefs = new Map<string, string>();
   const primary = new Map<string, string>();
   const names = byId(rows.orgPerson);

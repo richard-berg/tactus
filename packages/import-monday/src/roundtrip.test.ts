@@ -204,7 +204,7 @@ dbTest(
         ]),
       ),
     ).toEqual(planned);
-    expect(await expectImported(f.pool, org.orgId, org)).toEqual([]);
+    expect(await expectImported(f.pool, org.orgId, org, f.admin)).toEqual([]);
     const second = await f.start(true);
     expect([second.run.status, second.run.errorCode]).toEqual([
       'committed',
@@ -219,7 +219,7 @@ dbTest(
       'import.org_wiped': 1,
     });
     expect(second.run.counts).toEqual(first.run.counts);
-    expect(await expectImported(f.pool, org.orgId, org)).toEqual([]);
+    expect(await expectImported(f.pool, org.orgId, org, f.admin)).toEqual([]);
     expect(cg.loginAttempts).toBe(3);
     expect(
       monday.calls.filter((c) => c.operationName === 'Boards').length,
