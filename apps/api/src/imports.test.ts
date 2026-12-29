@@ -1493,6 +1493,54 @@ dbTest(
 );
 
 dbTest(
+  'unknown keys on a tagged email match reject the whole batch at the submitted index',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const { runId, rows } = await seedReview(f, 2);
+    const item = schema.importReviewItem;
+    const kind = 'identity.email_match';
+    const side = { displayName: synthetic.name, emails: [synthetic.email] };
+    await f.tenant(() =>
+      f.sql
+        .update(item)
+        .set({
+          kind,
+          proposal: {
+            left: { ...side, context: 'CG' },
+            right: { ...side, context: 'Monday' },
+          },
+          defaultValue: 'different',
+        })
+        .where(and(eq(item.orgId, ORG_A), eq(item.runId, runId))),
+    );
+    const path = 'runs/' + runId;
+    const answer = { kind, value: 'same' };
+    const submit = (value: unknown, status: number) =>
+      f.send(
+        path + '/decisions',
+        'POST',
+        {
+          decisions: [
+            { reviewItemId: rows[0]?.id, value: answer },
+            { reviewItemId: rows[1]?.id, value },
+          ],
+        },
+        status,
+      );
+    for (const key of ['extra', '__proto__'])
+      expect(await submit({ ...answer, [key]: token }, 422)).toMatchObject({
+        type: problemTypeUri('command-rejected'),
+        code: 'invalid_value',
+        details: { index: 1 },
+      });
+    expect(await f.send(path + '/review-items?status=decided')).toMatchObject({
+      items: [],
+    });
+    await submit(answer, 202);
+  },
+);
+
+dbTest(
   'identity links can merge a partial name match but must keep distinct retained people separate',
   async ({ freshDb }) => {
     const f = await fixture(freshDb);
