@@ -25,6 +25,7 @@ import {
   seasonReview,
   seasonStart,
   type SeasonCalendar,
+  type MappedSeason,
 } from './seasons.ts';
 
 export function required<T>(value: T | undefined): T {
@@ -147,6 +148,8 @@ export interface MappedPerson {
   /** Primary CG account first, then the cluster's stable external-key order. */
   accounts: ChoirGeniusAccount[];
   roster: MondayRosterItem[];
+  /** A reviewed identity can contain multiple rows for one season. */
+  bySeason: Map<MappedSeason, MondayRosterItem[]>;
 }
 
 export interface PeopleResult {
@@ -190,7 +193,12 @@ export const peopleStage = defineStage({
     const people = new Map<string, MappedPerson>();
     for (const cluster of identity.clusters) {
       if (!cluster.skipped)
-        people.set(cluster.clusterId, { cluster, accounts: [], roster: [] });
+        people.set(cluster.clusterId, {
+          cluster,
+          accounts: [],
+          roster: [],
+          bySeason: new Map(),
+        });
     }
     const accounts = new Map<string, ChoirGeniusAccount>();
     const { boards, auditions } = await mondayBoards(input);
@@ -221,10 +229,18 @@ export const peopleStage = defineStage({
         }
       }
     }
+    const calendar = await mapSeasons(
+      input,
+      boards,
+      required(input.sources[0]).id,
+    );
     const writes: PlannedWrite[] = [];
     for (const mapped of people.values()) {
       mapped.roster.sort(
         (a, b) => ordinal(a) - ordinal(b) || a.itemId.localeCompare(b.itemId),
+      );
+      mapped.bySeason = Map.groupBy(mapped.roster, (row) =>
+        required(calendar.boardSeasons.get(row.boardId)),
       );
       const { primaryKey, keys } = mapped.cluster;
       const aliases = keys.filter(
@@ -241,11 +257,6 @@ export const peopleStage = defineStage({
         input: profile(mapped),
       });
     }
-    const calendar = await mapSeasons(
-      input,
-      boards,
-      required(input.sources[0]).id,
-    );
     return {
       writes,
       data: {

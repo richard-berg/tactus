@@ -7,6 +7,7 @@ import {
   SectionAbbreviation,
   SectionName,
   type ExternalKey,
+  type MondayRosterItem,
 } from '@tactus/domain';
 import { z } from 'zod';
 import {
@@ -39,6 +40,7 @@ const voicePart = {
     label: z.string(),
     color: HexColor.nullable(),
     conflictingEdit: section.optional(),
+    conflictingParts: z.array(z.string()).optional(),
   }),
   value: z.discriminatedUnion('action', [
     section,
@@ -158,6 +160,37 @@ async function voices(
   return entries.values();
 }
 
+function rosterParts<T>(rows: MondayRosterItem[], sections: Map<string, T>) {
+  const parts = new Map<string, T>();
+  for (const { voicePart } of rows) {
+    if (!voicePart) continue;
+    const section = sections.get(voicePart.label);
+    if (section !== undefined) parts.set(voicePart.label, section);
+  }
+  return parts;
+}
+
+/** A reviewed merge cannot put a person in two sections for one season.
+ * Only include directory labels in the review, never individual records. */
+function incompatibleParts(people: MappedPerson[], names: Map<string, string>) {
+  const conflicts = new Map<string, Set<string>>();
+  for (const { bySeason } of people) {
+    for (const rows of bySeason.values()) {
+      if (rows.length < 2) continue;
+      const parts = rosterParts(rows, names);
+      if (new Set(parts.values()).size < 2) continue;
+      for (const [label, name] of parts) {
+        const others = conflicts.get(label) ?? new Set<string>();
+        for (const [other, otherName] of parts) {
+          if (otherName !== name) others.add(other);
+        }
+        conflicts.set(label, others);
+      }
+    }
+  }
+  return conflicts;
+}
+
 async function mapSections(
   input: StageInput,
   data: PeopleResult,
@@ -175,6 +208,7 @@ async function mapSections(
   // determine the shared leaf. Reopen incompatible explicit choices together.
   const edits = new Map<string, z.infer<typeof section>>();
   const conflicts = new Set<string>();
+  const names = new Map<string, string>();
   const entries = [...(await voices(input, data))].map(({ key, color }) => {
     const subject = { label: key.id, color };
     const id = identityKey(key);
@@ -185,22 +219,35 @@ async function mapSections(
         conflicts.add(saved.name);
       edits.set(saved.name, saved);
     }
-    return { key, id, subject, saved };
+    const fallback = parseLabel(key.id, color);
+    const value = saved ?? fallback;
+    if (key.type === 'monday.voice_part' && value.action === 'section')
+      names.set(key.id, value.name);
+    return { key, id, subject, saved, fallback };
   });
-  for (const [index, { key, id, subject, saved }] of entries.entries()) {
-    const { label, color } = subject;
-    const fallback = parseLabel(label, color);
-    const conflictingEdit =
-      saved?.action === 'section' && conflicts.has(saved.name)
-        ? saved
-        : undefined;
+  const incompatible = incompatibleParts(data.people, names);
+  for (const [
+    index,
+    { key, id, subject, saved, fallback },
+  ] of entries.entries()) {
+    const { label } = subject;
+    const others =
+      key.type === 'monday.voice_part' ? incompatible.get(label) : undefined;
+    const reopen =
+      others !== undefined ||
+      (saved?.action === 'section' && conflicts.has(saved.name));
     const value = input.decide(voicePart, {
       subjectKey: id,
       subject,
-      proposal: conflictingEdit ? { ...subject, conflictingEdit } : subject,
+      proposal: {
+        ...subject,
+        ...(reopen &&
+          saved?.action === 'section' && { conflictingEdit: saved }),
+        ...(others && { conflictingParts: [...others].sort() }),
+      },
       defaultValue: fallback,
       blocking: fallback.action === 'none',
-      reopen: conflictingEdit !== undefined,
+      reopen,
       sortKey: String(index + 1).padStart(6, '0'),
     });
     if (value.action === 'none') continue;
@@ -262,9 +309,9 @@ function mapAssignments(
   structure: StructureResult,
   writes: PlannedWrite[],
 ) {
-  const { roster, accounts, cluster } = person;
+  const { bySeason, accounts, cluster } = person;
   const account = accounts.find((account) => account.voicePart);
-  const { sections, ensemble, boardSeasons } = structure;
+  const { sections, ensemble } = structure;
   const cg = account?.voicePart && sections.choirgenius.get(account.voicePart);
   function record(sectionId: ExternalKey, range: InstantRange) {
     writes.push(
@@ -275,7 +322,7 @@ function mapAssignments(
       ),
     );
   }
-  if (!roster.length) {
+  if (!bySeason.size) {
     // Audition rows supply identity and possible voice labels, never membership.
     if (cg && !cluster.keys.some((k) => k.type === 'monday.item'))
       record(cg, { from: input.importedAt, to: null });
@@ -283,19 +330,17 @@ function mapAssignments(
   }
 
   let previous: { key: ExternalKey; range: MappedSeason['range'] } | undefined;
-  for (const row of roster) {
-    const season = required(boardSeasons.get(row.boardId));
-    let key = row.voicePart && sections.monday.get(row.voicePart.label);
-    if (
-      row === roster.at(-1) &&
-      row.voicePart &&
-      account?.voicePart &&
-      cg &&
-      key &&
-      key !== cg
-    ) {
+  const latest = [...bySeason.keys()].at(-1);
+  for (const [season, rows] of bySeason) {
+    const parts = rosterParts(rows, sections.monday);
+    // One resolved leaf may have several aliases. Contradictory choices
+    // are pending and cannot produce a speculative overlapping history.
+    if (new Set(parts.values()).size !== 1) continue;
+    const [label, selected] = required([...parts].at(-1));
+    let key = selected;
+    if (season === latest && account?.voicePart && cg && key !== cg) {
       const subject = {
-        monday: row.voicePart.label,
+        monday: label,
         choirgenius: account.voicePart,
         season: season.name,
       };
@@ -309,7 +354,6 @@ function mapAssignments(
       });
       if (answer === 'choirgenius') key = cg;
     }
-    if (!key) continue;
     if (previous?.key === key && previous.range.to.equals(season.range.from)) {
       previous.range.to = season.range.to;
       continue;

@@ -561,6 +561,8 @@ dbTest(
         validDuring: { from: SYNTHETIC_NOW.toString(), to: null },
       });
 
+    await f.review();
+    await f.beginCommit();
     const created = await f.commit(plan);
     expect(created.dropped).toEqual(plan.counts.dropped);
     const refs = await f.refs();
@@ -669,7 +671,7 @@ dbTest(
       });
     }
     expect(await f.refs()).toEqual(refs);
-    const remapped = await f.map();
+    const remapped = await f.map('job.import.commit');
     expect(remapped.writes).toEqual(plan.writes);
     const changes: MappingResult = {
       ...remapped,
@@ -714,7 +716,7 @@ dbTest(
 
     await f.wipe();
     expect(await f.refs()).toEqual([]);
-    const clean = await f.map();
+    const clean = await f.map('job.import.commit');
     expect(
       Object.values(clean.counts.reviews).every((r) => r.pending === 0),
     ).toBe(true);

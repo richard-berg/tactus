@@ -272,6 +272,12 @@ export const externalRef = tenantTable(
     /** Resuming a partial commit must use only earlier identity anchors.
      * NULL for bindings made before run provenance was recorded. */
     createdInRunId: dataClass('directory', uuid('created_in_run_id')),
+    /** Preserve the original anchor when a later import adds aliases.
+     * Earlier rows retain their original primary-key precedence. */
+    createdAsAlias: dataClass(
+      'directory',
+      boolean('created_as_alias').notNull().default(false),
+    ),
     externalType: dataClass('directory', text('external_type').notNull()),
     /** Derived source keys can contain personal data. */
     externalId: dataClass('personal', text('external_id').notNull()),

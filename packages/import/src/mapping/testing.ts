@@ -9,7 +9,7 @@ import {
   wipeOrgData,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
-import { schema, uuidv7 } from '@tactus/db';
+import { schema, uuidv7, type KeptRows } from '@tactus/db';
 import {
   MondayConfig,
   type ImportDecisionValue,
@@ -103,6 +103,17 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
     ...timeContext(clock, null),
   };
   const args = () => ({ orgId, runId, requestId, stages: peopleStages });
+  async function mappingPass() {
+    const [run] = await asTenant(app, orgId, () =>
+      db
+        .select({ progress: importRun.progress })
+        .from(importRun)
+        .where(and(eq(importRun.orgId, orgId), eq(importRun.id, runId))),
+    );
+    if (!run) throw new Error('Missing synthetic import run');
+    const { mappingId } = run.progress;
+    return mappingId ? { mappingId } : {};
+  }
   const imports = createImportRegistry({
     stages: peopleStages,
     flags: importFlagsFromEnv({ TACTUS_MONDAY_IMPORT_ORGS: orgId }),
@@ -123,8 +134,9 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
     get snapshot() {
       return createSnapshotStore(deps.store, orgId, runId);
     },
-    map: (purpose: 'job.import.map' | 'job.import.commit' = 'job.import.map') =>
-      runMapping(deps, { ...args(), purpose }),
+    map: async (
+      purpose: 'job.import.map' | 'job.import.commit' = 'job.import.map',
+    ) => runMapping(deps, { ...args(), purpose, ...(await mappingPass()) }),
     beginCommit: () => runCommand(pool, ctx, commitImportRunCommand, { runId }),
     async nextRun(counts: ImportRunCounts) {
       await runCommand(
@@ -143,12 +155,12 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
         plan,
         batchSize: 50,
       }),
-    review: () =>
+    review: async () =>
       runCommand(
         pool,
         { ...ctx, actor: systemActor('job.import.map'), source: 'system' },
         setImportRunStatusCommand,
-        { runId, to: 'awaiting_review' },
+        { runId, to: 'awaiting_review', ...(await mappingPass()) },
       ),
     items: () =>
       asTenant(app, orgId, () =>
@@ -165,7 +177,7 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
         runId,
         reviewItemIds,
       }),
-    wipe: () =>
+    wipe: (keepRows: KeptRows = {}) =>
       runCommand(
         pool,
         ctx,
@@ -177,7 +189,7 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
           authorize: (tx, ctx, input) =>
             commitImportRunCommand.authorize(tx, ctx, input),
           async handler(tx) {
-            await wipeOrgData(tx, orgId);
+            await wipeOrgData(tx, orgId, { keepRows });
             await tx.emit({
               type: 'org_settings.updated',
               changed: ['help_position_id'],

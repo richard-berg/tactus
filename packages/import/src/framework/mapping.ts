@@ -124,6 +124,7 @@ async function readMappingState(
           entityType: externalRef.entityType,
           entityId: externalRef.entityId,
           createdInRunId: externalRef.createdInRunId,
+          createdAsAlias: externalRef.createdAsAlias,
         })
         .from(externalRef)
         .where(
@@ -146,6 +147,7 @@ async function readMappingState(
             entityType: ref.entityType,
             entityId: ref.entityId,
             createdInThisRun: ref.createdInRunId === runId.toLowerCase(),
+            createdAsAlias: ref.createdAsAlias,
           }),
         );
       }

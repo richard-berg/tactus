@@ -29,6 +29,8 @@ export interface ExternalRefTarget {
   readonly entityId: string;
   /** A batch in the run being mapped created this binding. */
   readonly createdInThisRun?: boolean;
+  /** The binding was an alias of another key when first committed. */
+  readonly createdAsAlias?: boolean;
 }
 
 export interface ExternalRefLookup {

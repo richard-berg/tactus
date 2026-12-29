@@ -288,13 +288,24 @@ function partitionGroup(group: Member[], review: Reviewer): Member[][] {
   return partitionMembers(group, (m) => m.person.key, answer);
 }
 
-function makeCluster(part: Member[], review: Reviewer): IdentityCluster {
+function makeCluster(
+  part: Member[],
+  review: Reviewer,
+  aliases: ReadonlySet<string>,
+): IdentityCluster {
   const ordered = part.sort(compare);
   const [first] = ordered;
   if (!first) throw new ImportError('unexpected_response');
-  // Only references predating the run qualify as identity anchors.
-  const anchors = ordered.filter((m) => m.entity !== undefined);
-  const primary = (anchors.length ? anchors : ordered).reduce((a, b) =>
+  // An alias remains evidence of identity, but must not displace the
+  // original anchor used by saved choices and history keys on later runs.
+  const existing = ordered.filter((m) => m.entity !== undefined);
+  const anchors = existing.filter((m) => !aliases.has(m.id));
+  const candidates = anchors.length
+    ? anchors
+    : existing.length
+      ? existing
+      : ordered;
+  const primary = candidates.reduce((a, b) =>
     a.person.precedence >= b.person.precedence ? a : b,
   );
   const contacts = [primary, ...ordered.filter((m) => m !== primary)].sort(
@@ -327,6 +338,7 @@ export function resolvePeople(
   candidates: PersonCandidate[],
   existing: Map<string, string>,
   review: Reviewer,
+  aliases: ReadonlySet<string> = new Set(),
 ): IdentityResult {
   const members = candidates
     .map((person) => new Member(person, existing.get(identityKey(person.key))))
@@ -337,7 +349,7 @@ export function resolvePeople(
   const byKey = new Map<string, IdentityCluster>();
   for (const group of groupMembers(members, review)) {
     for (const part of partitionGroup(group, review)) {
-      const cluster = makeCluster(part, review);
+      const cluster = makeCluster(part, review, aliases);
       clusters.push(cluster);
       for (const member of part) byKey.set(member.id, cluster);
     }

@@ -48,6 +48,7 @@ export function identityStage(
           : registration;
       const candidates: PersonCandidate[] = [];
       const existing = new Map<string, string>();
+      const aliases = new Set<string>();
       for (const source of input.sources) {
         for (const provider of providers) {
           if (source.connector !== provider.sourceKind) continue;
@@ -70,14 +71,20 @@ export function identityStage(
                 throw new ImportError('commit_conflict');
               // Replay the preview's identity graph. Newly bound aliases
               // still participate in the commit command's conflict checks.
-              if (!ref.createdInThisRun)
-                existing.set(identityKey(candidate.key), ref.entityId);
+              if (!ref.createdInThisRun) {
+                const key = identityKey(candidate.key);
+                existing.set(key, ref.entityId);
+                if (ref.createdAsAlias) aliases.add(key);
+              }
             }
             candidates.push(candidate);
           }
         }
       }
-      return { writes: [], data: resolvePeople(candidates, existing, input) };
+      return {
+        writes: [],
+        data: resolvePeople(candidates, existing, input, aliases),
+      };
     },
   });
 }
