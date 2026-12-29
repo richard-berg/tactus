@@ -420,6 +420,27 @@ test('offset:continue resumes the preceding loop over the same list', async () =
   );
 });
 
+test.each(['reversed', 'offset:continue', 'limit:4096'])(
+  'charges the %s list copy even if the loop breaks immediately',
+  async (modifier) => {
+    freezeRenderTimer();
+    // Restart e each round so offset:continue copies all but the first item.
+    const t = compile(
+      '{% for round in production.events limit:256 %}' +
+        '{% for e in production.events limit:1 %}{% break %}{% endfor %}' +
+        '{% for e in production.events ' +
+        modifier +
+        ' %}{% break %}{% endfor %}{% endfor %}',
+    );
+    const render = (length: number) => {
+      const events = Array.from({ length }, () => ({ title: 'Song' }));
+      return renderTemplate(t, { production: { events } }, opts);
+    };
+    expect((await render(2048)).text).toBe('');
+    await expect(render(4096)).rejects.toMatchObject({ code: 'too_large' });
+  },
+);
+
 test('only a bare continue in a for offset is exempt from field validation', () => {
   for (const body of [
     '{{ continue }}',
@@ -553,6 +574,24 @@ test('shrinking replace charges split entries even when the result is empty', as
     renderTemplate(t, person('a'.repeat(16_000)), opts),
   ).rejects.toMatchObject({ code: 'too_large' });
 });
+
+test.each(["titles,'x'", "'x',titles"])(
+  'charges temporary list joins for replace:%s even with no matches',
+  async (args) => {
+    freezeRenderTimer();
+    const t = compile(
+      "{% assign titles = production.events | map:'title' %}" +
+        ("{% assign unused = 'a' | replace:" + args + ' %}').repeat(32),
+    );
+    const events = [
+      { title: 'b'.repeat(16_000) },
+      { title: 'c'.repeat(16_000) },
+    ];
+    await expect(
+      renderTemplate(t, { production: { events } }, opts),
+    ).rejects.toMatchObject({ code: 'too_large' });
+  },
+);
 
 test('replace treats replacements literally and keeps Unicode code points intact', async () => {
   const t = compile(
