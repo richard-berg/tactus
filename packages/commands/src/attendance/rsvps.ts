@@ -105,6 +105,8 @@ async function writeRsvp(
         note: write.note,
         source: write.source,
         recordedAt: write.recordedAt,
+        answerChangedAt: write.recordedAt,
+        answerImported: write.source === 'import',
       })
       .onConflictDoNothing()
       .returning({ id: rsvp.id });
@@ -124,6 +126,9 @@ async function writeRsvp(
   if (!current) throw new Error('rsvp: the row vanished while locking it');
   if (!mayReplace(current)) return superseded();
   if (resolveWrite(current, write) === 'superseded') return superseded();
+  // A later save still wins and moves the visibility cutoff, even if only the note changed.
+  // For scoring keep the answer's time and import status until the value itself changes.
+  const sameValue = current.value === write.value;
   await tx
     .update(rsvp)
     .set({
@@ -131,6 +136,12 @@ async function writeRsvp(
       note: write.note,
       source: write.source,
       recordedAt: write.recordedAt,
+      answerChangedAt: sameValue
+        ? (current.answerChangedAt ?? current.recordedAt)
+        : write.recordedAt,
+      answerImported: sameValue
+        ? (current.answerImported ?? current.source === 'import')
+        : write.source === 'import',
     })
     .where(where);
   await tx.emit({

@@ -21,7 +21,7 @@ test('golden hash of the whole plan for seed "golden"', () => {
     .digest('hex');
   // Updating this needs a reason in the PR (README, "Determinism").
   expect(hash).toBe(
-    '5b577b96ea6dc06f9bc78e4eedfce846f06594f2330f6f6430ec6709cc6190cc',
+    '53ee5b348fe31fc407934e2282d45d89f74114be2593f7cee5052aa64d9ecbf4',
   );
 });
 

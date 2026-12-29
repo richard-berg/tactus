@@ -652,6 +652,20 @@
       "when": 1798515775322,
       "tag": "0092_notification_delivery_rls_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1798517122556,
+      "tag": "0093_attendance_scoring",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1798517147084,
+      "tag": "0094_attendance_scoring_backfill",
+      "breakpoints": true
     }
   ]
 }

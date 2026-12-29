@@ -113,6 +113,8 @@ const rsvp = (
   note: null,
   source: 'import',
   recordedAt: ATTENDANCE_IMPORTED_AT,
+  answerChangedAt: null,
+  answerImported: null,
   ...fields,
 });
 

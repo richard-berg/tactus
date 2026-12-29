@@ -330,11 +330,8 @@ export const SEED_STEPS: readonly SeedStep[] = [
         const events = plan.rows.event
           .filter((e) => e.productionId === row.id)
           .sort((a, b) => Temporal.Instant.compare(a.startsAt, b.startsAt));
-        // Completed when its last event ended; cancelled a week before its first was due.
         const instant =
-          state === 'completed'
-            ? events.at(-1)?.endsAt
-            : events[0]?.startsAt.subtract({ hours: 7 * 24 });
+          state === 'completed' ? events.at(-1)?.endsAt : row.cancelledAt;
         await transitionProduction(tx, deriveContext(ctx, instant ?? ctx.now), {
           productionId: ids.get(row.id),
           to: state,

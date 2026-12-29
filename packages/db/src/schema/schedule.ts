@@ -63,6 +63,8 @@ export const production = tenantTable(
     /** Not unique: gig names repeat. */
     name: dataClass('directory', text('name').notNull()),
     state: dataClass('directory', text('state').notNull()),
+    /** Current cancellation, cleared on reopening. Older rows may lack a known cutoff (#185). */
+    cancelledAt: dataClass('directory', instant('cancelled_at')),
     invitationModeOverride: dataClass(
       'directory',
       text('invitation_mode_override'),
