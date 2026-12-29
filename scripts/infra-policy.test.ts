@@ -12,9 +12,11 @@ import {
 import { expect, test } from 'vitest';
 import { inventory } from './infra-inventory.ts';
 
-// Remove one exact proposal before scanning for all remaining public
-// principals. A second grant, different role or target must fail even here.
+// Remove at most one exact invocation grant in each reviewed file. The
+// disconnected preview proposal also pins every grant together.
 const runtimeIam = 'infra/modules/gcp-runtime/iam.tf';
+const previewIam = 'infra/modules/preview/iam.tf';
+const previewGrants = fixture('preview-iam').trim();
 const publicInvoker = `resource "google_cloud_run_v2_service_iam_member" "invoke_api" {
   project  = google_cloud_run_v2_service.api.project
   location = google_cloud_run_v2_service.api.location
@@ -22,6 +24,10 @@ const publicInvoker = `resource "google_cloud_run_v2_service_iam_member" "invoke
   role     = "roles/run.invoker"
   member   = "allUsers"
 }`;
+const publicInvokers = new Map([
+  [runtimeIam, publicInvoker],
+  [previewIam, publicInvoker.replaceAll('api', 'preview')],
+]);
 const bootstrap = new Set(['bootstrap-staging', 'bootstrap-production']);
 const r2Module = 'infra/modules/r2/main.tf';
 
@@ -118,19 +124,15 @@ function source(hcl: string, blocks?: string[]) {
   return code;
 }
 
-// Deny dynamic project roles unless the entire binding is a reviewed
-// bootstrap loop. Its two role lists are pinned by both bootstrap plans.
-// #47 still needs its own declaration review and updated golden plans.
-const importReader = `resource "google_project_iam_member" "import_reader" {
-project = var.project_id
-role = "roles/secretmanager.secretAccessor"
-member = "serviceAccount:\${local.emails.worker}"
-condition {
-title = "import-credentials"
-expression = "resource.name.startsWith(\\"projects/\${data.google_project.env.number}/secrets/tactus-import-\\")"
-}
-}`;
+// Pin the entire import proposal, including the inventory lookup, permission
+// lists and single mandatory condition on every rendered grant.
+const importPath = 'infra/modules/import-iam/iam.tf';
+const importIam = fixture('import-iam').trim();
+const projectRoleRule =
+  'project Secret Manager access or unreviewed project role';
 
+// Deny other dynamic project roles except the exact bootstrap loops.
+// The bootstrap plans independently pin both role lists and permissions.
 function unsafeProjectRole(path: string, text: string) {
   // Normalize layout outside strings, preserving the exact CEL expression.
   let remaining = text
@@ -159,20 +161,28 @@ member = "serviceAccount:\${local.emails["${account}"]}"
         '',
       );
     }
+    remaining = remaining.replace(
+      `resource "google_project_iam_custom_role" "plan" {
+depends_on = [google_project_service.bootstrap]
+for_each = local.plan_permissions
+project = var.project_id
+role_id = each.key
+title = each.key
+permissions = each.value
+}`,
+      '',
+    );
   }
-  if (path === 'infra/modules/gcp-env/main.tf') {
-    remaining = remaining.replace(importReader, '');
-  }
-  // Only simple literal non-secret roles can be proved safe here. Reject
-  // additional templates, nested blocks or computed roles for review.
+  // Unconditional Secret Manager or Cloud Run roles need a separate review.
+  // Reject additional templates, nested blocks and computed roles too.
   remaining = remaining.replace(
     /\bresource\s+"google_project_iam_member"\s+"[\w-]+"\s*\{([^{}]*)\}/g,
     (block: string, body: string) =>
-      /^role = "roles\/(?!secretmanager\.)[\w.]+"[ \t]*$/m.test(body)
+      /^role = "roles\/(?!secretmanager\.|run\.)[\w.]+"[ \t]*$/m.test(body)
         ? ''
         : block,
   );
-  return /\bgoogle_project_iam_member\b(?!\.)/.test(remaining);
+  return /\bgoogle_project_iam_(?:member|custom_role)\b(?!\.)/.test(remaining);
 }
 
 // A mock plan sees the named resources, but omits lifecycle guards and
@@ -213,6 +223,10 @@ const forbidden = [
   ['service account key', /\bgoogle_service_account_key\b/],
   ['authoritative IAM', /\bgoogle_\w+_iam_(?:binding|policy|audit_config)\b/],
   ['basic role', /\broles\/(?:owner|editor|viewer)\b/],
+  [
+    'invoker IAM bypass',
+    /\binvoker_iam_disabled\s*=(?!=)|run\.googleapis\.com\/invoker-iam-disabled/,
+  ],
   ['AWS access key', /\baws_iam_access_key\b/],
   ['AWS console login', /\baws_iam_user_login_profile\b/],
   ['AWS managed full access', /:iam::aws:policy\/[^"\s]*FullAccess\b/],
@@ -278,8 +292,8 @@ function unsafeDumpGrant(block: string) {
   );
 }
 
-// Even with disabled notifications a module call could change audit settings.
-// Require a literal source to rule out indirect calls through another module.
+// Calling these proposals could manage audit settings or grant access.
+// Require literal sources in intermediate modules too, even at count zero.
 function unsafeModuleSource(block: string) {
   if (!/^\s*module\b/.test(block)) return false;
   const sources = [
@@ -287,7 +301,9 @@ function unsafeModuleSource(block: string) {
   ];
   const target = sources[0]?.[1];
   return (
-    sources.length !== 1 || !target || /(?:^|\/)alerts(?:\/|$)/i.test(target)
+    sources.length !== 1 ||
+    !target ||
+    /(?:^|\/)(?:alerts|import-iam|preview)(?:\/|$)/i.test(target)
   );
 }
 
@@ -304,9 +320,10 @@ function violations(path: string, hcl: string) {
       continue;
     if (pattern.test(text)) findings.push(rule);
   }
+  const invoker = publicInvokers.get(path);
   if (
     /\b(?:allUsers|allAuthenticatedUsers)\b/.test(
-      path === runtimeIam ? text.replace(publicInvoker, '') : text,
+      invoker ? text.replace(invoker, '') : text,
     )
   ) {
     findings.push('public principal');
@@ -320,11 +337,21 @@ function violations(path: string, hcl: string) {
   );
   if (/\bresource\s+"?aws_iam_user\b/.test(users))
     findings.push('AWS user path');
-  if (unsafeProjectRole(path, text))
-    findings.push('project Secret Manager access or unreviewed project role');
+  // Each offline exception requires the complete reviewed file at its own
+  // path. Keep checking other project grants, even alongside that file.
+  if (path === previewIam && hcl.trim() !== previewGrants)
+    findings.push('unreviewed preview IAM');
+  const projectSource =
+    path === previewIam ? text.replace(previewGrants, '') : text;
+  if (
+    path === importPath
+      ? hcl.trim() !== importIam
+      : unsafeProjectRole(path, projectSource)
+  )
+    findings.push(projectRoleRule);
   if (blocks.some(unsafeDumpGrant)) findings.push('dump bucket administration');
   if (blocks.some(unsafeModuleSource))
-    findings.push('alerts or unresolved module source');
+    findings.push('offline or unresolved module source');
   if (!reviewedR2(path, text)) findings.push('unreviewed R2 resource');
   return findings;
 }
@@ -424,7 +451,7 @@ test('every infrastructure source follows the access and state policy', () => {
 });
 
 function fixture(name: string) {
-  return readFileSync('scripts/fixtures/infra-policy/' + name + '.tf', 'utf8');
+  return readSource('scripts/fixtures/infra-policy/' + name + '.tf');
 }
 
 test('each forbidden declaration trips its own control', () => {
@@ -442,7 +469,7 @@ test('each forbidden declaration trips its own control', () => {
       ...forbidden.map(([rule]) => rule),
       'public principal',
       'AWS user path',
-      'alerts or unresolved module source',
+      'offline or unresolved module source',
       'unreviewed R2 resource',
     ]),
   );
@@ -527,22 +554,33 @@ test('audit settings reject other targets, log levels, exemptions and computed c
   }
 });
 
-test('no root or intermediate module can call the alerts proposal', () => {
+test('no root or intermediate module can call alerts, import IAM or preview', () => {
   for (const target of [
+    '"../../modules/import-iam"',
+    '"../import-iam/."',
+    '"../import-\\u0069am"',
     '"../../modules/alerts"',
     '"../alerts/."',
     '"../\\u0061lerts"',
     '"../${var.component}"',
     'local.target',
     '"local" == var.mode ? "../alerts" : "../gcp-env"',
+    '"../../modules/preview"',
+    '"../preview/."',
+    '"../gcp-env/../preview//"',
+    '"../\\u0070review"',
+    '"../pre${var.suffix}"',
+    'var.mode == "staging" ? "../preview" : "../gcp-env"',
+    'format("../%s", "preview")',
   ]) {
     const call = 'module"other"{source=' + target + '}';
     for (const path of [
       'infra/roots/production/main.tf',
+      'infra/roots/staging/main.tf',
       'infra/modules/gcp-env/main.tf',
     ]) {
       expect(violations(path, call), call).toEqual([
-        'alerts or unresolved module source',
+        'offline or unresolved module source',
       ]);
     }
   }
@@ -740,31 +778,107 @@ test('the module guard distinguishes declarations from names and descriptions', 
   }
 });
 
-test('project Secret Manager access is limited to the reviewed bootstrap accounts and exact worker import prefix', () => {
-  const path = 'infra/modules/gcp-env/main.tf';
-  const approved = fixture('import-reader');
-  const rule = 'project Secret Manager access or unreviewed project role';
-  expect(violations(path, approved)).toEqual([]);
-  expect(violations('infra/example.tf', approved)).toEqual([rule]);
+test('only the isolated import IAM proposal can declare these grants and roles', () => {
+  const proposal = readSource(importPath);
+  expect(proposal.trim()).toBe(importIam);
+  expect(violations(importPath, proposal)).toEqual([]);
+  for (const path of [
+    'infra/modules/import-iam/override.tf',
+    'infra/modules/gcp-env/main.tf',
+    'infra/modules/gcp-bootstrap/main.tf',
+    'infra/roots/staging/main.tf',
+    'infra/roots/production/main.tf',
+  ]) {
+    expect(violations(path, proposal), path).toEqual([projectRoleRule]);
+  }
+  for (const extra of [
+    proposal,
+    'resource "google_project_iam_member" "extra" { role = local.role }',
+    'resource "google_project_iam_custom_role" "extra" { permissions = ["secretmanager.versions.access"] }',
+    'resource"google_project_iam_custom_\\u0072ole""extra"{}',
+    fixture('import-reader'),
+  ]) {
+    expect(violations(importPath, proposal + extra)).toEqual([projectRoleRule]);
+    expect(violations('infra/modules/import-iam/override.tf', extra)).toEqual([
+      projectRoleRule,
+    ]);
+  }
+});
+
+test('import IAM rejects broader permissions, wrong principals and any relaxation of the prefix including on create', () => {
   for (const candidate of [
-    approved.replace('worker', 'api'),
-    approved.replace('secretAccessor', 'admin'),
-    approved.replace('secretAccessor', 'viewer'),
-    approved.replace('tactus-import-', 'tactus-'),
-    approved.replace('tactus-import-', 'tactus-import'),
-    approved.replace('data.google_project.env.number', 'var.other_number'),
-    approved.replace('startsWith', 'contains'),
-    approved.replace('condition {', 'dynamic "condition" {'),
-    approved.replace(/condition \{[\s\S]+/, '}'),
-    approved.replace(
+    importIam.replace('workerServiceAccount', 'apiServiceAccount'),
+    importIam.replace('apiServiceAccount', 'workerServiceAccount'),
+    importIam.replace('secretAccessor', 'admin'),
+    importIam.replace(
+      'secretmanager.secrets.get',
+      'secretmanager.versions.access',
+    ),
+    importIam.replace(
+      'secretmanager.secrets.delete',
+      'secretmanager.secrets.setIamPolicy',
+    ),
+    importIam.replace(
+      'secretmanager.secrets.create',
+      'secretmanager.secrets.create", "secretmanager.versions.access',
+    ),
+    importIam.replace('tactusSecretCreator', 'tactusOtherRole'),
+    importIam.replace('each.value', 'var.permissions'),
+    importIam.replace('role    = each.key', 'role    = var.role'),
+    importIam.replace(
+      'project_id = local.project.projectId',
+      'project_id = var.other',
+    ),
+    importIam.replace('[var.env]', '["production"]'),
+    importIam.replace('self.number == local.project.projectNumber', 'true'),
+    importIam.replace(
+      'can(regex("^[1-9][0-9]*$", local.project.projectNumber))',
+      'true',
+    ),
+    importIam.replace('data.google_project.env.number', 'var.other_number'),
+    importIam.replace('tactus-import-', 'tactus-import'),
+    importIam.replace('tactus-import-', 'tactus-'),
+    importIam.replace('startsWith', 'contains'),
+    importIam.replace(/expression = .*/, 'expression = "true"'),
+    importIam.replace(
+      'condition {\n    title',
+      'dynamic "condition" {\n    title',
+    ),
+    importIam.replace(/condition \{[\s\S]+/, '}'),
+    importIam.replace(
+      /condition \{([\s\S]+)\n {2}}\n}/,
+      'dynamic "condition" {\n    for_each = endswith(each.key, "tactusSecretCreator") ? [] : [true]\n    content {$1\n    }\n  }\n}',
+    ),
+  ]) {
+    expect(candidate).not.toBe(importIam);
+    expect(violations(importPath, candidate)).toEqual([projectRoleRule]);
+  }
+});
+
+test('gcp-env cannot grant project secret access, even the former reader proposal', () => {
+  const path = 'infra/modules/gcp-env/main.tf';
+  const legacy = fixture('import-reader');
+  expect(violations('infra/example.tf', legacy)).toEqual([projectRoleRule]);
+  for (const candidate of [
+    legacy,
+    legacy.replace('worker', 'api'),
+    legacy.replace('secretAccessor', 'admin'),
+    legacy.replace('secretAccessor', 'viewer'),
+    legacy.replace('tactus-import-', 'tactus-'),
+    legacy.replace('tactus-import-', 'tactus-import'),
+    legacy.replace('data.google_project.env.number', 'var.other_number'),
+    legacy.replace('startsWith', 'contains'),
+    legacy.replace('condition {', 'dynamic "condition" {'),
+    legacy.replace(/condition \{[\s\S]+/, '}'),
+    legacy.replace(
       'roles/secretmanager.secretAccessor',
       'roles/secretmanager.unknown',
     ),
-    approved + approved,
+    legacy + legacy,
     'resource "google_project_iam_member" "access" { role = local.role }',
     'resource "google_project_iam_member" "access" { role = "roles/secretmanager.secretAccessor" }',
   ]) {
-    expect(violations(path, candidate)).toEqual([rule]);
+    expect(violations(path, candidate)).toEqual([projectRoleRule]);
   }
 });
 
@@ -820,19 +934,143 @@ test.each(['staging', 'production'])(
   },
 );
 
-test('only one exact public API invocation proposal is allowed', () => {
-  const rule = ['public principal'];
-  expect(violations(runtimeIam, publicInvoker)).toEqual([]);
-  expect(violations('infra/example.tf', publicInvoker)).toEqual(rule);
-  for (const change of [
-    publicInvoker + publicInvoker,
-    publicInvoker.replace('allUsers', 'allAuthenticatedUsers'),
-    publicInvoker.replace('run.invoker', 'run.developer'),
-    publicInvoker.replace('api.name', 'worker.name'),
-    publicInvoker.replace('api.project', 'other.project'),
-  ]) {
-    expect(violations(runtimeIam, change)).toEqual(rule);
+test('only the exact API and preview services have one public invocation proposal each', () => {
+  expect([...publicInvokers.keys()]).toEqual([runtimeIam, previewIam]);
+  for (const [path, invoker] of publicInvokers) {
+    const proposal = readSource(path);
+    expect(proposal).toContain(invoker);
+    expect(violations(path, proposal)).toEqual([]);
+    for (const other of [
+      'infra/example.tf',
+      path === runtimeIam ? previewIam : runtimeIam,
+    ]) {
+      expect(violations(other, invoker)).toContain('public principal');
+    }
+    for (const change of [
+      proposal + invoker,
+      proposal.replace('allUsers', 'allAuthenticatedUsers'),
+      proposal.replace('run.invoker', 'run.developer'),
+      proposal.replace(/(api|preview)\.name/, 'worker.name'),
+      proposal.replace(/(api|preview)\.project/, 'other.project'),
+      proposal.replace(/(api|preview)\.location/, 'other.location'),
+    ]) {
+      expect(violations(path, change)).toContain('public principal');
+    }
   }
+});
+
+test('preview and import IAM exceptions cannot be exchanged or combined', () => {
+  const both = previewGrants + '\n' + importIam;
+  for (const proposal of [importIam, both]) {
+    expect(violations(previewIam, proposal)).toEqual([
+      'unreviewed preview IAM',
+      projectRoleRule,
+    ]);
+  }
+  for (const proposal of [previewGrants, both]) {
+    expect(violations(importPath, proposal)).toEqual([
+      'public principal',
+      projectRoleRule,
+    ]);
+  }
+});
+
+test('preview IAM rejects additional grants, cross-project access and broader or conditional substitutions', () => {
+  expect(readSource(previewIam).trim()).toBe(previewGrants);
+  for (const path of [
+    'infra/roots/staging/main.tf',
+    'infra/modules/gcp-env/main.tf',
+  ]) {
+    expect(violations(path, previewGrants)).toContain(projectRoleRule);
+  }
+  const unconditional =
+    'resource "google_project_iam_member" "extra" {\n  role = "roles/run.developer"\n  member = var.member\n}';
+  expect(violations('infra/example.tf', unconditional)).toEqual([
+    projectRoleRule,
+  ]);
+  for (const candidate of [
+    previewGrants + '\n' + unconditional,
+    previewGrants.replace('local.emails.deployer', 'local.emails.runtime'),
+    previewGrants.replace(
+      'local.emails.runtime',
+      'local.project.apiServiceAccount',
+    ),
+    previewGrants.replaceAll('local.project.projectId', 'var.project_id'),
+    previewGrants.replace('data.google_project.staging.number', 'var.pool'),
+    previewGrants.replace(
+      'attribute.environment/preview',
+      'attribute.environment/staging',
+    ),
+    previewGrants.replace('attribute.environment/preview', '*'),
+    previewGrants.replace('preview.repository_id', 'app.repository_id'),
+    previewGrants.replace('roles/run.developer', 'roles/run.admin'),
+    previewGrants.replace('member   = "allUsers"', 'member   = local.member'),
+    previewGrants
+      .replace('resource.name == ', 'resource.name.startsWith(')
+      .replace(' || ', ') || '),
+    previewGrants.replace('services/tactus-preview', 'services/tactus-api'),
+    previewGrants.replace('jobs/tactus-preview-', 'jobs/tactus-preview'),
+    previewGrants.replace('jobs/tactus-preview-', 'jobs/tactus-'),
+    previewGrants.replace('condition {', 'dynamic "condition" {'),
+    previewGrants.replace(/condition \{[\s\S]+/, '}'),
+    previewGrants.replace(/expression = .*/, 'expression = "true"'),
+    previewGrants.replace(/expression = .*/, 'expression = var.condition'),
+    previewGrants.replace('  role', '  count = var.copies\n  role'),
+  ]) {
+    expect(violations(previewIam, candidate)).toContain(
+      'unreviewed preview IAM',
+    );
+  }
+});
+
+test('the preview has fixed staging identities, no fallback job and only a digest input', () => {
+  const dir = 'infra/modules/preview';
+  expect(readdirSync(dir).filter(activeSource).sort()).toEqual([
+    'iam.tf',
+    'identity.tf',
+    'main.tf',
+  ]);
+  const declarations: string[] = [];
+  const main = source(readSource(dir + '/main.tf'), declarations).replace(
+    /\s+/g,
+    ' ',
+  );
+  const identity = source(
+    readSource(dir + '/identity.tf'),
+    declarations,
+  ).replace(/\s+/g, ' ');
+  expect(declarations.map((block) => block.split('{')[0]?.trim())).toEqual([
+    'terraform',
+    'locals',
+    'variable "placeholder_digest"',
+    'resource "google_artifact_registry_repository" "preview"',
+    'resource "google_cloud_run_v2_service" "preview"',
+    'data "google_project" "staging"',
+    'resource "google_service_account" "preview"',
+    'locals',
+  ]);
+  expect(main).toContain(
+    'locals { project = jsondecode(file("${path.module}/../../environments.json")).staging }',
+  );
+  expect(main).not.toMatch(
+    /\b(?:default|dynamic|env|volumes|volume_mounts|vpc_access)\b/,
+  );
+  expect(identity).toContain(
+    'data "google_project" "staging" { project_id = local.project.projectId lifecycle {',
+  );
+  expect(identity).toContain(
+    'condition = local.project.projectId == "tactus-staging-518404" && local.project.region == "us-east1" error_message',
+  );
+  expect(identity).toContain(
+    'for_each = toset(["runtime", "deployer"]) project = local.project.projectId account_id = "tactus-preview-${each.key}" }',
+  );
+  expect(identity).toContain(
+    'emails = { for purpose, account in google_service_account.preview : purpose => "${account.account_id}@${account.project}.iam.gserviceaccount.com" }',
+  );
+  // A mock plan omits lifecycle settings.
+  expect(main).toMatch(
+    /lifecycle \{ ignore_changes = \[template\[0\]\.containers\[0\]\.image, client, client_version, traffic\] \} \} $/,
+  );
 });
 
 test('only the image, client metadata and service traffic belong to the release process', () => {
