@@ -35,6 +35,7 @@ import {
   ImportRunSummary,
   importSourceSchemas,
   ResetImportDecisionsBody,
+  sameChoirGeniusSite,
   StartImportRunInput,
   taggedImportValue,
 } from '@tactus/domain';
@@ -381,13 +382,22 @@ export function registerImports(
         credentialTarget(db, org.id, sourceId),
       );
       const { connector } = expected;
-      const credentials = ImportCredentials[connector].safeParse(
-        c.req.valid('json'),
-      );
+      // A site can change while the form is open, before credentialTarget
+      // runs. Keep the caller's precondition out of the stored credentials.
+      const { expectedBaseUrl, ...value } = {
+        expectedBaseUrl: undefined,
+        ...c.req.valid('json'),
+      };
+      const credentials = ImportCredentials[connector].safeParse(value);
       if (!credentials.success)
         throw new CommandInputError([{ path: [], code: 'invalid_value' }]);
       if (!imports.connectorEnabled(org.id, connector))
         throw new CommandRejected('connector_disabled');
+      if (
+        expectedBaseUrl !== undefined &&
+        !sameChoirGeniusSite({ baseUrl: expectedBaseUrl }, expected.config)
+      )
+        throw new CommandRejected('source_changed');
       if (!writer) throw new Error('Import secret store unavailable');
       let secretRef: string;
       try {

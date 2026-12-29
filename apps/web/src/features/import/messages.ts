@@ -85,6 +85,18 @@ const messages = defineMessages({
       'This source can’t be removed because imported records refer to it.',
     description: 'Deletion blocked by external references.',
   },
+  sourceChanged: {
+    id: 'import.source-changed',
+    defaultMessage:
+      'The site changed. No credentials were saved. Reload the source and check the site before trying again.',
+    description:
+      'The configured destination changed while entering credentials.',
+  },
+  reloadSource: {
+    id: 'import.reload-source',
+    defaultMessage: 'Reload source',
+    description: 'Fetch updated source settings after a site change.',
+  },
   invalidConfig: {
     id: 'import.invalid-config',
     defaultMessage:

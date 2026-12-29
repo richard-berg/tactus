@@ -8,6 +8,8 @@ type Source = Schemas['ImportSource'];
 type Run = Schemas['ImportRun'];
 type Connectors =
   paths['/api/v1/orgs/{orgId}/imports/connectors']['get']['responses'][200]['content']['application/json'];
+type CredentialsRequest =
+  paths['/api/v1/orgs/{orgId}/imports/sources/{sourceId}/credentials']['put']['requestBody']['content']['application/json'];
 type UpdateSource =
   paths['/api/v1/orgs/{orgId}/imports/sources/{sourceId}']['patch']['requestBody']['content']['application/json'];
 type Runs =
@@ -167,6 +169,7 @@ export async function mockImports(page: Page) {
     runs: [] as Run[],
     refusal: null as Problem | null,
     credentialRequests: 0,
+    credentialSite: undefined as string | undefined,
     readRun: 0,
     sourceReads: 0,
     headers: [] as (string | undefined)[],
@@ -264,11 +267,21 @@ export async function mockImports(page: Page) {
         (item) => target === 'sources/' + item.id + '/credentials',
       );
       expect(method).toBe('PUT');
-      expect(request.postDataJSON()).toEqual(
-        item?.connector === 'monday'
-          ? { token: credentials.token }
-          : { username: credentials.username, password: credentials.password },
-      );
+      const input = request.postDataJSON() as CredentialsRequest;
+      if (!item) throw new Error('Missing synthetic import source');
+      if (item.connector === 'choirgenius') {
+        expect(input).toEqual({
+          username: credentials.username,
+          password: credentials.password,
+          expectedBaseUrl: expect.any(String),
+        });
+        state.credentialSite =
+          'expectedBaseUrl' in input ? input.expectedBaseUrl : undefined;
+        if (state.credentialSite !== item.config.baseUrl)
+          return reply(problem(409, 'command-rejected', 'source_changed'), 409);
+      } else {
+        expect(input).toEqual({ token: credentials.token });
+      }
       await state.holdCredentials;
     } else
       expect(request.postData() ?? '').not.toContain(

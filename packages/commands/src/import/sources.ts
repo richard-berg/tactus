@@ -8,10 +8,10 @@ import {
   EnsureImportProfileInput,
   ImportJson,
   ImportSourceInput,
+  sameChoirGeniusSite,
   SetImportSourceSecretInput,
   UpdateImportSourceInput,
   type ConnectorKind,
-  type ImportSourceConfig,
 } from '@tactus/domain';
 import { parseSecretRef } from '@tactus/secrets';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -78,21 +78,6 @@ async function hasSourceRefs(tx: CommandTx, orgId: string, sourceId: string) {
     )
     .limit(1);
   return ref !== undefined;
-}
-function sameChoirGeniusSite(
-  previous: ImportSourceConfig,
-  next: ImportSourceConfig,
-) {
-  const from = previous.baseUrl;
-  const to = next.baseUrl;
-  if (from === to) return true;
-  return (
-    typeof from === 'string' &&
-    typeof to === 'string' &&
-    URL.canParse(from) &&
-    URL.canParse(to) &&
-    new URL(from).origin === new URL(to).origin
-  );
 }
 function invalid(): never {
   throw new CommandRejected('invalid_config', { status: 422 });

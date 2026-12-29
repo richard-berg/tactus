@@ -248,15 +248,26 @@ export function CredentialsForm({
   source,
   saved,
   close,
+  reload,
 }: {
   source: Source;
   saved: () => void;
   close: () => void;
+  reload: () => void;
 }) {
   const api = useApi();
   const { id: orgId } = useOrg();
   const { submit, busy, failure } = useImportCommand();
   const readOnly = useReadOnly();
+  if (failure?.message === m.sourceChanged)
+    return (
+      <div className="space-y-4">
+        <CommandError failure={failure} />
+        <Button onClick={reload}>
+          <FormattedMessage {...m.reloadSource} />
+        </Button>
+      </div>
+    );
   return (
     <form
       method="post"
@@ -270,6 +281,7 @@ export function CredentialsForm({
         const body =
           source.connector === 'choirgenius'
             ? {
+                expectedBaseUrl: source.config.baseUrl,
                 username: text(form, 'username'),
                 password: text(form, 'password'),
               }
@@ -288,7 +300,21 @@ export function CredentialsForm({
         );
       }}
     >
-      <fieldset className="space-y-4" disabled={readOnly || busy}>
+      <fieldset className="min-w-0 space-y-4" disabled={readOnly || busy}>
+        <legend className="w-full text-sm text-muted">
+          <FormattedMessage
+            {...(source.connector === 'choirgenius' ? m.site : m.workspace)}
+          />
+          <bdi
+            data-i18n-exempt
+            dir="ltr"
+            className="mt-1 block text-base font-semibold text-fg [overflow-wrap:anywhere]"
+          >
+            {source.connector === 'choirgenius'
+              ? source.config.baseUrl
+              : source.config.workspaceId}
+          </bdi>
+        </legend>
         {source.connector === 'choirgenius' ? (
           <>
             <Field

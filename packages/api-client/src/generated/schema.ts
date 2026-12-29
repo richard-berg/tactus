@@ -5388,6 +5388,8 @@ export interface operations {
               username: string;
               /** Format: password */
               password: string;
+              /** @description Reject the save if the source no longer points to this ChoirGenius site. */
+              expectedBaseUrl?: string;
             }
           | {
               /** Format: password */

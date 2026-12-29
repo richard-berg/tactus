@@ -50,7 +50,13 @@ export const ImportCredentials = {
   }),
 } satisfies Record<ConnectorKind, z.ZodType>;
 export const ImportCredentialsBody = z.union([
-  ImportCredentials.choirgenius,
+  ImportCredentials.choirgenius.extend({
+    expectedBaseUrl: ChoirGeniusConfig.shape.baseUrl.optional().meta({
+      description:
+        'Reject the save if the source no longer points to this ChoirGenius site.',
+      writeOnly: true,
+    }),
+  }),
   ImportCredentials.monday,
 ]);
 

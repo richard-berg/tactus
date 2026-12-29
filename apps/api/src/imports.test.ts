@@ -230,7 +230,14 @@ test('production and fixture contracts expose only their registered review kinds
       'application/json': {
         schema: {
           anyOf: [
-            { properties: { username: secret, password: secret } },
+            {
+              properties: {
+                username: secret,
+                password: secret,
+                expectedBaseUrl: { type: 'string', writeOnly: true },
+              },
+              required: ['username', 'password'],
+            },
             { properties: { token: secret } },
           ],
         },
@@ -683,6 +690,66 @@ dbTest(
 );
 
 dbTest(
+  'a stale ChoirGenius form cannot write credentials or queue a check for a different site',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const id = await f.createSource();
+    const source = 'sources/' + id;
+    const target = source + '/credentials';
+    const input = {
+      ...credentials,
+      expectedBaseUrl: importSourceBody.config.baseUrl,
+    };
+    const config = {
+      ...importSourceBody.config,
+      baseUrl: 'https://other.choirgenius.com',
+    };
+    // A different admin edits the unbound source before this tab submits.
+    await f.send(source, 'PATCH', { config });
+    await f.send('sources/' + VALID_ID + '/credentials', 'PUT', input, 404);
+    await f.send(target, 'PUT', { ...input, expectedBaseUrl: password }, 422);
+    const failure = await f.send(target, 'PUT', input, 409);
+    expect(failure).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'source_changed',
+      detail: 'The change was refused.',
+    });
+    expectNoCanaries(
+      [failure, f.logs.text(), f.errors],
+      [input.expectedBaseUrl, config.baseUrl],
+    );
+    expect(f.store).not.toHaveBeenCalled();
+    expect(f.secrets.size()).toBe(0);
+    expect(await f.attachedRef(id)).toBeNull();
+    const events = await f.tenant(() =>
+      f.db.query(
+        "select id from domain_event where org_id=$1 and type='import.source_credentials_set'",
+        [ORG_A],
+      ),
+    );
+    expect(events.rows).toHaveLength(0);
+    const jobs = await f.db.query(
+      "select id from graphile_worker.jobs where task_identifier='import.check_source'",
+    );
+    expect(jobs.rows).toHaveLength(0);
+
+    // A refreshed form can bind the same origin, without storing the precondition.
+    await f.send(
+      target,
+      'PUT',
+      { ...input, expectedBaseUrl: config.baseUrl + '/' },
+      204,
+    );
+    expect(f.store).toHaveBeenCalledExactlyOnceWith({
+      orgId: ORG_A,
+      name: 'import-' + id,
+      value: JSON.stringify(credentials),
+    });
+    expect(await f.attachedRef(id)).toBe(f.refs[0]);
+  },
+);
+
+dbTest(
   'changing the ChoirGenius origin during credential storage cannot redirect a login',
   async ({ freshDb }) => {
     const f = await fixture(freshDb);
@@ -1101,6 +1168,7 @@ dbTest(
       { token: token + ' ' },
       { token: token.repeat(150) },
       { token, workspaceId: config.workspaceId },
+      { token, expectedBaseUrl: importSourceBody.config.baseUrl },
     ])
       await send(target, 'PUT', input, 422);
     await send(target, 'PUT', { token }, 204);

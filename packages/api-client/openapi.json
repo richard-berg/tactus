@@ -8888,6 +8888,12 @@
                         "maxLength": 1024,
                         "format": "password",
                         "writeOnly": true
+                      },
+                      "expectedBaseUrl": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.choirgenius\\.com\\/?$",
+                        "description": "Reject the save if the source no longer points to this ChoirGenius site.",
+                        "writeOnly": true
                       }
                     },
                     "required": ["username", "password"],

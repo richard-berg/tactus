@@ -21,6 +21,7 @@ const rejections = new Map([
   ['connector_disabled', m.disabled],
   ['source_has_refs', m.hasRefs],
   ['invalid_config', m.invalidConfig],
+  ['source_changed', m.sourceChanged],
   ['no_sources', m.noSources],
 ]);
 

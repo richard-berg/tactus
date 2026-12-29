@@ -181,6 +181,10 @@ function SourceCard({
           <CredentialsForm
             source={source}
             close={close}
+            reload={() => {
+              refresh();
+              close();
+            }}
             saved={() => {
               check(source, false);
               close();

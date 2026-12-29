@@ -165,6 +165,9 @@ test('site validation, pointer errors, transient credentials, polling and initia
       historyFrom: '2022-01-01',
     },
   });
+  await expect(
+    page.getByText('https://example.choirgenius.com', { exact: true }),
+  ).toBeVisible();
   await inspect(page, 'credentials');
   const held = Promise.withResolvers<boolean>();
   state.holdCredentials = held.promise;
@@ -225,6 +228,7 @@ test('enabled Monday uses a fresh token, clears rejections, and preserves board 
   const token = page.getByLabel('API token');
   await expect(token).toHaveAttribute('type', 'password');
   await expect(token).toHaveAttribute('autocomplete', 'new-password');
+  await expect(page.getByText('987654', { exact: true })).toBeVisible();
   expect(state.sourceBody).toEqual({
     connector: 'monday',
     label: 'Monday',
@@ -270,6 +274,60 @@ test('enabled Monday uses a fresh token, clears rejections, and preserves board 
   await dialog.getByRole('button', { name: 'Remove' }).click();
   await expect(button(page, 'Add Monday')).toBeVisible();
   await inspect(page, 'removed');
+});
+
+test('a site change without a refetch rejects the stale credential form and requires fresh entry', async ({
+  page,
+  problems,
+}) => {
+  const state = await mockImports(page);
+  const item = source('untested');
+  if (item.connector !== 'choirgenius')
+    throw new Error('Expected synthetic site');
+  item.hasCredentials = false;
+  state.sources = [item];
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 409 /,
+  );
+  await page.goto(new URL(sources, pseudoUrl()).href);
+  await button(page, 'Enter credentials').click();
+  const original = item.config.baseUrl;
+  await expect(page.getByText(original, { exact: true })).toBeVisible();
+  const username = page.getByLabel('Username');
+  const password = page.getByLabel('Password');
+  await username.fill(credentials.username);
+  await password.fill(credentials.password);
+  const reads = state.sourceReads;
+
+  // Another admin edits the same uncredentialed source while this tab stays focused.
+  item.config.baseUrl = 'https://other.choirgenius.com';
+  item.label = 'Changed source';
+  await button(page, 'Save credentials').click();
+  await expect(page.getByRole('alert')).toContainText(
+    'The site changed. No credentials were saved.',
+  );
+  await expect(page.locator('main')).not.toContainText('Untrusted');
+  await expect(page.locator('main')).not.toContainText(item.config.baseUrl);
+  await expect(password).toHaveCount(0);
+  await noCredentials(page);
+  await page.clock.fastForward(6100);
+  expect(state.sourceReads).toBe(reads);
+  expect(state.credentialSite).toBe(original);
+  expect(state.credentialRequests).toBe(1);
+  expect(item.hasCredentials).toBe(false);
+  await inspect(page, 'site-changed');
+
+  await button(page, 'Reload source').click();
+  await expect(page.getByText(item.label)).toBeVisible();
+  await button(page, 'Enter credentials').click();
+  await expect(
+    page.getByText(item.config.baseUrl, { exact: true }),
+  ).toBeVisible();
+  await expect(username).toHaveValue('');
+  await expect(password).toHaveValue('');
+  await noCredentials(page);
+  expect(state.credentialRequests).toBe(1);
+  await inspect(page, 'site-reloaded');
 });
 
 test('source refetch discards credentials and removal consent when the target changes', async ({

@@ -527,6 +527,10 @@
     "defaultMessage": "Queued",
     "description": "Run waiting for a worker."
   },
+  "import.reload-source": {
+    "defaultMessage": "Reload source",
+    "description": "Fetch updated source settings after a site change."
+  },
   "import.remove": {
     "defaultMessage": "Remove",
     "description": "Delete this source."
@@ -622,6 +626,10 @@
   "import.site-help": {
     "defaultMessage": "Connect your site and choose how far back to import history.",
     "description": "What is needed for a site."
+  },
+  "import.source-changed": {
+    "defaultMessage": "The site changed. No credentials were saved. Reload the source and check the site before trying again.",
+    "description": "The configured destination changed while entering credentials."
   },
   "import.sources": {
     "defaultMessage": "Import sources",

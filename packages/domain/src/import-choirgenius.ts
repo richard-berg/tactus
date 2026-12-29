@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { IsoDate } from './structure.ts';
+import type { ImportSourceConfig } from './import.ts';
 import { CG_BASE_URL } from './import-wizard.ts';
 export { CG_BASE_URL };
 
@@ -10,6 +11,24 @@ export const ChoirGeniusConfig = z.strictObject({
   historyFrom: IsoDate,
 });
 export type ChoirGeniusConfig = z.infer<typeof ChoirGeniusConfig>;
+
+// Both the API preflight and the locked command must agree on the site,
+// including the optional trailing slash and changes to the history window.
+export function sameChoirGeniusSite(
+  previous: ImportSourceConfig,
+  next: ImportSourceConfig,
+) {
+  const from = previous.baseUrl;
+  const to = next.baseUrl;
+  if (from === to) return true;
+  return (
+    typeof from === 'string' &&
+    typeof to === 'string' &&
+    URL.canParse(from) &&
+    URL.canParse(to) &&
+    new URL(from).origin === new URL(to).origin
+  );
+}
 
 export const ChoirGeniusCredentials = z.strictObject({
   username: z.string().min(1).max(254),
