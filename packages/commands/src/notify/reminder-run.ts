@@ -16,7 +16,10 @@ import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandForbidden } from '../errors.ts';
-import { lockEventProduction } from '../schedule/shared.ts';
+import {
+  lockEventProduction,
+  lockReminderSchedule,
+} from '../schedule/shared.ts';
 import { reminderEmail } from './planned-email.ts';
 import { lockReminderRule } from './reminder-rule.ts';
 
@@ -126,10 +129,17 @@ async function record(
   } = input;
   const { rule } = await lockReminderRule(tx, orgId, ruleId);
   if (!rule?.active || rule.revision !== revision) return false;
-  // Event moves take this lock exclusively. Wait before rereading the
-  // occurrence and hold its production stable through the run or failure.
-  if (subjectEvent)
+  // Wait for moves first, then all edits to this schedule. READ COMMITTED
+  // gives the subsequent occurrence check a fresh snapshot after both waits.
+  if (subjectEvent) {
     await lockEventProduction(tx, orgId, subjectEvent.id, 'shared');
+    await lockReminderSchedule(
+      tx,
+      orgId,
+      subjectEvent.productionId ?? subjectEvent.id,
+      'exclusive',
+    );
+  }
   const firesAt = Temporal.Instant.from(input.occurrence.firesAt);
   const pending = await pendingOccurrences(tx, rule, {
     after: firesAt.subtract({ microseconds: 1 }),

@@ -24,10 +24,23 @@ import { template, show as showTemplate } from './message-templates.ts';
 const input = z
   .strictObject(ReminderRuleInput.shape)
   .openapi('ReminderRuleInput');
-const rule = z
-  .strictObject(ReminderRuleInput.shape)
-  .extend({ id: z.uuid() })
-  .openapi('ReminderRule');
+// All rule and trigger fields are present after parsing, including defaults.
+// Keep the domain defaults when reading older rows with missing fields.
+const [event, production, recurring] = ReminderRuleInput.shape.trigger.options;
+const ruleShape = {
+  ...ReminderRuleInput.shape,
+  trigger: z.discriminatedUnion('kind', [
+    event,
+    production,
+    z.strictObject(recurring.shape).openapi({
+      required: Object.keys(recurring.shape),
+    }),
+  ]),
+  id: z.uuid(),
+};
+const rule = z.strictObject(ruleShape).openapi('ReminderRule', {
+  required: Object.keys(ruleShape),
+});
 const run = z
   .object({
     occurrenceKey: z.string(),
