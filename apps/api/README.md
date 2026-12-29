@@ -86,7 +86,9 @@ For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person 
 
 ## Import wizard
 
-All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-wide `admin:read` grant. Writes require `admin:write` and run as the session actor. Time travel permits reads and blocks changes. Connector requests run in worker jobs. Poll a running import every two seconds.
+All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-wide `admin:read` grant. Writes require `admin:write` and run as the session actor. Time travel permits reads and blocks changes. Poll a running import every two seconds.
+
+**Import jobs are not active in the stock worker.** In both local and hosted deployments the API can enqueue checks and runs, but the [worker entrypoint](src/worker.ts) does not yet register the [import handlers](src/jobs/imports.ts) needed to process them. Configuring the file store or Monday allowlist alone does not activate the handlers.
 
 | Method and path | Operation | Result |
 |---|---|---|
@@ -110,7 +112,9 @@ All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-w
 
 **Credentials are write-only.** Send `{ username, password }` for ChoirGenius or `{ token }` for Monday. The API passes the JSON directly to the [secret writer](../../packages/secrets/README.md). The command locks the source and checks that its ChoirGenius origin and prior credential reference still match the values observed before storage. A concurrent change to either rejects the save with `invalid_config` (422). Reload the source before retrying. No response contains a credential or reference. Only the worker receives a reader.
 
-After a confirmed commit the API destroys the replaced or deleted secret. If a credential save throws, the database may already have committed. The API locks the source in a new transaction and destroys only detached references. If it cannot verify the current reference, it retains both candidates. Verification and cleanup failures produce a fixed warning.
+Source deletion checks the prior credential reference under the same lock. If an admin added or replaced credentials in the meantime, deletion returns `invalid_config` (422) and keeps the source. Reload before retrying.
+
+After a confirmed commit the API destroys the replaced or deleted secret. If the database connection fails during a credential save or source deletion, the database may already have committed. The API checks the source under lock in a new transaction and destroys only detached references. If verification fails, it retains the candidate secrets. Verification and cleanup failures produce a fixed warning.
 
 For local storage configure `TACTUS_SECRET_STORE=file`, `TACTUS_SECRETS_DIR` and `TACTUS_SECRETS_KEY` as described in the secret store guide. With no store configured, credential writes fail closed. Hosted Secret Manager client wiring remains separate.
 

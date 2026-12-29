@@ -184,8 +184,7 @@ export function registerImports(
   async function reconcileCredentials(
     c: Context<AppEnv>,
     sourceId: string,
-    previous: string | null,
-    replacement: string,
+    ...candidates: (string | null)[]
   ) {
     // A lost COMMIT reply is indistinguishable from rollback to the caller.
     // Wait for the source lock in a fresh transaction before doing any cleanup.
@@ -199,9 +198,9 @@ export function registerImports(
       c.var.ctx.log.warn('import credential cleanup failed');
       return;
     }
-    // A later replacement or deletion can already have detached both.
+    // A later replacement or deletion can already have detached every candidate.
     // The store always creates fresh refs and destruction is idempotent.
-    for (const ref of new Set([previous, replacement])) {
+    for (const ref of new Set(candidates)) {
       if (ref !== current) await destroy(c, sourceId, ref);
     }
   }
@@ -448,11 +447,25 @@ export function registerImports(
       },
     }),
     async (c) => {
+      const { org } = requireOrg(c);
       const { sourceId } = c.req.valid('param');
-      const { previousSecretRef } = await write(c, deleteImportSourceCommand, {
-        sourceId,
-      });
-      await destroy(c, sourceId, previousSecretRef);
+      const { secretRef } = await orgRead(c, 'admin:write', (db) =>
+        credentialTarget(db, org.id, sourceId),
+      );
+      let deleted;
+      try {
+        deleted = await write(c, deleteImportSourceCommand, {
+          sourceId,
+          expectedSecretRef: secretRef,
+        });
+      } catch (error) {
+        // A rejected deletion created no secret. Only an uncertain outcome
+        // needs a fresh transaction to check whether the old one detached.
+        if (!(error instanceof CommandError) && secretRef !== null)
+          await reconcileCredentials(c, sourceId, secretRef);
+        throw credentialUpdateFailure(error);
+      }
+      await destroy(c, sourceId, deleted.previousSecretRef);
       return c.body(null, 204);
     },
   );

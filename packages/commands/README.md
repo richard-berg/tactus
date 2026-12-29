@@ -465,6 +465,8 @@ The org-wide `admin:write` policy covers `import.ensure_profile`, `import.create
 
 When a credential save spans a secret store call, pass the source's connector, configuration and prior reference observed before the call as `expected` to `import.set_source_secret`. The command compares the locked source with that state before attaching a secret or queuing a check. A change of connector, ChoirGenius origin or prior reference returns `invalid_config` (422).
 
+The API passes the observed credential reference, including `null` for an unbound source, as `expectedSecretRef` to `import.delete_source`. A mismatch under the source lock returns `invalid_config` (422). This protects a concurrent save and identifies the secret to check if the API loses the commit acknowledgement.
+
 `import.ensure_profile` rejects preset changes with `run_active` from queueing through commit. Saving the same preset returns the current profile ID without a write or event.
 
 `import.update_source` rejects a change to the ChoirGenius site with `invalid_config` (422) when the source has a secret reference or any imported references. A trailing slash on `baseUrl` preserves the same origin. Admins can still edit the label and `historyFrom` while no run is active. Changing the configuration resets the connection status to `untested`.

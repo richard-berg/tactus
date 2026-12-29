@@ -50,13 +50,22 @@ async function requireIdle(tx: CommandTx, orgId: string) {
 }
 const target = (orgId: string, id: string) =>
   and(eq(source.orgId, orgId), eq(source.id, id));
-async function lockSource(tx: CommandTx, orgId: string, id: string) {
+async function lockSource(
+  tx: CommandTx,
+  orgId: string,
+  id: string,
+  expectedSecretRef?: string | null,
+) {
   const [row] = await tx
     .select()
     .from(source)
     .where(target(orgId, id))
     .for('update');
   if (!row) throw new CommandNotFound();
+  // Pin the preflight reference for cleanup after a lost COMMIT reply.
+  // A null expectation also protects a concurrent first credential save.
+  if (expectedSecretRef !== undefined && expectedSecretRef !== row.secretRef)
+    invalid();
   return row;
 }
 async function hasSourceRefs(tx: CommandTx, orgId: string, sourceId: string) {
@@ -237,15 +246,13 @@ export const setImportSourceSecretCommand = defineCommand({
   authorize: administerOrg,
   async handler(tx, ctx, { sourceId, secretRef, expected }) {
     const orgId = tenantOf(ctx);
-    const row = await lockSource(tx, orgId, sourceId);
+    const row = await lockSource(tx, orgId, sourceId, expected?.secretRef);
     // An unbound source can move while the API is writing its first secret.
-    // Also pin the predecessor so the API can reconcile a lost COMMIT reply.
     if (
       !sourceSecretMatches(sourceId, secretRef) ||
       secretRef === row.secretRef ||
       (expected &&
         (expected.connector !== row.connector ||
-          expected.secretRef !== row.secretRef ||
           (row.connector === 'choirgenius' &&
             !sameChoirGeniusSite(expected.config, row.config))))
     )
@@ -278,9 +285,11 @@ export const checkImportSourceCommand = defineCommand({
 export const deleteImportSourceCommand = defineCommand({
   type: 'import.delete_source',
   scope: 'org',
-  input: ImportSourceInput,
+  input: ImportSourceInput.extend({
+    expectedSecretRef: z.string().nullable().optional(),
+  }),
   authorize: administerOrg,
-  async handler(tx, ctx, { sourceId }) {
+  async handler(tx, ctx, { sourceId, expectedSecretRef }) {
     const orgId = tenantOf(ctx);
     const [existing] = await tx
       .select()
@@ -288,7 +297,7 @@ export const deleteImportSourceCommand = defineCommand({
       .where(target(orgId, sourceId));
     if (!existing) throw new CommandNotFound();
     await idleProfile(tx, orgId);
-    const row = await lockSource(tx, orgId, sourceId);
+    const row = await lockSource(tx, orgId, sourceId, expectedSecretRef);
     if (await hasSourceRefs(tx, orgId, sourceId))
       throw new CommandRejected('source_has_refs');
     await tx.delete(source).where(target(orgId, sourceId));

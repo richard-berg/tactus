@@ -35,7 +35,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { runOnce } from 'graphile-worker';
-import type { PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { afterEach, expect, expectTypeOf, test, vi } from 'vitest';
 import { importSourceBody, REQUEST_BUILDERS } from './cross-tenant/requests.ts';
 import { setup, setupWithDb, VALID_ID } from './fixtures/app.ts';
@@ -47,6 +47,7 @@ import {
   specOperations,
 } from './openapi.ts';
 import { ProblemSchema, problemTypeUri } from './problems.ts';
+import * as importReads from './routes/import-reads.ts';
 
 const profile = { preset: 'generic' };
 const initial = { mode: 'initial', autoCommit: false };
@@ -579,7 +580,68 @@ dbTest(
   },
 );
 
-for (const outcome of ['committed', 'rolled back', 'unverifiable']) {
+const commitOutcomes = ['committed', 'rolled back', 'unverifiable'] as const;
+
+// Drop the acknowledgement on the command's actual Postgres connection.
+function failNextCommit(
+  pool: Pool,
+  ref: string,
+  outcome: (typeof commitOutcomes)[number],
+  afterRollback?: () => Promise<unknown>,
+) {
+  const failure = new Error('Synthetic connection failure', {
+    cause: { ref, password },
+  });
+  pool.once('acquire', (client: PoolClient) => {
+    client.query = new Proxy(client.query.bind(client), {
+      apply(query, receiver: unknown, args: unknown[]): unknown {
+        if (args[0] !== 'commit') return Reflect.apply(query, receiver, args);
+        client.query = query;
+        if (outcome === 'rolled back') {
+          if (!afterRollback) return Promise.reject(failure);
+          return client.query('rollback').then(async () => {
+            await afterRollback();
+            throw failure;
+          });
+        }
+        return client.query('commit').then(() => {
+          if (outcome === 'unverifiable') {
+            pool.once('acquire', (next: PoolClient) => {
+              vi.spyOn(next, 'query').mockImplementationOnce(() => {
+                throw failure;
+              });
+            });
+          }
+          throw failure;
+        });
+      },
+    });
+  });
+}
+
+// Interleave a second request or a connection fault after the real tenant read.
+async function deleteAfterRead(
+  f: Awaited<ReturnType<typeof fixture>>,
+  id: string,
+  status: number,
+  hook: () => unknown,
+) {
+  const read = importReads.credentialTarget;
+  const spy = vi
+    .spyOn(importReads, 'credentialTarget')
+    .mockImplementationOnce(async (...args) => {
+      const observed = await read(...args);
+      await hook();
+      return observed;
+    });
+  try {
+    return await f.send('sources/' + id, 'DELETE', undefined, status);
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+for (const outcome of commitOutcomes) {
   dbTest(
     'a failed COMMIT acknowledgement preserves the current secret when ' +
       outcome,
@@ -588,30 +650,7 @@ for (const outcome of ['committed', 'rolled back', 'unverifiable']) {
       const id = await f.createSource();
       await f.save(id);
       f.afterNextPut((ref) => {
-        const failure = new Error('Synthetic connection failure', {
-          cause: { ref, password },
-        });
-        // Drop the acknowledgement on the command's actual Postgres connection.
-        f.pool.once('acquire', (client: PoolClient) => {
-          client.query = new Proxy(client.query.bind(client), {
-            apply(query, receiver: unknown, args: unknown[]): unknown {
-              if (args[0] !== 'commit')
-                return Reflect.apply(query, receiver, args);
-              client.query = query;
-              if (outcome === 'rolled back') return Promise.reject(failure);
-              return client.query('commit').then(() => {
-                if (outcome === 'unverifiable') {
-                  f.pool.once('acquire', (next: PoolClient) => {
-                    vi.spyOn(next, 'query').mockImplementationOnce(() => {
-                      throw failure;
-                    });
-                  });
-                }
-                throw failure;
-              });
-            },
-          });
-        });
+        failNextCommit(f.pool, ref, outcome);
       });
       await f.save(id, 500);
       const [original, replacement] = f.refs;
@@ -633,6 +672,96 @@ for (const outcome of ['committed', 'rolled back', 'unverifiable']) {
       } else {
         expect(f.secrets.size()).toBe(1);
       }
+    },
+  );
+  dbTest(
+    'source deletion reconciles a failed COMMIT acknowledgement when ' +
+      outcome,
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const id = await f.createSource();
+      await f.save(id);
+      const [original] = f.refs;
+      if (!original) throw new Error('Missing synthetic secret');
+      const destroy = vi.spyOn(f.secrets.writer, 'destroy');
+      await deleteAfterRead(f, id, 500, () => {
+        failNextCommit(f.pool, original, outcome);
+      });
+      const deleted = outcome !== 'rolled back';
+      expect(await f.attachedRef(id)).toBe(deleted ? undefined : original);
+      const events = await f.tenant(() =>
+        f.db.query(
+          "select id from domain_event where org_id=$1 and type='import.source_deleted'",
+          [ORG_A],
+        ),
+      );
+      expect(events.rows).toHaveLength(deleted ? 1 : 0);
+      if (outcome === 'committed') {
+        expect(destroy).toHaveBeenCalledExactlyOnceWith(original);
+        expect(f.secrets.size()).toBe(0);
+      } else {
+        expect(destroy).not.toHaveBeenCalled();
+        await expect(f.secrets.reader.get(original)).resolves.toBe(
+          JSON.stringify(credentials),
+        );
+      }
+      if (outcome === 'unverifiable')
+        expect(f.logs.records()).toContainEqual(
+          expect.objectContaining({
+            level: 'warn',
+            msg: 'import credential cleanup failed',
+          }),
+        );
+    },
+  );
+}
+
+dbTest(
+  'source deletion preserves a replacement saved between rollback and reconciliation',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const id = await f.createSource();
+    await f.save(id);
+    const original = f.refs[0];
+    if (!original) throw new Error('Missing synthetic secret');
+    const destroy = vi.spyOn(f.secrets.writer, 'destroy');
+    await deleteAfterRead(f, id, 500, () => {
+      failNextCommit(f.pool, original, 'rolled back', () => f.save(id));
+    });
+    const replacement = f.refs[1];
+    if (!replacement) throw new Error('Missing replacement');
+    expect(await f.attachedRef(id)).toBe(replacement);
+    expect(destroy).not.toHaveBeenCalledWith(replacement);
+    expect(f.secrets.size()).toBe(1);
+    await expect(f.secrets.reader.get(replacement)).resolves.toBe(
+      JSON.stringify(credentials),
+    );
+  },
+);
+
+for (const prior of ['unbound', 'bound']) {
+  dbTest(
+    'source deletion cannot remove a competing credential save when initially ' +
+      prior,
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const id = await f.createSource();
+      if (prior === 'bound') await f.save(id);
+      const destroy = vi.spyOn(f.secrets.writer, 'destroy');
+      expect(await deleteAfterRead(f, id, 422, () => f.save(id))).toMatchObject(
+        {
+          type: problemTypeUri('command-rejected'),
+          code: 'invalid_config',
+        },
+      );
+      const current = f.refs.at(-1);
+      if (!current) throw new Error('Missing synthetic secret');
+      expect(await f.attachedRef(id)).toBe(current);
+      expect(f.secrets.size()).toBe(1);
+      expect(destroy).toHaveBeenCalledTimes(prior === 'bound' ? 1 : 0);
+      await expect(f.secrets.reader.get(current)).resolves.toBe(
+        JSON.stringify(credentials),
+      );
     },
   );
 }
