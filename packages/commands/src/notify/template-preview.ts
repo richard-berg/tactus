@@ -2,6 +2,7 @@ import { timeContext, type Temporal, type TimeContext } from '@tactus/clock';
 import { getOrg, schema, type DbExecutor } from '@tactus/db';
 import {
   PreviewMessageTemplateInput,
+  TEMPLATE_KINDS,
   type OutboundMail,
   type RenderedPreview,
 } from '@tactus/domain';
@@ -43,16 +44,14 @@ function fieldInfo({ path, type, description }: MergeField) {
 
 /** Never expose source column metadata to editors. */
 export function listMergeFieldCatalogs() {
-  return Object.values(CATALOGS)
-    .sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0))
-    .map(({ kind, version, fields }) => ({
-      kind,
-      version,
-      fields: sortedFields(fields).map((field) => ({
-        ...fieldInfo(field),
-        ...(field.item && { item: sortedFields(field.item).map(fieldInfo) }),
-      })),
-    }));
+  return TEMPLATE_KINDS.toSorted().map((kind) => ({
+    kind,
+    version: CATALOGS[kind].version,
+    fields: sortedFields(CATALOGS[kind].fields).map((field) => ({
+      ...fieldInfo(field),
+      ...(field.item && { item: sortedFields(field.item).map(fieldInfo) }),
+    })),
+  }));
 }
 
 export async function getMessageTemplate(
