@@ -100,6 +100,7 @@ function labelsFor(raw: string) {
 }
 
 const normalize = (title: string) => title.trim().toLowerCase();
+const defaultNotesTitle = normalize(titles.notes);
 
 function status(v: Value | undefined) {
   if (v?.type !== 'status' || !v.label?.trim()) return;
@@ -150,10 +151,9 @@ export function readBoard(raw: Board, config: MondayConfig) {
     statusColumns: [],
     cycles: [],
   };
-  const notesTitle =
-    board.role === 'auditions'
-      ? normalize(config.columns.notes ?? titles.notes)
-      : undefined;
+  const notesTitle = normalize(config.columns.notes ?? titles.notes);
+  const reservedTitles = new Set<string>();
+  let notesColumn: string | undefined;
   const columns = new Map<string, string>();
   const ids = new Set<string>();
   for (const column of raw.columns) {
@@ -161,10 +161,20 @@ export function readBoard(raw: Board, config: MondayConfig) {
     if (ids.has(columnId)) throw new ImportError('unexpected_response');
     ids.add(columnId);
     const normalized = normalize(title);
+    // Every board contributes directory metadata. Older boards can still
+    // use the default notes title after a rename. Reserve both titles
+    // before indexing ordinary fields, status labels or concert cycles.
+    if (normalized === notesTitle || normalized === defaultNotesTitle) {
+      reservedTitles.add(normalized);
+      if (auditions && normalized === notesTitle) {
+        if (notesColumn !== undefined)
+          throw new ImportError('unexpected_response');
+        notesColumn = columnId;
+      }
+      continue;
+    }
     columns.set(normalized, columnId);
-    // A notes status contains sensitive labels in both its settings and its
-    // item values. Keep it out of the directory metadata and label lookup.
-    if (column.type !== 'status' || normalized === notesTitle) continue;
+    if (column.type !== 'status') continue;
     board.statusColumns.push({
       columnId,
       title,
@@ -177,7 +187,6 @@ export function readBoard(raw: Board, config: MondayConfig) {
     board.statusColumns.map((c) => [c.columnId, c.labels]),
   );
   const groups = new Map(raw.groups.map((g) => [g.id, g.title]));
-  const notesColumn = notesTitle ? columns.get(notesTitle) : undefined;
   function readItem(item: Item) {
     const values = new Map<string, Value>();
     for (const value of item.column_values) {
@@ -190,13 +199,11 @@ export function readBoard(raw: Board, config: MondayConfig) {
         labels.push({ ...observed, position: null, color: null });
       }
     }
-    function field(name: keyof typeof titles) {
-      const columnId = columns.get(
-        normalize(config.columns[name] ?? titles[name]),
-      );
-      // A title override may not turn audition notes into personal data.
-      if (notesColumn && columnId === notesColumn && name !== 'notes')
+    function field(name: Exclude<keyof typeof titles, 'notes'>) {
+      const title = normalize(config.columns[name] ?? titles[name]);
+      if (reservedTitles.has(title))
         throw new ImportError('unexpected_response');
+      const columnId = columns.get(title);
       return columnId ? values.get(columnId) : undefined;
     }
     const email = text(field('email'));
@@ -236,7 +243,7 @@ export function readBoard(raw: Board, config: MondayConfig) {
       auditionDate: text(field('auditionDate')),
       auditionTime: field('auditionDate')?.time,
       result: status(field('result')),
-      auditionNotes: text(field('notes')),
+      auditionNotes: notesColumn ? text(values.get(notesColumn)) : undefined,
     };
     // Omit blanks. SnapshotWriter rejects lossy JSON including undefined.
     for (const [key, value] of Object.entries(personal)) {
