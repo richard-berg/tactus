@@ -12,6 +12,9 @@ import {
   type RouterContext,
 } from './auth/session.ts';
 import { Schedule } from './routes/Schedule.tsx';
+import { RosterPage } from './routes/RosterPage.tsx';
+import { AttendancePage } from './routes/AttendancePage.tsx';
+import { rosters } from './rosters/messages.ts';
 import { ProductionPage } from './routes/ProductionPage.tsx';
 import { EventPage } from './routes/EventPage.tsx';
 import { schedule } from './schedule/messages.ts';
@@ -183,6 +186,21 @@ const productionRoute = createRoute({
   staticData: { title: schedule.production },
 });
 
+const rosterRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'productions/$productionId/roster',
+  beforeLoad: requireCapability('rosters:read'),
+  component: RosterPage,
+  staticData: { title: rosters.roster },
+});
+const attendanceRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'productions/$productionId/attendance',
+  beforeLoad: requireCapability('attendance:read'),
+  component: AttendancePage,
+  staticData: { title: rosters.attendance },
+});
+
 const eventRoute = createRoute({
   getParentRoute: () => pages,
   path: 'events/$eventId',
@@ -256,6 +274,8 @@ export const routeTree = rootRoute.addChildren([
         personRoute,
         scheduleRoute,
         productionRoute,
+        rosterRoute,
+        attendanceRoute,
         eventRoute,
         ...guardRoutes,
       ]),

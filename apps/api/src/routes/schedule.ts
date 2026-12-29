@@ -59,7 +59,7 @@ const ProductionSummary = productionRef
   })
   .openapi('ProductionSummary');
 
-const EventSummary = z
+export const EventSummary = z
   .object({
     id: field(z.uuid(), event.id),
     productionId: field(z.uuid().nullable(), event.productionId),
@@ -285,6 +285,20 @@ function summary(row: Awaited<ReturnType<typeof events>>[number]) {
   };
 }
 
+export async function productionEvents(
+  db: DbExecutor,
+  orgId: string,
+  productionId: string,
+  limit?: number,
+) {
+  const query = events(db, orgId, eq(event.productionId, productionId)).orderBy(
+    event.startsAt,
+    event.id,
+  );
+  const rows = await (limit === undefined ? query : query.limit(limit));
+  return rows.map(summary);
+}
+
 export function registerSchedule(app: OpenAPIHono<AppEnv>) {
   app.openapi(listSeasons, async (c) => {
     const { org, clock } = requireOrg(c);
@@ -353,15 +367,11 @@ export function registerSchedule(app: OpenAPIHono<AppEnv>) {
         1,
       );
       if (!found) throw new CommandNotFound();
-      const rows = await events(
-        db,
-        org.id,
-        eq(event.productionId, productionId),
-      ).orderBy(event.startsAt, event.id);
+      const rows = await productionEvents(db, org.id, productionId);
       return {
         ...found,
         asOf: clock.now().toString(),
-        events: rows.map(summary),
+        events: rows,
       };
     });
     return c.json(ProductionDetail.parse(result), 200);

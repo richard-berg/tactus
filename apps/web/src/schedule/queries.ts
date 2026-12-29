@@ -159,3 +159,43 @@ export function eventQuery(api: ApiClient, orgId: string, eventId: string) {
     },
   });
 }
+
+export function attendanceQuery(
+  api: ApiClient,
+  orgId: string,
+  productionId: string,
+) {
+  return queryOptions({
+    ...options,
+    queryKey: orgQueryKey(orgId, 'attendance', productionId),
+    queryFn: async ({ signal }) => {
+      if (!z.uuid().safeParse(productionId).success) return null;
+      const { data, response } = await api.GET(
+        '/api/v1/orgs/{orgId}/productions/{productionId}/attendance',
+        { params: { path: { orgId, productionId } }, signal },
+      );
+      if (response.status === 404) return null;
+      return data ?? failed(response.status);
+    },
+  });
+}
+
+export function rosterQuery(
+  api: ApiClient,
+  orgId: string,
+  productionId: string,
+) {
+  return queryOptions({
+    ...options,
+    queryKey: orgQueryKey(orgId, 'roster', productionId),
+    queryFn: async ({ signal }) => {
+      if (!z.uuid().safeParse(productionId).success) return null;
+      const { data, response } = await api.GET(
+        '/api/v1/orgs/{orgId}/productions/{productionId}/roster',
+        { params: { path: { orgId, productionId } }, signal },
+      );
+      if (response.status === 404) return null;
+      return data ?? failed(response.status);
+    },
+  });
+}

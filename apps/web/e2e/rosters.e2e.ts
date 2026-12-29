@@ -1,0 +1,193 @@
+import type { Page } from '@playwright/test';
+import {
+  appUrl,
+  expect,
+  expectAccessible,
+  expectNoHorizontalScroll,
+  expectNoUnlocalizedText,
+  pseudoUrl,
+  screenshot,
+  test,
+} from './fixtures.ts';
+import { signIn } from './signin.ts';
+
+const concert = '2026-27 Concert 1';
+async function production(page: Page) {
+  await signIn(page);
+  await page.goto(appUrl('/o/synthetic-chorale/schedule'));
+  await page
+    .getByRole('combobox', { name: 'Season' })
+    .selectOption({ label: '2026-27' });
+  await page.getByRole('link', { name: new RegExp(concert) }).click();
+  await expect(page.locator('h1')).toHaveText(concert);
+}
+
+async function historic(page: Page) {
+  await page.getByRole('button', { name: 'As of…', exact: true }).click();
+  await page.locator('input[type=date]').fill('2026-10-31');
+  await page.locator('input[type=time]').fill('10:00');
+  await page.getByRole('button', { name: 'View', exact: true }).click();
+  await expect(page.getByText(/Read-only/).first()).toBeVisible();
+}
+
+test('roster uses effective parts, organization states and date disclosures', async ({
+  page,
+}) => {
+  await production(page);
+  await historic(page);
+  await page.getByRole('link', { name: 'Roster', exact: true }).click();
+  await expect(page.locator('h1')).toHaveText(concert + ' roster');
+  const main = page.locator('main');
+  await expect(main).toContainText('10 on the roster · 1 candidate · 1 off');
+  const soprano = main.locator('section').filter({
+    has: page.getByRole('heading', { name: 'Soprano', exact: true }),
+  });
+  await expect(soprano.locator('h3')).toHaveText(['Soprano 1', 'Soprano 2']);
+  const member = main.locator('li').filter({ hasText: 'Judy Cónley' });
+  await expect(member).toContainText('Yes');
+  await expect(main).toContainText('(section changed for this production)');
+  const off = main.getByText('Off the roster (1)');
+  await expect(off).toBeVisible();
+  await expect(main.getByText('George Boyer')).toBeHidden();
+  await expectNoHorizontalScroll(page);
+  await expectAccessible(page, 'roster');
+  await member.getByText('Different on 1 date').click();
+  await expect(member).toContainText('Jan 25, 2027');
+  await off.click();
+  await expect(main.getByText('George Boyer')).toBeVisible();
+  await page.emulateMedia({ forcedColors: 'active' });
+  await expect(member.getByText('Yes')).toBeVisible();
+  await page.goto(pseudoUrl(new URL(page.url()).pathname));
+  await expect(main.locator('summary').first()).toBeVisible();
+  await expectNoUnlocalizedText(page);
+  await expectNoHorizontalScroll(page);
+});
+
+test('attendance has accessible scoped headers, a keyboard scroll region, and historical cells', async ({
+  page,
+}) => {
+  await production(page);
+  await page.getByRole('link', { name: 'Attendance', exact: true }).click();
+  await expect(page.locator('h1')).toHaveText(concert + ' attendance');
+  const region = page.getByRole('region', { name: 'Attendance' });
+  const table = region.getByRole('table');
+  await expect(table.locator('caption')).toContainText(concert + ' as of');
+  await expect(table.locator('thead th[scope=col]')).toHaveCount(8);
+  await expect(table.locator('tbody th[scope=row]')).toHaveCount(12);
+  await expect(table.locator('th[scope=colgroup]').first()).toHaveAttribute(
+    'colspan',
+    '8',
+  );
+  await expect(table.locator('th:not([scope])')).toHaveCount(0);
+  await expect(
+    table
+      .locator('thead th')
+      .filter({ hasText: 'Cancelled' })
+      .locator('.line-through'),
+  ).toHaveCSS('text-decoration-line', 'line-through');
+  await expect(
+    table.getByRole('cell', { name: /No attendance: cancelled/ }).first(),
+  ).toHaveText('—');
+  const grant = table.getByRole('cell', {
+    name: /Grant Dejesus, Nov 1 Rehearsal:/,
+  });
+  await expect(grant).toMatchAriaSnapshot(
+    `- 'cell "Grant Dejesus, Nov 1 Rehearsal: Present, RSVP yes"'`,
+  );
+  await expect(grant.locator('abbr [aria-hidden]')).toHaveText('Pre');
+  await expect(grant.getByText('Y', { exact: true })).toBeVisible();
+  await expect(
+    table.getByRole('cell', { name: /Judy Cónley, Nov 1 Rehearsal:/ }),
+  ).toContainText('(leave)');
+  await expect(
+    table.getByRole('cell', { name: /Judy Cónley, Jan 25 Rehearsal:/ }),
+  ).toHaveClass(/text-muted/);
+  await expect(table.getByText('Unmarked').first()).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await expectAccessible(page, 'attendance');
+  await page.locator('h1').focus();
+  await page.keyboard.press('Tab');
+  await expect(region).toBeFocused();
+  const left = await table
+    .locator('th[scope=row]')
+    .first()
+    .evaluate((e) => e.getBoundingClientRect().left);
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowDown');
+  }
+  await expect
+    .poll(() => region.evaluate((e) => Math.min(e.scrollLeft, e.scrollTop)))
+    .toBeGreaterThan(80);
+  expect(
+    await table
+      .locator('th[scope=row]')
+      .first()
+      .evaluate((e) => e.getBoundingClientRect().left),
+  ).toBeCloseTo(left, 0);
+  expect(
+    await region.evaluate(
+      (e) => e.querySelector('thead th')?.getBoundingClientRect().top,
+    ),
+  ).toBeCloseTo(
+    await region.evaluate((e) => e.getBoundingClientRect().top + 1),
+    0,
+  );
+  // Align the first non-cancelled date with the sticky name column
+  // for a reproducible screenshot after the keyboard assertions.
+  await region.evaluate((e) => {
+    const columns = e.querySelectorAll('thead th');
+    const first = e.querySelector('th[scope=row]');
+    const width = columns[1]?.getBoundingClientRect().width;
+    if (first && width)
+      e.scrollTo({
+        left: width,
+        top:
+          e.scrollTop +
+          first.getBoundingClientRect().top -
+          e.getBoundingClientRect().top -
+          (columns[0]?.getBoundingClientRect().height ?? 0) -
+          1,
+      });
+  });
+  await screenshot(page, 'attendance-scrolled');
+  await page.emulateMedia({ forcedColors: 'active' });
+  await expect(grant.getByText('Y', { exact: true })).toBeVisible();
+  await expect(grant.locator('abbr')).toBeVisible();
+  await expect(table.getByText('Unmarked').first()).toBeVisible();
+  await page.emulateMedia({ forcedColors: 'none' });
+  const response = page.waitForResponse(
+    (r) =>
+      r.url().endsWith('/attendance') &&
+      r.request().headers()['tactus-as-of'] === '2026-10-31T14:00:00Z',
+  );
+  await historic(page);
+  // Leave was approved at 12:34 UTC. The read contract includes it at 14:00,
+  // but the upcoming event still shows only intent, including to assistive technology.
+  const snapshot: unknown = await (await response).json();
+  expect(snapshot).toMatchObject({
+    rows: expect.arrayContaining([
+      expect.objectContaining({
+        displayName: 'Judy Cónley',
+        cells: expect.arrayContaining([
+          expect.objectContaining({ attendanceSource: 'leave', rsvp: 'no' }),
+        ]),
+      }),
+    ]),
+  });
+  await expect(
+    table.getByRole('cell', { name: /Judy Cónley, Nov 1 Rehearsal:/ }),
+  ).toHaveAccessibleName('Judy Cónley, Nov 1 Rehearsal: RSVP no');
+  await expect(grant).toHaveAccessibleName(
+    'Grant Dejesus, Nov 1 Rehearsal: RSVP yes',
+  );
+  await expect(table.getByText('Unmarked')).toHaveCount(0);
+  await expect(table.locator('abbr')).toHaveCount(0);
+  await expect(
+    page.getByText('Upcoming events show RSVPs only.'),
+  ).toBeVisible();
+  await page.goto(pseudoUrl(new URL(page.url()).pathname));
+  await expect(page.locator('table')).toBeVisible();
+  await expectNoUnlocalizedText(page);
+  await expectNoHorizontalScroll(page);
+});

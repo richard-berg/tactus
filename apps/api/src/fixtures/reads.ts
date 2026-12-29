@@ -7,9 +7,11 @@ import { vi } from 'vitest';
 import { setupWithDb, VALID_ID } from './app.ts';
 import { orgRequest } from './org.ts';
 
-export async function setupReads(freshDb: FreshDb) {
+export async function setupReads(
+  freshDb: FreshDb,
+  plan = generateOrg({ seed: 'a', orgId: ORG_A }),
+) {
   const { app, pool, clock } = setupWithDb(freshDb);
-  const plan = generateOrg({ seed: 'a', orgId: ORG_A });
   const earlier = plan.rows.sectionAssignment.find(
     (a) => a.orgPersonId === plan.handles.member && a.validDuring.to,
   );

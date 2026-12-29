@@ -40,9 +40,10 @@ export function personQuery(
   orgId: string,
   orgPersonId: string,
   admin: boolean,
+  roster = false,
 ) {
   return queryOptions({
-    queryKey: orgQueryKey(orgId, 'person', orgPersonId, admin),
+    queryKey: orgQueryKey(orgId, 'person', orgPersonId, admin, roster),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(orgPersonId).success) return null;
       const { data, response } = await api.GET(

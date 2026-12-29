@@ -307,6 +307,102 @@
     "defaultMessage": "Some of what you entered isn’t valid.",
     "description": "API problem: input failed validation."
   },
+  "rosters.attendance": {
+    "defaultMessage": "Attendance",
+    "description": "Production attendance link and scroll region."
+  },
+  "rosters.attendance-title": {
+    "defaultMessage": "{production} attendance",
+    "description": "Heading of a production attendance grid."
+  },
+  "rosters.cancelled": {
+    "defaultMessage": "No attendance: cancelled",
+    "description": "Cancelled event cell."
+  },
+  "rosters.caption": {
+    "defaultMessage": "{production} as of {date}",
+    "description": "Caption with observation date in the organization time zone."
+  },
+  "rosters.cell": {
+    "defaultMessage": "{name}, {event}: {details}",
+    "description": "Accessible grid cell name with row and event headers."
+  },
+  "rosters.changed": {
+    "defaultMessage": "(section changed for this production)",
+    "description": "Section override on this production."
+  },
+  "rosters.dash": {
+    "defaultMessage": "—",
+    "description": "Visible dash replacing attendance for a cancellation."
+  },
+  "rosters.date": {
+    "defaultMessage": "{date} · {event}",
+    "description": "Date and event name in a list of overrides."
+  },
+  "rosters.dates-only": {
+    "defaultMessage": "Individual dates only",
+    "description": "Person with overrides and no production entry."
+  },
+  "rosters.different": {
+    "defaultMessage": "Different on {count, plural, one {# date} other {# dates}}",
+    "description": "Event override disclosure."
+  },
+  "rosters.leave": {
+    "defaultMessage": "(leave)",
+    "description": "Mark recorded for approved leave."
+  },
+  "rosters.legend": {
+    "defaultMessage": "Legend",
+    "description": "Key to attendance values and RSVP markers."
+  },
+  "rosters.marker": {
+    "defaultMessage": "{value, select, yes {Y} no {N} maybe {?} partial {P} virtual {V} other {}}",
+    "description": "Abbreviated RSVP values in grid and legend."
+  },
+  "rosters.muted": {
+    "defaultMessage": "Not on the roster for this date",
+    "description": "Off-roster cell."
+  },
+  "rosters.none": {
+    "defaultMessage": "No productions.",
+    "description": "Empty roster membership list on a profile."
+  },
+  "rosters.off": {
+    "defaultMessage": "Off the roster ({count, number})",
+    "description": "Collapsed list of people off the roster."
+  },
+  "rosters.person": {
+    "defaultMessage": "Name",
+    "description": "Grid first column."
+  },
+  "rosters.roster": {
+    "defaultMessage": "Roster",
+    "description": "Production roster link."
+  },
+  "rosters.roster-title": {
+    "defaultMessage": "{production} roster",
+    "description": "Heading of a production roster."
+  },
+  "rosters.rsvp": {
+    "defaultMessage": "RSVP {value, select, yes {yes} no {no} maybe {maybe} partial {partial} virtual {virtual} other {}}",
+    "description": "Full RSVP value."
+  },
+  "rosters.summary": {
+    "defaultMessage": "{on, number} on the roster · {candidates, plural, one {# candidate} other {# candidates}} · {off, number} off",
+    "description": "Roster counts by category."
+  },
+  "rosters.unassigned": {
+    "defaultMessage": "No section",
+    "description": "People without an effective section."
+  },
+  "rosters.unmarked": {
+    "defaultMessage": "Unmarked",
+    "description": "Expected but not marked after an event ended."
+  },
+  "rosters.upcoming": {
+    "defaultMessage": "Upcoming events show RSVPs only.",
+    "description": "Note during a production."
+  },
   "schedule.all-day": {
     "defaultMessage": "All day",
     "description": "Event without an hourly schedule."

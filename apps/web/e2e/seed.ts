@@ -1,6 +1,11 @@
 import { FixedClock, timeContext } from '@tactus/clock';
 import {
   createEventCommand,
+  requestLeaveCommand,
+  approveLeaveCommand,
+  setRosterEventOverrideCommand,
+  recordRsvpCommand,
+  recordAttendanceCommand,
   grantRoleCommand,
   runCommand,
   updateEventCommand,
@@ -232,6 +237,50 @@ async function seedChorale(migratorUrl: string, appUrl: string) {
         callAt: '2026-11-01T05:00:00Z',
       },
     });
+    // A known pair of answers and marks on the extra rehearsal, plus
+    // per-event casting on the upcoming date. Tiny itself varies by seed.
+    const singer = org.rows.orgPerson.find((p) => p.familyName === 'Dejesus');
+    const present = org.rows.attendanceValueDef.find(
+      (v) => v.name === 'Present',
+    );
+    if (!singer || !present) throw new Error('Missing attendance fixtures');
+    await runCommand(pool, context, setRosterEventOverrideCommand, {
+      orgPersonId: org.handles.member,
+      eventId: rehearsal.id,
+      category: 'off_roster',
+    });
+    await runCommand(pool, context, recordRsvpCommand, {
+      orgPersonId: singer.id,
+      eventId,
+      value: 'yes',
+      source: 'admin',
+    });
+    await runCommand(pool, context, recordRsvpCommand, {
+      orgPersonId: org.handles.member,
+      eventId,
+      value: 'no',
+      source: 'admin',
+    });
+    const { leaveId } = await runCommand(pool, context, requestLeaveCommand, {
+      orgPersonId: org.handles.member,
+      startsOn: '2026-11-01',
+      endsOn: '2026-11-01',
+    });
+    await runCommand(pool, context, approveLeaveCommand, { leaveId });
+    await runCommand(
+      pool,
+      {
+        ...context,
+        ...timeContext(new FixedClock(SYNTHETIC_NOW.add({ hours: 24 })), null),
+      },
+      recordAttendanceCommand,
+      {
+        orgPersonId: singer.id,
+        eventId,
+        attendanceValueDefId: present.id,
+        source: 'admin',
+      },
+    );
     await runCommand(pool, context, createEventCommand, {
       eventTypeId: standalone.eventTypeId,
       title: 'Choir weekend',

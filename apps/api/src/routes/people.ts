@@ -6,6 +6,7 @@ import {
   directoryListing,
 } from '@tactus/commands';
 import {
+  rosterEntriesAt,
   activeAt,
   encodeInstant,
   schema,
@@ -13,7 +14,7 @@ import {
   type DbExecutor,
   type InstantRange,
 } from '@tactus/db';
-import { displayName, PostalAddress } from '@tactus/domain';
+import { displayName, PostalAddress, ROSTER_CATEGORIES } from '@tactus/domain';
 import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { field } from '../fields.ts';
@@ -30,6 +31,9 @@ const {
   sectionAssignment: assignment,
   groupMembership,
   personGroup,
+  production,
+  rosterEntry,
+  rosterStateDef,
   positionHolder,
   position,
 } = schema;
@@ -109,6 +113,19 @@ export const PersonDetail = z
         birthday: field(z.iso.date().nullable(), person.birthday),
       })
       .nullable(),
+    productions: z
+      .array(
+        z.object({
+          productionId: field(z.uuid(), production.id),
+          name: field(z.string(), production.name),
+          stateDefId: field(z.uuid().nullable(), rosterEntry.rosterStateDefId),
+          category: field(
+            z.enum(ROSTER_CATEGORIES).nullable(),
+            rosterStateDef.category,
+          ),
+        }),
+      )
+      .describe('Active production entries. Empty without rosters:read.'),
     sectionHistory: z.array(
       z.object({ section: SectionRef, ...range(assignment.validDuring) }),
     ),
@@ -274,6 +291,7 @@ async function detail(
   at: Temporal.Instant,
   admin: boolean,
   canRead: boolean,
+  canReadRosters: boolean,
 ) {
   const where = and(
     eq(person.orgId, orgId),
@@ -305,6 +323,22 @@ async function detail(
         })
         .from(person)
         .where(where)
+    : [];
+  const productions = canReadRosters
+    ? await db
+        .select({
+          productionId: production.id,
+          name: production.name,
+          stateDefId: sql<string>`active.roster_state_def_id`,
+          category: sql<string>`active.category`,
+        })
+        .from(production)
+        .innerJoin(
+          sql`${rosterEntriesAt(at, sql`${orgId}::uuid`)} active`,
+          sql`active.production_id = ${production.id} and active.org_person_id = ${id}`,
+        )
+        .where(eq(production.orgId, orgId))
+        .orderBy(production.name, production.id)
     : [];
   const catalog = await sections(db, orgId);
   const history = await db
@@ -384,6 +418,7 @@ async function detail(
       ? { ...contact, birthday: contact.birthday?.toString() ?? null }
       : null,
     sections: catalog.rows.filter((ref) => assigned.has(ref.sectionId)),
+    productions,
     sectionHistory: history.map((h) => ({
       section: catalog.get(h.sectionId),
       ...visibleRange(h.validDuring, at),
@@ -407,13 +442,20 @@ export function registerPeople(app: OpenAPIHono<AppEnv>) {
     const { orgPersonId } = c.req.valid('param');
     // A group-scoped grant covers the directory and the individual profiles
     // of current members of that group (invariant 52).
-    const canRead = await permissions.can('people:read', {
-      kind: 'person',
-      orgPersonId,
-    });
+    const target = { kind: 'person', orgPersonId } as const;
+    const canRead = await permissions.can('people:read', target);
     const admin = await permissions.can('admin:read');
+    const canReadRosters = await permissions.can('rosters:read', target);
     const result = await orgRead(c, 'people:read', (db) =>
-      detail(db, org.id, orgPersonId, clock.now(), admin, canRead),
+      detail(
+        db,
+        org.id,
+        orgPersonId,
+        clock.now(),
+        admin,
+        canRead,
+        canReadRosters,
+      ),
     );
     return c.json(PersonDetail.parse(result), 200);
   });

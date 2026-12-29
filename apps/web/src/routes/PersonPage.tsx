@@ -11,6 +11,8 @@ import { useCan, useOrg } from '../org/index.ts';
 import { people } from '../people/messages.ts';
 import { Avatar, Chip, Summary } from '../people/ProfileSummary.tsx';
 import { personQuery, type Profile } from '../people/queries.ts';
+import { schedule } from '../schedule/messages.ts';
+import { rosters } from '../rosters/messages.ts';
 import { PageHeading } from '../shell/PageHeading.tsx';
 import { PageError } from '../shell/Shell.tsx';
 import { NotFoundPage } from './NotFoundPage.tsx';
@@ -190,8 +192,9 @@ export function PersonPage() {
   });
   const org = useOrg();
   const admin = useCan('admin:read');
+  const roster = useCan('rosters:read');
   const { data, error } = useQuery(
-    personQuery(useApi(), org.id, orgPersonId, admin),
+    personQuery(useApi(), org.id, orgPersonId, admin, roster),
   );
   if (error) return <PageError error={error} />;
   if (data === null) return <NotFoundPage />;
@@ -239,6 +242,27 @@ export function PersonPage() {
         <Panel title={people.history}>
           <History items={data.sectionHistory} />
         </Panel>
+        {roster && (
+          <Panel title={schedule.productions}>
+            {data.productions.length ? (
+              <ul>
+                {data.productions.map(({ productionId, name }) => (
+                  <li key={productionId}>
+                    <Link
+                      to="/o/$orgSlug/productions/$productionId"
+                      params={{ orgSlug: org.slug, productionId }}
+                      className="inline-flex min-h-(--tactus-min-target) items-center text-accent underline underline-offset-4"
+                    >
+                      <bdi data-i18n-exempt>{name}</bdi>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <FormattedMessage {...rosters.noProductions} />
+            )}
+          </Panel>
+        )}
         <Panel title={people.groups}>
           <Memberships items={data.groups} empty={people.noGroups} />
         </Panel>

@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { FormattedMessage, useIntl, type MessageDescriptor } from 'react-intl';
 import { useApi } from '../app/context.ts';
-import { useOrg } from '../org/index.ts';
+import { rosters } from '../rosters/messages.ts';
+import { useCan, useOrg } from '../org/index.ts';
 import { EventList, Loading, State } from '../schedule/Events.tsx';
 import { schedule } from '../schedule/messages.ts';
 import { eventMonths } from '../schedule/months.ts';
@@ -58,6 +59,8 @@ export function ProductionPage() {
   });
   const org = useOrg();
   const api = useApi();
+  const roster = useCan('rosters:read');
+  const attendance = useCan('attendance:read');
   const { data, error } = useQuery(productionQuery(api, org.id, productionId));
   const seasons = useQuery(seasonsQuery(api, org.id));
   if (error || seasons.error)
@@ -87,6 +90,24 @@ export function ProductionPage() {
           <FormattedMessage {...schedule.season} />
           <bdi data-i18n-exempt>{season?.name}</bdi>
         </Link>
+        {roster && (
+          <Link
+            className="inline-flex min-h-(--tactus-min-target) items-center font-medium text-accent underline underline-offset-4"
+            to="/o/$orgSlug/productions/$productionId/roster"
+            params={{ orgSlug: org.slug, productionId }}
+          >
+            <FormattedMessage {...rosters.roster} />
+          </Link>
+        )}
+        {attendance && (
+          <Link
+            className="inline-flex min-h-(--tactus-min-target) items-center font-medium text-accent underline underline-offset-4"
+            to="/o/$orgSlug/productions/$productionId/attendance"
+            params={{ orgSlug: org.slug, productionId }}
+          >
+            <FormattedMessage {...rosters.attendance} />
+          </Link>
+        )}
       </div>
       <Months
         heading={schedule.upcoming}
