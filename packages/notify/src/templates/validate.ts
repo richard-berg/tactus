@@ -34,7 +34,7 @@ interface Shape {
   item?: Shape;
   // Strict record lookups either succeed with a record or fail before
   // default runs. In contrast, first/last can return a missing item.
-  presence?: 'present' | 'empty' | 'false' | 'maybe';
+  presence?: 'present' | 'empty' | 'nil' | 'false' | 'maybe';
   mixedRecord?: boolean;
 }
 
@@ -105,6 +105,7 @@ function defaultShape(
   switch (presence(value)) {
     case 'present':
       return value;
+    case 'nil':
     case 'empty':
       return fallback;
     case 'false':
@@ -166,15 +167,13 @@ export function parsePart(
     if (TypeGuards.isQuotedToken(token))
       return { presence: evalQuotedToken(token) ? 'present' : 'empty' };
     if (TypeGuards.isNumberToken(token)) return { presence: 'present' };
-    if (TypeGuards.isLiteralToken(token))
+    if (TypeGuards.isLiteralToken(token)) {
+      if (token.content === true) return { presence: 'present' };
+      if (token.content === false) return { presence: 'false' };
       return {
-        presence:
-          token.content === true
-            ? 'present'
-            : token.content === false
-              ? 'false'
-              : 'empty',
+        presence: ['nil', 'null'].includes(token.literal) ? 'nil' : 'empty',
       };
+    }
     if (!TypeGuards.isPropertyAccessToken(token)) return {};
     const path = token.literalPath;
     if (
@@ -249,13 +248,26 @@ export function parsePart(
             result = { ...result, presence: 'maybe' };
         } else if (key || filter.name !== 'sort') {
           issue('dynamic_access', value.initial.postfix[0]);
-        } else if (result.properties) {
-          // Sorting one record wraps it in an array.
-          result = { item: result, presence: presence(result) };
+        } else if (!result.item && !result.mixedRecord) {
+          // sort wraps any non-list value except nil, even false or ''.
+          const state = presence(result);
+          result = {
+            item: result,
+            presence:
+              state === 'nil'
+                ? 'empty'
+                : state === 'maybe'
+                  ? 'maybe'
+                  : 'present',
+          };
         }
       } else if (filter.name === 'first' || filter.name === 'last') {
-        if (result.properties || presence(result) === 'empty') {
-          result = { presence: 'empty' };
+        if (
+          result.properties ||
+          presence(result) === 'empty' ||
+          presence(result) === 'nil'
+        ) {
+          result = { presence: result.item ? 'nil' : 'empty' };
         } else if (result.item) {
           result =
             presence(result) === 'present'
@@ -267,7 +279,7 @@ export function parsePart(
       } else if (filter.name === 'default') {
         result = defaultShape(
           result,
-          firstArg ?? { presence: 'empty' },
+          firstArg ?? { presence: 'nil' },
           allowFalse,
         );
       } else if (filter.name !== 'raw') {

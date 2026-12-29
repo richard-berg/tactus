@@ -691,6 +691,9 @@ test('default handles empty, nonempty and ambiguous scalar and list inputs', asy
     "'' | split:' '",
     "'' | split:' ' | first",
     'recipient | last',
+    'nil | sort',
+    "'' | sort | first",
+    'false | sort | last',
   ]) {
     const t = compile(
       '{% assign e = ' +
@@ -743,6 +746,8 @@ test('default on lists checks shared fields through indexing, loops and filters'
     ).toBe([expected, expected, expected].join(' '));
   for (const body of [
     alternatives + '{{ events[0].url }}',
+    "{% assign e = '' | sort | default: production.first_event %}{{ e.title }}",
+    '{% assign e = false | sort | default: production.first_event %}{{ e.title }}',
     "{{ nil | default:option:recipient | last | append:'!' }}",
     alternatives + "{{ events | map:'url' | first }}",
     "{% assign summaries = production.first_event | sort %}{% assign events = summaries | where:'title','Missing' | default:production.events %}{{ events[0].url }}",
