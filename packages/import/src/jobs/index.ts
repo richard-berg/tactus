@@ -352,24 +352,39 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
         );
         if (task === 'cleanup') throw safe;
         await onFailure(job, async (recovery) => {
-          const current = await load(recovery);
-          // A blocked initial transition must be retried from queued.
-          if (task === 'fetch' && current?.status === 'queued') throw safe;
-          if (current?.status !== expected) return;
+          const recover = async () => {
+            const current = await load(recovery);
+            const queued = task === 'fetch' && current?.status === 'queued';
+            if (!queued && current?.status !== expected) return;
+            if (
+              job.attempt < job.maxAttempts &&
+              (queued || task !== 'fetch' || safe.retryable)
+            )
+              return 'retry';
+
+            // A checkout can fail before the first transition. On the last
+            // attempt, take the legal path through fetching to release the run.
+            if (queued)
+              await recovery.run(setImportRunStatusCommand, {
+                runId,
+                to: 'fetching',
+              });
+            await recovery.run(setImportRunStatusCommand, {
+              runId,
+              to: 'failed',
+              errorCode: safe.code,
+            });
+            return 'failed';
+          };
+          // Retry recovery once inside its original deadline. Reload first
+          // in case a write committed or an admin cancelled in the meantime.
+          const result = await recover().catch(recover);
+          if (!result) return;
           logger.warn(
             { task: job.task, runId, code: safe.code, attempt: job.attempt },
             'import job failed',
           );
-          if (
-            (task !== 'fetch' || safe.retryable) &&
-            job.attempt < job.maxAttempts
-          )
-            throw safe;
-          await recovery.run(setImportRunStatusCommand, {
-            runId,
-            to: 'failed',
-            errorCode: safe.code,
-          });
+          if (result === 'retry') throw safe;
         });
       } finally {
         clearInterval(poll);

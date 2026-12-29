@@ -133,9 +133,11 @@ async function fixture(
   const http = vi.fn(() => ({
     fetch: () => Promise.reject(new Error('No network in synthetic imports')),
   }));
+  // Keep job checkout faults isolated from admin commands and Graphile itself.
+  const jobPool = { connect: () => pool.connect() };
   const handlers = createImportWorker({
     ...registration,
-    pool,
+    pool: jobPool,
     clock,
     logger,
     objects,
@@ -180,6 +182,14 @@ async function fixture(
     }
     throw new Error('Import queue failed to drain');
   };
+  const lastAttempt = async (task: 'import.fetch' | 'import.commit') => {
+    const result = await migrator.query(
+      `update graphile_worker._private_jobs j set attempts=j.max_attempts-1
+       from graphile_worker.jobs v where v.id=j.id and v.task_identifier=$1`,
+      [task],
+    );
+    expect(result.rowCount).toBe(1);
+  };
   const query = async (sql: string) =>
     asTenant(
       migrator,
@@ -212,6 +222,8 @@ async function fixture(
   }
   return {
     migrator,
+    jobPool,
+    lastAttempt,
     ctx,
     connector,
     handlers,
@@ -969,6 +981,179 @@ dbTest(
       status: 'cancelled',
     });
     expect(f.objects.keys()).toEqual([]);
+  },
+);
+
+dbTest(
+  'a stale commit job cannot write during mapping even when all items have decisions',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    await f.ready();
+    const run = await f.start();
+    await f.drain();
+    const reviewItemId = (await f.row('import_review_item'))?.id;
+    await f.execute(commands.recordImportDecisionsCommand, {
+      ...run,
+      decisions: [{ reviewItemId, value: true }],
+    });
+    expect(await f.row('import_run')).toMatchObject({ status: 'mapping' });
+    // Dispatch a stale commit ahead of the legitimate remap on the same queue.
+    const worker = await freshDb.worker();
+    await worker.query(
+      'select graphile_worker.add_job($1, $2::json, queue_name => $3, priority => -1::int2)',
+      [
+        'import.commit',
+        JSON.stringify({
+          orgId: ORG_A,
+          requestId: uuidv7(clock),
+          actor: f.ctx.actor,
+          payload: run,
+        }),
+        'import.run.' + ORG_A,
+      ],
+    );
+    await f.drain();
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'awaiting_review',
+    });
+    expect(await f.query('select id from external_ref')).toEqual([]);
+    expect(
+      await f.query(
+        "select id from domain_event where actor_purpose in ('job.import.commit','import.commit')",
+      ),
+    ).toEqual([]);
+    expect(
+      await f.query(
+        "select id from graphile_worker.jobs where task_identifier='import.commit'",
+      ),
+    ).toEqual([]);
+  },
+);
+
+dbTest(
+  'a failed first checkout retries from queued until the last fetch attempt',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    await f.ready();
+    await f.drain();
+    const { runId } = await f.start();
+    const checkout = vi.spyOn(f.jobPool, 'connect');
+    checkout.mockRejectedValueOnce(new Error('Checkout unavailable'));
+    await f.drain();
+    expect(await f.row('import_run')).toMatchObject({ status: 'queued' });
+    expect(
+      await f.query(
+        "select attempts from graphile_worker.jobs where task_identifier='import.fetch'",
+      ),
+    ).toEqual([{ attempts: 1 }]);
+
+    await f.lastAttempt('import.fetch');
+    checkout.mockRejectedValueOnce(new Error('Checkout unavailable'));
+    await f.drain();
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'failed',
+      error_code: 'internal',
+    });
+    expect((await f.row('import_run'))?.finished_at).toBeTruthy();
+    expect(
+      await f.query(
+        "select payload from domain_event where type='import.run_status_changed' order by xact_id,seq",
+      ),
+    ).toEqual([
+      { payload: { runId, from: 'queued', to: 'fetching' } },
+      {
+        payload: {
+          runId,
+          from: 'fetching',
+          to: 'failed',
+          errorCode: 'internal',
+        },
+      },
+    ]);
+    expect(
+      await f.query(
+        "select id from graphile_worker.jobs where task_identifier='import.fetch'",
+      ),
+    ).toEqual([]);
+    await f.start();
+  },
+);
+
+dbTest(
+  'an admin can cancel a queued run while the last fetch attempt records failure',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    await f.ready();
+    await f.drain();
+    const run = await f.start();
+    await f.lastAttempt('import.fetch');
+    const connect = f.jobPool.connect;
+    vi.spyOn(f.jobPool, 'connect')
+      .mockRejectedValueOnce(new Error('Checkout unavailable'))
+      .mockImplementationOnce(connect)
+      .mockImplementationOnce(async () => {
+        // The recovery read saw queued, but cancellation wins the run lock.
+        await f.execute(commands.cancelImportRunCommand, run);
+        return connect();
+      });
+    await f.drain();
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'cancelled',
+      error_code: null,
+    });
+    expect(
+      await f.query(
+        "select payload from domain_event where type='import.run_status_changed'",
+      ),
+    ).toEqual([{ payload: { ...run, from: 'queued', to: 'cancelled' } }]);
+    expect(
+      await f.query(
+        "select id from graphile_worker.jobs where task_identifier like 'import.%'",
+      ),
+    ).toEqual([]);
+  },
+);
+
+dbTest(
+  'a transient failure recording the last commit error is retried with the original code',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb, { empty: true });
+    await f.ready();
+    const run = await f.start();
+    await f.drain();
+    await f.execute(commands.commitImportRunCommand, run);
+    await f.lastAttempt('import.commit');
+    const connect = f.jobPool.connect;
+    vi.spyOn(f.jobPool, 'connect')
+      .mockRejectedValueOnce(retry())
+      .mockImplementationOnce(connect)
+      .mockRejectedValueOnce(new Error('Recovery checkout unavailable'));
+    await f.drain();
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'failed',
+      error_code: 'timeout',
+    });
+    expect((await f.row('import_run'))?.finished_at).toBeTruthy();
+    expect(
+      await f.query(
+        "select payload from domain_event where type='import.run_status_changed' and payload->>'to'='failed'",
+      ),
+    ).toEqual([
+      {
+        payload: {
+          ...run,
+          from: 'committing',
+          to: 'failed',
+          errorCode: 'timeout',
+        },
+      },
+    ]);
+    expect(
+      await f.query(
+        "select id from graphile_worker.jobs where task_identifier='import.commit'",
+      ),
+    ).toEqual([]);
+    await f.start();
   },
 );
 
