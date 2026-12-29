@@ -529,7 +529,12 @@ test('time-travel replay requires the right subject and only the command omits t
     asOf,
     target: { kind: 'reminder_rule', subject: { type: 'event', id: chosen } },
   });
+  expect(await response.json()).toMatchObject({
+    recipientCount: 2,
+    suppressed: { leave: 1, cap: 0 },
+  });
   await expect(dialog).toContainText('2 messages captured');
+  await expect(dialog).toContainText('1 recipient was on leave.');
   await dialog.getByRole('link', { name: 'Show them' }).click();
   await expect(page.locator('tbody tr').first()).toContainText(replayTime);
   expect(

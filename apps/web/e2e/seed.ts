@@ -1,11 +1,16 @@
 import { FixedClock, timeContext } from '@tactus/clock';
 import {
   addMailAllowlistEntryCommand,
+  approveLeaveCommand,
   createEventCommand,
   createMessageTemplateCommand,
   createReminderRuleCommand,
   grantRoleCommand,
+  recordAttendanceCommand,
+  recordRsvpCommand,
+  requestLeaveCommand,
   runCommand,
+  setRosterEventOverrideCommand,
   updateEventCommand,
   updateSeasonCommand,
 } from '@tactus/commands';
@@ -251,9 +256,14 @@ async function seedChorale(migratorUrl: string, appUrl: string) {
       orgPersonId: operator.id,
       role: 'org_admin',
     });
+    // The member is on approved leave for the overnight rehearsal below.
+    // The operator and admin still receive two captures for pagination.
     const audience = {
       version: 1,
-      root: { kind: 'people', ids: [member.id, operator.id] },
+      root: {
+        kind: 'people',
+        ids: [member.id, operator.id, org.handles.admin],
+      },
     };
     const [template] = org.rows.messageTemplate;
     if (!template) throw new Error('Missing reminder template');
@@ -300,6 +310,12 @@ async function seedChorale(migratorUrl: string, appUrl: string) {
         active: false,
       });
     }
+
+    await runCommand(pool, context, grantRoleCommand, {
+      orgPersonId: org.handles.member,
+      role: 'production_manager',
+      productionId: org.handles.currentProduction,
+    });
 
     // Tiny has adjacent seasons and its guaranteed cancellation can belong to the previous season.
     const previous = org.rows.production.find(
@@ -350,6 +366,50 @@ async function seedChorale(migratorUrl: string, appUrl: string) {
         callAt: '2026-11-01T05:00:00Z',
       },
     });
+    // A known pair of answers and marks on the extra rehearsal, plus
+    // per-event casting on the upcoming date. Tiny itself varies by seed.
+    const singer = org.rows.orgPerson.find((p) => p.familyName === 'Dejesus');
+    const present = org.rows.attendanceValueDef.find(
+      (v) => v.name === 'Present',
+    );
+    if (!singer || !present) throw new Error('Missing attendance fixtures');
+    await runCommand(pool, context, setRosterEventOverrideCommand, {
+      orgPersonId: org.handles.member,
+      eventId: rehearsal.id,
+      category: 'off_roster',
+    });
+    await runCommand(pool, context, recordRsvpCommand, {
+      orgPersonId: singer.id,
+      eventId,
+      value: 'yes',
+      source: 'admin',
+    });
+    await runCommand(pool, context, recordRsvpCommand, {
+      orgPersonId: org.handles.member,
+      eventId,
+      value: 'no',
+      source: 'admin',
+    });
+    const { leaveId } = await runCommand(pool, context, requestLeaveCommand, {
+      orgPersonId: org.handles.member,
+      startsOn: '2026-11-01',
+      endsOn: '2026-11-01',
+    });
+    await runCommand(pool, context, approveLeaveCommand, { leaveId });
+    await runCommand(
+      pool,
+      {
+        ...context,
+        ...timeContext(new FixedClock(SYNTHETIC_NOW.add({ hours: 24 })), null),
+      },
+      recordAttendanceCommand,
+      {
+        orgPersonId: singer.id,
+        eventId,
+        attendanceValueDefId: present.id,
+        source: 'admin',
+      },
+    );
     await runCommand(pool, context, createEventCommand, {
       eventTypeId: standalone.eventTypeId,
       title: 'Choir weekend',
