@@ -25,6 +25,7 @@ export class ObjectStoreError extends Error {
   readonly code: 'invalid_key' | 'not_found' | 'too_large' | 'backend';
 
   constructor(code: ObjectStoreError['code'], options?: ErrorOptions) {
+    const cause = options?.cause;
     super(
       code === 'invalid_key'
         ? 'Invalid object key'
@@ -33,7 +34,11 @@ export class ObjectStoreError extends Error {
           : code === 'too_large'
             ? 'Object exceeds size limit'
             : 'Object storage request failed',
-      options,
+      options &&
+        'cause' in options &&
+        (cause instanceof Error || cause === undefined)
+        ? { cause }
+        : undefined,
     );
     this.name = 'ObjectStoreError';
     this.code = code;
