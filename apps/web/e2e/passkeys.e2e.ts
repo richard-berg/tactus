@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import type { components } from '@tactus/api-client';
 import { ORG_A } from '@tactus/test-db/fixtures';
 import {
   appUrl,
@@ -147,6 +148,36 @@ test('register, use and retry removing a discoverable passkey by keyboard', asyn
   await page.getByRole('button', { name: passkey }).press('Enter');
   await expect(page.getByText(/Passkey sign-in failed/)).toBeVisible();
   await removeAuthenticator();
+});
+
+test.describe('New York device', () => {
+  test.use({ timezoneId: 'America/New_York' });
+
+  test('a person without a display zone sees the local creation date in the list and removal dialog', async ({
+    page,
+  }) => {
+    await signIn(page);
+    const key: components['schemas']['PasskeySummary'] = {
+      id: '01920000-0000-7000-8000-000000000141',
+      name: 'Laptop',
+      createdAt: '2026-03-08T03:30:00Z',
+      deviceType: 'singleDevice',
+      backedUp: false,
+    };
+    await page.route('**/api/v1/passkeys', (route) =>
+      route.fulfill({ json: { items: [key] } }),
+    );
+    await page.goto(appUrl(path));
+    const date = page.locator('li time');
+    await expect(date).toHaveText('Mar 7, 2026');
+    await expect(date).toHaveAttribute('datetime', key.createdAt);
+    await page
+      .getByRole('button', { name: 'Remove', exact: true })
+      .press('Enter');
+    await expect(page.getByRole('dialog').locator('time')).toHaveText(
+      'Mar 7, 2026',
+    );
+  });
 });
 
 test('cancelled passkey prompt returns quietly', async ({ page }) => {

@@ -60,6 +60,20 @@ describe('spec conventions', () => {
     expect(checkSpecConventions(openApiDocument(app))).toEqual([]);
   });
 
+  test('both event window boundaries are required RFC 3339 query parameters', () => {
+    const { paths } = openApiDocument(setup().app);
+    const parameters = paths?.[`${ORG_PATH_PREFIX}events`]?.get?.parameters;
+    for (const name of ['from', 'to']) {
+      const parameter = parameters?.find(
+        (p) => 'name' in p && p.name === name && p.in === 'query',
+      );
+      expect(parameter).toMatchObject({
+        required: true,
+        schema: { type: 'string', format: 'date-time' },
+      });
+    }
+  });
+
   test('the two org reads distinguish global discovery from tenant membership', () => {
     const { paths } = openApiDocument(setup().app);
     expect(paths?.['/api/v1/me/orgs']?.get?.operationId).toBe('listMyOrgs');
