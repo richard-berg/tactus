@@ -13,6 +13,12 @@ import {
   useSession,
   type RouterContext,
 } from './auth/session.ts';
+import { attendanceReportAccess, pipelineAccess } from './org/access.ts';
+import { reports, policy } from './reports/messages.ts';
+import { AttendancePolicyPage } from './routes/AttendancePolicyPage.tsx';
+import { Debrief } from './routes/Debrief.tsx';
+import { PreRehearsal } from './routes/PreRehearsal.tsx';
+import { Pipeline } from './routes/Pipeline.tsx';
 import { Schedule } from './routes/Schedule.tsx';
 import { RosterPage } from './routes/RosterPage.tsx';
 import { AttendancePage } from './routes/AttendancePage.tsx';
@@ -21,6 +27,10 @@ import { requireProductionCapability } from './schedule/ProductionAccess.tsx';
 import { ProductionPage } from './routes/ProductionPage.tsx';
 import { EventPage } from './routes/EventPage.tsx';
 import { schedule } from './schedule/messages.ts';
+import { allowlist, outbox } from './evaluation/messages.ts';
+import { outboxSearch } from './evaluation/queries.ts';
+import { Allowlist } from './routes/Allowlist.tsx';
+import { CapturedMessage, Outbox } from './routes/Outbox.tsx';
 import { People } from './routes/People.tsx';
 import { PersonPage } from './routes/PersonPage.tsx';
 import { people } from './people/messages.ts';
@@ -217,6 +227,64 @@ const eventRoute = createRoute({
   staticData: { title: schedule.event },
 });
 
+const outboxRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'admin/evaluation/outbox',
+  validateSearch: outboxSearch,
+  beforeLoad: requireCapability('admin:read'),
+  component: Outbox,
+  staticData: { title: outbox.title },
+});
+const capturedMessageRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'admin/evaluation/outbox/$capturedMailId',
+  beforeLoad: requireCapability('admin:read'),
+  component: CapturedMessage,
+  staticData: { title: outbox.message },
+});
+const allowlistRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'admin/evaluation/allowlist',
+  beforeLoad: requireCapability('admin:read'),
+  component: Allowlist,
+  staticData: { title: allowlist.title },
+});
+
+function reportEvent(search: Record<string, unknown>): { event?: string } {
+  return typeof search['event'] === 'string' ? { event: search['event'] } : {};
+}
+
+const debriefRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'reports/debrief',
+  validateSearch: reportEvent,
+  beforeLoad: requireCapability(attendanceReportAccess),
+  component: Debrief,
+  staticData: { title: reports.debrief },
+});
+const preRehearsalRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'reports/pre-rehearsal',
+  validateSearch: reportEvent,
+  beforeLoad: requireCapability(attendanceReportAccess),
+  component: PreRehearsal,
+  staticData: { title: reports.preTitle },
+});
+const pipelineRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'reports/pipeline',
+  beforeLoad: requireCapability(pipelineAccess),
+  component: Pipeline,
+  staticData: { title: reports.pipelineTitle },
+});
+const policyRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'settings/attendance-policy',
+  beforeLoad: requireCapability('admin:write'),
+  component: AttendancePolicyPage,
+  staticData: { title: policy.title },
+});
+
 // The separate Playwright bundle exercises guards and the original #70 health probe.
 const e2e = pseudoMessages !== null;
 const healthRoutes = e2e
@@ -286,6 +354,13 @@ export const routeTree = rootRoute.addChildren([
         rosterRoute,
         attendanceRoute,
         eventRoute,
+        outboxRoute,
+        capturedMessageRoute,
+        allowlistRoute,
+        debriefRoute,
+        preRehearsalRoute,
+        pipelineRoute,
+        policyRoute,
         ...guardRoutes,
       ]),
     ]),

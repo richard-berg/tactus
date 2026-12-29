@@ -14,14 +14,24 @@ export function pickerInstant(
   time: string,
   timeZone: string,
   max: Temporal.Instant,
+  value: Temporal.Instant | null = null,
 ) {
   try {
     const local = Temporal.PlainDate.from(date).toPlainDateTime(
       Temporal.PlainTime.from(time),
     );
-    const instant = local
-      .toZonedDateTime(timeZone, { disambiguation: 'compatible' })
-      .toInstant();
+    // Preserve the precise selection (including the second occurrence of a
+    // repeated hour) when submitting an unchanged, minute-resolution picker.
+    const original = value?.toZonedDateTimeISO(timeZone).toPlainDateTime();
+    const instant =
+      value &&
+      original
+        ?.round({ smallestUnit: 'minute', roundingMode: 'trunc' })
+        .equals(local)
+        ? value
+        : local
+            .toZonedDateTime(timeZone, { disambiguation: 'compatible' })
+            .toInstant();
     if (instant.epochNanoseconds < 0n) return 'early';
     if (Temporal.Instant.compare(instant, max) > 0) return 'future';
     return instant;
@@ -74,11 +84,17 @@ export function AsOfPicker({
   max,
   value,
   onSubmit,
+  onChange,
+  submitLabel = messages.submit,
+  submitDisabled = false,
 }: {
   timeZone: string;
   max: Temporal.Instant | Clock;
   value: Temporal.Instant | null;
   onSubmit: (instant: Temporal.Instant) => void;
+  onChange?: (instant: Temporal.Instant | null) => void;
+  submitLabel?: MessageDescriptor;
+  submitDisabled?: boolean;
 }) {
   const limit = () => ('now' in max ? max.now() : max);
   const current = limit();
@@ -88,7 +104,15 @@ export function AsOfPicker({
     initial.toPlainTime().toString({ smallestUnit: 'minute' }),
   );
   const [submitted, setSubmitted] = useState(false);
-  const result = pickerInstant(date, time, timeZone, current);
+  function update(date: string, time: string) {
+    setDate(date);
+    setTime(time);
+    if (onChange) {
+      const instant = pickerInstant(date, time, timeZone, limit(), value);
+      onChange(typeof instant === 'string' ? null : instant);
+    }
+  }
+  const result = pickerInstant(date, time, timeZone, current, value);
   const error = typeof result === 'string' && submitted;
   const hint = useId();
   return (
@@ -97,10 +121,13 @@ export function AsOfPicker({
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
+        if (submitDisabled) return;
         // A minute that was in the future when the picker opened may have passed.
-        const selected = pickerInstant(date, time, timeZone, limit());
-        if (typeof selected === 'string') setSubmitted(true);
-        else onSubmit(selected);
+        const selected = pickerInstant(date, time, timeZone, limit(), value);
+        if (typeof selected === 'string') {
+          setSubmitted(true);
+          onChange?.(null);
+        } else onSubmit(selected);
       }}
     >
       <p className="text-muted">
@@ -120,7 +147,7 @@ export function AsOfPicker({
             aria-invalid={error}
             value={date}
             onChange={(event) => {
-              setDate(event.target.value);
+              update(event.target.value, time);
             }}
           />
         </label>
@@ -134,7 +161,7 @@ export function AsOfPicker({
             aria-invalid={error}
             value={time}
             onChange={(event) => {
-              setTime(event.target.value);
+              update(date, event.target.value);
             }}
           />
         </label>
@@ -154,8 +181,8 @@ export function AsOfPicker({
           )
         )}
       </div>
-      <Button className="w-full" type="submit">
-        <FormattedMessage {...messages.submit} />
+      <Button className="w-full" type="submit" disabled={submitDisabled}>
+        <FormattedMessage {...submitLabel} />
       </Button>
     </form>
   );

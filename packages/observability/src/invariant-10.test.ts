@@ -4,6 +4,8 @@
 // scenarios in packages/mail/src/invariant-10.test.ts to keep the workspace acyclic.
 // The template-preview scenario (#138) exercises the API, capture, MIME and log
 // sinks together in apps/api/src/message-templates.test.ts for the same reason.
+// The scheduled replay scenario (#61) in apps/api/src/replays.test.ts likewise
+// checks the captured rows and logs together, including sensitive custom fields.
 import { FixedClock, Temporal } from '@tactus/clock';
 import {
   encodeInstant,

@@ -224,7 +224,26 @@ interface RequestContext extends TimeContext {
 }
 ```
 
-## Pre-rehearsal dashboard
+## Attendance policy
+
+Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy`. Unknown and foreign ensembles return the same 404.
+
+| Operation | Current org permission | Result |
+|---|---|---|
+| `GET` (`getAttendancePolicy`) | `attendance:read` | `{ policy }` with ordered steps, or `{ policy: null }` for an ensemble without a ladder |
+| `PUT` (`putAttendancePolicy`) | `admin:write` | Configures the whole ladder with `attendance_policy.configure` and returns `{ policy }` |
+
+`PUT` accepts `AttendancePolicyInput`. Thresholds are exact decimal strings. Both operations return normalized thresholds, so `"0003.50"` reads back as `"3.5"`. Use a null at-risk threshold to disable the at-risk list. Only rolling windows take a day count. The body may contain zero to ten steps. Shape errors return 422 `validation-failed`. Rule violations return 422 `command-rejected` with a stable code and a zero-based `details.stepIndex` for a non-increasing threshold. A write with `Tactus-As-Of` returns 409.
+
+The policy GET uses the first `attendance_policy.configured` event to hide a ladder before creation. Later reads use its current definition, including after edits. Definitions without a recorded creation event remain visible. As in ADR-024, historical reports apply the current policy to the attendance facts visible at the selected instant. Reads never reconstruct past steps from the audit log.
+
+`GET /api/v1/orgs/{orgId}/ensembles` (`listAttendancePolicyEnsembles`) requires `admin:write` and returns [ID-ordered pages](#read-conventions) of `id`, `name` and `isDefault`, including ensembles without productions. The editor loads all pages and places the default ensemble first.
+
+## Attendance reports
+
+`GET /api/v1/orgs/{orgId}/reports/attendance-events` (`listAttendanceReportEvents`) returns [ID-ordered pages](#read-conventions) of counted events. The default `period=past` includes events ending at or before the requested instant. `period=upcoming` includes events still in progress. The picker loads all pages before sorting past events by `endsAt` descending or upcoming events by `startsAt` ascending. An org attendance reader sees all eligible productions. A production manager sees only authorized productions. Membership includes the optional `productionAttendance` navigation hint for a production-only reader, leaving the list of org capabilities unchanged. Each report still checks the selected event.
+
+`GET /api/v1/orgs/{orgId}/reports/rehearsal-debrief` (`getRehearsalDebrief`) shows attendance by section, absences, flagged and unexpected marks, policy guidance and production risk. The optional `isHighest` flag on each step identifies the final step in the configured ladder. An expected absence without a policy score appears only in the counts. The localized `absenceNotice` explains this when applicable and is otherwise `null`. Supply an `eventId` UUID or default to the latest counted event ending by the read instant. The optional positive decimal `atRiskThreshold` and `countProjected` (`true` or `false`) override risk settings. `Tactus-As-Of` applies to event selection and visible marks and responses. Current `attendance:read` access to the event allows the whole report, including for group-scoped section leaders. It omits addresses, notes and leave reasons.
 
 `GET /api/v1/orgs/{orgId}/reports/pre-rehearsal` (`getPreRehearsalDashboard`) returns expected attendance by section and named response lists. Pass an optional `eventId` UUID to select an event. By default it shows the earliest eligible event that has not ended. It honors `Tactus-As-Of` for event selection, RSVPs and marks, with current `attendance:read` access checked on that event. Group-scoped section leaders see all sections. No notes, leave reasons or addresses are returned.
 
@@ -271,6 +290,25 @@ Session and org checks still run first. A header on a non-org operation or a bad
 Read and render with `ctx.clock`. Every request or report reading RSVPs or attendance applies `timeTravelFilter(table, ctx.timeTravel)` from `@tactus/db`. Imported RSVPs remain visible. Use `ctx.wallClock` for authorization, expiry, rate limits, IDs, log time and `tactus.now`.
 
 GET and HEAD proceed to validation. POST reads must explicitly opt in with `'x-tactus-time-travel-read': true` in `createOrgRoute()`. HTTP write attempts, commands and writes inside read-only transactions return 409 `time-travel-read-only`. Pass the complete request time context through `commandContext()` and use `orgRead()` for tenant reads.
+
+### Replay one scheduled run
+
+With current `admin:write`, call `POST /api/v1/orgs/{orgId}/replays` (`replayScheduledRun`) without `Tactus-As-Of`. The header makes this command return 409. For example, to replay an event reminder, send
+
+```json
+{
+  "target": {
+    "kind": "reminder_rule",
+    "id": "01920000-0000-7000-8000-000000007f01",
+    "subject": { "type": "event", "id": "01920000-0000-7000-8000-000000007f02" }
+  },
+  "asOf": "2026-03-03T23:30:00Z"
+}
+```
+
+Use a `production` subject for a production-start rule. Omit the subject for recurring rules and for `report_schedule` targets. The instant follows the time travel input rules above. It overrides cadence and offset, even on inactive targets. Planning uses the current definition and the requested instant. The API needs the notification sender domain for rendering.
+
+The result gives the canonical UTC `asOf`, ordered `capturedMailIds`, recipient count, missing address count and leave and cap suppressions. Replays skip recipients whose required event list is empty. Only scheduled reminder runs expose the `suppressedEmpty` count. If there is no email to capture, the outcome is `nothing_to_send`. Otherwise it is `captured`. The captured outbox includes these messages immediately, even during time travel. Neither live status nor an allowlist entry can cause delivery.
 
 ## Org routes
 

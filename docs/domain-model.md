@@ -523,7 +523,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
   - **The ladder ships in Phase 0, as guidance only.** Each step has an absence-point threshold, a name, and guidance text. The ladder also sets its counting scope: per production, per season, or a rolling window. Cases come later.
   - **Interview (2026-11-01):** the ladder also holds the at-risk threshold and whether projected absences count. A report schedule may override both.
 
-**Built (2026-12, #62):** the tables are `escalation_ladder` (`ensemble_id`, `name`, `scope`, `window_days`, `at_risk_threshold` (NULL means no at-risk list), `at_risk_counts_projected`) and `escalation_step` (`ladder_id`, `position`, `threshold`, `name`, `guidance`), all `directory`. There is **one ladder per ensemble**. `attendance_policy.configure` creates or replaces it, and `evaluateAttendancePolicy()` in `@tactus/commands` is the one definition of every number, as of the clock's instant:
+**Built (2026-12, #62):** the tables are `escalation_ladder` (`ensemble_id`, `name`, `scope`, `window_days`, `at_risk_threshold` (NULL means no at-risk list), `at_risk_counts_projected`) and `escalation_step` (`ladder_id`, `position`, `threshold`, `name`, `guidance`), all `directory`. There is **one ladder per ensemble**. `attendance_policy.configure` creates or replaces it, and `evaluateAttendancePolicy()` in `@tactus/db` (also exposed through the `@tactus/commands` read API) is the one definition of every number, as of the clock's instant:
 1. A person is **expected** at an event if their effective roster category at its start is `on_roster`. Candidates never are.
 2. **Counted events** are non-cancelled events of productions in the ladder's ensemble whose type tracks attendance. For a cancelled production they must have started before cancellation. Standalone events aren't counted until invitations exist.
 3. An event is **past** once it has ended, **in progress** from its start to its end, and otherwise **future**.
@@ -535,6 +535,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 9. **At risk:** the ladder (or the caller's override) has a threshold, the person is expected at an event in scope, and their points so far, plus projected ones if it says so, reach it.
 10. **Scopes**, around an anchor event: `production` (its production's counted events), `season` (those of every production in the same ensemble and season), and `rolling_window` (the ensemble's counted events starting in `[at − window_days days, at]`, a day being 24 hours; nothing is projected).
 11. With **no ladder**, the scope is the production, with no steps and no at-risk threshold.
+
+**Policy visibility (#137).** Under time travel, the editor treats the ladder as absent before its first recorded `attendance_policy.configured` event. From that instant, the current definition applies. A definition without a recorded creation event stays visible. Edits do not create historical versions. Historical reports still use the current policy to evaluate the visible attendance facts (ADR-024).
 
 ## 10. Import, evaluation, and reports (ADR-024)
 
@@ -555,6 +557,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | **MailAllowlistEntry** | `org_id`, `id`, normalized `address`, optional `note`, `created_at`. **Interview (2026-11-01):** a tenant table managed by org admins, at most 50 per org (revisit before public signup). It replaces the allowlist on Org. |
 | **PipelineSection** | a saved audience shown in the next-production pipeline view, and its order (interview, 2026-11-01) |
 
+**Rehearsal debrief (#63).** The `rehearsal_debrief` ReportSchedule kind selects the latest counted event of an allowed type ending in the configured lookback, including the scheduled instant. It shows section attendance, prior notice, missing marks, policy guidance, flagged values and unexpected marks. Production roster and candidate counts use the report instant. Risk follows the ensemble's policy scope and optional report overrides. Event attendance readers, including group-scoped section leaders, can see the whole choir. The report excludes notes, reasons and addresses.
+
 **Pre-rehearsal dashboard (#64).** The `pre_rehearsal` ReportSchedule kind uses the next or in-progress attendance-tracking production event of an allowed type. It sends on the event’s local start date. Among expected singers, an excused mark takes precedence over intent. Yes, Partial and Virtual are confirmed. Other columns count Maybe, Absent and Not marked. Event attendance readers, including group-scoped section leaders, see all sections without notes or leave reasons.
 
 What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category. Report emails carry no member email addresses; names link to the app (interview, 2026-11-01).
@@ -569,6 +573,7 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 - Wipe-and-reimport is a wipe followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
   - **The wipe (interview, 2026-11-01)** keeps the import settings and the org admins linked to accounts, with their role assignments and external refs. Every other tenant table is purged unless it opts in to `keep` in the wipe policy. The org's audit rows are deleted too: a purge (ADR-022).
 - **Built (2026-11, #60).** Evaluation mail goes only to allowlisted addresses. One CapturedMail row holds the other distinct recipients per message. Replays capture everyone, including in live orgs. The admin outbox always shows the current captures. Wipes preserve MailAllowlistEntry and purge CapturedMail.
+- **Replay (#61).** A current org admin can replay one report schedule or reminder rule at a past or present instant. Use its current definition even if inactive, with the chosen instant in place of cadence or offset. A relative reminder takes one matching subject. Read recorded data, approved leave and caps as of that instant. Capture each addressed message once and record one `scheduled_run.replayed` event even for an empty plan. Replays never send, enqueue jobs or alter notifications, run history or caps.
 - **Time travel** is set per request (`Tactus-As-Of`), kept per tab. A current org admin can pin the domain clock to a past instant. Commands are rejected while it's set.
   - **Interview (2026-11-01).** Permission checks and role-assignment activity always use the wall clock (§5). A replay of a scheduled run is a command that takes its instant in the body, so it's never sent under time travel.
 
@@ -705,6 +710,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
     - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock.
     - [API tests](../apps/api/src/time-travel.test.ts) exercise every documented write, command refusal and attempted inserts on read paths (2026-11, #59). [Transaction tests](../packages/commands/src/run.test.ts) check read-only enforcement, RLS and the wall clock. [Attendance tests](../packages/commands/src/attendance/attendance.test.ts) cover visibility at microsecond boundaries.
 17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule). Better Auth's internal reads are a documented library exception (ADR-009).
+    - The [`tactus/no-system-clock` tests](../tooling/eslint-plugin-tactus/src/rules/no-system-clock.test.ts) cover direct reads through `Date` and `Temporal.Now` and allow `clock.now()` (#13).
 18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
 19. Attendance can't be recorded for a cancelled event. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
 20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.

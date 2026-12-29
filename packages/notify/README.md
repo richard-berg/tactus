@@ -4,8 +4,11 @@
 
 The [template API](../../apps/api/README.md#message-templates) exposes saved
 templates, editor catalogs, previews and author-only test sends. Test sends
-use the shared renderer, sender identity and evaluation gate. They create
-no inbox items or queued deliveries.
+use the shared renderer and sender identity. The org mail gate sends only
+to the author's org email address in a live org. In evaluation, it captures
+the message unless that address is allowlisted. Test sends create no inbox
+items or queued deliveries. Scheduled reports and reminders remain blocked
+in live orgs until the [delivery readiness check](#plan-and-commit) passes (#88).
 
 Use `compileTemplate({ subject, body }, CATALOGS[kind])` for all stored templates.
 Compilation returns a template or issues with a code, part, one-based line and
@@ -197,12 +200,19 @@ A later tick can replan within the window. The worker commits notifications,
 deliveries, jobs and the completed run together. Empty runs record `nothing_to_send`.
 Planning errors produce a terminal `failed` run with a fixed error code.
 
-For replay, use `findOccurrences(tx, ctx, rule, { after, upTo })` to discover
-subjects in the half-open window `(after, upTo]`, including previously run
-occurrences. Call `planReminderRun(ctx, tx, rule, occurrence, deps)` in a
-read-only tenant transaction with the clock pinned to `occurrence.firesAt`.
-Pass the notification configuration and `inertTokenMinter`. Capture
-`.planned` directly without committing. The worker passes `noTokenMinter`.
+The worker discovers due occurrences with `findOccurrences` and passes
+`noTokenMinter`. A replay constructs one `relativeOccurrence` for the
+requested subject or one `recurringOccurrence` for the org-local date.
+It ignores the active flag, cadence and offset. Cancelled events or
+productions, productions without a non-cancelled first event and subjects
+outside the rule's event type or ensemble filter yield an empty plan.
+Both paths call
+`planReminderRun` in a read-only tenant transaction pinned to the fire
+instant. A replay uses `inertTokenMinter`, just like a report replay.
+The API then runs `evaluation.replay_scheduled_run` at the wall clock.
+It passes each addressed message to `OrgMailer` with `replay.asOf`.
+Only captures, their audit trail and the replay event persist. There are
+no deliveries, notifications, run records, cap changes or jobs.
 
 The planner evaluates the audience at the fire instant and suppresses
 approved leave as of that instant. It checks the org-local calendar day
@@ -268,12 +278,13 @@ the **next** production's first event to that target, accounting for DST.
 For example, if that event is exactly seven 24-hour days after the concert
 and the target is exactly fourteen 24-hour days before it, use `-30240`.
 
-A fixed offset can drift from Python as the gap changes. For each pair of
-productions, replay a window covering both target dates with the read-only
-planner described above. Compare the production ID, local `firesAt`, recipient
-IDs and rendered dates with the intended schedule. Check season boundaries
-explicitly. Python skipped the last cycle, while Tactus evaluates each
-production with a first event, even at the start of a new season.
+A fixed offset can drift from Python as the gap changes. For each historical
+pair of productions, [replay the welcome rule](../../apps/api/README.md#replay-one-scheduled-run)
+twice with the next production as the subject. Set `asOf` to Python's target
+instant, then to the first event's start plus `offsetMinutes`. Compare the
+recipients and rendered dates in the two sets of captured messages. Check
+season boundaries explicitly. Python skipped the last cycle, while Tactus
+evaluates each production with a first event, even at the start of a new season.
 
 ## Report schedules
 
@@ -400,8 +411,10 @@ production. It defaults to false.
 
 For Cantori, install all five presets and schedule `pipeline` every day
 (ISO weekdays 1–7) at 09:00 in `America/New_York`. Select the attendance
-and artistic-director positions. Use the default dates and require the
-same season with these parameters.
+and artistic-director positions as recipients. The schedule's optional
+`replyToPositionId` defaults to `null`, which omits Reply-To. To direct
+replies to the attendance team, set it to the attendance position ID.
+Use the default dates and require the same season with these parameters.
 
 ```json
 {
@@ -415,3 +428,41 @@ same season with these parameters.
 ```
 
 The existing live delivery readiness check applies.
+
+### Rehearsal debrief (#63)
+
+`rehearsal_debrief` replaces the nightly attendance report. “This Week”
+becomes a section table for the selected event. It counts expected singers
+as attended (present or partial), absent (including missing marks after
+the event ends), or excused. Each value with `flag_in_debrief` also gets a
+column and a named list. A Late mark can count as both attended and Late.
+Absence details show prior notice (Marked or AWOL?), running points and
+the policy step. Guidance appears once per reached step, in ladder order.
+When the policy has no score for an expected absence, such as a future
+mark or a rehearsal outside the rolling window, only the counts include
+that absence. The debrief explains the omission and hides the name from
+both the absence and flagged lists. Production risk still uses the current
+policy evaluation.
+Missing marks prompt follow-up. “Marked but not on the roster” lists
+unexpected marks separately from the counts.
+
+“This Cycle” shows the production span and current roster by section,
+candidates to confirm, and people at risk. Risk uses the policy scope,
+which can cover a season or rolling window. The list shows total and
+current points, flagged marks and the current step. Names link to member
+pages. Reports exclude addresses, notes and leave reasons.
+
+The schedule selects the latest counted event ending in
+`(firesAt − lookbackHours, firesAt]`. It sends nothing if none qualifies.
+`lookbackHours` is an integer from 1 to 168 and defaults to 24.
+`eventTypeIds` defaults to `null` for all types. An empty list allows none.
+Creating or replacing a schedule requires every listed event type to exist in the org.
+Optional `atRiskThreshold` (positive decimal string, or `null` to disable)
+and `countProjected` (boolean) override the ladder for this report only.
+
+For Cantori, use the `cantori` policy preset and schedule all seven weekdays
+at `22:00` in `America/New_York` with a 24-hour lookback and only the
+Rehearsal type ID. Send to the attendance and section leader positions
+with Reply-To set to the attendance position. Recipients need current
+event attendance read access at planning and delivery. The live delivery
+gate still applies.

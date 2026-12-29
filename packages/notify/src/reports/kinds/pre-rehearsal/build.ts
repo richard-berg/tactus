@@ -15,8 +15,7 @@ import {
 } from '@tactus/domain';
 import { AppError } from '@tactus/observability';
 import { and, eq, gt, inArray, isNotNull, sql } from 'drizzle-orm';
-import { orderedSections } from '../../sections.ts';
-import { formatMessage } from '../../../templates/engine.ts';
+import { attendanceSections } from '../attendance.ts';
 
 const {
   event,
@@ -167,16 +166,9 @@ export async function buildPreRehearsalDashboard(
     await expectedPeople(tx, ctx, target.id),
     (person) => person.sectionId,
   );
-  const sections: PreRehearsalDashboard['sections'] = (
-    await orderedSections(tx, ctx.orgId, target.ensembleId)
+  const sections = (
+    await attendanceSections(tx, ctx, target.ensembleId)
   ).filter((s) => people.has(s.sectionId));
-  if (people.has(null))
-    sections.push({
-      sectionId: null,
-      name: formatMessage('report.noSection', ctx.locale ?? 'en', {}),
-      abbreviation: null,
-      color: null,
-    });
   const totals = zeroCounts();
   const lists: PreRehearsalDashboard['lists'] = {
     absent: [],
