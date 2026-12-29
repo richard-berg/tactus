@@ -56,6 +56,53 @@ Every grant must appear in the [golden list](modules/gcp-env/tests/iam.tftest.hc
 
 After authorized rollout, link the successful staging and production deployment runs and a second no-change plan in the PR. Review effective IAM for basic roles and verify `gcloud iam service-accounts keys list --managed-by=user --iam-account="$email" --project="$project_id"` is empty for each Tactus identity. Use an operator-approved temporary manual job on `main` to confirm staging can impersonate only its own deployer, production impersonation returns `PERMISSION_DENIED`, and a job without an environment cannot exchange its token. Keep tokens and credentials out of the record.
 
+## Runtime
+
+Both environment roots keep [gcp-runtime](modules/gcp-runtime) at `count = 0`. They require no hosted database, management token or application credentials. The [plan matrix](modules/gcp-runtime/tests/contract.tftest.hcl) uses synthetic inputs. Each environment needs a separate reviewed change to activate it. Pair with the operator on the first apply. Keep CI disconnected from the hosted database.
+
+| Resource | Identity | Node arguments under `/app` | Limits |
+| --- | --- | --- | --- |
+| `tactus-api` | `tactus-api` | `--import ./apps/api/dist/instrument.js apps/api/dist/main.js` | 0–2 staging, 0–4 production, 80 concurrent, 60 s |
+| `tactus-worker` | `tactus-worker` | `apps/api/dist/worker.js` | Manual, zero instances |
+| `tactus-migrate` | `tactus-migrator` | `apps/api/dist/bin/migrate.js` (reserved for #45) | One task, no retries, 600 s |
+| `tactus-db-bootstrap` | `tactus-db-admin` | `apps/api/dist/bin/db-bootstrap.js` | One task, no retries, 300 s |
+
+The [image](../Dockerfile) retains the workspace paths and includes #50's instrumentation. Use the gated migration program after #45 ships it. The raw database CLI lacks that gate. The API and worker each get one CPU and 512 Mi. API startup and liveness use `GET /api/v1/health` on 8080. Verify that zero worker instances actually stop billing and that the service can suspend. A stopped worker processes neither queued nor periodic jobs.
+
+**Placeholder rule.** Never give the public hello image application secrets or runtime identities. Its digest, health response, job behavior and suitability for a separate, credential-free smoke test remain unverified. Decide the first deployment sequence with the operator and #45. The proposed credential-bearing resources accept only the environment's own `app@sha256:…` image. Verify its provenance before use. #45 owns later image and service traffic changes. After rollout compare `runtime` outputs (`apiService`, `apiUrl`, `workerPool`, `migrateJob`, `bootstrapJob`) with the deployed resources and review a matching inventory schema update. Never publish a mock URL.
+
+**Trust review.** The [proposal](modules/gcp-runtime/iam.tf) includes public invocation of the API alone and per-resource developer access for that project's deployer on all four resources. These are database-equivalent deployment powers. Review effective access, including the ability to modify and execute the admin job, before approval. Confirm the #148 origin lock on the public `run.app` URL with only the health exception. Treat Cloud Run request URLs including query strings as logged. Keep tokens out of URLs or verify log exclusions before introducing tokenized links.
+
+### Environment contract
+
+Secret IDs below refer to version `latest` in this environment's Secret Manager. All required versions must exist and access must be tested before creating a revision.
+
+| Consumers | Variables and sources |
+| --- | --- |
+| All four | `TACTUS_ENV` matches the environment and `NODE_ENV=production`. |
+| API and worker | `DATABASE_URL` from `db-app-url`, `GOOGLE_CLOUD_PROJECT` from inventory, `TACTUS_APP_ORIGIN` is `https://staging.jointactus.com` or `https://jointactus.com`, `TACTUS_MONDAY_IMPORT_ORGS` is a comma-separated list of org UUIDs (empty by default), `SENTRY_TRACES_SAMPLE_RATE=0`. |
+| API | `TACTUS_AUTH_SECRET` from `auth-secret`, `TACTUS_AUTH_MAIL_FROM` is `Tactus <login@…>` using inventory `mailDomain`. |
+| Worker | `DATABASE_URL_WORKER` from `db-worker-url`. `TACTUS_BOOTSTRAP_EMAILS` stays empty. |
+| Migration | `DATABASE_URL` from `db-migrator-url`. |
+| Bootstrap | `DATABASE_URL` from `db-admin-url`. `TACTUS_APP_DATABASE_URL`, `TACTUS_MIGRATOR_DATABASE_URL` and `TACTUS_WORKER_DATABASE_URL` reference the three matching role URLs. |
+| API and worker, `mail_enabled` | `TACTUS_MAIL_PROVIDER=ses`, `TACTUS_MAIL_FROM_DOMAINS` from `mailDomain`, `TACTUS_SES_REGION` from future `aws.region`, `TACTUS_SES_NAME_PREFIX=tactus-<env>`, `TACTUS_SES_ACCESS_KEY_ID` and `TACTUS_SES_SECRET_ACCESS_KEY` from the matching `ses-*` IDs. |
+| API and worker, `sentry_enabled` | `SENTRY_DSN` from `sentry-dsn`. |
+
+Mail and Sentry default off. Wait for #155's verified SES identity, inventory region and send-only key, and #82's DSN respectively. The current [API parser](../apps/api/src/config.ts) requires mail configuration even with the gate off. Resolve that before deploying the API. Never enable external mail as a workaround. A sensitive variable would still persist operator addresses in plans and state. Decide how to deliver `BOOTSTRAP_EMAILS` privately before enabling provisioning. #47, #148 and #45 own future storage, edge and release variables.
+
+### Rotating credentials
+
+Use Compose until a shared database is necessary. After approval use a separate Neon Free Postgres 17 project per environment, isolated from previews and unrelated applications. Generate independent random role passwords and at least 32 random bytes for the auth secret (hex encoded) outside OpenTofu and CI. Add full URLs through the [secure version procedure](#service-accounts-and-secrets). Require verified TLS, direct owner and migrator endpoints and direct worker sessions until listener and queue behavior through a pooler is proven.
+
+Coordinate a maintenance window for role rotation. Drain callers, update the matching secret versions together, execute #49's bootstrap with the direct owner URL, then verify the role posture, migrator ownership and forced RLS. Redeploy and test every consumer before restoring traffic. Revoke obsolete access and retire old secret versions. On failure keep traffic stopped and reconcile the database passwords and matching versions together. Rotating the auth secret signs users out.
+
+### Before rollout and real imports
+
+- Record a monthly projection before credits across staging and production. Include requests, job executions, backups, storage, retained container images and egress. Verify the combined $10 alert and Cloud Run caps ($3 staging, $7 production). The alert cannot stop spending. Defer paid upgrades, always-on capacity and excess costs for operator review.
+- Use synthetic data only. Record the paired apply and an empty second plan, plus connectivity, role isolation, suspend and wake-up tests with idle pools, health checks and scheduled jobs. Keep credentials, SQL and tenant values out of evidence.
+- Before #83, demonstrate restricted emergency access, audited approval and revocation and provider alerts (#125). Test synthetic canaries against provider and server logs for credentials, parameters, statements and failed row values. Provider coverage and retention remain unverified.
+- Prove locked nightly dump retention and a successful isolated restore including per-tenant counts (#48). Record available PITR and test within its window if supported. Resolve control gaps with the operator before importing real data.
+
 ## Offline checks
 
 Use Linux, Node from `.nvmrc` and the OpenTofu version in `.opentofu-version`. Run `pnpm infra:check` from the repository root. It requires `tofu` on PATH. It checks recursive formatting, reviewed locks, backend-disabled initialization, validation and plan-only provider mocks. No cloud credentials are required. Registry downloads still need a network unless `INFRA_PROVIDER_MIRROR` points to an absolute path containing verified provider packages. The checker discards ambient cloud environment variables and gives the CLI a temporary home and data directory. Use a network-disabled guest with a verified local mirror for untrusted changes.

@@ -16,6 +16,10 @@ function environment(projectId: string) {
   return {
     projectId,
     region: 'us-east1',
+    mailDomain:
+      projectId === 'tactus-518404'
+        ? 'mail.jointactus.com'
+        : 'mail.staging.jointactus.com',
     artifactRepository: 'us-east1-docker.pkg.dev/' + projectId + '/tactus',
     deployerServiceAccount: 'tactus-deployer' + suffix,
     apiServiceAccount: 'tactus-api' + suffix,
@@ -91,6 +95,10 @@ test.each([
   [
     'numeric repository ID',
     { github: { ...before.github, repositoryId: 1413816771 } },
+  ],
+  [
+    'foreign mail domain',
+    { staging: { ...staging, mailDomain: production.mailDomain } },
   ],
   ['wrong region', { staging: { ...staging, region: 'us-east2' } }],
   [

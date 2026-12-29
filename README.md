@@ -42,6 +42,7 @@ Layout and conventions: [ADR-002](docs/technical-design.md#adr-002-monorepo).
 - [Product requirements](docs/product-requirements.md)
 - [Technical design](docs/technical-design.md)
 - [Domain model](docs/domain-model.md)
+- [CI selection and required checks](docs/ci-selection.md)
 - [Current stack (Cantori)](docs/current-stack.md)
 
 Research:

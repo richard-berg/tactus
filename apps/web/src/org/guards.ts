@@ -1,7 +1,9 @@
+import { CancelledError } from '@tanstack/react-query';
 import { OrgSlug } from '@tactus/domain/org-slug';
 import type { Capability } from '@tactus/domain';
 import { notFound, redirect } from '@tanstack/react-router';
-import type { RouterContext } from '../auth/session.ts';
+import { sessionQuery, type RouterContext } from '../auth/session.ts';
+import { StaleTimeTravelResponse } from '../time-travel/middleware.ts';
 import { membershipQuery, orgsQuery, type OrgMembership } from './queries.ts';
 import { lastOrgSlug } from './storage.ts';
 
@@ -38,9 +40,25 @@ export async function requireOrg({
   const orgs = await context.queryClient.query(orgsQuery(context.api));
   const org = orgs.find((item) => item.slug === slug.data);
   found(org);
-  const membership = await context.queryClient.query(
-    membershipQuery(context.api, org.id),
-  );
+  const options = membershipQuery(context.api, org.id);
+  const selection = context.timeTravel.snapshot(org.id);
+  const sessionKey = sessionQuery(context.api).queryKey;
+  const viewer = context.queryClient.getQueryData(sessionKey);
+  const membership = await context.queryClient
+    .query(options)
+    .catch((error: unknown) => {
+      // A selection may change during navigation (including a rejected
+      // stored instant). Retry once only if the same viewer is still active.
+      if (
+        (error instanceof CancelledError ||
+          error instanceof StaleTimeTravelResponse) &&
+        viewer &&
+        context.queryClient.getQueryData(sessionKey) === viewer &&
+        selection.version !== context.timeTravel.snapshot(org.id).version
+      )
+        return context.queryClient.query(options);
+      throw error;
+    });
   found(membership);
   return { membership };
 }

@@ -23,12 +23,15 @@ import {
   OrgNotFound,
   ForbiddenPage,
 } from './routes/Organizations.tsx';
-import { OrgLayout } from './shell/Shell.tsx';
+import { OrgLayout, PendingOrg } from './shell/Shell.tsx';
 import { messages } from './shell/messages.ts';
 import { PageHeading } from './shell/PageHeading.tsx';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useApi } from './app/context.ts';
 import { healthQuery } from './app/health.ts';
+import { CommandButton } from './time-travel/CommandButton.tsx';
+import { ProblemNotice } from './components/ProblemNotice.tsx';
+import { FormattedMessage } from 'react-intl';
 import { useOrg } from './org/index.ts';
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({});
@@ -69,10 +72,19 @@ function CodePage() {
   return 'email' in context ? <SignIn email={context.email} /> : null;
 }
 
+// The first pending match owns the fallback. A fresh visit can still
+// have the signed-in parent pending while the organization guard runs.
+const pendingOrg = {
+  pendingComponent: PendingOrg,
+  pendingMs: 0,
+  pendingMinMs: 0,
+};
+
 const signedIn = createRoute({
   getParentRoute: () => rootRoute,
   id: 'signedIn',
   beforeLoad: requireSession,
+  ...pendingOrg,
   // Keep the viewer identity observed even on pages without an account menu.
   component: function SignedIn() {
     return useSession() ? <Outlet /> : null;
@@ -111,6 +123,7 @@ const orgRoute = createRoute({
   getParentRoute: () => signedIn,
   path: '/o/$orgSlug',
   beforeLoad: requireOrg,
+  ...pendingOrg,
   component: OrgLayout,
   notFoundComponent: OrgNotFound,
 });
@@ -146,8 +159,31 @@ const guardRoutes = e2e
         beforeLoad: requireCapability('admin:write'),
         staticData: { title: messages.admin },
         component: function AdminTest() {
-          useQuery(healthQuery(useApi()));
-          return <PageHeading org={useOrg().name} />;
+          const api = useApi();
+          useQuery(healthQuery(api));
+          const org = useOrg();
+          const probe = useMutation({
+            mutationFn: () =>
+              api.POST('/api/v1/orgs/{orgId}/mail-allowlist', {
+                params: { path: { orgId: org.id } },
+                body: { address: 'probe@example.test' },
+              }),
+          });
+          return (
+            <>
+              <PageHeading org={org.name} />
+              <CommandButton
+                onClick={() => {
+                  probe.mutate();
+                }}
+              >
+                <FormattedMessage {...messages.admin} />
+              </CommandButton>
+              {probe.data?.error && (
+                <ProblemNotice problem={probe.data.error} />
+              )}
+            </>
+          );
         },
       }),
     ]

@@ -27,3 +27,9 @@ resource "google_secret_manager_secret_version" "example" {} # secret version
 data "google_secret_manager_secret_version_access" "example" {} # secret version
 resource "random_password" "example" {} # credential value
 locals { secret_data = "example" } # credential value
+resource "google_sql_database_instance" "example" {} # Cloud SQL
+cloud_sql_instance { instances = [] } # Cloud SQL
+locals { path = "/cloudsql" } # Cloud SQL
+output "cloud_sql_connection" { value = "" } # Cloud SQL
+resource "neon_project" "example" { plan = "scale" } # hosted database provisioning
+locals { url = "postgres://canary:canary@example.invalid/example" } # literal database URL

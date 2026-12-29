@@ -218,5 +218,97 @@
   "shell.title": {
     "defaultMessage": "{page} · {org} · Tactus",
     "description": "Browser tab title inside an organization."
+  },
+  "timetravel.applying": {
+    "defaultMessage": "Applying…",
+    "description": "Waiting for the server to confirm the instant."
+  },
+  "timetravel.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel choosing a time."
+  },
+  "timetravel.change": {
+    "defaultMessage": "Change",
+    "description": "Choose a different instant."
+  },
+  "timetravel.date": {
+    "defaultMessage": "Date",
+    "description": "Local date in the organization."
+  },
+  "timetravel.dismiss": {
+    "defaultMessage": "Dismiss",
+    "description": "Dismiss the reason time travel ended."
+  },
+  "timetravel.early": {
+    "defaultMessage": "Choose a time on or after January 1, 1970 UTC.",
+    "description": "Time is before the Unix epoch."
+  },
+  "timetravel.ended": {
+    "defaultMessage": "Time travel ended: {reason}",
+    "description": "Server refused the requested time."
+  },
+  "timetravel.entered": {
+    "defaultMessage": "Time travel started. This view is read-only.",
+    "description": "Announce entry into time travel."
+  },
+  "timetravel.exit": {
+    "defaultMessage": "Exit",
+    "description": "Return to live data."
+  },
+  "timetravel.exited": {
+    "defaultMessage": "Time travel ended. Showing live data.",
+    "description": "Announce a return to live data."
+  },
+  "timetravel.future": {
+    "defaultMessage": "Choose a time that isn’t in the future.",
+    "description": "Time is later than the wall clock."
+  },
+  "timetravel.invalid": {
+    "defaultMessage": "Enter a valid date and time.",
+    "description": "Missing or invalid date or time."
+  },
+  "timetravel.local": {
+    "defaultMessage": "{orgTime} ({viewerTime})",
+    "description": "Time in the organization followed by the viewer’s local time."
+  },
+  "timetravel.locked": {
+    "defaultMessage": "Exit time travel to make changes.",
+    "description": "Why a command is unavailable."
+  },
+  "timetravel.mismatch": {
+    "defaultMessage": "The server did not confirm the selected time. Exit time travel to return to live data.",
+    "description": "The response time was missing or unexpected."
+  },
+  "timetravel.open": {
+    "defaultMessage": "As of…",
+    "description": "Open the time travel picker."
+  },
+  "timetravel.submit": {
+    "defaultMessage": "View",
+    "description": "View the organization at this instant."
+  },
+  "timetravel.time": {
+    "defaultMessage": "Time",
+    "description": "Local time in the organization."
+  },
+  "timetravel.title": {
+    "defaultMessage": "View as of…",
+    "description": "Time travel picker heading."
+  },
+  "timetravel.unavailable": {
+    "defaultMessage": "We couldn’t load the selected time. Exit time travel to return to live data.",
+    "description": "The membership request failed while viewing the past."
+  },
+  "timetravel.viewing": {
+    "defaultMessage": "Viewing {org} as of {instant} · Read-only",
+    "description": "Confirmed historical view of the organization."
+  },
+  "timetravel.zone": {
+    "defaultMessage": "Choose a past date and time in {zone}.",
+    "description": "Which zone the inputs use."
+  },
+  "timetravel.zoned": {
+    "defaultMessage": "{time} {zone}",
+    "description": "Local date and time with its time zone."
   }
 }

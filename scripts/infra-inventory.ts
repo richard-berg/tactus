@@ -17,6 +17,11 @@ function project(projectId: string) {
   const base = z.strictObject({
     projectId: z.literal(projectId),
     region: z.literal('us-east1'),
+    mailDomain: z.literal(
+      projectId === 'tactus-518404'
+        ? 'mail.jointactus.com'
+        : 'mail.staging.jointactus.com',
+    ),
     artifactRepository: z.literal(
       'us-east1-docker.pkg.dev/' + projectId + '/tactus',
     ),
