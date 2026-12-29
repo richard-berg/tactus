@@ -174,6 +174,10 @@ export const credentials = {
   token: 'SYNTHETIC-IMPORT-CREDENTIAL-token',
 };
 
+export function reviewRevision(pass: number) {
+  return '01920000-0000-7000-8000-00000003' + String(pass).padStart(4, '0');
+}
+
 export async function mockImports(page: Page) {
   await page.clock.install({ time: '2026-11-01T12:01:23Z' });
   const state = {
@@ -188,6 +192,7 @@ export async function mockImports(page: Page) {
     credentialRequests: 0,
     credentialSite: undefined as string | undefined,
     readRun: 0,
+    reviewPass: 1,
     reviews: [] as Schemas['ReviewItem'][],
     clusters: [] as Schemas['ImportReviewCluster'][],
     clusterReads: 0,
@@ -302,6 +307,12 @@ export async function mockImports(page: Page) {
         return reply({
           items,
           nextCursor: end < records.length ? items.at(-1)?.id : null,
+          ...(!directory && {
+            reviewRevision:
+              state.runs[0]?.status === 'awaiting_review'
+                ? reviewRevision(state.reviewPass)
+                : null,
+          }),
         });
       }
       if (target.startsWith('runs/')) {
@@ -344,12 +355,16 @@ export async function mockImports(page: Page) {
       action === 'POST runs/' + runId + '/decisions/reset'
     ) {
       const input = request.postDataJSON() as {
+        expectedReviewRevision?: string;
         decisions?: (typeof state.batches)[number];
         reviewItemIds?: string[];
       };
       const current = state.runs[0];
       if (!current) throw new Error('Missing synthetic import run');
       expect(current.status).toBe('awaiting_review');
+      expect(input.expectedReviewRevision).toBeDefined();
+      if (input.expectedReviewRevision !== reviewRevision(state.reviewPass))
+        return reply(problem(409, 'command-rejected', 'review_changed'), 409);
       if (input.decisions) {
         state.batches.push(input.decisions);
         for (const { reviewItemId, value } of input.decisions) {
@@ -369,6 +384,7 @@ export async function mockImports(page: Page) {
           item.status = item.blocking ? 'pending' : 'defaulted';
         }
       }
+      state.reviewPass++;
       const { mode, autoCommit, wipe, wipedAt } = current;
       const next = state.holdMapping ? run('mapping') : preview(state.reviews);
       state.runs = [{ ...next, mode, autoCommit, wipe, wipedAt }];

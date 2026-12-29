@@ -5,6 +5,7 @@ import { AccessDenied } from '../../org/queries.ts';
 import {
   profileQuery,
   reviewClustersQuery,
+  reviewQuery,
   runQuery,
   runsQuery,
   sourcesQuery,
@@ -34,6 +35,72 @@ test('newest-first history includes a committed predecessor beyond the first cur
   const path = baseUrl + '/api/v1/orgs/' + orgId + '/imports/runs';
   expect(calls).toEqual([path, path + '?cursor=' + runId]);
   expect(items.map((item) => item.status)).toEqual(['failed', 'committed']);
+});
+
+const revision = '01920000-0000-7000-8000-000000005714';
+const cursorId = '01920000-0000-7000-8000-000000005715';
+
+function readReview(next: Response) {
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      const query = new URL(request.url).searchParams;
+      if (query.has('cursor')) {
+        expect(query.get('cursor')).toBe(cursorId);
+        return Promise.resolve(next);
+      }
+      return Promise.resolve(
+        Response.json({
+          items: [{ id: cursorId }],
+          nextCursor: cursorId,
+          reviewRevision: revision,
+        }),
+      );
+    },
+  });
+  return new QueryClient().query(reviewQuery(api, orgId, runId));
+}
+
+test('a consistent preview keeps all pages and their common revision for the next write', async () => {
+  const last = { id: '01920000-0000-7000-8000-000000005716' };
+  await expect(
+    readReview(
+      Response.json({
+        items: [last],
+        nextCursor: null,
+        reviewRevision: revision,
+      }),
+    ),
+  ).resolves.toEqual({
+    items: [{ id: cursorId }, last],
+    reviewRevision: revision,
+  });
+});
+
+test.each([
+  ['a new mapping pass', '01920000-0000-7000-8000-000000005717'],
+  ['mapping in progress', null],
+] as const)(
+  'review pagination discards the whole preview on %s',
+  async (_, reviewRevision) => {
+    await expect(
+      readReview(
+        Response.json({ items: [], nextCursor: null, reviewRevision }),
+      ),
+    ).resolves.toEqual({ items: [], reviewRevision: null });
+  },
+);
+
+test('a replaced review cursor discards the preview while denied access reaches the shell', async () => {
+  await expect(readReview(Response.json({}, { status: 404 }))).resolves.toEqual(
+    {
+      items: [],
+      reviewRevision: null,
+    },
+  );
+  await expect(
+    readReview(Response.json({}, { status: 403 })),
+  ).rejects.toBeInstanceOf(AccessDenied);
 });
 
 test('review clusters follow their own cursors and stay scoped to a confirmed viewer, org and run', async () => {

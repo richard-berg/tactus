@@ -48,7 +48,7 @@ export function ReviewPage() {
   if (error) return <PageError error={error} />;
   if (!screen || run.data === null) return <NotFoundPage />;
   if (!run.data) return <Loading />;
-  const rows = list.data ?? [];
+  const rows = list.data?.items ?? [];
   const items = rows.filter((item) => screenOf(item.kind) === screen);
   const pending = suggestions(items);
   const open = run.data.status === 'awaiting_review' || updating;
@@ -152,7 +152,7 @@ export function ReviewPage() {
                 <p>
                   <FormattedMessage {...r.notReady} />
                 </p>
-              ) : !list.data ? (
+              ) : !list.data?.reviewRevision ? (
                 !updating && <Loading />
               ) : items.length === 0 ? (
                 <p>

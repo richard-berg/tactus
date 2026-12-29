@@ -1,5 +1,5 @@
 import { CommandNotFound, type ImportRegistry } from '@tactus/commands';
-import { schema, type DbExecutor } from '@tactus/db';
+import { importReviewRevision, schema, type DbExecutor } from '@tactus/db';
 import type {
   ImportReviewClustersQuery,
   ImportReviewQuery,
@@ -261,9 +261,9 @@ export async function readReviews(
   runId: string,
   { cursor, limit, kind, status }: z.output<typeof ImportReviewQuery>,
 ) {
-  const { profileId } = firstRow(
+  const { profileId, runStatus } = firstRow(
     await db
-      .select({ profileId: run.profileId })
+      .select({ profileId: run.profileId, runStatus: run.status })
       .from(run)
       .where(runTarget(orgId, runId)),
   );
@@ -313,7 +313,7 @@ export async function readReviews(
     )
     .orderBy(item.sortKey, item.id)
     .limit(limit + 1);
-  return page(
+  const result = page(
     rows.map(
       ({ hasDecision, decidedValue, proposal, defaultValue, ...row }) => ({
         ...row,
@@ -326,4 +326,12 @@ export async function readReviews(
     ),
     limit,
   );
+  // orgRead takes one repeatable-read snapshot for the items and their pass.
+  return {
+    ...result,
+    reviewRevision:
+      runStatus === 'awaiting_review'
+        ? await importReviewRevision(db, orgId, runId)
+        : null,
+  };
 }
