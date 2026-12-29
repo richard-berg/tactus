@@ -4,7 +4,7 @@ import type {
   ImportEntityCounts,
   ImportRunCounts,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
@@ -70,15 +70,29 @@ async function resolveRefs(
   orgId: string,
   refs: CompiledImportWrite['refs'],
 ): Promise<Record<string, string>> {
+  if (!refs.length) return {};
+
+  // Resolve just this write in one round trip. Keep the input order for
+  // locks and for repeated keys under different names. Earlier writes in
+  // the transaction can create aliases, so never share results across writes.
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select r.entity_id as id
+    from unnest(
+      ${sql.param(refs.map(([, key]) => key.sourceId))}::uuid[],
+      ${sql.param(refs.map(([, key]) => key.type))}::text[],
+      ${sql.param(refs.map(([, key]) => key.id))}::text[]
+    ) with ordinality as k(source_id, external_type, external_id, pos)
+    join ${externalRef} r on r.source_id=k.source_id
+      and r.external_type=k.external_type and r.external_id=k.external_id
+    where r.org_id=${orgId}
+    order by k.pos for share of r
+  `);
+  if (rows.length !== refs.length) commitConflict();
   const resolved = new Map<string, string>();
-
-  for (const [name, key] of refs) {
-    if (resolved.has(name)) commitConflict();
-
-    const target = await findRef(tx, orgId, key);
-    if (target === undefined) commitConflict();
-
-    resolved.set(name, target.entityId);
+  for (const [index, [name]] of refs.entries()) {
+    const target = rows[index];
+    if (!target || resolved.has(name)) commitConflict();
+    resolved.set(name, target.id);
   }
 
   return Object.fromEntries(resolved);

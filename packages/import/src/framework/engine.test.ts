@@ -995,6 +995,85 @@ describe('commit and replay', () => {
   );
 
   dbTest(
+    'each write resolves ordered, repeated keys and new aliases under share locks',
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const plan = await f.accepted();
+      const first = required(plan.writes);
+      const second = required(plan.writes, 1);
+      const child = required(plan.writes, 2);
+      // Equal IDs in different namespaces must remain distinct, including
+      // punctuation that has a special meaning inside PostgreSQL arrays.
+      const id = 'synthetic,{"quoted"}';
+      const a = { ...keyOf(first), id };
+      const b = { ...keyOf(second), id };
+      const alias = { ...a, type: 'fake.alias' };
+      const parents = [
+        { ...first, key: a, aliases: [alias] },
+        { ...second, key: b },
+      ];
+      const refs = { second: b, alias, first: a, again: b };
+      const missing = { ...a, sourceId: f.id() };
+      await expectConflict(
+        f.commit(
+          {
+            ...plan,
+            writes: [...parents, { ...child, refs: { ...refs, missing } }],
+          },
+          { batchSize: 3 },
+        ),
+      );
+      expect(await f.state()).toEqual({ parents: [], refs: [] });
+
+      const write = vi.fn<typeof fakeWriter.write>((tx, ctx, args) =>
+        fakeWriter.write(tx, ctx, args),
+      );
+      await f.commit(
+        { ...plan, writes: [...parents, { ...child, refs }] },
+        { batchSize: 3, writers: [{ ...fakeWriter, write }] },
+      );
+      const state = await f.state();
+      const target = (type: string) =>
+        required(state.refs.filter((r) => r.externalType === type)).entityId;
+      expect(target(a.type)).not.toBe(target(b.type));
+      expect(required(write.mock.calls, 2)[2].refs).toEqual({
+        second: target(b.type),
+        alias: target(a.type),
+        first: target(a.type),
+        again: target(b.type),
+      });
+      // A new command reads the persisted bindings again. A competing
+      // transaction cannot change either key while its writer is active.
+      const checkLocks: typeof fakeWriter = {
+        ...fakeWriter,
+        async write(tx, ctx, args) {
+          for (const type of [a.type, b.type, alias.type]) {
+            await expect(
+              f.tenant((other) =>
+                other
+                  .select({ id: externalRef.id })
+                  .from(externalRef)
+                  .where(
+                    and(
+                      eq(externalRef.orgId, f.orgId),
+                      eq(externalRef.externalType, type),
+                    ),
+                  )
+                  .for('update', { noWait: true }),
+              ),
+            ).rejects.toMatchObject({ cause: { code: '55P03' } });
+          }
+          return fakeWriter.write(tx, ctx, args);
+        },
+      };
+      await f.commit(
+        { ...plan, writes: [{ ...child, refs }] },
+        { writers: [checkLocks] },
+      );
+    },
+  );
+
+  dbTest(
     'a missing reference rolls back its entire batch and permits resume',
     async ({ freshDb }) => {
       const f = await fixture(freshDb);
