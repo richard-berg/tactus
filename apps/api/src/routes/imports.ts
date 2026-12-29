@@ -51,7 +51,9 @@ import { orgRead, requireOrg } from '../org.ts';
 import { problemResponses } from '../problems.ts';
 import {
   checkReviewIds,
+  credentialTarget,
   firstRow,
+  lockCurrentSecretRef,
   readProfile,
   readReviews,
   readRun,
@@ -176,6 +178,31 @@ export function registerImports(
       await writer.destroy(ref);
     } catch {
       c.var.ctx.log.warn('import credential cleanup failed');
+    }
+  }
+
+  async function reconcileCredentials(
+    c: Context<AppEnv>,
+    sourceId: string,
+    previous: string | null,
+    replacement: string,
+  ) {
+    // A lost COMMIT reply is indistinguishable from rollback to the caller.
+    // Wait for the source lock in a fresh transaction before doing any cleanup.
+    const { org } = requireOrg(c);
+    let current: string | null;
+    try {
+      current = await orgRead(c, 'admin:write', (db) =>
+        lockCurrentSecretRef(db, org.id, sourceId),
+      );
+    } catch {
+      c.var.ctx.log.warn('import credential cleanup failed');
+      return;
+    }
+    // A later replacement or deletion can already have detached both.
+    // The store always creates fresh refs and destruction is idempotent.
+    for (const ref of new Set([previous, replacement])) {
+      if (ref !== current) await destroy(c, sourceId, ref);
     }
   }
 
@@ -351,9 +378,10 @@ export function registerImports(
     async (c) => {
       const { org } = requireOrg(c);
       const { sourceId } = c.req.valid('param');
-      const connector = await orgRead(c, 'admin:write', (db) =>
-        sourceConnector(db, org.id, sourceId),
+      const expected = await orgRead(c, 'admin:write', (db) =>
+        credentialTarget(db, org.id, sourceId),
       );
+      const { connector } = expected;
       const credentials = ImportCredentials[connector].safeParse(
         c.req.valid('json'),
       );
@@ -377,10 +405,10 @@ export function registerImports(
         ({ previousSecretRef: previous } = await write(
           c,
           setImportSourceSecretCommand,
-          { sourceId, secretRef },
+          { sourceId, secretRef, expected },
         ));
       } catch (error) {
-        await destroy(c, sourceId, secretRef);
+        await reconcileCredentials(c, sourceId, expected.secretRef, secretRef);
         throw credentialUpdateFailure(error);
       }
       await destroy(c, sourceId, previous);

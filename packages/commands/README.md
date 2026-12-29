@@ -402,6 +402,8 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 
 The org-wide `admin:write` policy covers `import.ensure_profile`, `import.create_source`, `import.update_source`, `import.set_source_secret`, `import.check_source`, `import.delete_source`, `import.start_run`, `import.record_decisions`, `import.reset_decisions`, `import.commit_run` and `import.cancel_run`. Pass the trusted registry from `createImportRegistry` as `CommandContext.imports`. The API stores a fresh secret first and destroys any returned `previousSecretRef` after commit. Never send this internal result to the browser.
 
+When a credential save spans a secret store call, pass the source's connector, configuration and prior reference observed before the call as `expected` to `import.set_source_secret`. The command compares the locked source with that state before attaching a secret or queuing a check. A change of connector, ChoirGenius origin or prior reference returns `invalid_config` (422).
+
 `import.ensure_profile` rejects preset changes with `run_active` from queueing through commit. Saving the same preset returns the current profile ID without a write or event.
 
 `import.update_source` rejects a change to the ChoirGenius site with `invalid_config` (422) when the source has a secret reference or any imported references. A trailing slash on `baseUrl` preserves the same origin. Admins can still edit the label and `historyFrom` while no run is active. Changing the configuration resets the connection status to `untested`.

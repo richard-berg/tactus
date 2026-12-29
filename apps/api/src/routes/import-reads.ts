@@ -27,6 +27,9 @@ export async function readProfile(db: DbExecutor, orgId: string) {
   );
 }
 
+const sourceTarget = (orgId: string, sourceId: string) =>
+  and(eq(source.orgId, orgId), eq(source.id, sourceId));
+
 export async function sourceConnector(
   db: DbExecutor,
   orgId: string,
@@ -36,8 +39,39 @@ export async function sourceConnector(
     await db
       .select({ connector: source.connector })
       .from(source)
-      .where(and(eq(source.orgId, orgId), eq(source.id, sourceId))),
+      .where(sourceTarget(orgId, sourceId)),
   ).connector;
+}
+
+export async function credentialTarget(
+  db: DbExecutor,
+  orgId: string,
+  sourceId: string,
+) {
+  return firstRow(
+    await db
+      .select({
+        connector: source.connector,
+        config: source.config,
+        secretRef: source.secretRef,
+      })
+      .from(source)
+      .where(sourceTarget(orgId, sourceId)),
+  );
+}
+
+export async function lockCurrentSecretRef(
+  db: DbExecutor,
+  orgId: string,
+  sourceId: string,
+) {
+  const [row] = await db
+    .select({ secretRef: source.secretRef })
+    .from(source)
+    .where(sourceTarget(orgId, sourceId))
+    .for('update');
+  // A concurrent deletion also detaches the secret.
+  return row?.secretRef ?? null;
 }
 
 export async function readSources(

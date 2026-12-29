@@ -235,12 +235,19 @@ export const setImportSourceSecretCommand = defineCommand({
   scope: 'org',
   input: SetImportSourceSecretInput,
   authorize: administerOrg,
-  async handler(tx, ctx, { sourceId, secretRef }) {
+  async handler(tx, ctx, { sourceId, secretRef, expected }) {
     const orgId = tenantOf(ctx);
     const row = await lockSource(tx, orgId, sourceId);
+    // An unbound source can move while the API is writing its first secret.
+    // Also pin the predecessor so the API can reconcile a lost COMMIT reply.
     if (
       !sourceSecretMatches(sourceId, secretRef) ||
-      secretRef === row.secretRef
+      secretRef === row.secretRef ||
+      (expected &&
+        (expected.connector !== row.connector ||
+          expected.secretRef !== row.secretRef ||
+          (row.connector === 'choirgenius' &&
+            !sameChoirGeniusSite(expected.config, row.config))))
     )
       invalid();
     await tx

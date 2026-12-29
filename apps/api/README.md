@@ -76,7 +76,9 @@ All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-w
 | `POST /runs/{runId}/commit` | `commitImportRun` | 202 for a review with no pending items |
 | `POST /runs/{runId}/cancel` | `cancelImportRun` | 202 before commit begins |
 
-**Credentials are write-only.** Send `{ username, password }` for ChoirGenius or `{ token }` for Monday. The API passes the JSON directly to the [secret writer](../../packages/secrets/README.md). It saves only the new reference through a command. After commit it destroys the replaced or deleted secret. On command failure it destroys the new secret. Cleanup failures produce a fixed warning. No response contains a credential or reference. Only the worker receives a reader.
+**Credentials are write-only.** Send `{ username, password }` for ChoirGenius or `{ token }` for Monday. The API passes the JSON directly to the [secret writer](../../packages/secrets/README.md). The command locks the source and checks that its ChoirGenius origin and prior credential reference still match the values observed before storage. A concurrent change to either rejects the save with `invalid_config` (422). Reload the source before retrying. No response contains a credential or reference. Only the worker receives a reader.
+
+After a confirmed commit the API destroys the replaced or deleted secret. If a credential save throws, the database may already have committed. The API locks the source in a new transaction and destroys only detached references. If it cannot verify the current reference, it retains both candidates. Verification and cleanup failures produce a fixed warning.
 
 For local storage configure `TACTUS_SECRET_STORE=file`, `TACTUS_SECRETS_DIR` and `TACTUS_SECRETS_KEY` as described in the secret store guide. With no store configured, credential writes fail closed. Hosted Secret Manager client wiring remains separate.
 

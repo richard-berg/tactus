@@ -35,6 +35,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { runOnce } from 'graphile-worker';
+import type { PoolClient } from 'pg';
 import { afterEach, expect, expectTypeOf, test, vi } from 'vitest';
 import { importSourceBody, REQUEST_BUILDERS } from './cross-tenant/requests.ts';
 import { setup, setupWithDb, VALID_ID } from './fixtures/app.ts';
@@ -87,12 +88,17 @@ async function fixture(
   const secrets = createMemorySecrets();
   const errors: unknown[] = [];
   const refs: string[] = [];
+  type StorageHook = (ref: string) => unknown;
+  let afterPut: StorageHook | undefined;
   const put = secrets.writer.put.bind(secrets.writer);
   const store = vi
     .spyOn(secrets.writer, 'put')
     .mockImplementation(async (input) => {
       const ref = await put(input);
       refs.push(ref);
+      const hook = afterPut;
+      afterPut = undefined;
+      await hook?.(ref);
       return ref;
     });
   const f = setupWithDb(freshDb, undefined, undefined, {
@@ -146,6 +152,16 @@ async function fixture(
 
   const save = (sourceId: string, status = 204) =>
     send('sources/' + sourceId + '/credentials', 'PUT', credentials, status);
+  async function attachedRef(id: string) {
+    const source = schema.importSource;
+    const [row] = await tenant(() =>
+      sql
+        .select({ ref: source.secretRef })
+        .from(source)
+        .where(and(eq(source.orgId, ORG_A), eq(source.id, id))),
+    );
+    return row?.ref;
+  }
   const start = () => send<{ id: string }>('runs', 'POST', initial, 201);
   return {
     ...f,
@@ -160,6 +176,10 @@ async function fixture(
     send,
     createSource,
     save,
+    attachedRef,
+    afterNextPut: (hook: StorageHook) => {
+      afterPut = hook;
+    },
     start,
   };
 }
@@ -471,15 +491,168 @@ dbTest(
 );
 
 dbTest(
+  'changing the ChoirGenius origin during credential storage cannot redirect a login',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const id = await f.createSource();
+    const config: ChoirGeniusConfig = {
+      ...importSourceBody.config,
+      baseUrl: 'https://other.choirgenius.com',
+    };
+    const edit = () => f.send('sources/' + id, 'PATCH', { config });
+    f.afterNextPut(edit);
+    expect(await f.save(id, 422)).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'invalid_config',
+    });
+    expect(await f.attachedRef(id)).toBeNull();
+    expect(f.secrets.size()).toBe(0);
+    expect(await f.send('sources')).toMatchObject({
+      items: [{ id, config, hasCredentials: false }],
+    });
+    expect(
+      (
+        await f.db.query(
+          "select id from graphile_worker.jobs where task_identifier='import.check_source'",
+        )
+      ).rows,
+    ).toEqual([]);
+
+    // A trailing slash and a different history window still target the same site.
+    config.baseUrl += '/';
+    config.historyFrom = '2025-01-01';
+    f.afterNextPut(edit);
+    await f.save(id);
+    expect(await f.attachedRef(id)).toBe(f.refs[1]);
+    expect(f.secrets.size()).toBe(1);
+  },
+);
+
+dbTest(
+  'a competing credential save wins without losing the newly attached reference',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const id = await f.createSource();
+    await f.save(id);
+    f.afterNextPut(() => f.save(id));
+    expect(await f.save(id, 422)).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'invalid_config',
+    });
+    const winner = f.refs[2];
+    if (!winner) throw new Error('Missing synthetic secret');
+    expect(await f.attachedRef(id)).toBe(winner);
+    await expect(f.secrets.reader.get(winner)).resolves.toBe(
+      JSON.stringify(credentials),
+    );
+    expect(f.secrets.size()).toBe(1);
+  },
+);
+
+dbTest(
+  'deleting a source during credential replacement leaves neither secret behind',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const id = await f.createSource();
+    await f.save(id);
+    f.afterNextPut(() => f.send('sources/' + id, 'DELETE', undefined, 204));
+    await f.save(id, 404);
+    expect(await f.attachedRef(id)).toBeUndefined();
+    expect(f.secrets.size()).toBe(0);
+  },
+);
+
+dbTest(
+  'rejecting a repeated writer reference leaves the attached secret intact',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const id = await f.createSource();
+    await f.save(id);
+    const [ref] = f.refs;
+    if (!ref) throw new Error('Missing synthetic secret');
+    f.store.mockResolvedValueOnce(ref);
+    await f.save(id, 422);
+    expect(await f.attachedRef(id)).toBe(ref);
+    await expect(f.secrets.reader.get(ref)).resolves.toBe(
+      JSON.stringify(credentials),
+    );
+  },
+);
+
+for (const outcome of ['committed', 'rolled back', 'unverifiable']) {
+  dbTest(
+    'a failed COMMIT acknowledgement preserves the current secret when ' +
+      outcome,
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const id = await f.createSource();
+      await f.save(id);
+      f.afterNextPut((ref) => {
+        const failure = new Error('Synthetic connection failure', {
+          cause: { ref, password },
+        });
+        // Drop the acknowledgement on the command's actual Postgres connection.
+        f.pool.once('acquire', (client: PoolClient) => {
+          client.query = new Proxy(client.query.bind(client), {
+            apply(query, receiver: unknown, args: unknown[]): unknown {
+              if (args[0] !== 'commit')
+                return Reflect.apply(query, receiver, args);
+              client.query = query;
+              if (outcome === 'rolled back') return Promise.reject(failure);
+              return client.query('commit').then(() => {
+                if (outcome === 'unverifiable') {
+                  f.pool.once('acquire', (next: PoolClient) => {
+                    vi.spyOn(next, 'query').mockImplementationOnce(() => {
+                      throw failure;
+                    });
+                  });
+                }
+                throw failure;
+              });
+            },
+          });
+        });
+      });
+      await f.save(id, 500);
+      const [original, replacement] = f.refs;
+      if (!original || !replacement)
+        throw new Error('Missing synthetic secrets');
+      const current = outcome === 'rolled back' ? original : replacement;
+      expect(await f.attachedRef(id)).toBe(current);
+      await expect(f.secrets.reader.get(current)).resolves.toBe(
+        JSON.stringify(credentials),
+      );
+      if (outcome === 'unverifiable') {
+        expect(f.secrets.size()).toBe(2);
+        expect(f.logs.records()).toContainEqual(
+          expect.objectContaining({
+            level: 'warn',
+            msg: 'import credential cleanup failed',
+          }),
+        );
+      } else {
+        expect(f.secrets.size()).toBe(1);
+      }
+    },
+  );
+}
+
+dbTest(
   'a grant revoked during put rolls back the reference change and destroys only the new secret',
   async ({ freshDb }) => {
-    const { db, save, refs, secrets, createSource, sql, tenant } =
-      await fixture(freshDb);
+    const {
+      db,
+      save,
+      refs,
+      secrets,
+      createSource,
+      attachedRef,
+      afterNextPut,
+      tenant,
+    } = await fixture(freshDb);
     const id = await createSource();
     await save(id);
-    const put = secrets.writer.put.bind(secrets.writer);
-    secrets.writer.put = async (input) => {
-      const result = await put(input);
+    afterNextPut(async () => {
       // The second, transactional authorization check must still take effect.
       await tenant(() =>
         db.query(
@@ -487,8 +660,7 @@ dbTest(
           [ORG_A],
         ),
       );
-      return result;
-    };
+    });
     expect(await save(id, 403)).toMatchObject({
       type: problemTypeUri('forbidden'),
     });
@@ -502,14 +674,7 @@ dbTest(
     await expect(secrets.reader.get(old)).resolves.toBe(
       JSON.stringify(credentials),
     );
-    const source = schema.importSource;
-    const rows = await tenant(() =>
-      sql
-        .select({ ref: source.secretRef })
-        .from(source)
-        .where(and(eq(source.orgId, ORG_A), eq(source.id, id))),
-    );
-    expect(rows).toEqual([{ ref: old }]);
+    expect(await attachedRef(id)).toBe(old);
   },
 );
 

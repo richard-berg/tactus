@@ -188,6 +188,14 @@ export const ImportSourceInput = z.strictObject({ sourceId });
 export type ImportSourceInput = z.infer<typeof ImportSourceInput>;
 export const SetImportSourceSecretInput = ImportSourceInput.extend({
   secretRef: z.string(),
+  // The API observes this state before creating a new secret outside Postgres.
+  expected: z
+    .strictObject({
+      connector: z.enum(CONNECTOR_KINDS),
+      config: z.record(z.string(), ImportJson),
+      secretRef: z.string().nullable(),
+    })
+    .optional(),
 });
 export type SetImportSourceSecretInput = z.infer<
   typeof SetImportSourceSecretInput
