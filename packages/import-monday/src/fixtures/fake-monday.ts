@@ -50,7 +50,7 @@ export type Call = z.output<typeof request> & {
 export interface FakeOptions {
   token: string;
   clock: Clock;
-  failures?: (Response | 'network')[];
+  failures?: (Response | 'network' | undefined)[];
   endlessPages?: boolean;
   cursorPrefix?: string;
   budget?: number;

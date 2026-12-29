@@ -302,3 +302,9 @@ function stage(mode: 'standalone' | 'job' | 'people') {
 export { peopleFixture } from '../mapping/testing.ts';
 export { fakeCg } from '../connectors/choirgenius/fixtures/fake-cg.ts';
 export { renderChoirGeniusSchedule } from '../connectors/choirgenius/fixtures/render.ts';
+export {
+  roundTripFixture,
+  importedRows,
+  type ReviewItem,
+  type DecisionInput,
+} from '../testing/roundtrip.ts';

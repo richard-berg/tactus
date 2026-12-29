@@ -1,6 +1,5 @@
 import { FixedClock, timeContext } from '@tactus/clock';
 import * as commands from '@tactus/commands';
-import { createJobRunner } from '@tactus/commands/jobs';
 import { schema, sensitiveColumns, uuidv7 } from '@tactus/db';
 import { createMemoryObjectStore } from '@tactus/object-store/testing';
 import { createLogger, redactionPolicy } from '@tactus/observability';
@@ -18,7 +17,6 @@ import {
   syntheticPerson,
 } from '@tactus/test-db/fixtures';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { runOnce } from 'graphile-worker';
 import { expect, vi } from 'vitest';
 import {
   fakeJobConnector,
@@ -32,6 +30,7 @@ import {
   type MapStage,
 } from '../index.ts';
 import { createImportWorker } from '../jobs/index.ts';
+import { importJobDrain } from '../testing/jobs.ts';
 
 export const clock = new FixedClock(SYNTHETIC_NOW);
 export const create = {
@@ -128,43 +127,13 @@ export async function fixture(
     writers: opts.writers ?? [fakeWriter],
     secrets: secrets.reader,
   });
-  const workerPool = freshDb.workerPool();
-  const runner = createJobRunner({
+  const drain = importJobDrain(freshDb, migrator, {
     pool,
     clock,
     log: logger,
     taskHandlers: handlers,
     cronHandlers: [],
   });
-  workerPool.on('error', () => {
-    logger.error('worker pool failed');
-  });
-  workerPool.on('connect', (client) =>
-    client.on('error', () => {
-      logger.error('worker connection failed');
-    }),
-  );
-  const drain = async () => {
-    for (let step = 0; step < 8; step++) {
-      await migrator.query(
-        "update graphile_worker._private_jobs set run_at=now()-interval '1 second'",
-      );
-      await runOnce({
-        ...runner.options,
-        pgPool: workerPool,
-        noHandleSignals: true,
-      });
-      if (
-        !(
-          await migrator.query(
-            "select 1 from graphile_worker.jobs where task_identifier like 'import.%' and attempts=0",
-          )
-        ).rows.length
-      )
-        return;
-    }
-    throw new Error('Import queue failed to drain');
-  };
   const lastAttempt = async (
     task: 'import.fetch' | 'import.map' | 'import.commit',
   ) => {

@@ -41,4 +41,26 @@ Run `pnpm --filter @tactus/import-monday test` with Docker available. The [two-s
 
 The [schedule integration test](src/schedule.test.ts) combines [Monday cycles and older ChoirGenius events](../import/README.md#schedule), commits the reviewed productions and events, then replays the profile with an additional rehearsal.
 
+### Synthetic chamber round trip
+
+Run `pnpm --filter @tactus/import-monday exec vitest run --maxWorkers=1 src/roundtrip.test.ts` with Docker available. The [test](src/roundtrip.test.ts) generates the chamber profile with seed `roundtrip` and runs the production import commands and jobs against a private PostgreSQL database. Both HTTP sites, credentials and snapshot storage stay in memory. After the connection checks, the first Monday board request and its two retries return 503 to exercise a queue retry with the published ChoirGenius snapshot. The test uses the Cantori preset for the retreat and Late rules. Its only inputs are synthetic.
+
+The [source renderer and identity answers](src/fixtures/roundtrip.ts), [expected facts](src/fixtures/projection.ts) and [database comparisons](src/fixtures/expect-imported.ts) live here because the import package cannot import Monday even in tests. The [test-only worker fixture](../import/src/testing/roundtrip.ts) accepts connectors and fake transports. It shares [the synchronous queue drain](../import/src/testing/jobs.ts) with the lifecycle and replay tests.
+
+The test answers only blocking identity reviews by following the plan IDs behind both source keys. Every other choice keeps its default. It checks the following limits explicitly.
+
+| Source | What the default import can recover |
+| --- | --- |
+| People | ChoirGenius has accounts for the 198 linked people. Monday omits every fifth roster email, 52 in total. The seed adds accents or a middle name to some Monday spellings. After 42 blocking identity decisions, the 621 account and item keys resolve to 224 people. One unlinked non-singer has no source record. Only ChoirGenius supplies phones, birthdays, nicknames and pronouns. Imported people start without a Tactus account. |
+| Structure and taxonomy | ChoirGenius supplies current labels, subgroups, voice and roles without history. Roles grant no access. Labels and subgroups start as groups on the import date. Monday supplies flags and one voice per season. Adjacent seasons in the same voice merge. The current assignment ends at the season boundary. Neither source supplies the 16 production section overrides. |
+| Schedule | The 253 event listings supply titles, local times and types. They omit 4 cancellations, 2 tentative statuses, 41 call times, 228 locations, 31 public flags and production links. Monday has 30 dated columns with no stable production name, state or one-off marker. The default assigns each joining event to the first column ending on or after its date in its season. Gigs inside concert cycles move 43 events to different productions. Six proposed or polling productions become confirmed. |
+| Rosters | One final status per cycle leaves 1,088 entries and loses 113 previous states and their change times. The import starts each entry at the season opening. The boards omit all 227 event overrides. A Partial roster with a No forecast at a performance produces four off-roster overrides. |
+| ChoirGenius grids | There is no code for 318 partial RSVPs or 240 excused marks. Both export as blanks. The grids carry no notes, author or change times. Their display-name keys have no matching account for 27 people. The default drops these rows, including 792 otherwise expressible RSVPs and 805 marks. Monday identity decisions cannot supply the missing account. A separate [assignment test](src/attendance.test.ts) covers explicit reassignment. |
+| Attendance | All 7,024 resolved RSVPs and 7,098 resolved marks are compared by person and event. R2 maps 232 half marks to flagged Late and 5 at double-weight retreats to unflagged Partial. Both have credit 0.500. The test compares exact points for counted marks using the SQL attendance query and the plan's per-event `absencePoints()` with floor rounding. The omitted rows and changed cycle assignments make 309 person-production totals differ from the original plan. |
+| Auditions | The 151 items supply result labels, season groups, voice, scheduled local date and time, and private notes. Their inquiry dates omit the time of day. Result labels map back to stage categories. |
+
+The unchanged replay must wipe once, commit with no pending items, reproduce the entire counts object and pass the same row comparisons. Failures identify rules and keys only.
+
+### Removal
+
 After cutover, disable the flag in both processes, retire Monday sources and their secrets, and finish snapshot cleanup. Remove the worker registration and API schema entry, this package, its workspace links and Docker manifest copies, the Monday providers and mapping branches in `@tactus/import`, the domain schemas and the lint boundary. Remove `monday` from `CONNECTOR_KINDS` and the database constraint with a new generated migration after accounting for existing rows. Regenerate the lockfile and verify the resulting workspace.
