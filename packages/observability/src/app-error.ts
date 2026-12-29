@@ -3,7 +3,7 @@
 import type { Message } from './logger.ts';
 
 export interface AppErrorOptions {
-  cause?: unknown;
+  cause?: Error | undefined;
   /** Redacted by key, like logger fields: use the source field's name, such as `{ orgPersonId }`. */
   details?: Readonly<Record<string, unknown>>;
 }
@@ -17,7 +17,14 @@ export class AppError<M extends string = never> extends Error {
   readonly details: Readonly<Record<string, unknown>>;
 
   constructor(message: Message<M>, options: AppErrorOptions = {}) {
-    super(message, 'cause' in options ? { cause: options.cause } : undefined);
+    // TypeScript also accepts plain objects with name and message as Error.
+    const cause: unknown = options.cause;
+    super(
+      message,
+      'cause' in options && (cause instanceof Error || cause === undefined)
+        ? { cause }
+        : undefined,
+    );
     Object.defineProperty(this, 'name', {
       value: new.target.name,
       writable: true,
