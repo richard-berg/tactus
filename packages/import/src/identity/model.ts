@@ -27,12 +27,6 @@ export interface IdentityCluster {
   displayName: string;
   /** Name on the preferred contact row when it differs from the identity. */
   contactName?: string;
-  /** In contact order, for comparisons against reviewed dates in later stages. */
-  datedContacts?: readonly {
-    date: string;
-    displayName: string;
-    emails: readonly string[];
-  }[];
   emails: string[];
   /** Some addresses are absent from all identity proposals. */
   needsEmailPreview?: true;
