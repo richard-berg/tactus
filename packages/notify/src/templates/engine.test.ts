@@ -1,0 +1,512 @@
+import { canary, expectNoCanaries } from '@tactus/observability/testing';
+import { expect, test } from 'vitest';
+import { CATALOGS, projectMergeData } from './catalogs/index.ts';
+import {
+  compileSystemTemplate,
+  compileTemplate,
+  renderTemplate,
+  TemplateRenderError,
+} from './engine.ts';
+
+const catalog = CATALOGS.production_start_relative;
+const opts = { locale: 'en-US', timeZone: 'America/New_York' };
+const first = '{{ recipient.first_name }}';
+const person = (first_name: string) => ({ recipient: { first_name } });
+function compile(body: string, subject = 'Subject') {
+  const t = compileTemplate({ subject, body }, catalog);
+  if ('issues' in t) throw new Error('Expected valid template');
+  return t;
+}
+function issues(body: string) {
+  const t = compileTemplate({ subject: 'hello', body }, catalog);
+  if (!('issues' in t)) throw new Error('Expected invalid template');
+  return t.issues;
+}
+
+test.each([
+  'include',
+  'render',
+  'layout',
+  'block',
+  'raw',
+  'tablerow',
+  'cycle',
+  'increment',
+  'decrement',
+  '#',
+])('forbids %s during parsing', (tag) => {
+  expect(issues('{% ' + tag + " 'x' %}")[0]).toMatchObject({
+    code: 'forbidden_tag',
+    part: 'body',
+    line: 1,
+    column: 1,
+  });
+});
+test.each(['date', 't', 'sample', 'json', 'unknown', 'escape_once'])(
+  'rejects filter %s',
+  (filter) => {
+    expect(issues('{{ now | ' + filter + ' }}')[0]).toMatchObject({
+      code: 'unknown_filter',
+      path: filter,
+    });
+  },
+);
+test('rejects invalid syntax, oversize input, and undeclared reads even through aliases, lists and filters', () => {
+  expect(issues('{% if now %}')[0]?.code).toBe('syntax');
+  expect(issues('x'.repeat(20001))[0]?.code).toBe('too_large');
+  expect(issues('line\n{{ recipient.note }}')).toEqual([
+    {
+      code: 'unknown_field',
+      path: 'recipient.note',
+      part: 'body',
+      line: 2,
+      column: 4,
+    },
+  ]);
+  for (const body of [
+    '{{ recipient.constructor }}',
+    '{{ recipient.__proto__ }}',
+    '{{ recipient.prototype }}',
+    '{% assign x = recipient %}{{ x.note }}',
+    '{% for e in production.events %}{{ e.note }}{% endfor %}',
+    "{{ production.events | map: 'note' }}",
+    "{{ production.events | where:'note' }}",
+    '{{ now | append:recipient.bad }}',
+    '{% liquid\n echo recipient.note\n%}',
+  ])
+    expect(issues(body)[0]?.code, body).toBe('unknown_field');
+  for (const body of [
+    '{{ recipient[k] }}',
+    '{{ [recipient.first_name] }}',
+    '{{ production.events | map:recipient.first_name }}',
+  ])
+    expect(issues(body)[0]?.code, body).toBe('dynamic_access');
+});
+
+test('invariant 21: only declared primitives survive projection, even in lists or an alias', async () => {
+  const privateValue = canary('secret');
+  const data = {
+    secret: privateValue,
+    recipient: { first_name: 'Jo', secret: privateValue },
+    production: { events: [{ title: 'one', secret: privateValue }] },
+  };
+  expectNoCanaries(projectMergeData(catalog, data), [privateValue]);
+  const body =
+    "{% assign x = recipient %}{% echo x.first_name %}: {% for e in production.events %}{{ e.title }}{% endfor %} {{ production.events | map:'title' | join:',' }}";
+  const rendered = await renderTemplate(compile(body), data, opts);
+  expect(rendered.text).toBe('Jo: one one');
+  expectNoCanaries(rendered, [privateValue]);
+  const error: unknown = await renderTemplate(
+    compile(first),
+    { recipient: { first_name: { secret: privateValue } } },
+    opts,
+  ).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(TemplateRenderError);
+  expectNoCanaries(error, [privateValue]);
+});
+
+test.each([
+  '[click](https://evil.example)',
+  '<script>alert(1)</script>',
+  '# Heading',
+  '\n# Heading',
+])('escapes member Markdown and HTML in %s', async (name) => {
+  for (const source of [
+    first,
+    '{{ recipient.first_name | raw }}',
+    '{% echo recipient.first_name %}',
+  ]) {
+    const { html, text } = await renderTemplate(
+      compile(source),
+      person(name),
+      opts,
+    );
+    expect(html).not.toMatch(/<(a |script|h1)/);
+    expect(html).toContain(
+      name.trim().replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+    );
+    expect(text).not.toContain('\n');
+    expect(text).toContain('\\');
+  }
+});
+test('disables author HTML and restricts link schemes', async () => {
+  const { html } = await renderTemplate(
+    compile(
+      '<b>tag</b> [x](javascript:alert(1)) [r](/relative) [s](https://example.test) [h](http://example.test) [m](mailto:a@example.test)',
+    ),
+    {},
+    opts,
+  );
+  expect(html).toContain('&lt;b&gt;');
+  expect(html.match(/href="/g)).toHaveLength(3);
+  expect(html).not.toMatch(/href="(?:javascript|\/)/);
+});
+
+test('plain subject is flattened, trimmed and capped, and system HTML always escapes data', async () => {
+  const name = ' <Jo & "Al">\r\nBcc: x@example.test ';
+  const t = compileSystemTemplate(
+    {
+      subject: first,
+      text: first,
+      html: '<b>{{ recipient.first_name | raw }}</b>',
+    },
+    catalog,
+  );
+  expect(await renderTemplate(t, person(name), opts)).toEqual({
+    subject: '<Jo & "Al">  Bcc: x@example.test',
+    text: name,
+    html: '<b> &lt;Jo &amp; &quot;Al&quot;&gt;\r\nBcc: x@example.test </b>',
+  });
+  expect(
+    (await renderTemplate(compile('', first), person('x'.repeat(220)), opts))
+      .subject,
+  ).toHaveLength(200);
+});
+
+test('nested loops are bounded', async () => {
+  const data = {
+    production: {
+      events: Array.from({ length: 10000 }, () => ({ title: 'Example' })),
+    },
+  };
+  const source =
+    '{% for a in production.events %}{% for b in production.events %}{{ b.title }}{% endfor %}{% endfor %}';
+  await expect(
+    renderTemplate(compile(source), data, opts),
+  ).rejects.toBeInstanceOf(TemplateRenderError);
+}, 1000);
+
+test('local time respects DST and the optional zone', async () => {
+  const t = compile(
+    "{{ now | date_local:'time' }} / {{ now | date_local:'time','UTC' }}",
+  );
+  expect(
+    (await renderTemplate(t, { now: '2026-03-08T06:30:00Z' }, opts)).text,
+  ).toContain('1:30 AM / 6:30 AM');
+  expect(
+    (await renderTemplate(t, { now: '2026-03-08T07:30:00Z' }, opts)).text,
+  ).toContain('3:30 AM / 7:30 AM');
+  for (const value of [
+    "'now'",
+    "'2026-01-01'",
+    "'2026-01-01T00:00:00Z'",
+    'recipient.first_name',
+  ]) {
+    await expect(
+      renderTemplate(
+        compile('{{ ' + value + " | date_local:'time' }}"),
+        person('2026-01-01T00:00:00Z'),
+        opts,
+      ),
+    ).rejects.toBeInstanceOf(TemplateRenderError);
+  }
+});
+
+test('system text uses named ICU arguments, plurals, fallback and a closed dictionary', async () => {
+  const text = "{{ 'event_count' | t: name:recipient.first_name, count:2 }}";
+  const html = "{{ '' | t:'event_count', name:recipient.first_name, count:1 }}";
+  const t = compileSystemTemplate({ subject: first, text, html }, catalog);
+  expect(
+    await renderTemplate(t, person('Jo'), { ...opts, locale: 'zz-XX' }),
+  ).toMatchObject({
+    text: 'Jo, you have 2 events.',
+    html: 'Jo, you have 1 event.',
+  });
+  await expect(
+    renderTemplate(
+      compileSystemTemplate(
+        { subject: first, text: "{{ 'missing' | t }}", html },
+        catalog,
+      ),
+      person('Jo'),
+      opts,
+    ),
+  ).rejects.toBeInstanceOf(TemplateRenderError);
+  expect(() =>
+    compileSystemTemplate(
+      { subject: first, text: '{{ unknown }}', html },
+      catalog,
+    ),
+  ).toThrow(TemplateRenderError);
+});
+
+test('render errors never retain the failing value or Liquid diagnostics', async () => {
+  const secret = canary('invalid-instant');
+  const error: unknown = await renderTemplate(
+    compile("{{ now | date_local:'date' }}"),
+    { now: secret },
+    opts,
+  ).catch((err: unknown) => err);
+  expect(error).toBeInstanceOf(TemplateRenderError);
+  expect(error).toMatchObject({
+    message: 'Template rendering failed',
+    code: 'syntax',
+  });
+  expectNoCanaries(error, [secret]);
+});
+
+test('escape state and zones are isolated between concurrent recipients and parts', async () => {
+  const body = "{{ recipient.first_name }} {{ now | date_local:'time' }}";
+  const compiled = compile(body, body);
+  const data = { ...person('A&B'), now: '2026-03-08T06:30:00Z' };
+  const [ny, utc] = await Promise.all([
+    renderTemplate(compiled, data, opts),
+    renderTemplate(compiled, data, { ...opts, timeZone: 'UTC' }),
+  ]);
+  expect(ny).toMatchObject({
+    subject: 'A&B 1:30 AM',
+    html: '<p>A&amp;B 1:30 AM</p>\n',
+  });
+  expect(utc).toMatchObject({
+    subject: 'A&B 6:30 AM',
+    html: '<p>A&amp;B 6:30 AM</p>\n',
+  });
+});
+
+test('literal list lookups, property filters, aliases and the event zone compose safely', async () => {
+  const t = compile(
+    "{% assign events = production.events | where:'title','Show' %}{% for e in events %}{{ forloop.index }}. {{ e.starts_at | date_local:'time', e.time_zone }}{% endfor %}",
+  );
+  const data = {
+    production: {
+      events: [
+        { title: 'Other' },
+        { title: 'Show', starts_at: '2026-03-08T06:30:00Z', time_zone: 'UTC' },
+      ],
+    },
+  };
+  expect((await renderTemplate(t, data, opts)).text).toBe('1. 6:30 AM');
+  expect(
+    (
+      await renderTemplate(
+        compile('{{ production.events[1].title }}'),
+        data,
+        opts,
+      )
+    ).text,
+  ).toBe('Show');
+});
+
+test.each(['===', '~~~'])(
+  'a member name cannot turn neighboring lines into a heading or code block (%s)',
+  async (name) => {
+    const { html } = await renderTemplate(
+      compile('Welcome\n' + first + '\n**Next**'),
+      person(name),
+      opts,
+    );
+    expect(html).toBe('<p>Welcome\n' + name + '\n<strong>Next</strong></p>\n');
+  },
+);
+
+test('date_local checks executed assignments, including loop-carried aliases', async () => {
+  const iso = '2026-03-08T06:30:00Z';
+  const data = {
+    now: iso,
+    production: { events: [{ starts_at: iso }, { starts_at: iso }] },
+  };
+  const literal = "{% assign x = '2026-03-08T06:30:00Z' %}";
+  const date = "{% assign alias = x %}{{ alias | date_local:'time' }}";
+  for (const source of [
+    literal + '{% if false %}{% assign x = now %}{% endif %}' + date,
+    literal + '{% unless true %}{% assign x = now %}{% endunless %}' + date,
+    literal +
+      '{% case 1 %}{% when 2 %}{% assign x = now %}{% endcase %}' +
+      date,
+    literal +
+      '{% for e in production.events limit:0 %}{% assign x = now %}{% endfor %}' +
+      date,
+    '{% assign x = now %}{% for e in production.events %}' +
+      date +
+      literal +
+      '{% endfor %}',
+    '{% assign x = now %}{% for e in production.events %}' +
+      literal +
+      '{% endfor %}' +
+      date,
+  ])
+    await expect(
+      renderTemplate(compile(source), data, opts),
+      source,
+    ).rejects.toBeInstanceOf(TemplateRenderError);
+  expect(
+    (
+      await renderTemplate(
+        compile(
+          literal + '{% if true %}{% assign x = now %}{% endif %}' + date,
+        ),
+        data,
+        opts,
+      )
+    ).text,
+  ).toBe('1:30 AM');
+});
+
+test.each(['url_encode', 'escape'])(
+  'accounts for intermediate %s results even when never output',
+  async (filter) => {
+    const body = (
+      '{% assign unused = recipient.first_name | ' +
+      filter +
+      ' %}'
+    ).repeat(24);
+    const result = renderTemplate(
+      compile(body),
+      person('&'.repeat(16000)),
+      opts,
+    );
+    await expect(result).rejects.toMatchObject({ code: 'too_large' });
+  },
+);
+
+test('URL encoding keeps UTF-8 characters across chunk boundaries and uses plus for spaces', async () => {
+  const value = 'a'.repeat(4095) + '🎵 %';
+  const t = compile(
+    '{% assign x = recipient.first_name | url_encode %}{{ x }}',
+  );
+  expect((await renderTemplate(t, person(value), opts)).text).toBe(
+    'a'.repeat(4095) + '%F0%9F%8E%B5\\+%25',
+  );
+});
+
+test('loop assignments, reassignments and captures survive endfor without leaking the iterator', async () => {
+  const data = {
+    production: { events: [{ title: 'First' }, { title: 'Last' }] },
+  };
+  const loop =
+    '{% for e in production.events %}{% assign last_event = e %}{% capture label %}{{ forloop.index }} {{ e.title }}{% endcapture %}{% endfor %}';
+  const t = compile(
+    '{% assign last_event = recipient %}' +
+      loop +
+      '{{ last_event.title }} {{ label }}',
+  );
+  expect(
+    (await renderTemplate(t, { ...data, ...person('Jo') }, opts)).text,
+  ).toBe('Last 2 Last');
+  for (const path of [
+    'last_event.first_name',
+    'last_event.secret',
+    'e.title',
+    'forloop.index',
+  ]) {
+    expect(issues(loop + '{{ ' + path + ' }}')[0]?.code).toBe('unknown_field');
+  }
+  await expect(
+    renderTemplate(
+      compile(loop + '{{ last_event.title }}'),
+      { production: { events: [] } },
+      opts,
+    ),
+  ).rejects.toBeInstanceOf(TemplateRenderError);
+});
+
+test('loop locals shadow bottom-scope writes until the end of each nested loop', async () => {
+  const data = { ...person('Jo'), production: { events: [{ title: 'Show' }] } };
+  const t = compile(
+    '{% for e in production.events %}{% assign e = recipient %}{% for f in production.events %}{% assign saved = e %}{% endfor %}{{ e.title }} {{ forloop.index }}{% endfor %} {{ e.first_name }} {{ saved.title }}',
+  );
+  expect((await renderTemplate(t, data, opts)).text).toBe('Show 1 Jo Show');
+});
+
+test('nested capture escapes exactly once at the final output in both modes', async () => {
+  const body =
+    '{% capture n %}{{ recipient.first_name }}{% endcapture %}{% capture again %}{% echo n %}{% endcapture %}{{ again | raw }} {{ n }} {{ recipient.first_name }}';
+  const data = person('A&B');
+  const source = compile(body, body);
+  expect(await renderTemplate(source, data, opts)).toEqual({
+    subject: 'A&B A&B A&B',
+    text: 'A\\&B A\\&B A\\&B',
+    html: '<p>A&amp;B A&amp;B A&amp;B</p>\n',
+  });
+  const system = compileSystemTemplate(
+    { subject: body, text: body, html: '<b>' + body + '</b>' },
+    catalog,
+  );
+  expect(await renderTemplate(system, data, opts)).toEqual({
+    subject: 'A&B A&B A&B',
+    text: 'A&B A&B A&B',
+    html: '<b>A&amp;B A&amp;B A&amp;B</b>',
+  });
+  const hostile = person('<script>alert(1)</script> [x](https://evil.example)');
+  for (const template of [source, system]) {
+    const { html } = await renderTemplate(template, hostile, opts);
+    expect(html).not.toMatch(/<(script|a )/);
+    expect(html).toContain('&lt;script&gt;');
+  }
+});
+
+test('split handles a long interior run of ASCII whitespace within the render budget', async () => {
+  const t = compile("{{ recipient.first_name | split: ' ' | join: ',' }}");
+  const value = ' \t\nA' + ' '.repeat(100_000) + 'B\v\f\rC\u00a0D\t ';
+  expect((await renderTemplate(t, person(value), opts)).text).toBe(
+    'A,B,C\u00a0D',
+  );
+  expect((await renderTemplate(t, person(' \t\n '), opts)).text).toBe('');
+  await expect(
+    renderTemplate(t, person(' '.repeat(1_000_001)), opts),
+  ).rejects.toMatchObject({ code: 'too_large' });
+}, 1000);
+
+test('split preserves literal delimiter and Unicode code point semantics', async () => {
+  const literal = compile(
+    "{{ recipient.first_name | split: '::' | join: ',' }}",
+  );
+  expect(
+    (await renderTemplate(literal, person('::a::::b::::'), opts)).text,
+  ).toBe(',a,,b');
+  const unicode = compile("{{ recipient.first_name | split: '' | join: ',' }}");
+  expect((await renderTemplate(unicode, person('a🎵b'), opts)).text).toBe(
+    'a,🎵,b',
+  );
+});
+
+test('namespaces and records must be resolved before output or echo', () => {
+  expect(issues('{{ recipient }}')).toEqual([
+    {
+      code: 'unknown_field',
+      path: 'recipient',
+      part: 'body',
+      line: 1,
+      column: 4,
+    },
+  ]);
+  expect(
+    compileTemplate(
+      { subject: '{% echo event %}', body: '' },
+      CATALOGS.event_relative,
+    ),
+  ).toMatchObject({
+    issues: [{ code: 'unknown_field', path: 'event', part: 'subject' }],
+  });
+  for (const body of [
+    '{{ production.season }}',
+    '{{ production.events }}',
+    '{{ production.events[0] }}',
+    '{% echo production.events | first %}',
+    '{% assign item = production.events | last %}{{ item }}',
+    '{% for e in production.events %}{% echo e %}{% endfor %}',
+    '{% assign x = recipient %}{% echo x | raw %}',
+    "{% assign x = recipient %}{{ x | default:'missing' }}",
+    '{{ recipient | escape }}',
+    '{{ recipient | url_encode }}',
+    '{{ recipient | truncate }}',
+    '{{ recipient | sort | first }}',
+    '{{ recipient.first_name | split:recipient }}',
+    '{{ production.events | join }}',
+    '{% liquid\n assign x = recipient\n echo x\n%}',
+    '{% capture n %}{{ production }}{% endcapture %}',
+  ])
+    expect(issues(body)[0]?.code, body).toBe('unknown_field');
+});
+
+test('namespace aliases and filtered lists remain usable in scalar output', async () => {
+  const data = {
+    ...person('Jo'),
+    production: { events: [{ title: 'A' }, { title: 'B' }] },
+  };
+  const source =
+    "{% assign x = recipient %}{{ x.first_name }} {{ x | size }} {{ production.events | size }} {% echo production.events | map:'title' | join:',' %} {{ production.events | map:'title' | first }}";
+  expect((await renderTemplate(compile(source), data, opts)).text).toBe(
+    'Jo 1 2 A,B A',
+  );
+});

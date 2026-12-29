@@ -958,6 +958,7 @@ This covers everything except list mail, which follows ADR-023's per-list delive
   - Org-authored templates use **sandboxed Liquid (LiquidJS)**. Each trigger has a typed catalog of merge fields, and fields classed `sensitive` are never in it.
   - Previews render against a real recipient, and test sends go to the author.
   - Built-in system notifications use templates owned by the code.
+  - **Built (2026-12-29, #67).** [@tactus/notify](../packages/notify/README.md) renders org-authored Markdown with raw HTML disabled. LiquidJS uses strict variables and filters, own properties only, Liquid truthiness, empty globals and no partials, relative references or file reads. Each part allows 20,000 source characters, 100 ms and 1,000,000 allocation units. The `date_local` filter formats catalog instants with Temporal. Only code-owned templates can use `t` for ICU messages or supply HTML.
   - **Rendering (interview, 2026-11-01):** Liquid renders Markdown, which markdown-it turns into HTML with raw HTML off. Strings owned by the code are ICU messages (`intl-messageformat`), reached through a `t` filter.
 - **Sender identity:**
   - From: `"<Org> via Tactus" <notify@<org>.jointactus.com>`, sent through the transactional configuration set (ADR-012).

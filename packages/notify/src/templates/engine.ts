@@ -1,0 +1,464 @@
+import { Temporal } from '@tactus/clock';
+import { AppError } from '@tactus/observability';
+import { IntlMessageFormat } from 'intl-messageformat';
+import {
+  CaptureTag,
+  Context,
+  Drop,
+  Liquid,
+  LiquidError,
+  UndefinedVariableError,
+  type Template,
+} from 'liquidjs';
+import MarkdownIt from 'markdown-it';
+import en from '../messages/en.json' with { type: 'json' };
+import { project, type MergeFieldCatalog } from './catalogs/define.ts';
+import {
+  parsePart,
+  PARSE_LIMIT,
+  type TemplateIssue,
+  type TemplateIssueCode,
+} from './validate.ts';
+
+export type { TemplateIssue, TemplateIssueCode };
+export type TemplateMode = 'markdown' | 'system';
+export interface TemplateSource {
+  subject: string;
+  body: string;
+}
+export interface SystemTemplateSource {
+  subject: string;
+  text: string;
+  html: string;
+}
+export interface RenderedMessage {
+  subject: string;
+  text: string;
+  html: string;
+}
+
+interface Options {
+  locale: string;
+  timeZone: string;
+}
+interface RenderOptions extends Options {
+  escape: 'plain' | 'markdown' | 'html';
+}
+
+export class TemplateRenderError extends AppError<'Template rendering failed'> {
+  readonly code: TemplateIssueCode;
+  constructor(code: TemplateIssueCode) {
+    super('Template rendering failed', { details: { code } });
+    this.code = code;
+  }
+}
+
+function escapeMarkdown(input: string): string {
+  return input
+    .replace(/[\r\n\u2028\u2029]/gu, ' ')
+    .replace(/[\\`*_{}[\]()#+\-.!|<>&=~]/gu, '\\$&');
+}
+
+function escapeHtml(input: string): string {
+  return input
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+// Only the loader projection creates these. Liquid keeps a Drop through
+// assignments, list lookups and loops, and unwraps it for string operations.
+// A literal string cannot gain provenance from an unexecuted branch.
+class CatalogInstant extends Drop {
+  readonly #iso: string;
+  constructor(iso: string) {
+    super();
+    this.#iso = iso;
+  }
+  override valueOf(): string {
+    return this.#iso;
+  }
+  override toString(): string {
+    return this.#iso;
+  }
+}
+
+function scalarText(value: unknown): string {
+  if (value instanceof CatalogInstant) return value.valueOf();
+  if (value == null) return '';
+  if (
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    typeof value === 'number'
+  )
+    return String(value);
+  throw new TemplateRenderError('unknown_field');
+}
+
+function charge(context: Context, text: string): string {
+  context.memoryLimit.use(text.length);
+  context.renderLimit.check();
+  return text;
+}
+
+// Output and expanding filters must be bounded even when their result is
+// assigned and never printed. Check the deadline and account for each chunk
+// before joining it, keeping surrogate pairs intact for encodeURIComponent.
+function transformText(
+  context: Context,
+  value: unknown,
+  transform?: (text: string) => string,
+): string {
+  context.renderLimit.check();
+  let output = '';
+  if (Array.isArray(value)) {
+    for (const item of value) output += transformText(context, item, transform);
+    return output;
+  }
+  const text = scalarText(value);
+  if (!transform) return charge(context, text);
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + 4096, text.length);
+    if ((text.codePointAt(end - 1) ?? 0) > 0xffff) end++;
+    output += charge(context, transform(text.slice(start, end)));
+    start = end;
+  }
+  return output;
+}
+
+// Liquid splits a single space on runs of ASCII whitespace. Scan once,
+// without searching for a trailing whitespace suffix from every position.
+function split(
+  this: { context: Context },
+  value: unknown,
+  delimiter?: unknown,
+): string[] {
+  const ctx = this.context;
+  const text = transformText(ctx, value);
+  const separator = transformText(ctx, delimiter);
+  if (separator !== ' ') {
+    // Empty separators split by code point. Other separators are literal,
+    // and Liquid drops trailing empty results while keeping interior ones.
+    const pieces = separator === '' ? Array.from(text) : text.split(separator);
+    ctx.memoryLimit.use(pieces.length);
+    while (pieces.at(-1) === '') {
+      if (pieces.length % 4096 === 0) ctx.renderLimit.check();
+      pieces.pop();
+    }
+    ctx.renderLimit.check();
+    return pieces;
+  }
+  const words: string[] = [];
+  let start = 0;
+  for (let i = 0; i <= text.length; i++) {
+    if (i % 4096 === 0) ctx.renderLimit.check();
+    const code = text.charCodeAt(i);
+    if (i === text.length || code === 32 || (code >= 9 && code <= 13)) {
+      if (i > start) {
+        ctx.memoryLimit.use(1);
+        words.push(text.slice(start, i));
+      }
+      start = i + 1;
+    }
+  }
+  ctx.renderLimit.check();
+  return words;
+}
+
+function outputEscape(this: { context: Context }, value: unknown): string {
+  const { escape } = this.context.getRegister<RenderOptions>('options');
+  return transformText(
+    this.context,
+    value,
+    escape === 'markdown'
+      ? escapeMarkdown
+      : escape === 'html'
+        ? escapeHtml
+        : undefined,
+  );
+}
+
+// Capture builds a plain string. Only its eventual output has a destination
+// context. Keep this setting per render and restore it even for nested captures.
+class PlainCapture extends CaptureTag {
+  override *render(ctx: Context): Generator<unknown, void, string> {
+    const options = ctx.getRegister<RenderOptions>('options');
+    ctx.setRegister('options', { ...options, escape: 'plain' });
+    try {
+      yield* super.render(ctx);
+    } finally {
+      ctx.setRegister('options', options);
+    }
+  }
+}
+
+function localeOf(locale: string): string {
+  try {
+    return Intl.DateTimeFormat.supportedLocalesOf([locale])[0] ?? 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+function dateLocal(
+  this: { context: Context },
+  value: unknown,
+  style: unknown,
+  zone?: unknown,
+): string {
+  const { locale, timeZone } =
+    this.context.getRegister<RenderOptions>('options');
+  const presets = {
+    date: { dateStyle: 'long' },
+    time: { timeStyle: 'short' },
+    datetime: { dateStyle: 'long', timeStyle: 'short' },
+    weekday_date: { dateStyle: 'full' },
+  } as const;
+  if (
+    !(value instanceof CatalogInstant) ||
+    typeof style !== 'string' ||
+    !Object.hasOwn(presets, style) ||
+    (zone !== undefined && typeof zone !== 'string')
+  )
+    throw new TemplateRenderError('syntax');
+  return charge(
+    this.context,
+    Temporal.Instant.from(value.valueOf())
+      .toZonedDateTimeISO(zone ?? timeZone)
+      .toLocaleString(locale, presets[style as keyof typeof presets]),
+  );
+}
+
+function translate(
+  this: { context: Context },
+  input: unknown,
+  ...args: unknown[]
+): string {
+  const key = typeof args[0] === 'string' ? args.shift() : input;
+  if (typeof key !== 'string' || !Object.hasOwn(en, key))
+    throw new TemplateRenderError('syntax');
+  const values: Record<string, string | number | boolean> = {};
+  for (const arg of args) {
+    if (!Array.isArray(arg) || typeof arg[0] !== 'string')
+      throw new TemplateRenderError('syntax');
+    const value: unknown =
+      arg[1] instanceof CatalogInstant ? arg[1].valueOf() : arg[1];
+    if (
+      typeof value !== 'string' &&
+      typeof value !== 'number' &&
+      typeof value !== 'boolean'
+    )
+      throw new TemplateRenderError('syntax');
+    values[arg[0]] = value;
+  }
+  const { locale } = this.context.getRegister<RenderOptions>('options');
+  const result = new IntlMessageFormat(
+    en[key as keyof typeof en],
+    locale,
+  ).format(values);
+  if (typeof result !== 'string') throw new TemplateRenderError('syntax');
+  return charge(this.context, result);
+}
+
+function forbidden(): never {
+  throw new Error('Forbidden template tag');
+}
+
+function engine(mode: TemplateMode) {
+  const liquid = new Liquid({
+    strictVariables: true,
+    strictFilters: true,
+    ownPropertyOnly: true,
+    jsTruthy: false,
+    globals: {},
+    dynamicPartials: false,
+    relativeReference: false,
+    fs: {
+      exists: forbidden,
+      existsSync: forbidden,
+      readFile: forbidden,
+      readFileSync: forbidden,
+      resolve: forbidden,
+    },
+    parseLimit: PARSE_LIMIT,
+    renderLimit: 100,
+    memoryLimit: 1_000_000,
+    outputEscape,
+  });
+  const tags = new Set([
+    'if',
+    'elsif',
+    'else',
+    'unless',
+    'case',
+    'when',
+    'for',
+    'break',
+    'continue',
+    'assign',
+    'capture',
+    'comment',
+    'echo',
+    'liquid',
+  ]);
+  for (const name of Object.keys(liquid.tags))
+    if (!tags.has(name))
+      liquid.registerTag(name, { parse: forbidden, render: forbidden });
+  liquid.registerTag('capture', PlainCapture);
+  const filters = new Set([
+    'append',
+    'prepend',
+    'capitalize',
+    'downcase',
+    'upcase',
+    'strip',
+    'lstrip',
+    'rstrip',
+    'truncate',
+    'truncatewords',
+    'replace',
+    'remove',
+    'join',
+    'first',
+    'last',
+    'size',
+    'sort',
+    'map',
+    'where',
+    'default',
+    'plus',
+    'minus',
+    'times',
+    'divided_by',
+    'modulo',
+    'round',
+  ]);
+  for (const [name, filter] of Object.entries(liquid.filters)) {
+    if (!filters.has(name)) liquid.unregisterFilter(name);
+    else if (typeof filter !== 'function' && filter.raw)
+      liquid.registerFilter(name, filter.handler);
+  }
+  liquid.registerFilter('split', split);
+  // LiquidJS's url_encode does not meter allocations, and its escape meters
+  // the unescaped input only. Preserve their respective encoding conventions.
+  liquid.registerFilter('url_encode', function (value: unknown) {
+    return transformText(this.context, value, (text) =>
+      encodeURIComponent(text).replaceAll('%20', '+'),
+    );
+  });
+  liquid.registerFilter('escape', function (value: unknown) {
+    return transformText(this.context, value, (text) =>
+      escapeHtml(text).replaceAll('&quot;', '&#34;'),
+    );
+  });
+  // Liquid's built-in raw skips outputEscape. Preserve the spelling as a safe identity.
+  liquid.registerFilter('raw', (value: unknown) => value);
+  liquid.registerFilter('date_local', dateLocal);
+  if (mode === 'system') liquid.registerFilter('t', translate);
+  return liquid;
+}
+
+const markdown = engine('markdown');
+const system = engine('system');
+const compiled = Symbol('compiled');
+export interface CompiledTemplate {
+  readonly mode: TemplateMode;
+  readonly catalog: MergeFieldCatalog;
+  readonly [compiled]: {
+    subject: Template[];
+    text: Template[];
+    html?: Template[];
+  };
+}
+
+export function compileTemplate(
+  source: TemplateSource,
+  catalog: MergeFieldCatalog,
+): CompiledTemplate | { issues: TemplateIssue[] } {
+  const issues: TemplateIssue[] = [];
+  const subject = parsePart(
+    markdown,
+    source.subject,
+    catalog,
+    'subject',
+    issues,
+  );
+  const text = parsePart(markdown, source.body, catalog, 'body', issues);
+  return issues.length
+    ? { issues }
+    : { mode: 'markdown', catalog, [compiled]: { subject, text } };
+}
+
+export function compileSystemTemplate(
+  source: SystemTemplateSource,
+  catalog: MergeFieldCatalog,
+): CompiledTemplate {
+  const issues: TemplateIssue[] = [];
+  const subject = parsePart(system, source.subject, catalog, 'subject', issues);
+  const text = parsePart(system, source.text, catalog, 'body', issues);
+  const html = parsePart(system, source.html, catalog, 'body', issues);
+  if (issues[0]) throw new TemplateRenderError(issues[0].code);
+  return { mode: 'system', catalog, [compiled]: { subject, text, html } };
+}
+
+function renderMarkdown(text: string) {
+  const md = new MarkdownIt('commonmark', {
+    html: false,
+    linkify: false,
+    typographer: false,
+  });
+  md.validateLink = (url) => /^(?:https?:|mailto:)/i.test(url);
+  return md.render(text);
+}
+
+export async function renderTemplate(
+  t: CompiledTemplate,
+  data: unknown,
+  opts: Options,
+): Promise<RenderedMessage> {
+  try {
+    const liquid = t.mode === 'markdown' ? markdown : system;
+    const scope = project(
+      t.catalog.fields,
+      data,
+      (iso) => new CatalogInstant(iso),
+    );
+    const locale = localeOf(opts.locale);
+    const render = async (
+      templates: Template[],
+      escape: RenderOptions['escape'],
+    ): Promise<string> => {
+      const context = new Context(scope, liquid.options, {}, { liquid });
+      context.setRegister('options', {
+        locale,
+        timeZone: opts.timeZone,
+        escape,
+      });
+      return String(await liquid.render(templates, context));
+    };
+    const parts = t[compiled];
+    const subject = (await render(parts.subject, 'plain'))
+      .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
+      .trim();
+    const text = await render(
+      parts.text,
+      t.mode === 'markdown' ? 'markdown' : 'plain',
+    );
+    const html = parts.html
+      ? await render(parts.html, 'html')
+      : renderMarkdown(text);
+    return { subject: subject.match(/^.{0,200}/u)?.[0] ?? '', text, html };
+  } catch (error) {
+    // Liquid errors include the template and may include member data. Never attach a cause.
+    if (error instanceof UndefinedVariableError)
+      throw new TemplateRenderError('unknown_field');
+    const cause = error instanceof LiquidError ? error.originalError : error;
+    if (cause instanceof TemplateRenderError)
+      throw new TemplateRenderError(cause.code);
+    if (cause instanceof Error && cause.message.endsWith('limit exceeded'))
+      throw new TemplateRenderError('too_large');
+    throw new TemplateRenderError('syntax');
+  }
+}

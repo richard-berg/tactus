@@ -7,6 +7,7 @@ import { attendanceEvents } from './attendance.ts';
 import { auditionEvents } from './auditions.ts';
 import { customFieldEvents } from './custom-fields.ts';
 import { leaveEvents } from './leave.ts';
+import { notificationEvents } from './notifications.ts';
 import {
   EVENT_SOURCES,
   eventSchemaOf,
@@ -28,6 +29,7 @@ export * from './define.ts';
 export * from './evaluation.ts';
 export * from './import.ts';
 export * from './leave.ts';
+export * from './notifications.ts';
 export { assertPayloadShape, directoryText } from './payload.ts';
 export * from './people.ts';
 export * from './rosters.ts';
@@ -51,6 +53,7 @@ const definitions = [
   ...auditionEvents,
   ...importEvents,
   ...leaveEvents,
+  ...notificationEvents,
   ...audienceEvents,
   ...evaluationEvents,
 ] as const satisfies readonly EventDefinition[];

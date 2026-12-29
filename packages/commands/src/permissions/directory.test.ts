@@ -32,6 +32,7 @@ import { participationCases } from '../testing/participation.ts';
 import {
   addPerson,
   administerOrg,
+  manageTemplates,
   editPerson,
   manageDirectory,
   managePerson,
@@ -154,6 +155,16 @@ test('every product command has its expected capability and target or an explici
     });
   for (const [type, [authorize]] of Object.entries(participationCases))
     expect(registered(type), type).toMatchObject({ authorize });
+  const templates = [
+    'message_template.create',
+    'message_template.update',
+    'message_template.delete',
+  ];
+  for (const type of templates)
+    expect(registered(type), type).toMatchObject({
+      authorize: manageTemplates,
+      system: [],
+    });
   const accountPolicies = [
     'org.create',
     'person.create',
@@ -188,6 +199,7 @@ test('every product command has its expected capability and target or an explici
       ...Object.keys(affected(tenor)),
       ...Object.keys(participationCases),
       ...accountPolicies,
+      ...templates,
       ...anonymousPlatform,
       ...Object.keys(systemOnly),
     ].sort(),

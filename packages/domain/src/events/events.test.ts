@@ -383,6 +383,9 @@ describe('the product event union', () => {
         status: 'withdrawn',
         marksRemoved: 2,
       },
+      'message_template.created': { templateId: ID, kind: 'recurring' },
+      'message_template.changed': { templateId: ID },
+      'message_template.deleted': { templateId: ID },
       'group.expression_changed': { groupId: ID, kind: 'expression' },
       'audience.membership_changed': {
         groupId: ID,
