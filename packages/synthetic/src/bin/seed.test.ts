@@ -13,7 +13,7 @@ import { generateOrg } from '../generate.ts';
 import { canonical } from '../testing/helpers.ts';
 import { GENERATOR_VERSION } from './dump.ts';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { checkDatabase } from './guard.ts';
+import { checkDatabase, SeedRefused } from './guard.ts';
 import { main } from './seed.ts';
 import { parseSeedOptions, generationOptions } from './options.ts';
 
@@ -186,6 +186,24 @@ for (const org of [{ slug: 'example-choir' }, { status: 'live' as const }]) {
 }
 
 dbTest(
+  'an empty database still requires the app login and read committed isolation',
+  async ({ freshDb }) => {
+    await expect(
+      checkDatabase(drizzle(await freshDb.migrator())),
+    ).rejects.toBeInstanceOf(SeedRefused);
+    const app = await freshDb.app();
+    await app.query('begin isolation level repeatable read');
+    try {
+      await expect(checkDatabase(drizzle(app))).rejects.toBeInstanceOf(
+        SeedRefused,
+      );
+    } finally {
+      await app.query('rollback');
+    }
+  },
+);
+
+dbTest(
   'independent command guards overlap and reject changes after preflight',
   async ({ freshDb }) => {
     const first = await freshDb.app();
@@ -200,6 +218,10 @@ dbTest(
       await second.query("set local lock_timeout = '2s'");
       await checkDatabase(drizzle({ client: first }), true);
       await checkDatabase(drizzle({ client: second }), true);
+      const migrator = await freshDb.migrator();
+      await expect(
+        migrator.query('select id from public.org for update nowait'),
+      ).rejects.toMatchObject({ code: '55P03' });
     } finally {
       await first.query('rollback');
       await second.query('rollback');

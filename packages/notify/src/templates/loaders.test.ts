@@ -10,6 +10,7 @@ import {
   ORG_B_PEOPLE,
   ORG_B_PRODUCTIONS,
   seedAttendance,
+  seedLeave,
   seedRosters,
   SYNTHETIC_NOW,
 } from '@tactus/test-db/fixtures';
@@ -18,6 +19,46 @@ import { expect } from 'vitest';
 import { loadMergeData, renderForRecipient } from './loaders.ts';
 import { compileTemplate } from './engine.ts';
 import { CATALOGS } from './catalogs/index.ts';
+
+dbTest(
+  'invariant 22: a leave mark can empty a recipient’s event list without changing the production’s first event or performance',
+  async ({ freshDb }) => {
+    const migrator = await freshDb.migrator();
+    await seedLeave(migrator);
+    const productionId = ORG_A_PRODUCTIONS.winter;
+    await asTenant(migrator, ORG_A, () =>
+      migrator.query(
+        "update event set status='cancelled' where org_id=$1 and production_id=$2 and id<>$3",
+        [ORG_A, productionId, ORG_A_EVENTS.winter.rehearsal2],
+      ),
+    );
+    const app = await freshDb.app();
+    await asTenant(app, ORG_A, async () => {
+      const [lin] = ORG_A_PEOPLE;
+      if (!lin) throw new Error('Missing recipient');
+      const data = await loadMergeData(
+        drizzle({ client: app }),
+        {
+          ...timeContext(new FixedClock(SYNTHETIC_NOW), null),
+          orgId: ORG_A,
+          appOrigin: 'https://app.example.test',
+        },
+        {
+          kind: 'production_start_relative',
+          orgPersonIds: [lin.id],
+          subject: { type: 'production', id: productionId },
+        },
+      );
+      expect(data.get(lin.id)).toMatchObject({
+        production: {
+          first_event: { title: 'Synthetic rehearsal 2' },
+          performance: { title: 'Synthetic rehearsal 2' },
+          events: [],
+        },
+      });
+    });
+  },
+);
 
 dbTest(
   'batch loads only current tenant and visible RSVPs, with canonical production edges and configured URLs',
