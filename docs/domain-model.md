@@ -76,6 +76,8 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 `auth_account` records provider links. Both provider and account identifiers are personal. `auth_session` holds a sensitive token and expiry for one person. `auth_verification` holds a personal identifier, a sensitive code hash with its attempt count and an expiry. On first verification, remove only that person's links and previous sessions, then verify and issue the new session atomically.
 
+**Built (2026-12-29, #142).** Sign-in code identifiers use a keyed pseudonym of the normalized login. In the audit of the first verification flag change, the login and contact email fields use separate pseudonyms specific to the event. Other profile data and earlier history stay intact (ADR-022).
+
 | Entity | Scope | Key fields | Notes |
 |---|---|---|---|
 | **Person** | Global | Login identity (Better Auth tables), shared core profile: name parts, pronouns, photo, email(s), phone, address, birthday, bio; display time zone (defaults to the device's); UI locale (nullable; overrides the org's); calendar preference "hide events I declined" | Removed when the account is deleted. |

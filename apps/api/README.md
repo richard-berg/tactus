@@ -57,6 +57,8 @@ Expired challenges cannot be used. A bounded cleanup job for abandoned challenge
 
 Verify with `email` and a six-digit `code`. A new code replaces the old one. The code expires after ten minutes or five wrong attempts. Success and session lookup return the person and session. The signed `__Host-tactus_session` cookie lasts 30 days, uses Secure, HttpOnly and SameSite=Lax, and has path `/` and no Domain. Local HTTP uses `tactus_session` without Secure. Sign-out returns 204 even without a session.
 
+The adapter stores email codes under a keyed identifier derived from the normalized login. Apply migration `0089_first_verification_audit` before switching all API instances to this format. Avoid running mixed versions or secrets. Users with an outstanding code must request another after the switch or after rotating `TACTUS_AUTH_SECRET`. The new adapter ignores legacy identifiers. Updating or deleting those rows would copy the original address into a new audit snapshot, so this change leaves them and existing audit history untouched. Keep the migration in place and fix forward. Reverting the adapter would resume writing plaintext identifiers and could accept an unexpired legacy code.
+
 For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person with a login and pass the app and person ID to [`sessionCookieFor(app, personId)`](src/fixtures/auth.ts). Use its return value as the Cookie header. The fixture never registers an HTTP sign-in shortcut.
 
 ## The worker

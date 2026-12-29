@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHmac, hkdfSync } from 'node:crypto';
 import { z } from '@hono/zod-openapi';
 import { displayName } from '@tactus/domain';
 import { MailSendError } from '@tactus/mail';
@@ -50,12 +51,21 @@ export function createAuth(deps: AppDeps) {
   const cookieName = secure ? '__Host-tactus_session' : 'tactus_session';
   const challengeName = secure ? '__Host-tactus_passkey' : 'tactus_passkey';
   const operations = new AsyncLocalStorage<Operation>();
+  const otpKey = hkdfSync(
+    'sha256',
+    deps.auth.secret,
+    '',
+    'tactus sign-in otp',
+    32,
+  );
 
   const service = createAuthAdapter(
     {
       ...deps,
       displayName,
-      signInIdentifier: (email) => `sign-in-otp-${email}`,
+      signInIdentifier: (email) =>
+        'sign-in-otp:' +
+        createHmac('sha256', otpKey).update(email).digest('hex'),
     },
     (options) =>
       betterAuth({
