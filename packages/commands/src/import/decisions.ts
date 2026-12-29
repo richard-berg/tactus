@@ -39,6 +39,7 @@ async function review(
       subjectKey: row.subjectKey,
       fingerprint: row.fingerprint,
       defaultValue: row.defaultValue,
+      proposal: row.proposal,
     };
   });
   return { run, subjects, target };
@@ -123,11 +124,12 @@ export const recordImportDecisionsCommand = defineCommand({
       runId,
       decisions.map((d) => d.reviewItemId),
     );
-    const values = subjects.map(({ defaultValue, ...subject }, index) => {
+    const values = subjects.map((entry, index) => {
+      const { defaultValue, proposal, ...subject } = entry;
       const registered = imports(ctx).decisions.get(subject.kind);
       const schema =
         typeof registered === 'function'
-          ? registered(defaultValue)
+          ? registered(defaultValue, proposal)
           : registered;
       const parsed = schema?.safeParse(decisions[index]?.value);
       const value = StorableImportJson.safeParse(parsed?.data);

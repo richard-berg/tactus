@@ -104,10 +104,12 @@ function httpRegistry(registration: ImportApiRegistration): ImportRegistry {
       ([kind, schema]) =>
         [
           kind,
-          (fallback: unknown) =>
+          (fallback: unknown, proposal: unknown) =>
             taggedImportValue(
               kind,
-              typeof schema === 'function' ? schema(fallback) : schema,
+              typeof schema === 'function'
+                ? schema(fallback, proposal)
+                : schema,
             ).transform(({ value }) => value),
         ] as const,
     ),
