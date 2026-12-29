@@ -321,10 +321,17 @@ export function registerMessageTemplates(
       secret,
       requestId: ctx.requestId,
     });
-    const attempt = await limiter.consume(
+    const attempt = await limiter.consumeWithRefill(
       testSendPolicy,
       ctx.org.id + ':' + ctx.actor.personId,
     );
+    // The bucket can be empty before this request or after it spends a token.
+    const limited = (windowWait: number) =>
+      hourlyLimitResponse(c, testSendPolicy, {
+        limit: attempt.limit,
+        remaining: 0,
+        retryAfterSeconds: Math.max(attempt.nextChargeSeconds, windowWait),
+      });
     if (!attempt.allowed) {
       // A refill alone may not free a slot in the rolling send window.
       const wait = await orgRead(c, 'comms:write', (db) =>
@@ -335,10 +342,7 @@ export function registerMessageTemplates(
           ctx.wallClock.now(),
         ),
       );
-      return hourlyLimitResponse(c, testSendPolicy, {
-        ...attempt,
-        retryAfterSeconds: Math.max(attempt.retryAfterSeconds, wait),
-      });
+      return limited(wait);
     }
     const mailDomain = deps.notifyMailDomain;
     if (!mailDomain) throw new MailSendError('config');
@@ -357,13 +361,7 @@ export function registerMessageTemplates(
         },
       },
     );
-    if ('retryAfterSeconds' in result) {
-      return hourlyLimitResponse(c, testSendPolicy, {
-        limit: TEMPLATE_TEST_SEND_LIMIT,
-        remaining: 0,
-        retryAfterSeconds: result.retryAfterSeconds,
-      });
-    }
+    if ('retryAfterSeconds' in result) return limited(result.retryAfterSeconds);
     return c.json(result, 202);
   });
 }
