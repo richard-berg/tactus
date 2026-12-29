@@ -16,6 +16,7 @@ export {
   normalizeEmail,
   normalizeName,
   PersonCandidate,
+  profileEmail,
   type IdentityCluster,
   type IdentityResult,
 } from './model.ts';

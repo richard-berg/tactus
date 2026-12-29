@@ -46,8 +46,13 @@ export interface Occurrence {
   firesAt: Temporal.Instant;
   key: string;
   subject: { type: NotificationSubject; id: string } | null;
-  // Relative rules carry the event used for leave and rendering through to commit.
-  subjectEvent?: { id: string; startsAt: string; endsAt: string };
+  // Relative rules carry the event used for audience, leave and rendering through to commit.
+  subjectEvent?: {
+    id: string;
+    productionId: string | null;
+    startsAt: string;
+    endsAt: string;
+  };
 }
 export interface ReminderPlan {
   planned: PlannedEmail[];
@@ -120,11 +125,11 @@ async function relativeSubjects(
         subject: { type, id },
         subjectEvent: {
           id: eventId,
+          productionId,
           startsAt: from.toString(),
           endsAt: to.toString(),
         },
       },
-      productionId,
       range: { from, to },
     };
   });
@@ -220,12 +225,11 @@ export async function planReminderRun(
   const range = relative?.range;
   if (subject ? !range : trigger.kind !== 'recurring')
     throw new AppError('Invalid reminder subject');
+  const productionId = relative?.occurrence.subjectEvent.productionId;
   const ids = await evaluateAudience(tx, rule.audience, {
     orgId,
     now,
-    ...(relative?.productionId && {
-      subject: { productionId: relative.productionId },
-    }),
+    ...(productionId && { subject: { productionId } }),
   });
   if (!ids.length) return result;
   const personId = sql`${orgPerson.id}`;

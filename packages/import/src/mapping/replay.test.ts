@@ -197,6 +197,44 @@ dbTest(
 );
 
 dbTest(
+  'a review cannot merge two people already retained by different account keys',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb);
+    const shared = [account, { ...account, accountId: '21' }];
+    await accounts(f, shared);
+    const first = await f.map();
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(first);
+    expect(counts.entities.org_person?.created).toBe(2);
+    await f.nextRun(counts);
+    await accounts(f, shared);
+    await f.map();
+    const link = await item(f, 'identity.link');
+    expect(link).toMatchObject({
+      proposal: { reason: 'existing_entities' },
+      defaultValue: 'different',
+      status: 'pending',
+    });
+    await f.review();
+    await expect(
+      f.save([{ reviewItemId: link.id, value: 'same' }]),
+    ).rejects.toMatchObject({
+      code: 'invalid_value',
+      problemDetails: { index: 0 },
+    });
+    await expect(f.beginCommit()).rejects.toMatchObject({
+      code: 'review_pending',
+    });
+    await f.save([{ reviewItemId: link.id, value: 'different' }]);
+    const reviewed = await f.map();
+    await f.review();
+    await f.beginCommit();
+    expect((await f.commit(reviewed)).entities.org_person?.unchanged).toBe(2);
+  },
+);
+
+dbTest(
   'an approved CG merge combines memberships once and picks a stable profile and voice across input orders',
   async ({ freshDb }) => {
     const f = await peopleFixture(freshDb);
@@ -1230,6 +1268,66 @@ dbTest(
 );
 
 dbTest(
+  'without a roster, invalid CG and audition emails fall through to a valid address or no email',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    await accounts(f, [
+      {
+        ...account,
+        emails: [
+          'bad..address@example.test',
+          'Ｂad@example.test',
+          'Good@Example.test',
+        ],
+      },
+      {
+        ...account,
+        accountId: '21',
+        displayName: 'Other Example',
+        emails: ['Ｓhared@example.test', 'fallback@example.test'],
+      },
+    ]);
+    const audition = {
+      boardId: auditionBoard.boardId,
+      itemId: '11',
+      name: 'Other Example',
+      email: 'Ｓhared@example.test',
+      groupId: 'synthetic',
+      groupTitle: 'Auditions',
+    };
+    await monday(
+      f,
+      [],
+      [auditionBoard],
+      [
+        audition,
+        {
+          ...audition,
+          itemId: '12',
+          name: 'Another Person',
+          email: 'invalid..only@example.test',
+        },
+      ],
+    );
+    const plan = await f.map();
+    expect(person(plan, '20').input).toMatchObject({
+      email: 'good@example.test',
+    });
+    expect(person(plan, '21')).toMatchObject({
+      aliases: [{ id: '11' }],
+      input: { email: 'fallback@example.test' },
+    });
+    expect(person(plan, '12').input).toEqual({
+      givenName: 'Another',
+      familyName: 'Person',
+    });
+    await f.review();
+    await f.beginCommit();
+    expect((await f.commit(plan)).entities.org_person?.created).toBe(3);
+  },
+);
+
+dbTest(
   'a missing or invalid roster email falls back to older rosters, auditions and CG independently of the name',
   async ({ freshDb }) => {
     const f = await peopleFixture(freshDb, '1');
@@ -1245,6 +1343,7 @@ dbTest(
       ['Sam', 'sam..roster@example.test', 'sam.audition@example.test'],
       ['Jo', undefined, 'jo..audition@example.test'],
       ['Kay', undefined, undefined],
+      ['Ari', 'Ａri.audition@example.test', 'ari.audition@example.test'],
     ] as const;
     const withoutEmail = { ...roster };
     delete withoutEmail.email;
@@ -1283,6 +1382,13 @@ dbTest(
           name: 'Sam EXAMPLE',
           email: 'sam.older@example.test',
         },
+        {
+          ...roster,
+          boardId: older.boardId,
+          itemId: '62',
+          name: 'Ari EXAMPLE',
+          email: 'ari.older@example.test',
+        },
       ],
       [older, board, auditionBoard],
       auditions,
@@ -1294,11 +1400,12 @@ dbTest(
     const approved = await f.map();
     expect(
       approved.writes.filter((w) => w.op === 'org_person.upsert'),
-    ).toHaveLength(5);
+    ).toHaveLength(singers.length);
     for (const [id, givenName, email] of [
       ['10', 'Lin', 'lin.audition@example.test'],
       ['20', 'Pat', 'pat.audition@example.test'],
       ['30', 'Sam', 'sam.older@example.test'],
+      ['60', 'Ari', 'ari.older@example.test'],
     ] as const) {
       expect(person(approved, id).input).toEqual({
         givenName,
@@ -1316,6 +1423,8 @@ dbTest(
     });
     await f.review();
     await f.beginCommit();
-    expect((await f.commit(approved)).entities['org_person']?.created).toBe(5);
+    expect((await f.commit(approved)).entities['org_person']?.created).toBe(
+      singers.length,
+    );
   },
 );
