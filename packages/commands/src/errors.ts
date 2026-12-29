@@ -103,6 +103,8 @@ export class CommandWithoutEventError extends CommandError {
 
 export type MisuseReason =
   | 'scope_needs_org'
+  | 'invalid_import_transition'
+  | 'missing_import_registry'
   | 'scope_forbids_org'
   | 'emit_without_tenant'
   | 'invalid_event'

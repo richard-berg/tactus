@@ -451,6 +451,9 @@ importers:
       '@tactus/observability':
         specifier: workspace:*
         version: link:../observability
+      '@tactus/secrets':
+        specifier: workspace:*
+        version: link:../secrets
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.10)(pg@8.23.1)
@@ -532,12 +535,18 @@ importers:
       '@tactus/domain':
         specifier: workspace:*
         version: link:../domain
+      '@tactus/http-guard':
+        specifier: workspace:*
+        version: link:../http-guard
       '@tactus/object-store':
         specifier: workspace:*
         version: link:../object-store
       '@tactus/observability':
         specifier: workspace:*
         version: link:../observability
+      '@tactus/secrets':
+        specifier: workspace:*
+        version: link:../secrets
       csv-parse:
         specifier: ^7.0.3
         version: 7.0.3
@@ -563,6 +572,9 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      graphile-worker:
+        specifier: ^0.18.0
+        version: 0.18.1(supports-color@10.2.2)(typescript@6.0.3)
       hono:
         specifier: ^4.13.13
         version: 4.13.27

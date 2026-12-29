@@ -5,9 +5,13 @@ import {
   withReadTransaction,
   type CommandContext,
 } from '@tactus/commands';
-import { schema, uuidv7 } from '@tactus/db';
-import { ExternalKey, type ProfilePreset } from '@tactus/domain';
-import { and, eq, inArray } from 'drizzle-orm';
+import { schema, uuidv7, type DbExecutor } from '@tactus/db';
+import {
+  ExternalKey,
+  importSourceFetched,
+  type ProfilePreset,
+} from '@tactus/domain';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { canonicalJson } from './canonical.ts';
 import type { RecordSchemas } from './connector.ts';
@@ -35,7 +39,35 @@ import type {
 const { importRun, importProfile, importSource, importDecision, externalRef } =
   schema;
 
+const fetchedPayload = importSourceFetched.schema.omit({ type: true });
+
+/** Only a fully closed upload becomes visible to mapping or to a retry. */
+export async function completedUploads(
+  db: DbExecutor,
+  orgId: string,
+  runId: string,
+) {
+  const event = schema.domainEvent;
+  const rows = await db
+    .select({ payload: event.payload })
+    .from(event)
+    .where(
+      and(
+        eq(event.orgId, orgId),
+        eq(event.type, importSourceFetched.type),
+        sql`${event.payload}->>'runId' = ${runId}`,
+      ),
+    );
+  const uploads = new Map<string, string | undefined>();
+  for (const { payload } of rows) {
+    const { sourceId, uploadId } = fetchedPayload.parse(payload);
+    uploads.set(sourceId, uploadId);
+  }
+  return uploads;
+}
+
 interface MappingState {
+  uploads: ReadonlyMap<string, string | undefined>;
   preset: ProfilePreset;
   sources: readonly ImportSourceRow[];
   decisions: readonly StoredDecision[];
@@ -159,6 +191,7 @@ async function readMappingState(
     };
 
     return {
+      uploads: await completedUploads(db, orgId, runId),
       preset: run.preset,
       sources: Object.freeze(sources.map((source) => Object.freeze(source))),
       decisions,
@@ -244,7 +277,7 @@ export async function runMapping(
     const state = await readMappingState(deps, ctx, orgId, runId);
 
     const snapshot = scopedReader(
-      createSnapshotStore(deps.store, orgId, runId).reader,
+      createSnapshotStore(deps.store, orgId, runId, state.uploads).reader,
       state.sources,
     );
 
@@ -253,6 +286,7 @@ export async function runMapping(
     const writes: StagedWrite[] = [];
 
     for (const stage of stages) {
+      deps.signal?.throwIfAborted();
       const decide = decisions.forStage(stage);
       const prior = priorReader(completed);
       let active = true;
@@ -298,6 +332,7 @@ export async function runMapping(
     // The command replaces every review item and its counts atomically.
     const items = decisions.items();
     const revision = reviewRevision(items, state.decisions);
+    deps.signal?.throwIfAborted();
     const counts = await runCommand(deps.pool, ctx, recordMappingCommand, {
       runId,
       items,

@@ -13,6 +13,11 @@
       "@tactus/source": "./src/framework/testing.ts",
       "types": "./dist/framework/testing.d.ts",
       "default": "./dist/framework/testing.js"
+    },
+    "./jobs": {
+      "@tactus/source": "./src/jobs/index.ts",
+      "types": "./dist/jobs/index.d.ts",
+      "default": "./dist/jobs/index.js"
     }
   },
   "scripts": {
@@ -26,8 +31,10 @@
     "@tactus/commands": "workspace:*",
     "@tactus/db": "workspace:*",
     "@tactus/domain": "workspace:*",
+    "@tactus/http-guard": "workspace:*",
     "@tactus/object-store": "workspace:*",
     "@tactus/observability": "workspace:*",
+    "@tactus/secrets": "workspace:*",
     "csv-parse": "^7.0.3",
     "drizzle-orm": "^0.45.4",
     "parse5": "8.1.1",
@@ -38,6 +45,7 @@
     "@tactus/synthetic": "workspace:*",
     "@tactus/test-db": "workspace:*",
     "@types/pg": "^8.23.1",
+    "graphile-worker": "^0.18.0",
     "hono": "^4.13.13"
   }
 }

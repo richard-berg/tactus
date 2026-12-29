@@ -155,3 +155,73 @@ export const ImportFingerprint = z
   .string({ error: 'Invalid fingerprint' })
   .regex(/^[0-9a-f]{64}$/, { error: 'Invalid fingerprint' });
 export type ImportFingerprint = z.infer<typeof ImportFingerprint>;
+
+const label = z.string().trim().min(1);
+const sourceId = z.uuid().toLowerCase();
+const runId = z.uuid().toLowerCase();
+const reviewItemId = z.uuid().toLowerCase();
+
+export const EnsureImportProfileInput = z.strictObject({
+  preset: z.enum(PROFILE_PRESETS),
+});
+export type EnsureImportProfileInput = z.infer<typeof EnsureImportProfileInput>;
+export const CreateImportSourceInput = z.strictObject({
+  connector: z.enum(CONNECTOR_KINDS),
+  label,
+  config: ImportJson,
+});
+export type CreateImportSourceInput = z.infer<typeof CreateImportSourceInput>;
+export const UpdateImportSourceInput = z.strictObject({
+  sourceId,
+  label: label.optional(),
+  config: ImportJson.optional(),
+});
+export type UpdateImportSourceInput = z.infer<typeof UpdateImportSourceInput>;
+export const ImportSourceInput = z.strictObject({ sourceId });
+export type ImportSourceInput = z.infer<typeof ImportSourceInput>;
+export const SetImportSourceSecretInput = ImportSourceInput.extend({
+  secretRef: z.string(),
+});
+export type SetImportSourceSecretInput = z.infer<
+  typeof SetImportSourceSecretInput
+>;
+export const StartImportRunInput = z.strictObject({
+  mode: z.enum(IMPORT_RUN_MODES),
+  autoCommit: z.boolean(),
+});
+export type StartImportRunInput = z.infer<typeof StartImportRunInput>;
+export const ImportRunInput = z.strictObject({ runId });
+export type ImportRunInput = z.infer<typeof ImportRunInput>;
+export const RecordImportDecisionsInput = ImportRunInput.extend({
+  decisions: z
+    .array(z.strictObject({ reviewItemId, value: ImportJson }))
+    .min(1)
+    .max(500),
+});
+export type RecordImportDecisionsInput = z.infer<
+  typeof RecordImportDecisionsInput
+>;
+export const ResetImportDecisionsInput = ImportRunInput.extend({
+  reviewItemIds: z.array(reviewItemId).min(1).max(500),
+});
+export type ResetImportDecisionsInput = z.infer<
+  typeof ResetImportDecisionsInput
+>;
+
+const transitions: Record<ImportRunStatus, readonly ImportRunStatus[]> = {
+  queued: ['fetching', 'cancelled'],
+  fetching: ['mapping', 'cancelled', 'failed'],
+  mapping: ['awaiting_review', 'cancelled', 'failed'],
+  awaiting_review: ['mapping', 'committing', 'cancelled'],
+  committing: ['committed', 'failed'],
+  committed: [],
+  failed: [],
+  cancelled: [],
+};
+
+export function canTransitionImportRun(
+  from: ImportRunStatus,
+  to: ImportRunStatus,
+): boolean {
+  return transitions[from].includes(to);
+}

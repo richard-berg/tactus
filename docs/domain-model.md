@@ -546,6 +546,7 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 
 **Rules:**
 - `ImportSource.secret_ref` is an opaque `gsm:<id>` or `file:<id>` reference (#47). The ID is `tactus-<name>-<12 lowercase hex digits>`. Use [`parseSecretRef()`](../packages/secrets/README.md) before use. Keep the reference out of logs because the name can include org and source IDs.
+- A ChoirGenius source is bound to its site (the origin of `baseUrl`) once credentials are set or an `ExternalRef` points to it. This keeps stored credentials and imported IDs tied to the same choir. The label and `historyFrom` remain editable outside active runs.
 - `ExternalRef` is unique per `(org, source, external type, external ID)`. Re-imports and incremental refresh upsert through it.
 - **Fetched source data** is stored in object storage and parsed in the worker. An import commits only while the org's `status` is `evaluation` (interview, 2026-11-01).
 - Wipe-and-reimport is a wipe followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
@@ -728,6 +729,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 52. Permission grants follow §5 at the supplied wall-clock instant on tenant-visible targets. The [role matrix](../packages/commands/src/permissions/matrix.test.ts), [checker](../packages/commands/src/permissions/checker.test.ts) and [live scope tests](../packages/commands/src/permissions/resolvers.test.ts) cover scope, time and failure cases.
 53. Permission assignments and answers are cached only inside one checker instance bound to one org. [Checker tests](../packages/commands/src/permissions/checker.test.ts) verify isolation across tenant switches, grants and revocations.
 54. Two records from the same exclusive group never become one OrgPerson without an administrator decision. [Identity tests](../packages/import/src/identity/match.test.ts) cover shared addresses and indirect links (NEW-55-1 in #55).
+55. Import credentials stay in the secret store and the worker’s in-memory connector context. The database stores only the reference. [Lifecycle tests](../packages/import/src/lifecycle.test.ts) check logs, jobs, audit records, events and run errors with synthetic canaries (NEW-51b-1 in #126).
 
 ## Open questions
 None. New ones get added here as they come up.

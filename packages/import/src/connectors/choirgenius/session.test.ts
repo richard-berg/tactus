@@ -617,16 +617,17 @@ describe('ChoirGenius guard and body limits', () => {
     const error = await failure(page(fake.ctx));
 
     expect(error.code).toBe(expected);
+    expect(error.retryable).toBe(guard === 'timeout');
     expect(error.cause).toBeUndefined();
     expect(fake.requests(ACCOUNTS)).toHaveLength(1);
   });
 
   it.each([
-    { guard: 'response_too_large', expected: 'too_large' },
-    { guard: 'timeout', expected: 'timeout' },
+    { guard: 'response_too_large', expected: 'too_large', retryable: false },
+    { guard: 'timeout', expected: 'timeout', retryable: true },
   ])(
     'maps $guard raised during body consumption',
-    async ({ guard, expected }) => {
+    async ({ guard, expected, retryable }) => {
       const fake = fakeCg({
         override(request, response) {
           if (request.url.pathname !== ACCOUNTS) return response;
@@ -645,7 +646,10 @@ describe('ChoirGenius guard and body limits', () => {
         },
       });
 
-      expect((await failure(page(fake.ctx))).code).toBe(expected);
+      const error = await failure(page(fake.ctx));
+
+      expect(error).toMatchObject({ code: expected, retryable });
+      expect(error.cause).toBeUndefined();
       expect(fake.requests(ACCOUNTS)).toHaveLength(1);
     },
   );

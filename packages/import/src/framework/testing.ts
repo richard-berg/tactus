@@ -4,6 +4,7 @@ import type { ExternalKey } from '@tactus/domain';
 import { SYNTHETIC_ACTOR, syntheticParent } from '@tactus/test-db/fixtures';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { ImportError } from './import-error.ts';
 import { subjectKey } from './canonical.ts';
 import type { Connector } from './connector.ts';
 import { defineStage, defineWriter } from './registry.ts';
@@ -147,64 +148,117 @@ export function fakeWrite(key: ExternalKey, label: string): PlannedWrite {
   };
 }
 
-export const fakeStage = defineStage({
-  name: 'fake.map',
-  after: [],
-  kinds: [fakeIdentity, fakeClassification],
+const jobRecords = {
+  'choirgenius.person': records['fake.person'],
+  'choirgenius.thing': records['fake.thing'],
+};
 
-  async run(input) {
-    const { sources, snapshot } = input;
-    const writes: PlannedWrite[] = [];
-    const keys: ExternalKey[] = [];
+/** Use a legal persisted namespace while exercising the same synthetic mapper and writer. */
+export function fakeJobConnector(options: {
+  password: string;
+  data: FakeConfig;
+  attempt?: (
+    n: number,
+    ctx: import('./connector.ts').ConnectorContext<
+      unknown,
+      { password: string }
+    >,
+  ) => Promise<void>;
+}) {
+  let attempts = 0;
+  const connector: Connector<unknown, { password: string }, typeof jobRecords> =
+    {
+      kind: 'choirgenius',
+      records: jobRecords,
+      configSchema: z.strictObject({ pageSize: z.int().positive() }),
+      credentialsSchema: z.strictObject({ password: z.string() }),
+      check(ctx) {
+        if (ctx.credentials.password !== options.password)
+          return Promise.reject(new ImportError('auth_failed'));
+        return Promise.resolve();
+      },
+      async fetch(ctx, out) {
+        await connector.check(ctx);
+        await options.attempt?.(++attempts, ctx);
+        await fakeConnector.fetch(
+          { ...ctx, config: options.data, credentials: {} },
+          {
+            write(kind, record) {
+              return out.write(
+                kind === 'fake.person'
+                  ? 'choirgenius.person'
+                  : 'choirgenius.thing',
+                record,
+              );
+            },
+          },
+        );
+      },
+    };
+  return connector;
+}
 
-    for (const { id: sourceId } of sources) {
-      let position = 0;
+export const fakeStage = stage(false);
+export const fakeJobStage = stage(true);
+function stage(job: boolean) {
+  return defineStage({
+    name: 'fake.map',
+    after: [],
+    kinds: [fakeIdentity, fakeClassification],
 
-      for await (const person of snapshot.read(
-        sourceId,
-        records,
-        'fake.person',
-      )) {
-        const key = { sourceId, type: 'fake.person', id: person.id };
+    async run(input) {
+      const { sources, snapshot } = input;
+      const writes: PlannedWrite[] = [];
+      const keys: ExternalKey[] = [];
 
-        const include = input.decide(fakeIdentity, {
-          subjectKey: subjectKey(sourceId, key.type, key.id),
-          subject: person,
-          proposal: { name: person.name, email: person.email },
-          defaultValue: true,
-          blocking: true,
-          sortKey: String(position++).padStart(8, '0'),
-        });
+      for (const { id: sourceId, connector } of sources) {
+        if (job && connector !== 'choirgenius') continue;
+        let position = 0;
 
-        if (include) {
-          keys.push(key);
-          writes.push(fakeWrite(key, 'Synthetic person'));
+        const people = job
+          ? snapshot.read(sourceId, jobRecords, 'choirgenius.person')
+          : snapshot.read(sourceId, records, 'fake.person');
+        for await (const person of people) {
+          const key = { sourceId, type: 'fake.person', id: person.id };
+
+          const include = input.decide(fakeIdentity, {
+            subjectKey: subjectKey(sourceId, key.type, key.id),
+            subject: person,
+            proposal: { name: person.name, email: person.email },
+            defaultValue: true,
+            blocking: true,
+            sortKey: String(position++).padStart(8, '0'),
+          });
+
+          if (include) {
+            keys.push(key);
+            writes.push(fakeWrite(key, 'Synthetic person'));
+          }
+        }
+
+        const things = job
+          ? snapshot.read(sourceId, jobRecords, 'choirgenius.thing')
+          : snapshot.read(sourceId, records, 'fake.thing');
+        for await (const thing of things) {
+          const key = { sourceId, type: 'fake.thing', id: thing.id };
+
+          const include = input.decide(fakeClassification, {
+            subjectKey: subjectKey(sourceId, key.type, key.id),
+            subject: thing,
+            proposal: { label: thing.label },
+            defaultValue: true,
+            blocking: false,
+            sortKey: String(position++).padStart(8, '0'),
+          });
+
+          if (include) {
+            keys.push(key);
+            writes.push(fakeWrite(key, 'Synthetic thing'));
+          }
         }
       }
 
-      for await (const thing of snapshot.read(
-        sourceId,
-        records,
-        'fake.thing',
-      )) {
-        const key = { sourceId, type: 'fake.thing', id: thing.id };
-
-        const include = input.decide(fakeClassification, {
-          subjectKey: subjectKey(sourceId, key.type, key.id),
-          subject: thing,
-          proposal: { label: thing.label },
-          defaultValue: true,
-          blocking: false,
-          sortKey: String(position++).padStart(8, '0'),
-        });
-
-        if (include) {
-          keys.push(key);
-          writes.push(fakeWrite(key, 'Synthetic thing'));
-        }
-      }
-    }
-
-    return { writes, data: keys };
-  },
-});
+      return { writes, data: keys };
+    },
+  });
+}

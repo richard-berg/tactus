@@ -25,12 +25,14 @@ export async function lockImportRun(
   const orgId = tenantOf(ctx);
 
   const [run] = await tx
-    .select({ profileId: importRun.profileId })
+    .select({ profileId: importRun.profileId, status: importRun.status })
     .from(importRun)
     .where(and(eq(importRun.orgId, orgId), eq(importRun.id, runId)))
     .for('update');
 
   if (run === undefined) throw new CommandNotFound();
+  if (run.status !== 'mapping' && run.status !== 'committing')
+    throw new CommandForbidden();
 
   return { orgId, profileId: run.profileId };
 }

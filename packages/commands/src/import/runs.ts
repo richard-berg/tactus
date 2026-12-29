@@ -1,0 +1,285 @@
+import { schema, uuidv7 } from '@tactus/db';
+import {
+  IMPORT_RUN_STATUSES,
+  IMPORT_ERROR_CODES,
+  ImportRunCounts,
+  ImportRunInput,
+  ImportRunProgress,
+  StartImportRunInput,
+  canTransitionImportRun,
+  type ImportRunStatus,
+  type ImportErrorCode,
+} from '@tactus/domain';
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import type { HandlerContext } from '../context.ts';
+import { defineCommand, type CommandTx } from '../define.ts';
+import {
+  CommandForbidden,
+  CommandMisuseError,
+  CommandNotFound,
+  CommandRejected,
+} from '../errors.ts';
+import { requireEvaluation } from '../people/lifecycle.ts';
+import { tenantOf } from '../people/profile.ts';
+import { administerOrg } from '../permissions/directory.ts';
+import { enabledConfig, imports } from './registry.ts';
+import { refuseImportActor } from './shared.ts';
+import { idleProfile } from './sources.ts';
+
+const { importRun: run, importSource: source, importReviewItem: item } = schema;
+type Run = typeof run.$inferSelect;
+const target = (orgId: string, runId: string) =>
+  and(eq(run.orgId, orgId), eq(run.id, runId));
+
+export function assertImportTransition(
+  from: ImportRunStatus,
+  to: ImportRunStatus,
+) {
+  if (!canTransitionImportRun(from, to))
+    throw new CommandMisuseError('invalid_import_transition');
+}
+
+export async function lockedRun(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  runId: string,
+) {
+  const [row] = await tx
+    .select()
+    .from(run)
+    .where(target(tenantOf(ctx), runId))
+    .for('update');
+  if (!row) throw new CommandNotFound();
+  return row;
+}
+export async function reviewable(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  runId: string,
+) {
+  const row = await lockedRun(tx, ctx, runId);
+  if (row.status !== 'awaiting_review')
+    throw new CommandRejected('run_not_reviewable');
+  return row;
+}
+async function pending(tx: CommandTx, { orgId, id }: Run) {
+  const [row] = await tx
+    .select({ id: item.id })
+    .from(item)
+    .where(
+      and(
+        eq(item.orgId, orgId),
+        eq(item.runId, id),
+        eq(item.status, 'pending'),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+// Serialize a tenant's run jobs, including cleanup after a cancelled in-flight fetch.
+async function enqueue(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  runId: string,
+  task: 'fetch' | 'map' | 'commit' | 'cleanup',
+) {
+  await tx.enqueue(
+    imports(ctx).tasks[task],
+    { runId },
+    {
+      maxAttempts: task === 'cleanup' ? 5 : 3,
+      queueName: 'import.run.' + tenantOf(ctx).toLowerCase(),
+    },
+  );
+}
+
+export async function transition(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  row: Run,
+  to: ImportRunStatus,
+  errorCode?: ImportErrorCode,
+  counts?: ImportRunCounts,
+) {
+  const { orgId, id: runId, status: from } = row;
+  assertImportTransition(from, to);
+  if (
+    (to === 'failed') !== (errorCode !== undefined) ||
+    (to === 'committed') !== (counts !== undefined)
+  )
+    throw new CommandMisuseError('invalid_import_transition');
+  if (to === 'committing' || to === 'committed') {
+    await requireEvaluation(tx);
+    if (await pending(tx, row)) throw new CommandRejected('review_pending');
+  }
+  const terminal = to === 'committed' || to === 'failed' || to === 'cancelled';
+  await tx
+    .update(run)
+    .set({
+      status: to,
+      errorCode: errorCode ?? null,
+      finishedAt: terminal ? ctx.now : null,
+      progress: { phase: to, done: 0 },
+      ...(counts ? { counts } : {}),
+    })
+    .where(target(orgId, runId));
+  await tx.emit({
+    type: 'import.run_status_changed',
+    runId,
+    from,
+    to,
+    ...(errorCode ? { errorCode } : {}),
+  });
+  if (to === 'mapping') await enqueue(tx, ctx, runId, 'map');
+  if (to === 'committing') await enqueue(tx, ctx, runId, 'commit');
+  if (to === 'cancelled' || to === 'committed')
+    await enqueue(tx, ctx, runId, 'cleanup');
+}
+
+export const startImportRunCommand = defineCommand({
+  type: 'import.start_run',
+  scope: 'org',
+  input: StartImportRunInput,
+  authorize: administerOrg,
+  async handler(tx, ctx, { mode, autoCommit }) {
+    await requireEvaluation(tx);
+    const orgId = tenantOf(ctx);
+    if (ctx.actor.kind !== 'person') throw new CommandForbidden();
+    const profile = await idleProfile(tx, orgId);
+    if (!profile) throw new CommandRejected('no_sources');
+    const sources = await tx
+      .select()
+      .from(source)
+      .where(and(eq(source.orgId, orgId), eq(source.profileId, profile.id)))
+      .for('share');
+    if (!sources.length) throw new CommandRejected('no_sources');
+    for (const row of sources) enabledConfig(ctx, orgId, row.connector);
+    if (sources.some((s) => !s.secretRef))
+      throw new CommandRejected('credentials_missing');
+    // Capture the exact preceding runs under the profile lock. A cancelled
+    // successor still retires their snapshots, even with identical timestamps.
+    const previous = await tx
+      .select({ id: run.id })
+      .from(run)
+      .where(eq(run.orgId, orgId));
+    for (const prior of previous) await enqueue(tx, ctx, prior.id, 'cleanup');
+    const runId = uuidv7(ctx.clock);
+    await tx.insert(run).values({
+      id: runId,
+      orgId,
+      profileId: profile.id,
+      startedBy: ctx.actor.id,
+      startedAt: ctx.now,
+      mode,
+      autoCommit,
+      status: 'queued',
+      progress: { phase: 'queued', done: 0 },
+      counts: { reviews: {}, entities: {} },
+    });
+    await tx.emit({ type: 'import.run_started', runId, mode });
+    await enqueue(tx, ctx, runId, 'fetch');
+    return { runId };
+  },
+});
+export const commitImportRunCommand = defineCommand({
+  type: 'import.commit_run',
+  scope: 'org',
+  input: ImportRunInput,
+  authorize: administerOrg,
+  async handler(tx, ctx, { runId }) {
+    await requireEvaluation(tx);
+    await transition(tx, ctx, await reviewable(tx, ctx, runId), 'committing');
+  },
+});
+export const cancelImportRunCommand = defineCommand({
+  type: 'import.cancel_run',
+  scope: 'org',
+  input: ImportRunInput,
+  authorize: administerOrg,
+  async handler(tx, ctx, { runId }) {
+    const row = await lockedRun(tx, ctx, runId);
+    if (!canTransitionImportRun(row.status, 'cancelled'))
+      throw new CommandRejected('run_not_cancellable');
+    await transition(tx, ctx, row, 'cancelled');
+  },
+});
+
+export const setImportRunStatusCommand = defineCommand({
+  type: 'import.set_run_status',
+  scope: 'org',
+  authorize: refuseImportActor,
+  system: ['job.import.fetch', 'job.import.map', 'job.import.commit'],
+  input: ImportRunInput.extend({
+    to: z.enum(IMPORT_RUN_STATUSES),
+    errorCode: z.enum(IMPORT_ERROR_CODES).optional(),
+    counts: ImportRunCounts.optional(),
+  }),
+  async handler(tx, ctx, { runId, to, errorCode, counts }) {
+    const row = await lockedRun(tx, ctx, runId);
+    assertImportTransition(row.status, to);
+    const owner =
+      row.status === 'mapping'
+        ? 'job.import.map'
+        : row.status === 'committing'
+          ? 'job.import.commit'
+          : 'job.import.fetch';
+    if (
+      ctx.actor.kind !== 'system' ||
+      ctx.actor.purpose !== owner ||
+      to === 'cancelled' ||
+      row.status === 'awaiting_review'
+    )
+      throw new CommandForbidden();
+    await transition(tx, ctx, row, to, errorCode, counts);
+    if (
+      to === 'awaiting_review' &&
+      row.autoCommit &&
+      !(await pending(tx, row))
+    ) {
+      await transition(tx, ctx, { ...row, status: to }, 'committing');
+    }
+  },
+});
+export const recordImportProgressCommand = defineCommand({
+  type: 'import.record_progress',
+  scope: 'org',
+  authorize: refuseImportActor,
+  system: ['job.import.fetch'],
+  allowNoEvent: true,
+  input: ImportRunInput.extend({ progress: ImportRunProgress }),
+  async handler(tx, ctx, { runId, progress }) {
+    const row = await lockedRun(tx, ctx, runId);
+    if (row.status !== 'fetching' || progress.phase !== 'fetching')
+      throw new CommandMisuseError('invalid_import_transition');
+    await tx.update(run).set({ progress }).where(target(row.orgId, runId));
+  },
+});
+export const markImportFetchedCommand = defineCommand({
+  type: 'import.mark_fetched',
+  scope: 'org',
+  authorize: refuseImportActor,
+  system: ['job.import.fetch'],
+  input: ImportRunInput.extend({
+    sourceId: z.uuid(),
+    uploadId: z.uuid().optional(),
+  }),
+  async handler(tx, ctx, { runId, sourceId, uploadId }) {
+    const row = await lockedRun(tx, ctx, runId);
+    if (row.status !== 'fetching')
+      throw new CommandMisuseError('invalid_import_transition');
+    const updated = await tx
+      .update(source)
+      .set({ lastFetchedAt: ctx.now })
+      .where(
+        and(
+          eq(source.orgId, row.orgId),
+          eq(source.profileId, row.profileId),
+          eq(source.id, sourceId),
+        ),
+      )
+      .returning({ id: source.id });
+    if (!updated.length) throw new CommandNotFound();
+    await tx.emit({ type: 'import.source_fetched', runId, sourceId, uploadId });
+  },
+});

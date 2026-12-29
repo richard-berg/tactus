@@ -107,6 +107,7 @@ export async function runCommand<I, O, E extends { type: string }>(
     actor: ctx.actor,
     orgId: ctx.orgId,
     source: ctx.source,
+    ...(ctx.imports === undefined ? {} : { imports: ctx.imports }),
     clock: new FixedClock(now),
     now,
   };

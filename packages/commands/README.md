@@ -393,3 +393,11 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 ## Extension points
 
 [`src/internal.ts`](src/internal.ts) holds the pre-connect checks, the authorization override, the `CommandTx` operations, and the post-handler hooks (run per org that got events; #40's refresh trigger). #114 registers the `system` opt-in ([`src/system-purposes.ts`](src/system-purposes.ts)) and `enqueue()` ([`src/jobs.ts`](src/jobs.ts)) there, and `run.ts` loads both. The package root doesn't export it, and a structure test fails if anything outside `packages/commands/src/` imports it.
+
+## Import administration
+
+The org-wide `admin:write` policy covers `import.ensure_profile`, `import.create_source`, `import.update_source`, `import.set_source_secret`, `import.check_source`, `import.delete_source`, `import.start_run`, `import.record_decisions`, `import.reset_decisions`, `import.commit_run` and `import.cancel_run`. Pass the trusted registry from `createImportRegistry` as `CommandContext.imports`. The API stores a fresh secret first and destroys any returned `previousSecretRef` after commit. Never send this internal result to the browser.
+
+`import.update_source` rejects a change to the ChoirGenius site with `invalid_config` (422) when the source has a secret reference or any imported references. A trailing slash on `baseUrl` preserves the same origin. Admins can still edit the label and `historyFrom` while no run is active. Changing the configuration resets the connection status to `untested`.
+
+Only the matching job purposes can call `import.record_source_check`, `import.mark_fetched`, `import.record_progress`, `import.set_run_status` and `import.record_mapping`. Each `import.commit_batch` requires the dedicated `import.commit` purpose. See the [run lifecycle](../import/README.md#run-lifecycle).

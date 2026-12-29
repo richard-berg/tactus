@@ -1,3 +1,24 @@
+import {
+  startImportRunCommand,
+  commitImportRunCommand,
+  cancelImportRunCommand,
+  setImportRunStatusCommand,
+  recordImportProgressCommand,
+  markImportFetchedCommand,
+} from './runs.ts';
+import {
+  ensureImportProfileCommand,
+  createImportSourceCommand,
+  updateImportSourceCommand,
+  setImportSourceSecretCommand,
+  checkImportSourceCommand,
+  deleteImportSourceCommand,
+  recordImportSourceCheckCommand,
+} from './sources.ts';
+import {
+  recordImportDecisionsCommand,
+  resetImportDecisionsCommand,
+} from './decisions.ts';
 import type { CommandDefinition } from '../define.ts';
 import { commitBatchCommand } from './commit-batch.ts';
 import { recordMappingCommand } from './record-mapping.ts';
@@ -24,6 +45,44 @@ export type {
 } from './writer.ts';
 
 export const importCommands: readonly CommandDefinition[] = [
+  recordImportDecisionsCommand,
+  resetImportDecisionsCommand,
+  ensureImportProfileCommand,
+  createImportSourceCommand,
+  updateImportSourceCommand,
+  setImportSourceSecretCommand,
+  checkImportSourceCommand,
+  deleteImportSourceCommand,
+  recordImportSourceCheckCommand,
+  startImportRunCommand,
+  commitImportRunCommand,
+  cancelImportRunCommand,
+  setImportRunStatusCommand,
+  recordImportProgressCommand,
+  markImportFetchedCommand,
   recordMappingCommand,
   commitBatchCommand,
 ];
+
+export { recordImportDecisionsCommand, resetImportDecisionsCommand };
+
+export {
+  ensureImportProfileCommand,
+  createImportSourceCommand,
+  updateImportSourceCommand,
+  setImportSourceSecretCommand,
+  checkImportSourceCommand,
+  deleteImportSourceCommand,
+  recordImportSourceCheckCommand,
+};
+
+export {
+  startImportRunCommand,
+  commitImportRunCommand,
+  cancelImportRunCommand,
+  setImportRunStatusCommand,
+  recordImportProgressCommand,
+  markImportFetchedCommand,
+};
+export { sourceSecretMatches } from './sources.ts';
+export type { ImportRegistry } from './registry.ts';

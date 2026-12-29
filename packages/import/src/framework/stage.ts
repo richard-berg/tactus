@@ -93,6 +93,7 @@ export interface MappingResult {
 }
 
 export interface ImportDeps {
+  signal?: AbortSignal;
   pool: Parameters<typeof runCommand>[0];
   clock: Clock;
   timeTravel: CommandContext['timeTravel'];

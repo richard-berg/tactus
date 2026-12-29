@@ -107,7 +107,8 @@ function transportError(error: unknown): ImportError {
       return new ImportError('too_large');
 
     case 'timeout':
-      return new ImportError('timeout');
+      // The worker may retry in a fresh session. Never replay this request here.
+      return new ImportError('timeout', { retryable: true });
 
     case 'connect_failed':
     case 'dns_failure':

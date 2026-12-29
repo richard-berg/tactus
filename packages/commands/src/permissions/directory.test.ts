@@ -154,6 +154,24 @@ test('every product command has its expected capability and target or an explici
     });
   for (const [type, [authorize]] of Object.entries(participationCases))
     expect(registered(type), type).toMatchObject({ authorize });
+  const importAdmins = [
+    'ensure_profile',
+    'create_source',
+    'update_source',
+    'set_source_secret',
+    'delete_source',
+    'check_source',
+    'start_run',
+    'record_decisions',
+    'reset_decisions',
+    'commit_run',
+    'cancel_run',
+  ].map((name) => 'import.' + name);
+  for (const type of importAdmins)
+    expect(registered(type), type).toMatchObject({
+      authorize: administerOrg,
+      system: [],
+    });
   const accountPolicies = [
     'org.create',
     'person.create',
@@ -169,6 +187,14 @@ test('every product command has its expected capability and target or an explici
       system: [],
     });
   const systemOnly = {
+    'import.set_run_status': [
+      'job.import.fetch',
+      'job.import.map',
+      'job.import.commit',
+    ],
+    'import.record_progress': ['job.import.fetch'],
+    'import.mark_fetched': ['job.import.fetch'],
+    'import.record_source_check': ['job.import.check_source'],
     'audience.refresh_all': ['job.audience.refresh_all'],
     'audience.refresh_org': ['job.audience.refresh_org'],
     'import.commit_batch': ['import.commit'],
@@ -188,6 +214,7 @@ test('every product command has its expected capability and target or an explici
       ...Object.keys(affected(tenor)),
       ...Object.keys(participationCases),
       ...accountPolicies,
+      ...importAdmins,
       ...anonymousPlatform,
       ...Object.keys(systemOnly),
     ].sort(),

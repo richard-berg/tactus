@@ -38,6 +38,7 @@ export interface Connector<
   TRecords extends RecordSchemas,
 > {
   kind: ConnectorKind;
+  maxResponseBytes?: number;
 
   configSchema: z.ZodType<TConfig>;
   credentialsSchema: z.ZodType<TCredentials>;

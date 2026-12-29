@@ -1,3 +1,4 @@
+import type { ImportRegistry } from './import/registry.ts';
 import type { Clock, Temporal, TimeContext } from '@tactus/clock';
 import type { Actor } from '@tactus/db';
 import type { EventSource } from '@tactus/domain';
@@ -9,6 +10,7 @@ export interface CommandContext extends TimeContext {
   /** The tenant for `org` commands; `null` for `platform` commands. */
   readonly orgId: string | null;
   readonly source: EventSource;
+  readonly imports?: ImportRegistry;
 }
 
 /** What `authorize` and `handler` see: the context, plus the command's frozen instant. */

@@ -192,6 +192,7 @@ export async function commitPlan(
         writes.push(compile(write.stage, write));
       }
 
+      deps.signal?.throwIfAborted();
       const result = await runCommand(deps.pool, ctx, commitBatchCommand, {
         runId,
         guard,
