@@ -2,7 +2,11 @@
 // as tactus_app. The environment is checked here; worker.ts supplies the clock, logger, and jobs.
 import { EventEmitter } from 'node:events';
 import type { Clock } from '@tactus/clock';
-import type { CronHandler, TaskHandler } from '@tactus/commands';
+import type {
+  CronHandler,
+  TaskHandler,
+  NotificationSender,
+} from '@tactus/commands';
 import { createJobRunner } from '@tactus/commands/jobs';
 import { checkRolePosture, type RoleKey } from '@tactus/db';
 import type { Logger, Message } from '@tactus/observability';
@@ -24,6 +28,7 @@ const Concurrency = z
   .default(5);
 
 export interface WorkerOptions {
+  sendNotification?: NotificationSender;
   env: Readonly<Record<string, string | undefined>>;
   /** The command line after the script: nothing, or `--once`. */
   args: readonly string[];
@@ -167,6 +172,9 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
     }
     const jobs = createJobRunner({
       pool: app,
+      ...(options.sendNotification && {
+        sendNotification: options.sendNotification,
+      }),
       clock,
       log,
       taskHandlers,

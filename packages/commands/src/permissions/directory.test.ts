@@ -180,6 +180,8 @@ test('every product command has its expected capability and target or an explici
       system: [],
     });
   const systemOnly = {
+    'notification_delivery.send': ['job.notify.deliver_email'],
+    'notification_delivery.fail': ['job.notify.deliver_email'],
     'audience.refresh_all': ['job.audience.refresh_all'],
     'audience.refresh_org': ['job.audience.refresh_org'],
     'import.commit_batch': ['import.commit'],

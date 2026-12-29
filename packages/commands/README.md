@@ -172,7 +172,7 @@ The people-and-orgs commands (#30) are in [`src/people/`](src/people). Each comm
 - **Custom values.** For each key in a create or update, including a null removal, consult the tenant's OrgPerson field definition. Sensitive fields additionally require `admin:write` and `people:read_sensitive` (currently only org admins, with operator bypass). Untouched values do not affect authorization. Personal profile reads still require `admin:read` pending per-field visibility.
 - **No change, no write.** The update commands read the row first and, if nothing differs, write nothing and emit nothing, so invariant 41 holds without `allowNoEvent`. They return `{ changed }`.
 - **Payloads** carry IDs and field names only, never profile values.
-- **Go-live gates (R8, #58).** [`src/people/go-live-gates.ts`](src/people/go-live-gates.ts) lists `GO_LIVE_GATES`, the three #88 features that must ship before any org goes live; the registered `org.go_live` refuses while any is unmet. #88 flips each entry in the commit that ships it. Review the evidence for each satisfied gate before merge. `goLive(tx, ctx, input, { gates })` is the operation: only #41's `packages/synthetic` seeding may call it with an empty gate list, and a structure test enforces that.
+- **Go-live gates (R8, #58).** [`src/people/go-live-gates.ts`](src/people/go-live-gates.ts) lists `GO_LIVE_GATES`, the three #88 features that must ship before any org goes live; the registered `org.go_live` refuses while any is unmet. #88 removes each missing feature from `liveMailReadiness()` in the commit that ships it. Review the evidence for each satisfied gate before merge. `goLive(tx, ctx, input, { gates })` is the operation: only #41's `packages/synthetic` seeding may call it with an empty gate list, and a structure test enforces that.
 - **Status guard (#58).** `requireEvaluation(tx)` in [`src/people/lifecycle.ts`](src/people/lifecycle.ts) locks the org row `FOR SHARE` and throws `CommandRejected('org_not_in_evaluation', 409)` for a live org; the wipe (#128, #52) and #126 use it. Taking the lock assigns a transaction ID, so a command that calls it without writing needs `allowNoEvent: true`.
 
 ### Linking, sync, and account deletion (#115)
@@ -397,6 +397,14 @@ require org-wide `comms:write`. Create and update compile the full source agains
 the current catalog and reject `invalid_template` with issue locations or
 `name_taken` on collisions. Updates preserve kind. The events carry only the
 template ID and, on creation, kind.
+
+A source calls `commitPlannedEmails()` in its authorized command to write
+`notifications.committed` and enqueue `notify.deliver_email`. Only the system
+purpose `job.notify.deliver_email` can execute `notification_delivery.send`
+and `notification_delivery.fail`. Both lock the queued row and emit
+`notification_delivery.finished` once on a state change. The worker injects
+the gated sender and Graphile attempt count separately from the job payload.
+See [notification delivery](../notify/README.md#plan-and-commit).
 
 ## Extension points
 

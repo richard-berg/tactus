@@ -939,6 +939,9 @@ Entities are in [domain-model.md](domain-model.md) §3 and §12.
 - **Imports** bring in concrete events only; they don't try to detect series.
 
 ## ADR-026 Notification model (accepted 2026-10-11)
+
+**Built (2026-12-29, #68).** Phase 0 records inbox items and delivers only email. There are no domain-event sources yet. Until position aliases ship, Reply-To lists up to five active holders. Preferences, one-click unsubscribe and open tracking (#88) must ship before any org goes live. Both `org.go_live` and delivery use `liveMailReadiness()`. A live org can currently receive only account and security notifications. Every message still goes through the org mail gate.
+
 This covers everything except list mail, which follows ADR-023's per-list delivery options. Entities are in [domain-model.md](domain-model.md) §11.
 
 - **Channels:** the in-app inbox always gets the notification; push and email depend on preferences; SMS comes later.
@@ -1057,6 +1060,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
 - **Our own apps:**
   - **Web:** the SPA and the API share one host. Cloudflare serves the SPA from the CDN at `/` and routes `/api` to Cloud Run, through an edge Worker (ADR-013). Sessions use Better Auth's HttpOnly, `SameSite=Lax` cookie with the `__Host-` prefix (interview, 2026-11-01), plus CSRF protection.
     - **2026-11 (#25)** The web session uses `__Host-tactus_session` over HTTPS. ADR-021 requires matching Origin or Sec-Fetch-Site on cookie-authenticated writes and login, rejecting any contradictory signal.
+    - **2026-11 design (#148).** The planned Worker will serve static assets with SPA fallback, proxy `/api/*` and overwrite `x-tactus-client-ip` with the connecting IP. The API supports an optional origin lock (2026-12) that requires the shared `x-tactus-edge-auth` credential on every request except `GET /api/v1/health`. Leave the lock off until the trusted edge overwrites that header. Client IP trust remains a separate setting.
   - **Native:** Better Auth bearer session tokens, kept in the OS secure store.
   - Both use the same endpoints and the same permission checks as third parties.
 - **Third-party credentials:**

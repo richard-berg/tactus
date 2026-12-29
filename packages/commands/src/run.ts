@@ -72,7 +72,10 @@ export async function runCommand<I, O, E extends { type: string }>(
   ctx: CommandContext,
   command: CommandDefinition<string, I, O, E>,
   input: unknown,
-  options: { events?: z.ZodType<E> } = {},
+  options: {
+    events?: z.ZodType<E>;
+    job?: NonNullable<HandlerContext['job']>;
+  } = {},
 ): Promise<O> {
   // 1. Invariant 16: before parsing, connecting, or reading the clock.
   if (ctx.timeTravel !== null) throw new TimeTravelActiveError();
@@ -107,6 +110,7 @@ export async function runCommand<I, O, E extends { type: string }>(
     actor: ctx.actor,
     orgId: ctx.orgId,
     source: ctx.source,
+    ...(options.job && { job: options.job }),
     clock: new FixedClock(now),
     now,
   };

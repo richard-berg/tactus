@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { TEMPLATE_KINDS } from '../notifications.ts';
+import { NOTIFICATION_ORIGINS, TEMPLATE_KINDS } from '../notifications.ts';
 import { defineEvent } from './define.ts';
 
 export const messageTemplateCreated = defineEvent('message_template.created', {
@@ -12,7 +12,23 @@ export const messageTemplateChanged = defineEvent('message_template.changed', {
 export const messageTemplateDeleted = defineEvent('message_template.deleted', {
   templateId: z.uuid(),
 });
+export const notificationsCommitted = defineEvent('notifications.committed', {
+  origin: z.enum(NOTIFICATION_ORIGINS),
+  originId: z.uuid(),
+  runId: z.uuid(),
+  notificationCount: z.int().nonnegative(),
+  deliveryCount: z.int().nonnegative(),
+});
+export const notificationDeliveryFinished = defineEvent(
+  'notification_delivery.finished',
+  {
+    deliveryId: z.uuid(),
+    status: z.enum(['sent', 'captured', 'failed']),
+  },
+);
 export const notificationEvents = [
+  notificationsCommitted,
+  notificationDeliveryFinished,
   messageTemplateCreated,
   messageTemplateChanged,
   messageTemplateDeleted,
