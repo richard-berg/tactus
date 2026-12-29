@@ -4,7 +4,7 @@ import {
   validateAudience,
 } from '@tactus/audience';
 import { schema, uuidv7 } from '@tactus/db';
-import { ReminderRuleInput } from '@tactus/domain';
+import { ReminderRuleInput, ReminderTrigger } from '@tactus/domain';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
@@ -157,7 +157,9 @@ export const updateReminderRuleCommand = defineCommand({
     const { rule, where } = await lockReminderRule(tx, tenantOf(ctx), ruleId);
     if (!rule) throw new CommandNotFound();
     const fields = await validate(tx, ctx, input);
-    if (isDeepStrictEqual(rule, { ...rule, ...fields })) return rule;
+    // Older JSONB triggers omit defaults. An unchanged save must preserve pending runs.
+    const current = { ...rule, trigger: ReminderTrigger.parse(rule.trigger) };
+    if (isDeepStrictEqual(current, { ...current, ...fields })) return current;
     const changes = {
       ...fields,
       revision: uuidv7(ctx.clock),

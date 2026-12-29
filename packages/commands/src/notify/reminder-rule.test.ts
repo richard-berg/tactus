@@ -1,4 +1,6 @@
+import { FixedClock, Temporal } from '@tactus/clock';
 import { schema } from '@tactus/db';
+import { ReminderRuleInput } from '@tactus/domain';
 import { dbTest } from '@tactus/test-db';
 import {
   ORG_A,
@@ -26,6 +28,7 @@ import {
   deleteReminderRuleCommand,
 } from './reminder-rule.ts';
 import {
+  pendingOccurrences,
   recordReminderFailureCommand,
   runReminderRuleCommand,
 } from './reminder-run.ts';
@@ -235,6 +238,61 @@ dbTest(
         },
         { type: 'message_template.changed', payload: { templateId } },
       ]);
+    });
+  },
+);
+
+dbTest(
+  'saving a legacy recurring rule unchanged preserves its revision, cutoff and pending occurrence',
+  async ({ freshDb }) => {
+    const db = await freshDb.migrator();
+    await seedTaxonomy(db);
+    const pool = freshDb.appPool();
+    const admin = context({
+      orgId: ORG_A,
+      actor: { kind: 'person', id: PERSON_LINKED },
+    });
+    const { rule } = await runCommand(
+      pool,
+      admin,
+      installReminderPresetCommand,
+      {
+        preset: 'unanswered_rsvp_nag',
+      },
+    );
+    const updatedAt = Temporal.Instant.from('2026-10-20T12:00:00Z');
+    const skippedThrough = Temporal.Instant.from('2026-10-27T11:30:00Z');
+    await asTenant(db, ORG_A, () =>
+      db.query(
+        `update reminder_rule set trigger = trigger - 'contextEventTypeIds',
+          updated_at = $1, skipped_through = $2 where org_id = $3 and id = $4`,
+        [updatedAt.toString(), skippedThrough.toString(), ORG_A, rule.id],
+      ),
+    );
+    // Save one minute after Tuesday's fire time, before the worker has run.
+    const now = Temporal.Instant.from('2026-11-03T12:31:00Z');
+    const saved = await runCommand(
+      pool,
+      context({ orgId: ORG_A, actor: admin.actor, clock: new FixedClock(now) }),
+      updateReminderRuleCommand,
+      { ...ReminderRuleInput.strip().parse(rule), ruleId: rule.id },
+    );
+    expect(saved.revision).toBe(rule.revision);
+    expect(saved.trigger).toEqual(rule.trigger);
+    await withReadTransaction(pool, admin, async (tx) => {
+      const [stored] = await tx.select().from(schema.reminderRule);
+      if (!stored) throw new Error('Missing reminder rule');
+      expect(stored.trigger).not.toHaveProperty('contextEventTypeIds');
+      expect(stored.revision).toBe(rule.revision);
+      expect(stored.updatedAt.equals(updatedAt)).toBe(true);
+      expect(stored.skippedThrough?.equals(skippedThrough)).toBe(true);
+      expect(await tx.select().from(schema.domainEvent)).toHaveLength(3);
+      expect(
+        await pendingOccurrences(tx, stored, {
+          after: now.subtract({ hours: 1 }),
+          upTo: now,
+        }),
+      ).toMatchObject([{ key: 'recurring:2026-11-03' }]);
     });
   },
 );
