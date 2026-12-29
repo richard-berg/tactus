@@ -591,6 +591,111 @@ test('invariant 10: a title override cannot copy notes into a personal field', a
   });
 });
 
+test.each([
+  ['Notes', undefined],
+  ['  Panel Comments ', 'panel comments'],
+  ['  NOTES ', 'Panel Comments'],
+] as const)(
+  'invariant 10: an unmatched archived board keeps %s labels private with notes override %s',
+  async (title, override) => {
+    const f = fixture();
+    const marker = canary('archived-note');
+    const board = f.scenario.boards.at(-1);
+    const notes = board?.columns.find((c) => c.id === 'notes');
+    if (!board || !notes) throw new Error('Missing notes');
+    board.name = 'Auditions 2024';
+    board.state = 'archived';
+    if (override) f.ctx.config.columns.notes = override;
+    notes.title = title;
+    notes.type = 'status';
+    notes.settings_str = JSON.stringify({ labels: { 0: marker } });
+    const snapshot = await f.snapshot();
+    const archived = snapshot.boards.at(-1);
+    expect(archived).toMatchObject({ role: 'other', state: 'archived' });
+    expect(snapshot.auditions).toEqual([]);
+    expectNoCanaries([snapshot, f.logs.text()], [marker]);
+    expect(archived?.statusColumns.map((c) => c.columnId)).toEqual([
+      'voice',
+      'result',
+    ]);
+  },
+);
+
+test('invariant 10: a roster cannot turn date-titled notes into a cycle or observed directory labels', async () => {
+  const f = fixture();
+  const configured = canary('roster-note');
+  const observed = canary('observed-roster-note');
+  const board = f.scenario.boards[0];
+  const row = board?.items[0];
+  if (!board || !row) throw new Error('Missing roster');
+  f.ctx.config.columns.notes = 'Panel Dec 14, 2025';
+  board.columns.push({
+    id: 'panel',
+    title: '  PANEL Dec 14, 2025 ',
+    type: 'status',
+    settings_str: JSON.stringify({ labels: { 0: configured } }),
+  });
+  row.column_values.push({
+    id: 'panel',
+    type: 'status',
+    index: 1,
+    label: observed,
+    text: observed,
+  });
+  const snapshot = await f.snapshot();
+  expectNoCanaries([snapshot, f.logs.text()], [configured, observed]);
+  expect(snapshot.boards[0]?.cycles.some((c) => c.columnId === 'panel')).toBe(
+    false,
+  );
+  expect(
+    snapshot.roster[0]?.cycleStatuses.some((c) => c.columnId === 'panel'),
+  ).toBe(false);
+});
+
+test.each(['email', 'voicePart', 'sectionLeader'] as const)(
+  'invariant 10: a roster cannot read notes as %s',
+  async (field) => {
+    const f = fixture();
+    const marker = canary('aliased-note');
+    const board = f.scenario.boards.at(-1);
+    const value = board?.items[0]?.column_values.find((c) => c.id === 'notes');
+    if (!board || !value) throw new Error('Missing notes');
+    board.name = 'Roster 2023-24';
+    value.text = marker;
+    f.ctx.config.columns[field] = ' NOTES ';
+    const error: unknown = await f.snapshot().catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'unexpected_response' });
+    expectNoCanaries([error, f.logs.text()], [marker]);
+  },
+);
+
+test.each([
+  ['title', 'other_notes', ' NOTES '],
+  ['ID', 'notes', 'Unrelated status'],
+] as const)(
+  'invariant 10: a duplicate audition notes column %s fails before reading items',
+  async (_kind, id, title) => {
+    const f = fixture();
+    const marker = canary('ambiguous-note');
+    const board = f.scenario.boards.at(-1);
+    if (!board) throw new Error('Missing board');
+    board.columns.push({
+      id,
+      title,
+      type: 'status',
+      settings_str: JSON.stringify({ labels: { 0: marker } }),
+    });
+    const error: unknown = await f.snapshot().catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'unexpected_response' });
+    expect(
+      f.calls.some(
+        (c) => c.operationName === 'Items' && c.variables.board[0] === board.id,
+      ),
+    ).toBe(false);
+    expectNoCanaries([error, f.logs.text()], [marker]);
+  },
+);
+
 test.each(['Notes', '  Panel Comments  '])(
   'invariant 10: %s status labels stay out of directory records, including labels absent from settings',
   async (title) => {

@@ -33,7 +33,7 @@ Each query requests remaining complexity and reset time. Below one million point
 
 Use the typed column values when available. [Date values](https://developer.monday.com/api-reference/reference/date) retain the local dates and times Monday returns to the token owner. Status columns ending in `Dec 14, 2025`, `Dec 12-14, 2025` or `Nov 30-Dec 2, 2025` identify cycles. Blank cycle statuses become null. A checked checkbox or a case-insensitive Yes sets a flag. The board includes status labels seen on items even when their settings lack a position or color.
 
-Keep audition notes in the private snapshot only. If the notes column is a status, its labels stay out of the directory board metadata, including labels observed only on items. A second field using the notes column, or a source value reflecting the token, causes the fetch to fail. The field name matches the sensitive database column for redaction. Never put its contents in a review item, an event, a job payload, a log or an outbound message.
+Keep audition notes in the private snapshot only. Every board, including archived and unmatched boards, reserves both `Notes` and its configured replacement. Neither title contributes status labels, concert cycles or ordinary fields. Only the configured column on an auditions board can populate `auditionNotes`. Duplicate matches for that column, a second field using a reserved column or a source value reflecting the token cause the fetch to fail. The field name matches the sensitive database column for redaction. Never put its contents in a review item, an event, a job payload, a log or an outbound message.
 
 ## Testing and removal
 
