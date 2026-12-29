@@ -84,15 +84,19 @@ export const MailEnvelopeSchema = z
       mail.to.length + (mail.cc?.length ?? 0) + (mail.bcc?.length ?? 0) <=
       MAX_RECIPIENTS,
   )
-  .refine(({ text, html = '' }) => {
-    // Bound allocations before measuring UTF-8 bytes in this client-safe package.
-    if (text.length + html.length > MAX_BODY_BYTES) return false;
-    const utf8 = new TextEncoder();
-    return (
-      utf8.encode(text).byteLength + utf8.encode(html).byteLength <=
-      MAX_BODY_BYTES
-    );
-  });
+  .refine(
+    ({ text, html = '' }) => {
+      // Bound allocations before measuring UTF-8 bytes in this client-safe package.
+      if (text.length + html.length > MAX_BODY_BYTES) return false;
+      const utf8 = new TextEncoder();
+      return (
+        utf8.encode(text).byteLength + utf8.encode(html).byteLength <=
+        MAX_BODY_BYTES
+      );
+    },
+    // Identify a size failure separately from the envelope's recipient checks.
+    { path: ['text'] },
+  );
 
 export const OutboundMailSchema = MailEnvelopeSchema.safeExtend({
   /** At least one To, and at most 50 recipients across To, Cc, and Bcc. */

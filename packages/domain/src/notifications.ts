@@ -47,6 +47,63 @@ export const DELIVERY_ERROR_KINDS = [
 ] as const;
 export type DeliveryErrorKind = (typeof DELIVERY_ERROR_KINDS)[number];
 
+// PostgreSQL text cannot contain NUL. Keep command and HTTP validation identical.
+const sourceText = z.string().refine((value) => !value.includes('\u0000'));
+export const MessageTemplateInput = z.strictObject({
+  name: sourceText.min(1).max(120),
+  kind: z.enum(TEMPLATE_KINDS),
+  subject: sourceText.min(1).max(500),
+  body: sourceText,
+});
+export type MessageTemplateInput = z.infer<typeof MessageTemplateInput>;
+export const MessageTemplate = MessageTemplateInput.extend({
+  id: z.uuid(),
+  catalogVersion: z.int().positive(),
+  updatedAt: z.iso.datetime(),
+});
+export type MessageTemplate = z.infer<typeof MessageTemplate>;
+
+export const TemplateIssueCode = z.enum([
+  'syntax',
+  'unknown_field',
+  'dynamic_access',
+  'forbidden_tag',
+  'unknown_filter',
+  'too_large',
+  'catalog_version',
+]);
+export type TemplateIssueCode = z.infer<typeof TemplateIssueCode>;
+export const TemplateIssue = z.strictObject({
+  part: z.enum(['subject', 'body']),
+  code: TemplateIssueCode,
+  line: z.int().positive(),
+  column: z.int().positive(),
+  path: z.string().optional(),
+});
+export type TemplateIssue = z.infer<typeof TemplateIssue>;
+
+export const PreviewMessageTemplateInput = z.strictObject({
+  template: z.union([
+    MessageTemplateInput.omit({ name: true }),
+    z.strictObject({ id: z.uuid() }),
+  ]),
+  orgPersonId: z.uuid(),
+  subject: z
+    .strictObject({ type: z.enum(NOTIFICATION_SUBJECTS), id: z.uuid() })
+    .optional(),
+  contextProductionId: z.uuid().optional(),
+});
+export type PreviewMessageTemplateInput = z.infer<
+  typeof PreviewMessageTemplateInput
+>;
+export const RenderedPreview = z.strictObject({
+  subject: z.string(),
+  text: z.string(),
+  html: z.string(),
+});
+export type RenderedPreview = z.infer<typeof RenderedPreview>;
+export const TemplateTestOutcome = z.enum(['sent', 'captured']);
+
 // PostgreSQL char_length counts Unicode code points, including supplementary characters.
 const inboxText = (limit: number) =>
   z.string().refine((value) => Array.from(value).length <= limit);

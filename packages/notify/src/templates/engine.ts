@@ -1,3 +1,8 @@
+import type {
+  TemplateIssue,
+  TemplateIssueCode,
+  RenderedPreview,
+} from '@tactus/domain';
 import { Temporal } from '@tactus/clock';
 import { AppError } from '@tactus/observability';
 import { IntlMessageFormat } from 'intl-messageformat';
@@ -14,12 +19,7 @@ import {
 import MarkdownIt, { type StateBlock, type StateInline } from 'markdown-it';
 import en from '../messages/en.json' with { type: 'json' };
 import { project, type MergeFieldCatalog } from './catalogs/define.ts';
-import {
-  parsePart,
-  PARSE_LIMIT,
-  type TemplateIssue,
-  type TemplateIssueCode,
-} from './validate.ts';
+import { parsePart, PARSE_LIMIT } from './validate.ts';
 
 export type { TemplateIssue, TemplateIssueCode };
 export type TemplateMode = 'markdown' | 'system';
@@ -32,11 +32,7 @@ export interface SystemTemplateSource {
   text: string;
   html: string;
 }
-export interface RenderedMessage {
-  subject: string;
-  text: string;
-  html: string;
-}
+export type RenderedMessage = RenderedPreview;
 
 interface Options {
   locale: string;
@@ -48,9 +44,15 @@ interface RenderOptions extends Options {
 
 export class TemplateRenderError extends AppError<'Template rendering failed'> {
   readonly code: TemplateIssueCode;
-  constructor(code: TemplateIssueCode) {
+  readonly issue: TemplateIssue;
+  constructor(
+    code: TemplateIssueCode,
+    part: TemplateIssue['part'] = 'body',
+    [line = 1, column = 1]: number[] = [],
+  ) {
     super('Template rendering failed', { details: { code } });
     this.code = code;
+    this.issue = { code, part, line, column };
   }
 }
 
@@ -544,6 +546,7 @@ export async function renderTemplate(
   data: unknown,
   opts: Options,
 ): Promise<RenderedMessage> {
+  let part: TemplateIssue['part'] = 'subject';
   try {
     const liquid = t.mode === 'markdown' ? markdown : system;
     const scope = project(
@@ -574,6 +577,7 @@ export async function renderTemplate(
         .trim()
         .match(/^.{0,200}/u)?.[0] ?? '';
     header.context.renderLimit.check();
+    part = 'body';
     const { output: text, context } = await render(
       parts.text,
       t.mode === 'markdown' ? 'markdown' : 'plain',
@@ -584,13 +588,15 @@ export async function renderTemplate(
     return { subject, text, html };
   } catch (error) {
     // Liquid errors include the template and may include member data. Never attach a cause.
+    const position =
+      error instanceof LiquidError ? error.token.getPosition() : undefined;
     if (error instanceof UndefinedVariableError)
-      throw new TemplateRenderError('unknown_field');
+      throw new TemplateRenderError('unknown_field', part, position);
     const cause = error instanceof LiquidError ? error.originalError : error;
     if (cause instanceof TemplateRenderError)
-      throw new TemplateRenderError(cause.code);
+      throw new TemplateRenderError(cause.code, part, position);
     if (cause instanceof Error && cause.message.endsWith('limit exceeded'))
-      throw new TemplateRenderError('too_large');
-    throw new TemplateRenderError('syntax');
+      throw new TemplateRenderError('too_large', part, position);
+    throw new TemplateRenderError('syntax', part, position);
   }
 }

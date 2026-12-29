@@ -39,5 +39,15 @@ export const evaluationStage: GenerationStage = {
       idempotencyKey: null,
       capturedAt: now,
     });
+    ctx.rows.messageTemplate.push({
+      orgId: ctx.orgId,
+      id: ctx.newId(),
+      name: 'Rehearsal reminder',
+      subject: '{{ event.title }}',
+      body: 'Hello {{ recipient.first_name }}',
+      kind: 'event_relative',
+      catalogVersion: 1,
+      updatedAt: now,
+    });
   },
 };

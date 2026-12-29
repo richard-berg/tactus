@@ -21,6 +21,8 @@ import {
   sendNotificationDeliveryCommand,
   failNotificationDeliveryCommand,
 } from './delivery.ts';
+import { testSendMessageTemplateCommand } from './template-preview.ts';
+export * from './template-preview.ts';
 export * from './message-template.ts';
 export * from './delivery.ts';
 
@@ -32,6 +34,7 @@ export const notifyCommands = [
   recordReportFailureCommand,
   skipReportOccurrencesCommand,
   fanOutTicksCommand,
+  testSendMessageTemplateCommand,
   sendNotificationDeliveryCommand,
   failNotificationDeliveryCommand,
   createMessageTemplateCommand,

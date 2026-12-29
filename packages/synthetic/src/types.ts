@@ -33,6 +33,7 @@ export const SYNTHETIC_TABLE_KEYS = [
   'audition',
   'mailAllowlistEntry',
   'capturedMail',
+  'messageTemplate',
 ] as const;
 export type SyntheticTableKey = (typeof SYNTHETIC_TABLE_KEYS)[number];
 

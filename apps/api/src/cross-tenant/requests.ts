@@ -7,6 +7,19 @@ export type RequestBuilder<K extends string = string> = (ids: IdSource<K>) => {
   query?: Record<string, string>;
 };
 
+const renderTemplate: RequestBuilder<keyof typeof schema> = (ids) => ({
+  body: {
+    template: { id: ids('messageTemplate') },
+    orgPersonId: ids('orgPerson'),
+    subject: { type: 'event', id: ids('event') },
+  },
+});
+const content = {
+  name: 'Another reminder',
+  subject: 'Reminder',
+  body: '{{ event.title }}',
+};
+
 export const REQUEST_BUILDERS: Readonly<
   Record<string, RequestBuilder<keyof typeof schema>>
 > = {
@@ -21,6 +34,12 @@ export const REQUEST_BUILDERS: Readonly<
   updateReportSchedule: (ids) => ({
     body: reportBody(ids('position'), 'Changed'),
   }),
+  createMessageTemplate: () => ({
+    body: { ...content, kind: 'event_relative' },
+  }),
+  updateMessageTemplate: () => ({ body: content }),
+  previewMessageTemplate: renderTemplate,
+  testSendMessageTemplate: renderTemplate,
   addMailAllowlistEntry: () => ({
     body: { address: 'cross-tenant@example.test' },
   }),

@@ -2,6 +2,7 @@ import { schema } from '@tactus/db';
 import { dbTest } from '@tactus/test-db';
 import {
   ORG_A,
+  ORG_A_PEOPLE,
   ORG_B,
   PERSON_LINKED,
   PERSON_UNLINKED,
@@ -20,6 +21,8 @@ import {
   deleteMessageTemplateCommand as remove,
 } from './message-template.ts';
 
+import { testSendMessageTemplateCommand as send } from './template-preview.ts';
+
 const admin = context({
   orgId: ORG_A,
   actor: { kind: 'person', id: PERSON_LINKED },
@@ -31,8 +34,8 @@ const input = {
   body: 'Hi {{ recipient.first_name }}',
 };
 
-test('all three template commands are in the invariant 16 registry', () => {
-  for (const command of [create, update, remove])
+test('all template commands are in the invariant 16 registry', () => {
+  for (const command of [create, update, remove, send])
     expect(commands).toContain(command);
 });
 
@@ -82,10 +85,11 @@ dbTest(
     ).rejects.toMatchObject({ code: 'invalid_template' });
     expect(
       await runCommand(pool, admin, update, { templateId, body: input.body }),
-    ).toEqual({ changed: false });
+    ).toEqual({ changed: false, template: (await read())[0] });
     const patch = { templateId, name: 'New', body: '{{ recipient.rsvp }}' };
     expect(await runCommand(pool, admin, update, patch)).toEqual({
       changed: true,
+      template: (await read())[0],
     });
     expect(await read()).toMatchObject([
       {
@@ -148,6 +152,12 @@ dbTest(
       });
       await expect(
         runCommand(pool, ctx, update, { templateId }),
+      ).rejects.toMatchObject({ code });
+      await expect(
+        runCommand(pool, ctx, send, {
+          template: { id: templateId },
+          orgPersonId: ORG_A_PEOPLE[1]?.id,
+        }),
       ).rejects.toMatchObject({ code });
       await expect(
         runCommand(pool, ctx, remove, { templateId }),
@@ -276,5 +286,46 @@ dbTest(
         tx.select().from(schema.messageTemplate),
       ),
     ).toMatchObject([{ subject: 'New subject', body: 'New body' }]);
+  },
+);
+
+dbTest(
+  'test send rejects recipient overrides and rolls back on mailer failure',
+  async ({ freshDb }) => {
+    await seedTaxonomy(await freshDb.migrator());
+    const pool = freshDb.appPool();
+    const request = {
+      template: {
+        kind: 'recurring',
+        subject: 'Reminder',
+        body: 'Hello {{ recipient.first_name }}',
+      },
+      orgPersonId: ORG_A_PEOPLE[1]?.id,
+    };
+    const failure = new Error('Recording mail failed');
+    const options = {
+      templateTestMail: {
+        appOrigin: 'https://app.example.org',
+        mailDomain: 'mail.example.org',
+        send: () => Promise.reject(failure),
+      },
+    };
+    await expect(
+      runCommand(
+        pool,
+        admin,
+        send,
+        { ...request, to: 'other@example.org' },
+        options,
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(runCommand(pool, admin, send, request, options)).rejects.toBe(
+      failure,
+    );
+    expect(
+      await withReadTransaction(pool, admin, (tx) =>
+        tx.select().from(schema.domainEvent),
+      ),
+    ).toEqual([]);
   },
 );

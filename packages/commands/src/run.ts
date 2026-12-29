@@ -74,6 +74,7 @@ export async function runCommand<I, O, E extends { type: string }>(
   input: unknown,
   options: {
     events?: z.ZodType<E>;
+    templateTestMail?: NonNullable<HandlerContext['templateTestMail']>;
     job?: NonNullable<HandlerContext['job']>;
     reports?: NonNullable<HandlerContext['reports']>;
   } = {},
@@ -111,6 +112,9 @@ export async function runCommand<I, O, E extends { type: string }>(
     actor: ctx.actor,
     orgId: ctx.orgId,
     source: ctx.source,
+    ...(options.templateTestMail && {
+      templateTestMail: options.templateTestMail,
+    }),
     ...(options.job && { job: options.job }),
     ...(options.reports && { reports: options.reports }),
     clock: new FixedClock(now),

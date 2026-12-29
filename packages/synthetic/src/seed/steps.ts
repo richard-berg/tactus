@@ -6,6 +6,8 @@ import { createLogger, redactionPolicy } from '@tactus/observability';
 import {
   addMailAllowlistEntry,
   AddMailAllowlistEntryInput,
+  createMessageTemplate,
+  CreateMessageTemplateInput,
   createEnsemble,
   createEvent,
   createEventType,
@@ -390,6 +392,15 @@ export const SEED_STEPS: readonly SeedStep[] = [
       );
       if (!capturedMailId) throw new Error('Missing synthetic capture');
       ids.set(capture.id, capturedMailId);
+      for (const { id, name, kind, subject, body } of plan.rows
+        .messageTemplate) {
+        const { templateId } = await createMessageTemplate(
+          tx,
+          ctx,
+          CreateMessageTemplateInput.parse({ name, kind, subject, body }),
+        );
+        ids.set(id, templateId);
+      }
     },
   },
   {

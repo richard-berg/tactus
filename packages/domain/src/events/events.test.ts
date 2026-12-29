@@ -407,6 +407,7 @@ describe('the product event union', () => {
       'message_template.created': { templateId: ID, kind: 'recurring' },
       'message_template.changed': { templateId: ID },
       'message_template.deleted': { templateId: ID },
+      'message_template.test_sent': { templateId: null, outcome: 'captured' },
       'group.expression_changed': { groupId: ID, kind: 'expression' },
       'audience.membership_changed': {
         groupId: ID,

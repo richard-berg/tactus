@@ -2,6 +2,11 @@
 
 ## Org templates
 
+The [template API](../../apps/api/README.md#message-templates) exposes saved
+templates, editor catalogs, previews and author-only test sends. Test sends
+use the shared renderer, sender identity and evaluation gate. They create
+no inbox items or queued deliveries.
+
 Use `compileTemplate({ subject, body }, CATALOGS[kind])` for all stored templates.
 Compilation returns a template or issues with a code, part, one-based line and
 column, and an optional path. The commands in `@tactus/commands` recompile the

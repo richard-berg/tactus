@@ -6,6 +6,7 @@ import type {
 import type { Clock, Temporal, TimeContext } from '@tactus/clock';
 import type { Actor, DbExecutor } from '@tactus/db';
 import type { NotificationSender } from './notify/delivery.ts';
+import type { TemplateTestMail } from './notify/template-preview.ts';
 import type { EventSource } from '@tactus/domain';
 
 export interface CommandContext extends TimeContext {
@@ -27,6 +28,7 @@ export interface HandlerContext extends Omit<
   readonly now: Temporal.Instant;
   /** Injected by the composition root. Never populated from request or queue input. */
   readonly reports?: ReportKindRegistry;
+  readonly templateTestMail?: TemplateTestMail;
   /** Only job runners inject this. Never populated from the job payload. */
   readonly job?: {
     attempt: number;

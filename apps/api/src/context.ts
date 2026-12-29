@@ -5,7 +5,7 @@ import type { Clock, TimeContext } from '@tactus/clock';
 import type { Logger } from '@tactus/observability';
 import type { ErrorReporter } from '@tactus/observability/sentry';
 
-import type { MailAddress, MailProvider } from '@tactus/mail';
+import type { MailAddress, MailProvider, OrgMailer } from '@tactus/mail';
 import type { PoolClient } from 'pg';
 
 import type { SessionInfo } from './auth/auth.ts';
@@ -64,6 +64,7 @@ export interface AppDeps {
   readonly logger: Logger;
   readonly pool: { connect(): Promise<PoolClient> };
   readonly mail: MailProvider;
+  readonly orgMailer: OrgMailer;
   readonly appOrigin: string;
   readonly auth: {
     readonly secret: string;

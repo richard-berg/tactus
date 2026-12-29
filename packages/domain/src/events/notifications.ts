@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { REPORT_OUTCOMES } from '../scheduling.ts';
 import { directoryText } from './payload.ts';
-import { NOTIFICATION_ORIGINS, TEMPLATE_KINDS } from '../notifications.ts';
+import {
+  NOTIFICATION_ORIGINS,
+  TEMPLATE_KINDS,
+  TemplateTestOutcome,
+} from '../notifications.ts';
 import { defineEvent } from './define.ts';
 
 export const messageTemplateCreated = defineEvent('message_template.created', {
@@ -14,6 +18,13 @@ export const messageTemplateChanged = defineEvent('message_template.changed', {
 export const messageTemplateDeleted = defineEvent('message_template.deleted', {
   templateId: z.uuid(),
 });
+export const messageTemplateTestSent = defineEvent(
+  'message_template.test_sent',
+  {
+    templateId: z.uuid().nullable(),
+    outcome: TemplateTestOutcome,
+  },
+);
 export const notificationsCommitted = defineEvent('notifications.committed', {
   origin: z.enum(NOTIFICATION_ORIGINS),
   originId: z.uuid(),
@@ -61,4 +72,5 @@ export const notificationEvents = [
   messageTemplateCreated,
   messageTemplateChanged,
   messageTemplateDeleted,
+  messageTemplateTestSent,
 ] as const;

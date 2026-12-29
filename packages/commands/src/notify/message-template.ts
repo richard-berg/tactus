@@ -1,5 +1,9 @@
 import { schema, uuidv7 } from '@tactus/db';
-import { TEMPLATE_KINDS, type TemplateKind } from '@tactus/domain';
+import {
+  MessageTemplateInput,
+  type TemplateIssue,
+  type TemplateKind,
+} from '@tactus/domain';
 import { CATALOGS, compileTemplate, type TemplateSource } from '@tactus/notify';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -11,17 +15,7 @@ import { manageTemplates } from '../permissions/directory.ts';
 import { isUniqueViolation } from '../pg-error.ts';
 
 const { messageTemplate } = schema;
-// PostgreSQL text cannot contain NUL. Reject it before Drizzle builds a query.
-const sourceText = z.string().refine((value) => !value.includes('\u0000'));
-const content = {
-  name: sourceText.min(1).max(120),
-  subject: sourceText.min(1).max(500),
-  body: sourceText,
-};
-export const CreateMessageTemplateInput = z.strictObject({
-  ...content,
-  kind: z.enum(TEMPLATE_KINDS),
-});
+export const CreateMessageTemplateInput = MessageTemplateInput;
 export type CreateMessageTemplateInput = z.infer<
   typeof CreateMessageTemplateInput
 >;
@@ -31,25 +25,34 @@ export const DeleteMessageTemplateInput = z.strictObject({
 export type DeleteMessageTemplateInput = z.infer<
   typeof DeleteMessageTemplateInput
 >;
-export const UpdateMessageTemplateInput = z
-  .strictObject(content)
+export const UpdateMessageTemplateInput = MessageTemplateInput.omit({
+  kind: true,
+})
   .partial()
   .extend(DeleteMessageTemplateInput.shape);
 export type UpdateMessageTemplateInput = z.infer<
   typeof UpdateMessageTemplateInput
 >;
 
-function validate(kind: TemplateKind, source: TemplateSource): number {
-  const catalog = CATALOGS[kind];
-  const compiled = compileTemplate(source, catalog);
-  if ('issues' in compiled)
-    throw new CommandRejected('invalid_template', {
-      status: 422,
-      problemDetails: {
-        issues: compiled.issues.map((issue) => ({ ...issue })),
-      },
-    });
-  return catalog.version;
+export function invalidTemplate(issues: TemplateIssue[]): never {
+  throw new CommandRejected('invalid_template', {
+    status: 422,
+    problemDetails: {
+      // Compiler paths can be arbitrary author-supplied identifiers and quoted keys.
+      issues: issues.map(({ code, part, line, column }) => ({
+        code,
+        part,
+        line,
+        column,
+      })),
+    },
+  });
+}
+
+export function validatedTemplate(kind: TemplateKind, source: TemplateSource) {
+  const compiled = compileTemplate(source, CATALOGS[kind]);
+  if ('issues' in compiled) invalidTemplate(compiled.issues);
+  return compiled;
 }
 
 function nameConflict(error: unknown): never {
@@ -65,8 +68,8 @@ export async function createMessageTemplate(
 ) {
   const orgId = tenantOf(ctx);
   const templateId = uuidv7(ctx.clock);
-  const catalogVersion = validate(input.kind, input);
-  await tx
+  const catalogVersion = validatedTemplate(input.kind, input).catalog.version;
+  const [template] = await tx
     .insert(messageTemplate)
     .values({
       ...input,
@@ -75,13 +78,15 @@ export async function createMessageTemplate(
       catalogVersion,
       updatedAt: ctx.clock.now(),
     })
+    .returning()
     .catch(nameConflict);
+  if (!template) throw new CommandNotFound();
   await tx.emit({
     type: 'message_template.created',
     templateId,
     kind: input.kind,
   });
-  return { templateId };
+  return { templateId, template };
 }
 
 // Serialize edits and deletion. SELECT FOR UPDATE would give even an
@@ -114,24 +119,26 @@ export async function updateMessageTemplate(
     subject: input.subject ?? current.subject,
     body: input.body ?? current.body,
   };
-  const catalogVersion = validate(current.kind, next);
+  const catalogVersion = validatedTemplate(current.kind, next).catalog.version;
   if (
     next.name === current.name &&
     next.body === current.body &&
     next.subject === current.subject &&
     catalogVersion === current.catalogVersion
   )
-    return { changed: false };
-  await tx
+    return { changed: false, template: current };
+  const [template] = await tx
     .update(messageTemplate)
     .set({ ...next, catalogVersion, updatedAt: ctx.clock.now() })
     .where(where)
+    .returning()
     .catch(nameConflict);
+  if (!template) throw new CommandNotFound();
   await tx.emit({
     type: 'message_template.changed',
     templateId: input.templateId,
   });
-  return { changed: true };
+  return { changed: true, template };
 }
 
 export async function deleteMessageTemplate(

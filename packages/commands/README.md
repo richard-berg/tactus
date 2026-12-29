@@ -401,6 +401,21 @@ the current catalog and reject `invalid_template` with issue locations or
 `name_taken` on collisions. Updates preserve kind. The events carry only the
 template ID and, on creation, kind.
 
+Create and update also return the template in the writing transaction.
+`message_template.test_send` requires the same permission. The API injects
+`templateTestMail` into `runCommand` separately from the preview request.
+The command resolves the session actor's own org address, sends through
+`OrgMailer` and emits `message_template.test_sent` with just the outcome
+and template ID (null for drafts). The previewed member supplies merge
+fields only.
+
+Before rendering, the command takes a transaction-scoped advisory lock
+for the org and author. A separate query then sees the last sender's
+committed event. Ten `message_template.test_sent` events newer than one
+hour ago block another send or capture. The command returns the seconds
+until a slot opens without sending mail or emitting an event. The API
+also charges a token for each attempt.
+
 A source calls `commitPlannedEmails()` in its authorized command to write
 `notifications.committed` and enqueue `notify.deliver_email`. Only the system
 purpose `job.notify.deliver_email` can execute `notification_delivery.send`

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { TemplateIssue, TemplateIssueCode } from '@tactus/domain';
 import {
   BreakTag,
   CaseTag,
@@ -18,22 +19,6 @@ import {
   type Token,
 } from 'liquidjs';
 import type { MergeField, MergeFieldCatalog } from './catalogs/index.ts';
-
-export type TemplateIssueCode =
-  | 'syntax'
-  | 'unknown_field'
-  | 'dynamic_access'
-  | 'forbidden_tag'
-  | 'unknown_filter'
-  | 'too_large'
-  | 'catalog_version';
-export interface TemplateIssue {
-  code: TemplateIssueCode;
-  part: 'subject' | 'body';
-  line: number;
-  column: number;
-  path?: string;
-}
 
 interface Shape {
   properties?: Map<string, Shape>;

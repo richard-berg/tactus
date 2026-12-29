@@ -28,6 +28,7 @@ export const SCRIPT_BREAKOUT = '</script><script>alert(1)</script>';
 export const ORIGIN = 'http://tactus.test';
 
 import { randomBytes } from 'node:crypto';
+import { createOrgMailer } from '@tactus/mail';
 import { createRecordingMailProvider } from '@tactus/mail/testing';
 import { SYNTHETIC_NOW } from '@tactus/test-db/fixtures';
 import type { Pool } from 'pg';
@@ -58,6 +59,7 @@ function buildFixture(
     logger,
     pool,
     mail,
+    orgMailer: createOrgMailer({ provider: mail, logger }),
     appOrigin,
     auth: {
       secret: randomBytes(32).toString('hex'),

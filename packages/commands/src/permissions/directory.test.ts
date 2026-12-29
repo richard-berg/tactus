@@ -172,6 +172,7 @@ test('every product command has its expected capability and target or an explici
     'message_template.create',
     'message_template.update',
     'message_template.delete',
+    'message_template.test_send',
   ];
   for (const type of templates)
     expect(registered(type), type).toMatchObject({

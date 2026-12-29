@@ -50,6 +50,7 @@ import {
   toValidationErrors,
   type ProblemSlug,
 } from './problems.ts';
+import { registerMessageTemplates } from './routes/message-templates.ts';
 import { registerOrgs } from './routes/orgs.ts';
 import { registerPeople } from './routes/people.ts';
 import { registerPipeline } from './routes/pipeline.ts';
@@ -187,6 +188,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   registerReports(app, deps.reports ?? productReports());
   registerPreRehearsal(app);
   registerPipeline(app);
+  registerMessageTemplates(app, deps, secret);
 
   app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));
   registerDocs(app, () => openApiDocument(app));

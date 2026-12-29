@@ -26,6 +26,14 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `GET /api/v1/orgs/{orgId}/me` | Yes (`getMyOrgMembership`) | My OrgPerson ID, display name, org summary and sorted org-wide capabilities |
 | `GET /api/v1/orgs/{orgId}/people` | Yes (`listPeople`) | Directory with active sections |
 | `GET /api/v1/orgs/{orgId}/people/{orgPersonId}` | Yes (`getPerson`) | Profile, section history, current groups and positions |
+| `GET /api/v1/orgs/{orgId}/message-templates` | Yes (`listMessageTemplates`) | Up to 500 templates by name |
+| `GET /api/v1/orgs/{orgId}/message-templates/{templateId}` | Yes (`getMessageTemplate`) | Read one template |
+| `POST /api/v1/orgs/{orgId}/message-templates` | Yes (`createMessageTemplate`) | Create a template |
+| `PUT /api/v1/orgs/{orgId}/message-templates/{templateId}` | Yes (`updateMessageTemplate`) | Replace the name, subject and body |
+| `DELETE /api/v1/orgs/{orgId}/message-templates/{templateId}` | Yes (`deleteMessageTemplate`) | Delete a template |
+| `GET /api/v1/orgs/{orgId}/message-template-catalogs` | Yes (`listMergeFieldCatalogs`) | Sorted merge fields for autocomplete |
+| `POST /api/v1/orgs/{orgId}/message-templates/preview` | Yes (`previewMessageTemplate`) | Render a saved template or draft |
+| `POST /api/v1/orgs/{orgId}/message-templates/test-send` | Yes (`testSendMessageTemplate`) | Test by email to yourself |
 | Anything else | No | A 404 `not-found` problem, for any method. There's no 405. |
 
 The app serves the full `/api/v1` path itself, so local, self-host, preview, and production URLs match. The spec has no `servers` entry; a client's `baseUrl` is just the origin.
@@ -39,7 +47,7 @@ The app serves the full `/api/v1` path itself, so local, self-host, preview, and
 - It reads `PORT`, an integer from 1 to 65535 that defaults to 8080, and exits 1 with a clear message if `PORT` is invalid.
 - It serves the app with `@hono/node-server`. On `SIGTERM` or `SIGINT` it stops accepting connections, lets in-flight requests finish, and exits 0.
 
-`createApp({ clock, logger, pool, appOrigin, auth, mail, errorReporter? })` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock` and call them in process with `app.request()` or `app.fetch()`. The socket test uses the guarded test client on the server’s loopback port. `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
+`createApp({ clock, logger, pool, appOrigin, auth, mail, orgMailer, errorReporter? })` in [`src/app.ts`](src/app.ts) builds the `OpenAPIHono` app. Nothing in `src/` holds a module-level clock, logger, server, or app, and a test enforces it. Tests build as many apps as they like with a `FixedClock` and call them in process with `app.request()` or `app.fetch()`. The socket test uses the guarded test client on the server’s loopback port. `startServer()` and `parsePort()` in [`src/server.ts`](src/server.ts) are exported for tests.
 
 ## Configuration
 
@@ -205,6 +213,47 @@ Use the target rules in [domain model §5](../../docs/domain-model.md#5-groups-p
 Both people reads require `people:read`. Callers with `admin:read` can browse everyone. For other callers, compile the org’s current `directory_listing` audience inside the read transaction and apply it before pagination and profile lookup. A missing or unresolvable binding lists nobody. An unlisted person returns the uniform 404. A group-scoped grant covers the directory, while an individual profile also requires the grant on that person (invariant 52). A listed person outside that scope returns 403.
 
 The first directory page also includes `sectionOptions` so a parent with no direct assignments remains selectable. Each option carries `matchingSectionIds` from the canonical `sectionSubtree()` query. These are directory-visible definitions, ordered by default ensemble first, then ensemble name and section sort order. The web client nests children under their parents. Profiles use the org’s copy of the fields and never expose the linked account ID.
+
+## Message templates
+
+[Template operations](src/routes/message-templates.ts) require org-wide
+`comms:read` for GET and `comms:write` for every other method. A saved
+template has a name, kind, subject, Markdown body, catalog version and last
+update instant. Create and update return the saved template. Kind is fixed
+at creation. On 422 `command-rejected` with code `invalid_template`,
+`details.issues` gives the part, issue code and one-based line and column
+for each error. Localize by code. Public errors omit compiler paths because
+they can contain author-supplied text. Test sends validate the rendered
+message before capture or delivery. Encoded header words, empty text and
+combined text and HTML over 1 MiB return a part-level error at line 1,
+column 1.
+
+Preview and test send take the same JSON. Set `template` to `{ id }` or
+`{ kind, subject, body }` and `orgPersonId` to the member to render for.
+Pass a top-level `subject` with `type` and `id` for event and production
+templates. Recurring templates accept an optional `contextProductionId`
+instead. Preview opts into POST reads with `x-tactus-time-travel-read`.
+The read transaction renders with the requested instant and visible RSVP.
+Display the returned HTML in a sandboxed iframe with scripts disabled.
+
+Test sends refuse time travel. They go through the org mail gate to the
+signed-in author's OrgPerson email only. The sender is
+`notify@<org-slug>.<TACTUS_NOTIFY_MAIL_DOMAIN>`, as for other notifications.
+In evaluation a missing allowlist entry captures the message. The API returns `sent` or `captured`
+with a nullable capture ID. An absent author address yields 422
+`no_email_address`.
+
+Two limits apply per author per org. Preview uses neither budget.
+
+- The attempt bucket starts with ten tokens and refills continuously at
+  ten per hour. An authorized attempt consumes a token before rendering,
+  even when the template is invalid or delivery fails.
+- At most ten successful test sends may occur in a rolling hour. Evaluation
+  captures count too. A slot reopens exactly one hour after its send.
+
+A 429 response includes `Retry-After` in seconds. If ten attempts fail
+together, the first token refills after 360 seconds. If all ten succeed
+together, the next send must wait 3600 seconds.
 
 ## Request IDs
 
