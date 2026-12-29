@@ -374,13 +374,20 @@ for (const login of ['missing', 'unverified'] as const)
     },
   );
 
-for (const change of ['address', 'roles', 'role revocation'] as const)
+for (const change of [
+  'address',
+  'roles',
+  'role revocation',
+  'role expiry before send',
+  'role expiry before capture',
+] as const)
   dbTest(
     'delivery rechecks ' + change + ' after waiting for locks',
     async ({ freshDb }) => {
       const f = await setupNotifications(freshDb);
       const { create, tick, execute, readRuns } = await setupReports(f);
-      await f.allow('linked@example.test');
+      if (change !== 'role expiry before capture')
+        await f.allow('linked@example.test');
       await create('Concurrent change');
       const [payload] = await tick();
       await execute('notify.org_tick', payload);
@@ -390,9 +397,30 @@ for (const change of ['address', 'roles', 'role revocation'] as const)
       let now = startedAt;
       const clock = { now: () => now };
       const orgPersonId = ORG_A_PEOPLE[0]?.id;
+      const endRoles = (until: typeof firesAt) =>
+        f.client.query(
+          "update role_assignment set valid_during=tstzrange(lower(valid_during),$1) where org_id=$2 and org_person_id=$3 and role <> 'member'",
+          [until.toString(), ORG_A, orgPersonId],
+        );
+      const waitOnAllowlist =
+        change === 'role expiry before send' ||
+        change === 'role expiry before capture';
+      const unrelated = 'unrelated@example.test';
+      if (waitOnAllowlist) {
+        await f.allow(unrelated);
+        // No role edit is needed during the wait. Its validity ends on its own.
+        await asTenant(f.client, ORG_A, () =>
+          endRoles(startedAt.add({ seconds: 30 })),
+        );
+      }
       const locked = Promise.withResolvers<undefined>();
       const edit = asTenant(f.client, ORG_A, async () => {
-        if (change === 'role revocation')
+        if (waitOnAllowlist)
+          await f.client.query(
+            'select id from mail_allowlist_entry where org_id=$1 and address=$2 for update',
+            [ORG_A, unrelated],
+          );
+        else if (change === 'role revocation')
           await f.client.query(
             "select id from role_assignment where org_id=$1 and org_person_id=$2 and role <> 'member' for update",
             [ORG_A, orgPersonId],
@@ -402,7 +430,7 @@ for (const change of ['address', 'roles', 'role revocation'] as const)
             ORG_A,
           ]);
         locked.resolve(undefined);
-        // Commit the change only once the worker is waiting on this transaction.
+        // Advance time only once the worker is waiting on this transaction.
         await expect
           .poll(
             async () =>
@@ -414,23 +442,14 @@ for (const change of ['address', 'roles', 'role revocation'] as const)
             { timeout: 5000 },
           )
           .toHaveLength(1);
-        // The revoked role was still valid at command start. Its range ends
-        // exactly at the new wall-clock instant while the delivery waits.
         now = startedAt.add({ minutes: 1 });
+        if (waitOnAllowlist) return;
         if (change === 'address')
           await f.client.query(
             'update org_person set email=$1 where org_id=$2 and id=$3',
             ['changed@example.test', ORG_A, orgPersonId],
           );
-        else
-          await f.client.query(
-            "update role_assignment set valid_during=tstzrange(lower(valid_during),$1) where org_id=$2 and org_person_id=$3 and role <> 'member'",
-            [
-              (change === 'roles' ? firesAt : now).toString(),
-              ORG_A,
-              orgPersonId,
-            ],
-          );
+        else await endRoles(change === 'roles' ? firesAt : now);
       });
       await Promise.all([
         edit,

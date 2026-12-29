@@ -34,9 +34,12 @@ export type NotificationSender = (
     replay: null;
   },
   mail: OutboundMail,
+  /** Run after the mail gate's locks and before either capture or send. */
+  checkReportAccess?: () => Promise<boolean>,
 ) => Promise<
   | { status: 'sent'; send: SendResult }
   | { status: 'captured'; capturedMailId: string }
+  | { status: 'excluded' }
   | {
       status: 'failed';
       errorKind: Exclude<DeliveryErrorKind, 'live_not_ready'>;
@@ -45,7 +48,7 @@ export type NotificationSender = (
 >;
 
 type Outcome =
-  | Awaited<ReturnType<NotificationSender>>
+  | Exclude<Awaited<ReturnType<NotificationSender>>, { status: 'excluded' }>
   | ({ status: 'failed' } & Omit<FailNotificationDeliveryInput, 'deliveryId'>);
 
 class DeliveryFailure extends AppError<'Notification delivery failed'> {
@@ -232,12 +235,6 @@ export async function sendNotificationDelivery(
       errorKind: 'live_not_ready',
       errorCode: null,
     });
-  if (row.origin === 'report' && !(await verifyReport(tx, ctx, row)))
-    return finish(tx, ctx, deliveryId, {
-      status: 'failed',
-      errorKind: 'gate_error',
-      errorCode: null,
-    });
   if (!row.email || !ctx.job?.sendNotification)
     throw new DeliveryFailure({
       status: 'failed',
@@ -254,7 +251,16 @@ export async function sendNotificationDelivery(
       replay: null,
     },
     row.email,
+    row.origin === 'report' ? () => verifyReport(tx, ctx, row) : undefined,
   );
+  // An exclusion precedes all mail effects. Commit its administrator warning
+  // and terminal delivery status together with the original command timestamp.
+  if (outcome.status === 'excluded')
+    return finish(tx, ctx, deliveryId, {
+      status: 'failed',
+      errorKind: 'gate_error',
+      errorCode: null,
+    });
   // Always roll back the send transaction, including any capture, on error.
   if (outcome.status === 'failed') throw new DeliveryFailure(outcome);
   if (outcome.status === 'sent') await recordOutboundEmail(tx, orgId, 1);
