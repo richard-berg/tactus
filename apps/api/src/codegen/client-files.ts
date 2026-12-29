@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { FixedClock, Temporal } from '@tactus/clock';
 import { createLogger, redactionPolicy } from '@tactus/observability';
-import openapiTS, { astToString } from 'openapi-typescript';
+import openapiTS, { astToString, QUESTION_TOKEN } from 'openapi-typescript';
 import { format, resolveConfig } from 'prettier';
 import { setup } from '../fixtures/app.ts';
 import { createApp } from '../app.ts';
@@ -42,9 +42,20 @@ export async function clientFiles(spec: object): Promise<{
     ...(await resolveConfig(OPENAPI_JSON_PATH)),
     filepath: OPENAPI_JSON_PATH,
   });
-  // Server defaults do not make fields required in named request schemas.
   const types = astToString(
-    await openapiTS(spec as never, { defaultNonNullable: false }),
+    await openapiTS(spec as never, {
+      // This named request is outside requestBody in the document. Allow the
+      // server to fill in Monday defaults while preserving response guarantees.
+      transformProperty(property, schema, { path }) {
+        if (
+          schema.default !== undefined &&
+          path?.startsWith(
+            '#/components/schemas/CreateImportSource.monday/config/',
+          )
+        )
+          return { ...property, questionToken: QUESTION_TOKEN };
+      },
+    }),
   );
   const schemaTs = await format(BANNER + types, {
     ...(await resolveConfig(SCHEMA_TS_PATH)),
