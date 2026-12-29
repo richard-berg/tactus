@@ -726,6 +726,43 @@ dbTest(
 );
 
 dbTest(
+  'NUL and lone surrogates fail during planning and a later rule still sends on the same tick',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, tick, readRuns } = await setup(f);
+    const broken = [];
+    for (const [time, body] of [
+      ['07:28', '{{ "\\u0000" }}'],
+      ['07:29', '{{ "\\ud800" }}'],
+    ] as const) {
+      const rule = await create(
+        time,
+        { ...weekly, cadence: { weekdays: [2], time } },
+        {},
+        body,
+      );
+      broken.push({
+        ruleId: rule.id,
+        outcome: 'failed',
+        errorKind: 'plan_error',
+        recipientCount: 0,
+      });
+    }
+    const healthy = await create('Healthy', weekly);
+    await tick(tuesday);
+    expect(await readRuns()).toMatchObject([
+      ...broken,
+      { ruleId: healthy.id, outcome: 'sent' },
+    ]);
+    const { notifications, deliveries } = await f.read();
+    expect(deliveries.length).toBeGreaterThan(0);
+    expect(new Set(notifications.map((row) => row.originId))).toEqual(
+      new Set([healthy.id]),
+    );
+  },
+);
+
+dbTest(
   'invariant 22: a delayed commit sees the winning notification even when its own clock froze earlier',
   async ({ freshDb }) => {
     const f = await setupNotifications(freshDb);
