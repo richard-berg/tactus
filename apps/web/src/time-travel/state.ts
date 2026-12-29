@@ -21,11 +21,13 @@ export function parseInstant(text: string | null) {
   }
 }
 
-interface Snapshot {
+export interface Snapshot {
   readonly version: number;
   readonly asOf: Temporal.Instant | null;
   readonly applied: Temporal.Instant | null;
   readonly mismatch: boolean;
+  // The status notice announces a refusal even if it is later dismissed.
+  readonly refused: boolean;
   readonly notice: MessageDescriptor | null;
 }
 
@@ -78,7 +80,14 @@ export function createTimeTravelState(
     asOf: Temporal.Instant | null,
     notice: MessageDescriptor | null,
   ): Snapshot {
-    return { version: ++version, asOf, applied: null, mismatch: false, notice };
+    return {
+      version: ++version,
+      asOf,
+      applied: null,
+      mismatch: false,
+      refused: notice !== null,
+      notice,
+    };
   }
 
   function snapshot(id: string) {

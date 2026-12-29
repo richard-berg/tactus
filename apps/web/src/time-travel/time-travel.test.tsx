@@ -3,6 +3,7 @@ import { FixedClock, Temporal } from '@tactus/clock';
 import { ORG_A, ORG_B } from '@tactus/test-db/fixtures';
 import { QueryClient } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { IntlProvider } from 'react-intl';
 import { test, expect, vi } from 'vitest';
 import { ClockProvider } from '../app/AppProviders.tsx';
 import { createSignInState } from '../auth/session.ts';
@@ -16,6 +17,7 @@ import {
   UnconfirmedTimeTravel,
 } from './middleware.ts';
 import { createTimeTravelState } from './state.ts';
+import { TimeTravelAnnouncement } from './TimeTravelBanner.tsx';
 
 const wall = new FixedClock(Temporal.Instant.from('2026-12-01T00:00:00Z'));
 const past = Temporal.Instant.from('2026-10-23T23:00:00Z');
@@ -97,8 +99,9 @@ function setup(fetch: (request: Request) => Promise<Response>) {
   const api = createApiClient({ baseUrl, fetch });
   const middleware = timeTravelMiddleware(state);
   api.use(middleware);
+  const initialVersion = state.snapshot(ORG_A).version;
   state.set(ORG_A, past);
-  return { state, api, middleware };
+  return { state, api, middleware, initialVersion };
 }
 
 test('only scoped GET and POST requests for this org receive an RFC 3339 header', async () => {
@@ -186,20 +189,37 @@ test.each([
   [403, '', 'problem.forbidden'],
   [422, '/headers/tactus-as-of', 'problem.validation-failed'],
 ] as const)(
-  'a header-bearing %s ends time travel with one localized notice',
+  'a header-bearing %s announces the refusal once and stays silent on dismissal',
   async (status, pointer, id) => {
-    const { api, state } = setup(() =>
+    const { api, state, initialVersion } = setup(() =>
       Promise.resolve(problem(status, pointer)),
     );
+    const announce = () =>
+      renderToStaticMarkup(
+        <IntlProvider locale="en">
+          <TimeTravelAnnouncement
+            initialVersion={initialVersion}
+            selection={state.snapshot(ORG_A)}
+          />
+        </IntlProvider>,
+      );
+    expect(announce()).toContain('Time travel started.');
     await expect(api.GET(path, { params })).rejects.toBeInstanceOf(
       StaleTimeTravelResponse,
     );
     expect(state.get(ORG_A)).toBeNull();
     expect(state.snapshot(ORG_A).notice?.id).toBe(id);
+    expect(announce()).toMatch(/aria-live="polite"[^>]*><\/div>/);
     state.dismiss(ORG_A);
+    expect(announce()).toMatch(/aria-live="polite"[^>]*><\/div>/);
     const live = await api.GET(path, { params });
     expect(live.response.status).toBe(status);
     expect(state.snapshot(ORG_A).notice).toBeNull();
+
+    state.set(ORG_A, past);
+    expect(announce()).toContain('Time travel started.');
+    state.clear(ORG_A);
+    expect(announce()).toContain('Time travel ended.');
   },
 );
 
