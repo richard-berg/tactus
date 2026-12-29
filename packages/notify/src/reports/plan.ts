@@ -3,7 +3,7 @@ import { Temporal } from '@tactus/clock';
 import { activeAt, getOrg, schema, type DbExecutor } from '@tactus/db';
 import { NotificationInbox, type ReportErrorKind } from '@tactus/domain';
 import { AppError } from '@tactus/observability';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   buildOutboundMail,
   senderIdentity,
@@ -27,6 +27,7 @@ export class ReportPlanError extends AppError<'Report planning failed'> {
   }
 }
 
+/** Use the caller's transaction, with one access check at a time on that connection. */
 export async function canReceiveReport(
   tx: DbExecutor,
   registry: ReportKindRegistry,
@@ -35,7 +36,7 @@ export async function canReceiveReport(
   orgPersonId: string,
   at: Temporal.Instant,
 ) {
-  try {
+  async function check() {
     const kind = registry.get(schedule.kind);
     if (!kind) return false;
     const parameters = kind.parameters.safeParse(schedule.parameters);
@@ -52,9 +53,24 @@ export async function canReceiveReport(
       parameters.data,
     );
     return allowed === true;
-  } catch {
-    return false;
   }
+
+  // Isolate this candidate within the planning snapshot or the locked delivery.
+  // Releasing a successful check keeps its locks through the send.
+  await tx.execute(sql`savepoint report_access`);
+  try {
+    if (await check()) {
+      await tx.execute(sql`release savepoint report_access`);
+      return true;
+    }
+  } catch {
+    // A checker can catch a SQL error itself, leaving even RELEASE unable to run.
+  }
+  // Restore the transaction on every denial so another candidate can be
+  // checked or the delivery's exclusion warning can be recorded.
+  await tx.execute(sql`rollback to savepoint report_access`);
+  await tx.execute(sql`release savepoint report_access`);
+  return false;
 }
 
 export async function planReportRun(
@@ -111,6 +127,7 @@ export async function planReportRun(
     .orderBy(p.id);
   const eligible = [];
   const at = ctx.wallClock.now();
+  // Savepoints on one transaction must not overlap across candidates.
   for (const person of people) {
     if (
       await canReceiveReport(
