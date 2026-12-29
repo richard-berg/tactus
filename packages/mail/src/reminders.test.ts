@@ -1,5 +1,6 @@
 import { FixedClock, Temporal, timeContext } from '@tactus/clock';
 import {
+  createEnsembleCommand,
   createMessageTemplateCommand,
   defineCommand,
   installReminderPresetCommand,
@@ -10,6 +11,7 @@ import {
   deleteReminderRuleCommand,
   setEventStatusCommand,
   transitionProductionCommand,
+  updateEnsembleCommand,
   updateEventCommand,
   withReadTransaction,
   type CommandDefinition,
@@ -168,6 +170,7 @@ async function setup(f: Awaited<ReturnType<typeof setupNotifications>>) {
     command: CommandDefinition,
     input: unknown,
     mode: 'ExclusiveLock' | 'ShareLock' = 'ExclusiveLock',
+    whileBlocked?: () => Promise<void>,
   ) {
     const planned = Promise.withResolvers<undefined>();
     const written = Promise.withResolvers<undefined>();
@@ -185,6 +188,7 @@ async function setup(f: Awaited<ReturnType<typeof setupNotifications>>) {
           return rows;
         };
         await expect.poll(waiting, { timeout: 5000 }).toEqual([{ mode }]);
+        await whileBlocked?.();
         return result;
       },
     });
@@ -563,6 +567,74 @@ dbTest(
     expect(await readRuns()).toEqual([]);
     expect((await f.read()).notifications).toEqual([]);
     expect(await f.jobs()).toEqual([]);
+  },
+);
+
+dbTest(
+  'a pending default ensemble switch blocks the default welcome while an explicit ensemble rule still commits',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, replay, tickDuringEdit, readRuns } = await setup(f);
+    const firesAt = first.subtract({ hours: 24 });
+    const patch = {
+      audience: { version: 1, root: { kind: 'people', ids: [ids[1]] } },
+    };
+    // The worker commits the explicit rule first, while the switch is uncommitted.
+    const explicit = await create(
+      'Chorus welcome',
+      {
+        ...production,
+        ensembleId: ORG_A_ENSEMBLES.chorus,
+        offsetMinutes: -1441,
+      },
+      patch,
+    );
+    const welcome = await create(
+      'Default welcome',
+      { ...production, offsetMinutes: -1440 },
+      patch,
+    );
+    expect((await replay(welcome, firesAt)).planned).toHaveLength(1);
+    const onlyExplicit = async () => {
+      expect(await readRuns()).toMatchObject([
+        { ruleId: explicit.id, outcome: 'sent' },
+      ]);
+    };
+    await tickDuringEdit(
+      firesAt,
+      updateEnsembleCommand,
+      { ensembleId: ORG_A_ENSEMBLES.chamber, isDefault: true },
+      'ShareLock',
+      onlyExplicit,
+    );
+    await onlyExplicit();
+    expect((await f.read()).notifications).toMatchObject([
+      { originId: explicit.id },
+    ]);
+    expect(await f.jobs()).toHaveLength(1);
+  },
+);
+
+dbTest(
+  'creating a new default ensemble invalidates a pending skip for the old default',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, tickDuringEdit, capture } = await setup(f);
+    await create('Missed welcome', { ...production, offsetMinutes: -1440 });
+    await tickDuringEdit(
+      first.subtract({ hours: 22 }),
+      createEnsembleCommand,
+      { name: 'New ensemble', isDefault: true },
+      'ShareLock',
+    );
+    const skips = await withReadTransaction(f.pool, f.ctx, (tx) =>
+      tx
+        .select()
+        .from(schema.reminderSkip)
+        .where(eq(schema.reminderSkip.orgId, ORG_A)),
+    );
+    expect(skips).toEqual([]);
+    expect(capture.text()).not.toContain('stale reminders skipped');
   },
 );
 
