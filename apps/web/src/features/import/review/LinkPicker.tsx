@@ -87,7 +87,9 @@ export function PersonPicker({
 }: {
   item: ReviewItem;
   open: boolean;
-  saved: { clusterKey: ReviewCluster['clusterKey']; clusterRevision?: string } | undefined;
+  saved:
+    | { clusterKey: ReviewCluster['clusterKey']; clusterRevision?: string }
+    | undefined;
 }) {
   const { clusters, locked } = useEditor();
   const directory = useQuery(clusters);
@@ -95,9 +97,10 @@ export function PersonPicker({
   const [page, setPage] = useState(0);
   const people = directory.isError ? undefined : directory.data;
   const assign = item.proposal.kind === 'attendance.unresolved_row';
-  const own = item.proposal.kind === 'identity.unmatched'
-    ? item.proposal.value.clusterKey
-    : undefined;
+  const own =
+    item.proposal.kind === 'identity.unmatched'
+      ? item.proposal.value.clusterKey
+      : undefined;
   const current = saved && importIdentityKey(saved.clusterKey);
   const selected =
     saved &&
@@ -107,7 +110,9 @@ export function PersonPicker({
         importIdentityKey(person.clusterKey) === current,
     );
   const matches =
-    open && (assign || own) && people ? matchingClusters(people, own, search) : [];
+    open && (assign || own) && people
+      ? matchingClusters(people, own, search)
+      : [];
   const last = Math.max(0, Math.ceil(matches.length / pageSize) - 1);
   const index = Math.min(page, last);
   const from = index * pageSize;

@@ -223,7 +223,9 @@ test('a reopened grid row can use a current directory target outside its suggest
     expect(canSearchGrid(row)).toBe(resolution !== 'resolved');
     expect(canSave(pick, [person])).toBe(resolution !== 'resolved');
     expect(canSave(pick, [])).toBe(false);
-    expect(canSave(pick, [{ ...person, clusterRevision: '3'.repeat(64) }])).toBe(false);
+    expect(
+      canSave(pick, [{ ...person, clusterRevision: '3'.repeat(64) }]),
+    ).toBe(false);
     expect(canSave(assignment, [])).toBe(resolution === 'resolved');
   }
 });

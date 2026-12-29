@@ -482,7 +482,9 @@ test('a misspelled grid row with no suggestions can be assigned across directory
   await button(record, 'Search all people').focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
-  const search = record.getByRole('searchbox', { name: 'Search by name or email' });
+  const search = record.getByRole('searchbox', {
+    name: 'Search by name or email',
+  });
   await expect(search).toBeFocused();
   await expect(record).toContainText('1–5 of 202');
   const reads = state.clusterReads;
@@ -501,19 +503,24 @@ test('a misspelled grid row with no suggestions can be assigned across directory
   await expect(assign).toHaveAttribute('aria-pressed', 'true');
   await expect(assign).toBeFocused();
   expect(state.clusterReads).toBeGreaterThan(reads);
-  expect(state.batches).toEqual([[
-    {
-      reviewItemId: grid.id,
-      value: {
-        kind: 'attendance.unresolved_row',
-        value: { action: 'assign', clusterKey: key('B') },
+  expect(state.batches).toEqual([
+    [
+      {
+        reviewItemId: grid.id,
+        value: {
+          kind: 'attendance.unresolved_row',
+          value: { action: 'assign', clusterKey: key('B') },
+        },
       },
-    },
-  ]]);
+    ],
+  ]);
   expect(page.url()).toBe(appUrl(review + 'people'));
-  const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+  const stored = await page.evaluate(() =>
+    JSON.stringify([localStorage, sessionStorage, history.state]),
+  );
   expect(stored).not.toMatch(/Ash|Late@|synthetic\.account|@example\.test/);
   await page.reload();
+  await expect(page.locator('main article').first()).toBeAttached();
   await expand(page);
   await expect(record).toContainText('Assigned to Ash Example');
   await expect(search).toHaveCount(0);
@@ -533,13 +540,17 @@ test('a reopened ambiguous grid row rejects a changed directory target before sa
   if (!target) throw new Error('Missing directory target');
   const record = card(page, 'Grid rows');
   await button(record, 'Search all people').click();
-  const assign = record.getByRole('button', { name: /Assign to Singer Example 1/ });
+  const assign = record.getByRole('button', {
+    name: /Assign to Singer Example 1/,
+  });
   await expect(assign).toBeEnabled();
   target.clusterRevision = 'a'.repeat(64);
   target.displayName = 'River Example';
   await assign.click();
   await expectStaleItem(page);
-  await expect(record.getByRole('button', { name: /Assign to River Example/ })).toBeEnabled();
+  await expect(
+    record.getByRole('button', { name: /Assign to River Example/ }),
+  ).toBeEnabled();
   await expect(button(record, 'Drop')).toHaveAttribute('aria-pressed', 'true');
   expect(state.commands).toEqual([]);
   await inspect(page, 'grid-stale-directory');

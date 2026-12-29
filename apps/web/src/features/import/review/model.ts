@@ -79,7 +79,10 @@ export function linkTarget(choice: ReviewItem['defaultValue']) {
 }
 
 export function canSearchGrid(
-  row: Extract<ReviewItem['proposal'], { kind: 'attendance.unresolved_row' }>['value'],
+  row: Extract<
+    ReviewItem['proposal'],
+    { kind: 'attendance.unresolved_row' }
+  >['value'],
 ) {
   // A previous assignment can reopen an unlinked row as blocking, too.
   return row.resolution === 'no_account' || row.resolution === 'ambiguous';
@@ -91,7 +94,10 @@ export function directoryTarget({ value, gridRevision }: Answer) {
     value.value.action === 'assign' &&
     gridRevision !== undefined
   )
-    return { clusterKey: value.value.clusterKey, clusterRevision: gridRevision };
+    return {
+      clusterKey: value.value.clusterKey,
+      clusterRevision: gridRevision,
+    };
   return linkTarget(value);
 }
 
@@ -138,13 +144,21 @@ export function stillCurrent(
     )
       return false;
     const target = directoryTarget(answer);
-    if (value.kind === 'attendance.unresolved_row' && value.value.action === 'assign') {
+    if (
+      value.kind === 'attendance.unresolved_row' &&
+      value.value.action === 'assign'
+    ) {
       if (item.proposal.kind !== value.kind) return false;
       const row = item.proposal.value;
       const key = importIdentityKey(value.value.clusterKey);
-      if (target ? !canSearchGrid(row) : !row.matches.some(
-        (match) => importIdentityKey(match.clusterKey) === key,
-      )) return false;
+      if (
+        target
+          ? !canSearchGrid(row)
+          : !row.matches.some(
+              (match) => importIdentityKey(match.clusterKey) === key,
+            )
+      )
+        return false;
     }
     if (target) {
       const key = importIdentityKey(target.clusterKey);

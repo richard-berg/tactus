@@ -627,6 +627,10 @@
     "defaultMessage": "Assign to…",
     "description": "Search for a cluster to assign a row to."
   },
+  "import.review.assign-name": {
+    "defaultMessage": "Assign to {person}",
+    "description": "Assign an unlinked grid row to this person."
+  },
   "import.review.assign-season": {
     "defaultMessage": "Assign season",
     "description": "Review option for assignSeason."
@@ -795,6 +799,10 @@
     "defaultMessage": "This row conflicts with another entry.",
     "description": "Conflicting grid assignment."
   },
+  "import.review.grid-linked": {
+    "defaultMessage": "This row belongs to a known account. Assign it to that person or drop it.",
+    "description": "A linked grid row can only be kept with its original person."
+  },
   "import.review.grid-size": {
     "defaultMessage": "{count, plural, one {# entry} other {# entries}}",
     "description": "Cell count in an attendance row."
@@ -822,6 +830,10 @@
   "import.review.hex": {
     "defaultMessage": "Hex code",
     "description": "Import review field for hex."
+  },
+  "import.review.hide-search": {
+    "defaultMessage": "Hide search",
+    "description": "Close the person picker and return to the grid suggestions."
   },
   "import.review.include": {
     "defaultMessage": "Include in import",
@@ -946,6 +958,10 @@
   "import.review.no-matches": {
     "defaultMessage": "No matching people.",
     "description": "No people match this search."
+  },
+  "import.review.no-suggestions": {
+    "defaultMessage": "No suggested matches.",
+    "description": "No grid candidates matched the name on the source row."
   },
   "import.review.none": {
     "defaultMessage": "Leave out",
@@ -1106,6 +1122,10 @@
   "import.review.scheduled": {
     "defaultMessage": "Scheduled",
     "description": "Review option for scheduled."
+  },
+  "import.review.search-all-people": {
+    "defaultMessage": "Search all people",
+    "description": "Find a person in this import outside the grid suggestions."
   },
   "import.review.season-conflict": {
     "defaultMessage": "Your previous season “{name}” ({dates}) conflicts with another season. Review the suggestion below and save a unique name and dates that don’t overlap.",

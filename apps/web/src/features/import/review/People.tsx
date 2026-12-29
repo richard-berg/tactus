@@ -249,7 +249,8 @@ function GridRow({
   if (selected.kind !== 'attendance.unresolved_row') return null;
   const canSearch = canSearchGrid(row);
   const searching = canSearch && open;
-  const assigned = selected.value.action === 'assign' ? selected.value : undefined;
+  const assigned =
+    selected.value.action === 'assign' ? selected.value : undefined;
   const current = assigned && importIdentityKey(assigned.clusterKey);
   const person = row.matches.find(
     (match) => importIdentityKey(match.clusterKey) === current,
@@ -258,9 +259,11 @@ function GridRow({
   const saved = canSearch && (searching || !person) ? assigned : undefined;
   const filterSuggestions = !searching && row.matches.length > 1;
   const query = filterSuggestions ? search.trim().toLowerCase() : '';
-  const matches = searching ? [] : row.matches.filter((match) =>
-    match.displayName.toLowerCase().includes(query),
-  );
+  const matches = searching
+    ? []
+    : row.matches.filter((match) =>
+        match.displayName.toLowerCase().includes(query),
+      );
   return (
     <>
       <p className="font-semibold">
@@ -314,43 +317,47 @@ function GridRow({
         </label>
       )}
       <div className="flex flex-wrap gap-2">
-        {!searching && matches.length === 0 && (!assigned || filterSuggestions) && (
-          <p className="text-muted">
-            <FormattedMessage {...(row.matches.length ? r.noMatches : r.noSuggestions)} />
-          </p>
-        )}
+        {!searching &&
+          matches.length === 0 &&
+          (!assigned || filterSuggestions) && (
+            <p className="text-muted">
+              <FormattedMessage
+                {...(row.matches.length ? r.noMatches : r.noSuggestions)}
+              />
+            </p>
+          )}
         {matches.map(({ displayName, clusterKey }) => {
-            const key = importIdentityKey(clusterKey);
-            return (
-              <CommandButton
-                key={key}
-                size="sm"
-                variant={key === current ? 'default' : 'outline'}
-                aria-pressed={key === current}
-                aria-disabled={locked}
-                onClick={() => {
-                  submit([
-                    {
-                      reviewItemId: item.id,
-                      value: {
-                        kind: 'attendance.unresolved_row',
-                        value: { action: 'assign', clusterKey },
-                      },
+          const key = importIdentityKey(clusterKey);
+          return (
+            <CommandButton
+              key={key}
+              size="sm"
+              variant={key === current ? 'default' : 'outline'}
+              aria-pressed={key === current}
+              aria-disabled={locked}
+              onClick={() => {
+                submit([
+                  {
+                    reviewItemId: item.id,
+                    value: {
+                      kind: 'attendance.unresolved_row',
+                      value: { action: 'assign', clusterKey },
                     },
-                  ]);
-                }}
-              >
-                <Data>{displayName}</Data>
-                {row.matches.length > 1 && (
-                  <Data>
-                    {clusterKey.type}
-                    {separator}
-                    {clusterKey.id}
-                  </Data>
-                )}
-              </CommandButton>
-            );
-          })}
+                  },
+                ]);
+              }}
+            >
+              <Data>{displayName}</Data>
+              {row.matches.length > 1 && (
+                <Data>
+                  {clusterKey.type}
+                  {separator}
+                  {clusterKey.id}
+                </Data>
+              )}
+            </CommandButton>
+          );
+        })}
         <CommandButton
           size="sm"
           variant={current ? 'outline' : 'default'}
@@ -380,7 +387,9 @@ function GridRow({
               if (!locked) setOpen(!open);
             }}
           >
-            <FormattedMessage {...(searching ? r.hideSearch : r.searchAllPeople)} />
+            <FormattedMessage
+              {...(searching ? r.hideSearch : r.searchAllPeople)}
+            />
           </CommandButton>
         )}
       </div>
