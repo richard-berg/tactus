@@ -16,6 +16,7 @@ import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandForbidden } from '../errors.ts';
+import { lockEventProduction } from '../schedule/shared.ts';
 import { reminderEmail } from './planned-email.ts';
 import { lockReminderRule } from './reminder-rule.ts';
 
@@ -36,6 +37,7 @@ const occurrence = target.extend({
     subjectEvent: z
       .strictObject({
         id: z.uuid(),
+        productionId: z.uuid().nullable(),
         startsAt: z.iso.datetime(),
         endsAt: z.iso.datetime(),
       })
@@ -120,24 +122,28 @@ async function record(
   const {
     ruleId,
     revision,
-    occurrence: { key, subject },
+    occurrence: { key, subject, subjectEvent },
   } = input;
   const { rule } = await lockReminderRule(tx, orgId, ruleId);
   if (!rule?.active || rule.revision !== revision) return false;
+  // Event moves take this lock exclusively. Wait before rereading the
+  // occurrence and hold its production stable through the run or failure.
+  if (subjectEvent)
+    await lockEventProduction(tx, orgId, subjectEvent.id, 'shared');
   const firesAt = Temporal.Instant.from(input.occurrence.firesAt);
   const pending = await pendingOccurrences(tx, rule, {
     after: firesAt.subtract({ microseconds: 1 }),
     upTo: firesAt,
   });
-  // The same fire time can hide a longer event or a different first event.
-  // Leave it pending so the next tick evaluates leave and renders afresh.
+  // The same fire time can hide a move, a longer event or a different first
+  // event. Leave it pending for a fresh audience, leave check and rendering.
   if (
     !pending.some(
       (o) =>
         o.key === key &&
         o.subject?.type === subject?.type &&
         o.subject?.id === subject?.id &&
-        isDeepStrictEqual(o.subjectEvent, input.occurrence.subjectEvent),
+        isDeepStrictEqual(o.subjectEvent, subjectEvent),
     )
   )
     return false;
