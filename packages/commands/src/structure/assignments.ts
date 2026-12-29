@@ -21,6 +21,7 @@ import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
 import { managePerson } from '../permissions/directory.ts';
+import { prepareCorrection } from '../import/history.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findEnsemble, findSection, requireOrgPerson } from './shared.ts';
 
@@ -180,6 +181,8 @@ export interface RecordSectionHistoryInput {
   sectionId: string;
   /** Such as `seasonRange()` of an imported season. */
   validDuring: InstantRange;
+  /** Already bound by import.commit_batch for a retry or C6 correction. */
+  existingId?: string | undefined;
 }
 
 /**
@@ -192,7 +195,7 @@ export async function recordSectionHistory(
   tx: CommandTx,
   ctx: HandlerContext,
   input: RecordSectionHistoryInput,
-): Promise<{ sectionAssignmentId: string }> {
+): Promise<{ sectionAssignmentId: string; unchanged?: true }> {
   const key: Key = {
     orgId: tenantOf(ctx),
     orgPersonId: input.orgPersonId,
@@ -200,7 +203,22 @@ export async function recordSectionHistory(
   };
   const from = truncateInstant(input.validDuring.from);
   await checkAndLockAssignment(tx, key, input.sectionId, from);
-  const sectionAssignmentId = uuidv7(ctx.clock);
+  if (
+    input.existingId !== undefined &&
+    (await prepareCorrection(
+      tx,
+      ctx,
+      sectionAssignment,
+      input.existingId,
+      input.validDuring,
+      eq(sectionAssignment.orgPersonId, input.orgPersonId),
+      eq(sectionAssignment.ensembleId, input.ensembleId),
+      eq(sectionAssignment.sectionId, input.sectionId),
+    )) === 'unchanged'
+  ) {
+    return { sectionAssignmentId: input.existingId, unchanged: true };
+  }
+  const sectionAssignmentId = input.existingId ?? uuidv7(ctx.clock);
   await openFact(tx, sectionAssignment, {
     ...key,
     id: sectionAssignmentId,

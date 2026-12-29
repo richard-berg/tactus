@@ -292,11 +292,15 @@ function makeCluster(part: Member[], review: Reviewer): IdentityCluster {
   const ordered = part.sort(compare);
   const [first] = ordered;
   if (!first) throw new ImportError('unexpected_response');
-  const primary =
-    ordered.find((m) => m.entity !== undefined) ??
-    ordered.reduce((a, b) =>
-      a.person.precedence >= b.person.precedence ? a : b,
-    );
+  // After a successful batch every alias has a ref. Use the same precedence
+  // among anchors as before commit so derived fact keys survive a retry.
+  const anchors = ordered.filter((m) => m.entity !== undefined);
+  const primary = (anchors.length ? anchors : ordered).reduce((a, b) =>
+    a.person.precedence >= b.person.precedence ? a : b,
+  );
+  const contacts = [primary, ...ordered.filter((m) => m !== primary)].sort(
+    (a, b) => (b.person.emailPrecedence ?? 0) - (a.person.emailPrecedence ?? 0),
+  );
   const keys = ordered.map((m) => m.person.key);
   const skipped =
     ordered.length === 1 &&
@@ -312,9 +316,7 @@ function makeCluster(part: Member[], review: Reviewer): IdentityCluster {
     primaryKey: primary.person.key,
     keys,
     displayName: primary.person.displayName,
-    emails: [
-      ...new Set([...primary.emails, ...ordered.flatMap((m) => m.emails)]),
-    ],
+    emails: [...new Set(contacts.flatMap((m) => m.emails))],
     ...(primary.entity === undefined
       ? {}
       : { existingEntityId: primary.entity }),

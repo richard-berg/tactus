@@ -1,4 +1,4 @@
-import type { Clock } from '@tactus/clock';
+import type { Clock, Temporal } from '@tactus/clock';
 import type {
   CommandContext,
   EntityWriter,
@@ -39,6 +39,8 @@ export interface ReviewKind<P, V> {
   value: z.ZodType<V>;
   /** Some choices must cover the exact keys in this review item's default. */
   valueFor?: (defaultValue: unknown) => z.ZodType<V>;
+  /** Validate all effective values for this kind together, including defaults. */
+  valueSet?: z.ZodType<V[]>;
 }
 
 export interface DecideOptions<P, V> {
@@ -52,6 +54,9 @@ export interface DecideOptions<P, V> {
 
 export interface StageInput {
   orgId: string;
+  org: Readonly<{ name: string; timeZone: string }>;
+  /** Frozen across preview, decision changes and every commit retry. */
+  importedAt: Temporal.Instant;
   preset: ProfilePreset;
   sources: readonly ImportSourceRow[];
   snapshot: SnapshotReader;
@@ -73,6 +78,7 @@ export interface StageInput {
 export interface StageResult {
   writes: PlannedWrite[];
   data?: unknown;
+  dropped?: ImportRunCounts['dropped'];
 }
 
 export interface MapStage {

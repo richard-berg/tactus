@@ -5,6 +5,7 @@ import {
   ImportError,
   type ImportSourceRow,
   type MapStage,
+  type StageInput,
 } from '../framework/index.ts';
 import { identityKey, kinds, PersonCandidate } from './model.ts';
 import { resolvePeople } from './match.ts';
@@ -31,12 +32,20 @@ export function defineCandidateProvider<K extends string>(
   return provider;
 }
 
-export function identityStage(providers: CandidateProvider[]): MapStage {
+/** A provider factory can index related snapshot records once per mapping pass. */
+export function identityStage(
+  registration:
+    CandidateProvider[] | ((input: StageInput) => Promise<CandidateProvider[]>),
+): MapStage {
   return defineStage({
     name: 'identity',
     after: [],
     kinds,
     async run(input) {
+      const providers =
+        typeof registration === 'function'
+          ? await registration(input)
+          : registration;
       const candidates: PersonCandidate[] = [];
       const existing = new Map<string, string>();
       for (const source of input.sources) {

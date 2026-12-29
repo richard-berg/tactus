@@ -23,6 +23,7 @@ import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
 import { manageDirectory } from '../permissions/directory.ts';
+import { prepareCorrection } from '../import/history.ts';
 import { tenantOf } from '../people/profile.ts';
 import { rejectTakenName, requireOrgPerson } from '../structure/shared.ts';
 import {
@@ -251,6 +252,8 @@ export interface RecordPositionHolderHistoryInput {
   orgPersonId: string;
   /** Such as `seasonRange()` of an imported season. */
   validDuring: InstantRange;
+  /** Already bound by import.commit_batch for a retry or C6 correction. */
+  existingId?: string | undefined;
 }
 
 /**
@@ -263,7 +266,7 @@ export async function recordPositionHolderHistory(
   tx: CommandTx,
   ctx: HandlerContext,
   input: RecordPositionHolderHistoryInput,
-): Promise<{ positionHolderId: string }> {
+): Promise<{ positionHolderId: string; unchanged?: true }> {
   const orgId = tenantOf(ctx);
   await requireOrgPerson(tx, orgId, input.orgPersonId);
   const target = await findPosition(tx, orgId, input.positionId, {
@@ -274,7 +277,21 @@ export async function recordPositionHolderHistory(
     to: input.validDuring.to && truncateInstant(input.validDuring.to),
   };
   await checkCapacity(tx, orgId, target, validDuring, input.orgPersonId);
-  const positionHolderId = uuidv7(ctx.clock);
+  if (
+    input.existingId !== undefined &&
+    (await prepareCorrection(
+      tx,
+      ctx,
+      positionHolder,
+      input.existingId,
+      input.validDuring,
+      eq(positionHolder.orgPersonId, input.orgPersonId),
+      eq(positionHolder.positionId, input.positionId),
+    )) === 'unchanged'
+  ) {
+    return { positionHolderId: input.existingId, unchanged: true };
+  }
+  const positionHolderId = input.existingId ?? uuidv7(ctx.clock);
   await openFact(tx, positionHolder, {
     orgId,
     id: positionHolderId,

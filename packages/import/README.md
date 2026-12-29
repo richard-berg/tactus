@@ -71,7 +71,7 @@ Only allowlisted fields enter the snapshot. Sensitive profile extras and photos 
 
 Register `identityStage(providers)` before person and fact mappings. Each provider validates its snapshot record and returns a strict `PersonCandidate` or null. Give it an exclusive group per account system or season board and a continuity group for rosters that repeat across seasons. Only external references to OrgPersons count as existing identities.
 
-Read `prior<IdentityResult>('identity')` and resolve each key with `clusterOf(key)`. Omit a skipped cluster and all facts keyed to it. The primary key and display name come from an existing reference first, then precedence and stable key order. Emails are normalized and deduplicated, primary first. The pure `matchPeople` entry point takes saved decisions and an existing-ID map indexed by `identityKey(key)`. It also returns the review items.
+Read `prior<IdentityResult>('identity')` and resolve each key with `clusterOf(key)`. Omit a skipped cluster and all facts keyed to it. The primary key and display name come from an existing reference first, then precedence and stable key order. Emails are normalized and deduplicated. The primary candidate comes first unless providers supply a higher `emailPrecedence` for a contact source. The pure `matchPeople` entry point takes saved decisions and an existing-ID map indexed by `identityKey(key)`. It also returns the review items.
 
 | Review kind | Default | When an administrator must answer |
 | --- | --- | --- |
@@ -84,6 +84,32 @@ Read `prior<IdentityResult>('identity')` and resolve each key with `clusterOf(ke
 Email normalization trims and lowercases Unicode compatibility forms and retains dots and plus tags. Name matching ignores accents, punctuation, common titles and suffixes. First and last tokens suggest a partial match. Equal full names on different boards in a continuity group carry forward automatically when addresses agree or are absent.
 
 Reviews use stable sorted external keys. Pair fingerprints depend only on normalized names and sorted addresses. The preview contains display names, addresses and short source labels. Providers must exclude sensitive fields.
+
+## People, structure and taxonomy
+
+Register `peopleStages` with both registries and `peopleWriters` with the worker when composing this mapping. Registration is explicit. The stages use only the snapshot schemas in `@tactus/domain`. The worker remains responsible for enabling the disposable Monday connector.
+
+1. `identityStage(peopleProviders)` prepares the roster board order once for this pass. An existing reference wins, followed by a CG account (300), a roster item (200 plus season ordinal) and an audition item (100). Each Monday board is exclusive. Only roster boards share continuity.
+2. `people` creates one OrgPerson per accepted cluster. Its primary key and every alias become external references. Later mappings can read `prior<PeopleResult>('people')` for the accepted clusters, CG accounts, roster rows and boards. This stage prepares the two season reviews once so both following stages share the approved calendar.
+3. `structure` provides `prior<StructureResult>('structure')` with the ensemble key, seasons, approved ranges by board ID and both voice-part maps. Derived entities use the first source in stable ID order. Renaming a season keeps its source label as the key.
+4. `taxonomy` uses those same ranges and accepted people. The import instant for history without a source date is the run's stored start, unchanged across mapping passes and retries.
+
+| Source and default | Review kind | Administrator choices |
+| --- | --- | --- |
+| CG names, nickname, pronouns, first phone, address and complete birthday. Without CG, split the latest Monday name at its last space. | Identity reviews above | Match, separate or skip people. A skipped cluster contributes no profile or history. |
+| The most recent Monday roster email comes first, followed by older rosters, auditions and CG. Only the first normalized address reaches the OrgPerson. | Identity reviews above | Review the source addresses together. Additional addresses stay in the preview and cluster. |
+| One default ensemble with the org's name | `structure.ensemble` | Rename the ensemble. |
+| Seasons start on 1 September | `structure.season_start` | Set one recurring `MM-DD` for the profile. |
+| Each roster board and each otherwise uncovered CG event year supplies a season. For example, `2025-26` runs from 1 September 2025 through 31 August 2026. | `structure.season` | Rename or change inclusive dates. Submit adjacent edits together. Overlapping dates and duplicate names reject the batch. |
+| Voice labels such as Soprano 1 and S1 share a leaf under Soprano. The latest board supplies order and lowercase colors. A missing color uses the parent's palette entry. | `structure.voice_part` | Set parent, name, abbreviation and color or choose no section. An unrecognized label blocks until answered. |
+| Monday supplies each season's section. Adjacent ranges in the same section merge. People with only a CG account receive their CG section from the import instant. | `structure.section_disagreement` | Keep Monday or use CG for the latest conflicting season. |
+| CG labels and subgroups become manual groups from the import instant. | `taxonomy.cg_label`, `taxonomy.cg_subgroup` | Rename or drop each group. |
+| Monday Chorus emails and Social emails become manual groups. Section Leader and Section Coordinator become positions. Each checked flag applies for that board's season. | `taxonomy.monday_flag` | Set the name and choose group, position or drop. |
+| CG roles are dropped. They confer no permissions. | None | See the number of dropped role records in `counts.dropped['choirgenius.role']`. |
+
+Profiles must pass `ProfileFields`. For example, a postal address needs a street line and a two-letter country code. If a source value cannot be represented, mapping stops with a fixed error that excludes contact data.
+
+Only labels and flags, approved dates, names and enumerated choices enter these new saved decisions. Label and flag fingerprints depend on their names, voice parts on label and color, seasons on their derived dates. Membership changes leave those decisions intact. The mapping never uses audition notes. Each history key includes the fact kind, cluster primary key, target key and start instant. A retry with an identical range is a no-op. A correction replaces the fact in the same transaction, retaining its ID and external binding.
 
 ## Run lifecycle
 

@@ -13,6 +13,8 @@ export const PersonCandidate = z.strictObject({
   emails: z.array(z.string()),
   context: z.string().max(200),
   precedence: z.number().int(),
+  /** Contact precedence can differ from the preferred source for names. */
+  emailPrecedence: z.int().optional(),
 });
 export type PersonCandidate = z.infer<typeof PersonCandidate>;
 

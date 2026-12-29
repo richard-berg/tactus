@@ -31,7 +31,7 @@ export interface SnapshotReader {
   ): AsyncIterable<z.output<R[K]>>;
 }
 
-interface SnapshotStore {
+export interface SnapshotStore {
   writer<R extends RecordSchemas>(
     sourceId: string,
     schemas: R,

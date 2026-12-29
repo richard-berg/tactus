@@ -4,7 +4,7 @@ import {
   ImportJson,
   REVIEW_ITEM_STATUSES,
   type ImportReviewCounts,
-  type ImportRunCounts,
+  ImportRunCounts,
 } from '@tactus/domain';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -67,6 +67,7 @@ export function validateMappingReviewItem<P, V>(
 export const RecordMappingInput = z.strictObject({
   runId: z.uuid(),
   items: z.array(MappingReviewItem),
+  dropped: ImportRunCounts.shape.dropped,
 });
 
 export type RecordMappingInput = z.infer<typeof RecordMappingInput>;
@@ -156,6 +157,7 @@ export async function recordMapping(
   const counts: ImportRunCounts = {
     entities: {},
     reviews: Object.fromEntries(reviews),
+    ...(input.dropped && { dropped: input.dropped }),
   };
 
   await tx

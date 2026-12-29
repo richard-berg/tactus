@@ -41,7 +41,7 @@ async function checkStoredReview(
   deps: CommitDeps,
   ctx: CommandContext,
   plan: MappingResult,
-): Promise<ImportRunCounts['reviews']> {
+): Promise<ImportRunCounts> {
   const { orgId, runId } = plan;
 
   async function check(db: DbExecutor) {
@@ -106,7 +106,7 @@ async function checkStoredReview(
         .where(and(eq(r.orgId, orgId), eq(r.runId, runId)));
       if (reviewRevision(items, decisions) !== plan.reviewRevision) conflict();
     }
-    return counts.data.reviews;
+    return counts.data;
   }
   return withReadTransaction(deps.pool, ctx, check, deps.signal);
 }
@@ -172,7 +172,7 @@ export async function commitPlan(
 
     // This also covers empty plans. Each nonempty batch independently
     // locks the run and rechecks pending items and evaluation status.
-    const reviews = await checkStoredReview(deps, ctx, plan);
+    const stored = await checkStoredReview(deps, ctx, plan);
     const guard = new MappingGuard(
       (items, decisions) =>
         reviewRevision(items, decisions) === plan.reviewRevision,
@@ -209,8 +209,8 @@ export async function commitPlan(
     }
 
     const counts = ImportRunCounts.safeParse({
+      ...stored,
       entities: Object.fromEntries(totals),
-      reviews,
     });
 
     if (!counts.success) conflict();

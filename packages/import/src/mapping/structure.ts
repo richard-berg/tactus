@@ -1,0 +1,330 @@
+import type { InstantRange } from '@tactus/db';
+import {
+  ChoirGeniusRecords,
+  EnsembleName,
+  HexColor,
+  MondayConfig,
+  SectionAbbreviation,
+  SectionName,
+  type ExternalKey,
+} from '@tactus/domain';
+import { z } from 'zod';
+import {
+  defineStage,
+  type PlannedWrite,
+  type StageInput,
+} from '../framework/index.ts';
+import { identityKey } from '../identity/index.ts';
+import { fact } from './facts.ts';
+import { required, type MappedPerson, type PeopleResult } from './people.ts';
+import type { MappedSeason, SeasonCalendar } from './seasons.ts';
+
+const ensembleName = z.strictObject({ name: EnsembleName });
+const ensembleReview = {
+  kind: 'structure.ensemble',
+  proposal: ensembleName,
+  value: ensembleName,
+};
+const section = z.strictObject({
+  action: z.literal('section'),
+  parent: SectionName.optional(),
+  name: SectionName,
+  abbreviation: SectionAbbreviation,
+  color: HexColor,
+});
+const voicePart = {
+  kind: 'structure.voice_part',
+  proposal: z.strictObject({ label: z.string(), color: HexColor.nullable() }),
+  value: z.discriminatedUnion('action', [
+    section,
+    z.strictObject({ action: z.literal('none') }),
+  ]),
+};
+const disagreement = {
+  kind: 'structure.section_disagreement',
+  proposal: z.strictObject({
+    displayName: z.string(),
+    monday: z.string(),
+    choirgenius: z.string(),
+    season: z.string(),
+  }),
+  value: z.enum(['monday', 'choirgenius']),
+};
+
+const parents = ['Soprano', 'Alto', 'Tenor', 'Bass'];
+const palette = [
+  '#b03a5b',
+  '#8e5bb5',
+  '#2f7ea8',
+  '#3d8b5f',
+  '#b35d18',
+  '#6d659f',
+  '#287375',
+  '#876334',
+];
+function parentColor(parent: string, index: number) {
+  const canonical = parents.indexOf(parent);
+  return required(palette[canonical >= 0 ? canonical : index % palette.length]);
+}
+
+function parseLabel(label: string, color: string | null) {
+  const match =
+    /^(s(?:oprano)?|a(?:lto)?|t(?:enor)?|b(?:ass)?)\s*([12])$/iu.exec(
+      label.trim(),
+    );
+  if (!match) return { action: 'none' } as const;
+  const initial = required(match[1]?.[0]).toUpperCase();
+  const parent = required(parents.find((name) => name.startsWith(initial)));
+  const number = required(match[2]);
+  return {
+    action: 'section',
+    parent,
+    name: parent + ' ' + number,
+    abbreviation: initial + number,
+    color: color ?? parentColor(parent, 0),
+  } as const;
+}
+
+interface Voice {
+  key: ExternalKey;
+  color: string | null;
+}
+
+/** Prefer the latest board's display order, then older and CG-only labels.
+ * Some catalog labels have no members, and some rows lack a catalog entry. */
+async function voices(
+  input: StageInput,
+  { boards, auditions, people }: PeopleResult,
+) {
+  const entries = new Map<string, Voice>();
+  const monday = input.sources.find((s) => s.connector === 'monday');
+  const cg = input.sources.find((s) => s.connector === 'choirgenius');
+  function add(
+    sourceId: string,
+    type: string,
+    id: string,
+    raw?: string | null,
+  ) {
+    const key = { sourceId, type, id };
+    const name = identityKey(key);
+    const color = HexColor.safeParse(raw);
+    if (!entries.has(name))
+      entries.set(name, { key, color: color.data ?? null });
+  }
+  if (monday) {
+    const title = (
+      MondayConfig.parse(monday.config).columns.voicePart ?? 'Voice Part'
+    )
+      .trim()
+      .toLowerCase();
+    for (const board of [...boards.toReversed(), ...auditions]) {
+      const column = board.statusColumns.findLast(
+        (c) => c.title.trim().toLowerCase() === title,
+      );
+      const labels =
+        column?.labels.toSorted(
+          (a, b) =>
+            (a.position ?? Infinity) - (b.position ?? Infinity) ||
+            a.index - b.index,
+        ) ?? [];
+      for (const { label, color } of labels)
+        add(monday.id, 'monday.voice_part', label, color);
+    }
+    for (const person of people) {
+      for (const { voicePart: voice } of person.roster) {
+        if (voice) add(monday.id, 'monday.voice_part', voice.label);
+      }
+    }
+  }
+  if (cg) {
+    for await (const voice of input.snapshot.read(
+      cg.id,
+      ChoirGeniusRecords,
+      'choirgenius.voice_part',
+    )) {
+      add(cg.id, 'cg.voice_part', voice.name);
+    }
+    for (const { account } of people) {
+      if (account?.voicePart) add(cg.id, 'cg.voice_part', account.voicePart);
+    }
+  }
+  return entries.values();
+}
+
+async function mapSections(
+  input: StageInput,
+  data: PeopleResult,
+  ensembleId: ExternalKey,
+  writes: PlannedWrite[],
+) {
+  const roots = new Map<string, ExternalKey>();
+  const leaves = new Map<
+    string,
+    { key: ExternalKey; aliases: ExternalKey[] }
+  >();
+  const monday = new Map<string, ExternalKey>();
+  const choirgenius = new Map<string, ExternalKey>();
+  let position = 0;
+  for (const { key, color } of await voices(input, data)) {
+    const label = key.id;
+    const fallback = parseLabel(label, color);
+    const value = input.decide(voicePart, {
+      subjectKey: identityKey(key),
+      subject: { label, color },
+      proposal: { label, color },
+      defaultValue: fallback,
+      blocking: fallback.action === 'none',
+      sortKey: String(++position).padStart(6, '0'),
+    });
+    if (value.action === 'none') continue;
+
+    // Section names are unique within the ensemble. "S1" and "Soprano 1"
+    // resolve to the same product row. Bind both source keys to that row.
+    let leaf = leaves.get(value.name);
+    if (!leaf) {
+      const { name, abbreviation, color, parent } = value;
+      let parentSectionId: ExternalKey | undefined;
+      if (parent) {
+        parentSectionId = roots.get(parent);
+        if (!parentSectionId) {
+          parentSectionId = {
+            sourceId: ensembleId.sourceId,
+            type: 'import.section_parent',
+            id: parent,
+          };
+          const parentTint = parentColor(parent, roots.size);
+          roots.set(parent, parentSectionId);
+          writes.push({
+            op: 'section.upsert',
+            key: parentSectionId,
+            input: { name: parent, color: parentTint, sortOrder: roots.size },
+            refs: { ensembleId },
+          });
+        }
+      }
+      leaf = { key, aliases: [] };
+      leaves.set(name, leaf);
+      writes.push({
+        op: 'section.upsert',
+        ...leaf,
+        input: { name, abbreviation, color, sortOrder: leaves.size },
+        refs: { ensembleId, ...(parentSectionId && { parentSectionId }) },
+      });
+    } else {
+      leaf.aliases.push(key);
+    }
+    const catalog = key.type === 'monday.voice_part' ? monday : choirgenius;
+    catalog.set(label, leaf.key);
+  }
+  return { monday, choirgenius };
+}
+
+export interface StructureResult extends SeasonCalendar {
+  ensemble: ExternalKey;
+  sections: {
+    monday: Map<string, ExternalKey>;
+    choirgenius: Map<string, ExternalKey>;
+  };
+}
+
+function mapAssignments(
+  input: StageInput,
+  person: MappedPerson,
+  structure: StructureResult,
+  writes: PlannedWrite[],
+) {
+  const { roster, account, cluster } = person;
+  const { sections, ensemble, boardSeasons } = structure;
+  const cg = account?.voicePart && sections.choirgenius.get(account.voicePart);
+  function record(sectionId: ExternalKey, range: InstantRange) {
+    writes.push(
+      fact(
+        cluster.primaryKey,
+        { kind: 'section_assignment', sectionId, ensembleId: ensemble },
+        range,
+      ),
+    );
+  }
+  if (!roster.length) {
+    // Audition rows supply identity and possible voice labels, never membership.
+    if (cg && !cluster.keys.some((k) => k.type === 'monday.item'))
+      record(cg, { from: input.importedAt, to: null });
+    return;
+  }
+
+  let previous: { key: ExternalKey; range: MappedSeason['range'] } | undefined;
+  for (const row of roster) {
+    const season = required(boardSeasons.get(row.boardId));
+    let key = row.voicePart && sections.monday.get(row.voicePart.label);
+    if (
+      row === roster.at(-1) &&
+      row.voicePart &&
+      account?.voicePart &&
+      cg &&
+      key &&
+      key !== cg
+    ) {
+      const subject = {
+        monday: row.voicePart.label,
+        choirgenius: account.voicePart,
+        season: season.name,
+      };
+      const answer = input.decide(disagreement, {
+        subjectKey: identityKey(cluster.primaryKey),
+        subject,
+        proposal: { ...subject, displayName: cluster.displayName },
+        defaultValue: 'monday',
+        blocking: false,
+        sortKey: cluster.clusterId,
+      });
+      if (answer === 'choirgenius') key = cg;
+    }
+    if (!key) continue;
+    if (previous?.key === key && previous.range.to.equals(season.range.from)) {
+      previous.range.to = season.range.to;
+      continue;
+    }
+    if (previous) record(previous.key, previous.range);
+    previous = { key, range: { ...season.range } };
+  }
+  if (previous) record(previous.key, previous.range);
+}
+
+export const structureStage = defineStage({
+  name: 'structure',
+  after: ['people'],
+  kinds: [ensembleReview, voicePart, disagreement],
+  async run(input) {
+    const people = input.prior<PeopleResult>('people');
+    const sourceId = required(input.sources[0]).id;
+    const ensemble = { sourceId, type: 'import.ensemble', id: 'default' };
+    const fallback = { name: input.org.name };
+    const value = input.decide(ensembleReview, {
+      subjectKey: identityKey(ensemble),
+      subject: fallback,
+      proposal: fallback,
+      defaultValue: fallback,
+      blocking: false,
+      sortKey: 'default',
+    });
+    const writes: PlannedWrite[] = [
+      {
+        op: 'ensemble.upsert',
+        key: ensemble,
+        input: { ...value, isDefault: true },
+      },
+    ];
+    for (const { key, name, startsOn, endsOn } of people.calendar.seasons) {
+      writes.push({
+        op: 'season.upsert',
+        key,
+        input: { name, startsOn, endsOn },
+      });
+    }
+    const sections = await mapSections(input, people, ensemble, writes);
+    const data: StructureResult = { ensemble, ...people.calendar, sections };
+    for (const person of people.people)
+      mapAssignments(input, person, data, writes);
+    return { writes, data };
+  },
+});
