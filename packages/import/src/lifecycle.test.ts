@@ -434,14 +434,15 @@ dbTest(
 );
 
 dbTest(
-  'decision batches reject text that jsonb cannot store after the kind parses it',
+  'decision batches reject top-level null and invalid PostgreSQL text after kind validation',
   async ({ freshDb }) => {
     const marker = canary('decision');
     const kind = {
       ...fakeClassification,
-      value: ImportJson.transform((value) =>
-        value === marker ? marker + '\0' : value,
-      ),
+      value: ImportJson.transform((value) => {
+        if (value === 'empty') return null;
+        return value === marker ? marker + '\0' : value;
+      }),
     };
     const stage = defineStage({
       name: 'fake.labels',
@@ -477,6 +478,8 @@ dbTest(
         ],
       });
     for (const invalid of [
+      null,
+      'empty', // The kind turns this into a top-level null.
       marker, // The kind adds a NUL to this otherwise valid input.
       marker + '\0',
       { labels: [marker + '\ud800'] },
@@ -512,7 +515,7 @@ dbTest(
       ),
     ).toEqual([]);
 
-    const value = { labels: [{ '🎵': '𝄢' }] };
+    const value = { labels: [{ '🎵': '𝄢', note: null }, null, '123'] };
     await record(value);
     expect(
       await f.query('select value from import_decision order by subject_key'),
@@ -848,6 +851,43 @@ for (const binding of ['credentials', 'imported references']) {
     },
   );
 }
+
+dbTest(
+  'source labels reject NUL and unpaired surrogates on creation and update',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    await f.execute(commands.ensureImportProfileCommand, { preset: 'generic' });
+    const marker = canary('source-label');
+    const rejectInvalid = async (save: (label: string) => Promise<unknown>) => {
+      for (const invalid of ['\0', '\ud800', '\udc00']) {
+        const error = await save(marker + invalid).catch(
+          (error: unknown) => error,
+        );
+        expectNoCanaries([error, f.logs.text()], [marker]);
+        expect(error).toBeInstanceOf(commands.CommandInputError);
+        expect(error).toMatchObject({
+          issues: [{ path: ['label'], code: 'custom' }],
+        });
+      }
+    };
+    const add = (label: string) =>
+      f.execute(commands.createImportSourceCommand, { ...create, label });
+    await rejectInvalid(add);
+    expect(await f.query('select id from import_source')).toEqual([]);
+    const { sourceId } = await add('  𝄞  ');
+    const rename = (label: string) =>
+      f.execute(commands.updateImportSourceCommand, { sourceId, label });
+    await rejectInvalid(rename);
+    expect(await f.row('import_source')).toMatchObject({ label: '𝄞' });
+    expect(
+      await f.query(
+        "select id from domain_event where type='import.source_updated'",
+      ),
+    ).toEqual([]);
+    await rename('  𝄢  ');
+    expect(await f.row('import_source')).toMatchObject({ label: '𝄢' });
+  },
+);
 
 dbTest(
   'profile, config, credentials, check, replacement and delete enforce source contracts',

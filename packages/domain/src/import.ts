@@ -185,7 +185,11 @@ export const ImportFingerprint = z
   .regex(/^[0-9a-f]{64}$/, { error: 'Invalid fingerprint' });
 export type ImportFingerprint = z.infer<typeof ImportFingerprint>;
 
-const label = z.string().trim().min(1);
+const label = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(hasStorableText, { error: 'Invalid import label' });
 const sourceId = z.uuid().toLowerCase();
 const runId = z.uuid().toLowerCase();
 const reviewItemId = z.uuid().toLowerCase();
