@@ -1,0 +1,755 @@
+import { schema, uuidv7 } from '@tactus/db';
+import {
+  ChoirGeniusRecords,
+  MondayRecords,
+  type ChoirGeniusAccount,
+  type MondayBoard,
+  type MondayRosterItem,
+} from '@tactus/domain';
+import { dbTest } from '@tactus/test-db';
+import {
+  asTenant,
+  ORG_A,
+  ORG_A_PEOPLE,
+  SYNTHETIC_NOW,
+} from '@tactus/test-db/fixtures';
+import { and, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { expect } from 'vitest';
+import { required } from './people.ts';
+import { peopleFixture } from './testing.ts';
+
+type Fixture = Awaited<ReturnType<typeof peopleFixture>>;
+
+const board: MondayBoard = {
+  boardId: '1',
+  name: 'Roster 2023-24',
+  seasonLabel: '2023-24',
+  state: 'active',
+  role: 'roster',
+  groups: [],
+  statusColumns: [],
+  cycles: [],
+};
+const roster: MondayRosterItem = {
+  boardId: board.boardId,
+  itemId: '10',
+  name: 'Lin Linked',
+  email: 'linked@example.test',
+  groupId: 'synthetic',
+  voicePart: { label: 'S1', index: 0 },
+  cycleStatuses: [],
+  flags: {
+    chorusEmails: false,
+    socialEmails: false,
+    sectionLeader: false,
+    sectionCoordinator: false,
+  },
+};
+const account: ChoirGeniusAccount = {
+  accountId: '20',
+  displayName: roster.name,
+  emails: ['linked@example.test'],
+  phones: [],
+  roles: [],
+  labels: ['Shared'],
+  subgroups: [],
+  voicePart: 'Soprano 1',
+};
+
+async function accounts(f: Fixture, values: ChoirGeniusAccount[]) {
+  const cg = f.snapshot.writer(f.cgId, ChoirGeniusRecords);
+  for (const value of values) await cg.write('choirgenius.account', value);
+  await cg.close();
+}
+
+async function monday(f: Fixture, rows: MondayRosterItem[], boards = [board]) {
+  const source = f.snapshot.writer(f.mondayId, MondayRecords);
+  for (const value of boards) await source.write('monday.board', value);
+  for (const row of rows) await source.write('monday.roster_item', row);
+  await source.close();
+}
+
+async function item(f: Fixture, kind: string, suffix = '') {
+  return required(
+    (await f.items()).find(
+      (row) => row.kind === kind && row.subjectKey.endsWith(suffix),
+    ),
+  );
+}
+
+dbTest(
+  'a partial commit preserves the retained Monday anchor, section choice, fact keys and same-board email split on retry',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    const client = await freshDb.app();
+    await asTenant(client, ORG_A, () =>
+      drizzle({ client })
+        .insert(schema.externalRef)
+        .values({
+          orgId: ORG_A,
+          id: uuidv7(f.clock),
+          sourceId: f.mondayId,
+          externalType: 'monday.item',
+          externalId: roster.itemId,
+          entityType: 'org_person',
+          entityId: required(ORG_A_PEOPLE[0]).id,
+        }),
+    );
+    const shared = { ...roster, email: 'shared@example.test' };
+    async function snapshot() {
+      await accounts(f, [{ ...account, voicePart: 'Alto 1' }]);
+      await monday(f, [
+        roster,
+        { ...shared, itemId: '11', name: 'First Synthetic' },
+        { ...shared, itemId: '12', name: 'Second Synthetic' },
+      ]);
+    }
+    await snapshot();
+    await f.map();
+    const conflict = await item(f, 'structure.section_disagreement');
+    await f.review();
+    await f.save([{ reviewItemId: conflict.id, value: 'choirgenius' }]);
+    const preview = await f.map();
+    expect(preview.counts.reviews['identity.shared_email']?.defaulted).toBe(1);
+    expect(
+      preview.counts.reviews['structure.section_disagreement']?.decided,
+    ).toBe(1);
+    const assignment = preview.writes.find(
+      (w) => w.refs?.sectionId?.id === 'Alto 1',
+    );
+    expect(assignment?.refs?.orgPersonId).toEqual({
+      sourceId: f.mondayId,
+      type: 'monday.item',
+      id: roster.itemId,
+    });
+    await f.review();
+    await f.beginCommit();
+    const first = await f.map('job.import.commit');
+    const prefix = first.writes.filter((w) => w.stage !== 'taxonomy');
+    expect(prefix).toContainEqual(assignment);
+    await f.commit({ ...first, writes: prefix });
+    const retry = await f.map('job.import.commit');
+    expect(retry.reviewRevision).toBe(preview.reviewRevision);
+    expect(retry.writes).toEqual(preview.writes);
+    const counts = await f.commit(retry);
+    expect(counts.entities['section_assignment']).toEqual({
+      created: 0,
+      updated: 0,
+      unchanged: 3,
+    });
+    expect(counts.entities['group_membership']?.created).toBe(1);
+
+    // The same bindings really do predate the next run. Conflicting
+    // existing people must still require an administrator's decision.
+    await f.nextRun(counts);
+    await snapshot();
+    const later = await f.map();
+    expect(await item(f, 'identity.link')).toMatchObject({
+      status: 'pending',
+      proposal: { reason: 'existing_entities' },
+    });
+    expect(
+      later.counts.reviews['structure.section_disagreement']?.decided,
+    ).toBe(1);
+    expect(later.writes).toContainEqual(assignment);
+
+    // The evaluation wipe retains the linked administrator and both keys.
+    const admin = required(ORG_A_PEOPLE[0]).id;
+    const ref = schema.externalRef;
+    const retained = await asTenant(client, ORG_A, () =>
+      drizzle({ client })
+        .select({ id: ref.id, alias: ref.createdAsAlias })
+        .from(ref)
+        .where(
+          and(
+            eq(ref.orgId, ORG_A),
+            eq(ref.entityType, 'org_person'),
+            eq(ref.entityId, admin),
+          ),
+        )
+        .orderBy(ref.externalType),
+    );
+    expect(retained.map((r) => r.alias)).toEqual([true, false]);
+    await f.wipe({
+      org_person: [admin],
+      external_ref: retained.map((r) => r.id),
+    });
+    const replay = await f.map();
+    expect(
+      replay.counts.reviews['structure.section_disagreement']?.decided,
+    ).toBe(1);
+    expect(replay.writes).toEqual(preview.writes);
+    await f.review();
+    await f.beginCommit();
+    expect(
+      (await f.commit(replay)).entities['section_assignment']?.created,
+    ).toBe(3);
+  },
+);
+
+dbTest(
+  'an approved CG merge combines memberships once and picks a stable profile and voice across input orders',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb);
+    const first = {
+      ...account,
+      nickname: 'Primary',
+      labels: ['Shared', 'First'],
+      subgroups: ['Early'],
+    };
+    const second = {
+      ...account,
+      accountId: '21',
+      nickname: 'Secondary',
+      voicePart: 'Alto 1',
+      labels: ['Shared', 'Second'],
+      subgroups: ['Late'],
+    };
+    await accounts(f, [first, second]);
+    await f.map();
+    const shared = await item(f, 'identity.shared_email');
+    await f.review();
+    await f.save([{ reviewItemId: shared.id, value: 'same' }]);
+    await f.map();
+    const partition = await item(f, 'identity.partition');
+    await f.review();
+    await f.save([
+      {
+        reviewItemId: partition.id,
+        value: [
+          [first, second].map(({ accountId }) => ({
+            sourceId: f.cgId,
+            type: 'cg.account',
+            id: accountId,
+          })),
+        ],
+      },
+    ]);
+    const approved = await f.map();
+    expect(
+      approved.writes.filter((w) => w.op === 'org_person.upsert'),
+    ).toMatchObject([
+      {
+        key: { id: first.accountId },
+        aliases: [{ id: second.accountId }],
+        input: { preferredName: 'Primary' },
+      },
+    ]);
+    expect(
+      approved.writes.filter((w) => w.op === 'section_assignment.record'),
+    ).toMatchObject([{ refs: { sectionId: { id: 'Soprano 1' } } }]);
+    expect(
+      approved.writes
+        .filter((w) => w.op === 'group_membership.record')
+        .map((w) => w.refs?.groupId?.id)
+        .sort(),
+    ).toEqual(['Early', 'First', 'Late', 'Second', 'Shared']);
+    await accounts(f, [second, first]);
+    const reordered = await f.map();
+    expect(reordered.writes).toEqual(approved.writes);
+    await f.review();
+    await f.beginCommit();
+    expect(
+      (await f.commit(reordered)).entities['group_membership']?.created,
+    ).toBe(5);
+  },
+);
+
+dbTest(
+  'a new board reopens a conflicting saved season edit before commit and accepts corrected dates',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    await accounts(f, []);
+    await monday(f, []);
+    await f.map();
+    const original = await item(f, 'structure.season');
+    const edited = {
+      name: 'Extended',
+      startsOn: '2023-09-01',
+      endsOn: '2024-09-15',
+    };
+    await f.review();
+    await f.save([{ reviewItemId: original.id, value: edited }]);
+    await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.nextRun(await f.commit(await f.map('job.import.commit')));
+    await accounts(f, []);
+    await monday(
+      f,
+      [],
+      [
+        board,
+        {
+          ...board,
+          boardId: '2',
+          name: 'Roster 2024-25',
+          seasonLabel: '2024-25',
+        },
+      ],
+    );
+    const preview = await f.map();
+    const conflict = await item(f, 'structure.season', '/2023-24');
+    expect(conflict).toMatchObject({
+      status: 'pending',
+      blocking: true,
+      proposal: edited,
+      defaultValue: original.defaultValue,
+    });
+    expect((await item(f, 'structure.season', '/2024-25')).status).toBe(
+      'defaulted',
+    );
+    await expect(f.commit(preview)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    await f.review();
+    const corrected = { ...edited, endsOn: '2024-08-31' };
+    await f.save([{ reviewItemId: conflict.id, value: corrected }]);
+    const fixed = await f.map();
+    expect(fixed.writes.find((w) => w.key?.id === '2023-24')?.input).toEqual(
+      corrected,
+    );
+    await f.review();
+    await f.beginCommit();
+    expect((await f.commit(fixed)).entities.season).toEqual({
+      created: 1,
+      updated: 1,
+      unchanged: 0,
+    });
+  },
+);
+
+dbTest(
+  'a CG alias edit sets the shared leaf metadata and incompatible explicit choices reopen for correction',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    await accounts(f, [account]);
+    await monday(f, [roster]);
+    await f.map();
+    const cg = await item(f, 'structure.voice_part', '/Soprano%201');
+    const mondayVoice = await item(f, 'structure.voice_part', '/S1');
+    const edit = {
+      action: 'section',
+      parent: 'Upper',
+      name: 'Soprano 1',
+      abbreviation: 'U1',
+      color: '#113355',
+    };
+    await f.review();
+    await f.save([{ reviewItemId: cg.id, value: edit }]);
+    const edited = await f.map();
+    expect(
+      edited.writes.filter((w) => w.op === 'section.upsert'),
+    ).toMatchObject([
+      { key: { type: 'import.section_parent', id: 'Upper' } },
+      {
+        key: { type: 'monday.voice_part', id: 'S1' },
+        aliases: [{ type: 'cg.voice_part', id: 'Soprano 1' }],
+        refs: { parentSectionId: { id: 'Upper' } },
+        input: {
+          name: edit.name,
+          color: edit.color,
+          abbreviation: edit.abbreviation,
+        },
+      },
+    ]);
+    await f.review();
+    await f.save([
+      { reviewItemId: mondayVoice.id, value: { ...edit, color: '#aa0000' } },
+    ]);
+    const conflict = await f.map();
+    expect(conflict.counts.reviews['structure.voice_part']?.pending).toBe(2);
+    await expect(f.commit(conflict)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    await f.review();
+    await f.reset([mondayVoice.id]);
+    const fixed = await f.map();
+    expect(fixed.writes).toEqual(edited.writes);
+    await f.review();
+    await f.beginCommit();
+    expect((await f.commit(fixed)).entities.section?.created).toBe(2);
+  },
+);
+
+dbTest(
+  'duplicate group and position names reopen all contributing reviews until the administrator renames or drops them',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    await accounts(f, [
+      {
+        ...account,
+        labels: ['Volunteers', 'Chorus emails', 'Team'],
+        subgroups: ['Volunteers'],
+      },
+    ]);
+    await monday(f, [
+      {
+        ...roster,
+        flags: { ...roster.flags, chorusEmails: true, socialEmails: true },
+      },
+    ]);
+    const initial = await f.map();
+    expect(initial.counts.reviews['taxonomy.cg_label']?.pending).toBe(2);
+    expect(initial.counts.reviews['taxonomy.cg_subgroup']?.pending).toBe(1);
+    expect(initial.counts.reviews['taxonomy.monday_flag']?.pending).toBe(1);
+    expect(
+      initial.writes.filter((w) => w.op === 'group.upsert').map((w) => w.input),
+    ).toEqual([{ name: 'Team' }, { name: 'Social emails' }]);
+    await expect(f.commit(initial)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    const subgroup = await item(f, 'taxonomy.cg_subgroup');
+    const chorus = await item(f, 'taxonomy.cg_label', '/Chorus%20emails');
+    const social = await item(f, 'taxonomy.monday_flag', '/socialEmails');
+    const leader = await item(f, 'taxonomy.monday_flag', '/sectionLeader');
+    await f.review();
+    await f.save([
+      {
+        reviewItemId: subgroup.id,
+        value: { action: 'group', name: 'Volunteer roster' },
+      },
+      { reviewItemId: chorus.id, value: { action: 'drop' } },
+      { reviewItemId: social.id, value: { action: 'group', name: 'Team' } },
+      {
+        reviewItemId: leader.id,
+        value: { action: 'position', name: 'Section Coordinator' },
+      },
+    ]);
+    const conflict = await f.map();
+    expect(conflict.counts.reviews['taxonomy.cg_label']?.pending).toBe(1);
+    expect(conflict.counts.reviews['taxonomy.monday_flag']?.pending).toBe(3);
+    expect(
+      await item(f, 'taxonomy.monday_flag', '/socialEmails'),
+    ).toMatchObject({
+      status: 'pending',
+      proposal: { conflictingTarget: { action: 'group', name: 'Team' } },
+    });
+    await expect(f.commit(conflict)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    const team = await item(f, 'taxonomy.cg_label', '/Team');
+    await f.review();
+    await f.save([
+      { reviewItemId: team.id, value: { action: 'group', name: 'CG team' } },
+      // A group and a position can share a name.
+      { reviewItemId: leader.id, value: { action: 'position', name: 'Team' } },
+    ]);
+    const resolved = await f.map();
+    expect((await f.items()).filter((i) => i.status === 'pending')).toEqual([]);
+    expect(
+      resolved.writes.find((w) => w.key?.id === 'socialEmails')?.input,
+    ).toEqual({ name: 'Team' });
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(resolved);
+    expect(counts.entities['person_group']?.created).toBe(5);
+    expect(counts.entities['group_membership']?.created).toBe(5);
+    expect(counts.entities.position?.created).toBe(2);
+  },
+);
+
+dbTest(
+  'a same-board merge requires compatible parts or a split and only records each flag and assignment once per season',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    await accounts(f, []);
+    const flags = { ...roster.flags, chorusEmails: true, sectionLeader: true };
+    const first = { ...roster, flags };
+    const second = {
+      ...roster,
+      itemId: '11',
+      voicePart: { label: 'A1', index: 1 },
+      flags: { ...flags, socialEmails: true },
+    };
+    await monday(f, [second, first]);
+    await f.map();
+    const shared = await item(f, 'identity.shared_email');
+    await f.review();
+    await f.save([{ reviewItemId: shared.id, value: 'same' }]);
+    await f.map();
+    const partition = await item(f, 'identity.partition');
+    const keys = [first, second].map(({ itemId }) => ({
+      sourceId: f.mondayId,
+      type: 'monday.item',
+      id: itemId,
+    }));
+    await f.review();
+    await f.save([{ reviewItemId: partition.id, value: [keys] }]);
+    const merged = await f.map();
+    expect(
+      merged.writes.filter((w) => w.op === 'org_person.upsert'),
+    ).toHaveLength(1);
+    expect(
+      merged.writes.filter((w) => w.op === 'section_assignment.record'),
+    ).toHaveLength(0);
+    expect(merged.counts.reviews['structure.voice_part']?.pending).toBe(2);
+    const alto = await item(f, 'structure.voice_part', '/A1');
+    expect(alto).toMatchObject({
+      status: 'pending',
+      proposal: { conflictingParts: ['S1'] },
+    });
+    await expect(f.commit(merged)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+
+    await f.review();
+    await f.save([
+      { reviewItemId: partition.id, value: keys.map((key) => [key]) },
+    ]);
+    const split = await f.map();
+    expect(split.counts.reviews['structure.voice_part']?.pending).toBe(0);
+    expect(
+      split.writes.filter((w) => w.op === 'section_assignment.record'),
+    ).toHaveLength(2);
+
+    // The administrator can also keep the merge and map both labels to
+    // the same leaf. The two checked copies of each flag form one fact.
+    await f.review();
+    await f.save([
+      { reviewItemId: partition.id, value: [keys] },
+      {
+        reviewItemId: alto.id,
+        value: {
+          action: 'section',
+          name: 'Soprano 1',
+          parent: 'Soprano',
+          abbreviation: 'S1',
+          color: '#883355',
+        },
+      },
+    ]);
+    const fixed = await f.map();
+    expect(fixed.counts.reviews['structure.voice_part']?.pending).toBe(0);
+    expect(
+      fixed.writes.filter((w) => w.op === 'section_assignment.record'),
+    ).toHaveLength(1);
+    expect(
+      fixed.writes.filter((w) => w.op === 'group_membership.record'),
+    ).toHaveLength(2);
+    expect(
+      fixed.writes.filter((w) => w.op === 'position_holder.record'),
+    ).toHaveLength(1);
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(fixed);
+    expect(counts.entities['section_assignment']).toEqual({
+      created: 1,
+      updated: 0,
+      unchanged: 0,
+    });
+    expect(counts.entities['group_membership']).toEqual({
+      created: 2,
+      updated: 0,
+      unchanged: 0,
+    });
+    expect(counts.entities['position_holder']).toEqual({
+      created: 1,
+      updated: 0,
+      unchanged: 0,
+    });
+  },
+);
+
+dbTest(
+  'a partition cannot split the two retained CG references of one linked administrator',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb);
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const admin = required(ORG_A_PEOPLE[0]).id;
+    const ref = schema.externalRef;
+    const records = [
+      account,
+      { ...account, accountId: '21', nickname: 'Other' },
+    ];
+    const keys = records.map(({ accountId }) => ({
+      sourceId: f.cgId,
+      type: 'cg.account',
+      id: accountId,
+    }));
+    const refs = keys.map((key, index) => ({
+      orgId: ORG_A,
+      id: uuidv7(f.clock),
+      sourceId: key.sourceId,
+      externalType: key.type,
+      externalId: key.id,
+      entityType: 'org_person',
+      entityId: admin,
+      createdAsAlias: index > 0,
+    }));
+    await asTenant(client, ORG_A, () => db.insert(ref).values(refs));
+    await f.wipe({ org_person: [admin], external_ref: refs.map((r) => r.id) });
+    await accounts(f, records);
+    await f.map();
+    const partition = await item(f, 'identity.partition');
+    expect(partition.defaultValue).toEqual([keys]);
+    expect(partition.proposal).toMatchObject({ linked: [[0, 1]] });
+    expect(JSON.stringify(partition.proposal)).not.toContain(admin);
+    await f.review();
+    await f.save([
+      { reviewItemId: partition.id, value: keys.map((key) => [key]) },
+    ]);
+    const split = await f.map();
+    expect((await item(f, 'identity.partition')).status).toBe('pending');
+    expect(
+      split.writes.filter((w) => w.op === 'org_person.upsert'),
+    ).toHaveLength(1);
+    await expect(f.commit(split)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    await f.review();
+    await f.save([{ reviewItemId: partition.id, value: [keys] }]);
+    const corrected = await f.map();
+    expect(corrected.counts.reviews['identity.partition']?.decided).toBe(1);
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(corrected);
+    expect(counts.entities['org_person']).toEqual({
+      created: 0,
+      updated: 0,
+      unchanged: 1,
+    });
+    const after = await asTenant(client, ORG_A, () =>
+      db
+        .select({ id: ref.id, entityId: ref.entityId })
+        .from(ref)
+        .where(and(eq(ref.orgId, ORG_A), eq(ref.externalType, 'cg.account')))
+        .orderBy(ref.externalId),
+    );
+    expect(after).toEqual(refs.map(({ id, entityId }) => ({ id, entityId })));
+  },
+);
+
+dbTest(
+  'a standalone section cannot duplicate a parent name or become its own parent',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    await accounts(f, [{ ...account, voicePart: 'Solo' }]);
+    await monday(f, [roster]);
+    await f.map();
+    const solo = await item(f, 'structure.voice_part', '/Solo');
+    const value = {
+      action: 'section',
+      name: 'Solo',
+      abbreviation: 'SO',
+      color: '#123456',
+    };
+    await f.review();
+    await f.save([
+      { reviewItemId: solo.id, value: { ...value, name: 'Soprano' } },
+    ]);
+    const duplicate = await f.map();
+    expect(duplicate.counts.reviews['structure.voice_part']?.pending).toBe(2);
+    expect(
+      (await item(f, 'structure.voice_part', '/S1')).proposal,
+    ).toMatchObject({
+      conflictingParent: 'Soprano',
+    });
+    expect(
+      duplicate.writes.filter((w) => w.op === 'section.upsert'),
+    ).toHaveLength(0);
+    await expect(f.commit(duplicate)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    await f.review();
+    await f.save([
+      { reviewItemId: solo.id, value: { ...value, parent: 'Solo' } },
+    ]);
+    const self = await f.map();
+    expect(self.counts.reviews['structure.voice_part']?.pending).toBe(1);
+    expect(
+      (await item(f, 'structure.voice_part', '/Solo')).proposal,
+    ).toMatchObject({
+      conflictingParent: 'Solo',
+    });
+    await expect(f.commit(self)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    await f.review();
+    await f.save([{ reviewItemId: solo.id, value }]);
+    const fixed = await f.map();
+    expect(fixed.counts.reviews['structure.voice_part']?.pending).toBe(0);
+    await f.review();
+    await f.beginCommit();
+    expect((await f.commit(fixed)).entities.section?.created).toBe(3);
+  },
+);
+
+dbTest(
+  'a legacy run pins reviewed org settings across decision changes and partial commit retries',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    await accounts(f, []);
+    await monday(f, [
+      { ...roster, flags: { ...roster.flags, chorusEmails: true } },
+    ]);
+    const initial = await f.map();
+    const ensemble = await item(f, 'structure.ensemble');
+    const history = initial.writes.find(
+      (w) => w.op === 'section_assignment.record',
+    );
+    expect(history?.input).toMatchObject({
+      validDuring: { from: '2023-09-01T04:00:00Z' },
+    });
+    await f.review();
+    const name = 'Approved Ensemble';
+    await f.save([{ reviewItemId: ensemble.id, value: { name } }]);
+    await f.updateOrg('After preview', 'Europe/London');
+    const approved = await f.map();
+    expect(
+      approved.writes.find((w) => w.op === 'ensemble.upsert')?.input,
+    ).toMatchObject({ name });
+    expect(approved.writes).toContainEqual(history);
+    await f.review();
+    await f.beginCommit();
+    await f.updateOrg('After approval', 'UTC');
+    const before = await f.map('job.import.commit');
+    expect(before.writes).toEqual(approved.writes);
+    expect(before.reviewRevision).toEqual(approved.reviewRevision);
+    await f.commit({
+      ...before,
+      writes: before.writes.filter((w) => w.stage !== 'taxonomy'),
+    });
+    await f.updateOrg('After first batch', 'America/Los_Angeles');
+    const retry = await f.map('job.import.commit');
+    expect(retry.writes).toEqual(approved.writes);
+    expect(retry.reviewRevision).toEqual(approved.reviewRevision);
+    const counts = await f.commit(retry);
+    expect(counts.entities['section_assignment']?.unchanged).toBe(1);
+    expect(counts.entities['group_membership']?.created).toBe(1);
+  },
+);
+
+dbTest(
+  'a new bulk import after a wipe starts CG-only facts at the new run instant',
+  async ({ freshDb }) => {
+    const earlier = SYNTHETIC_NOW.subtract({ hours: 24 });
+    const f = await peopleFixture(freshDb, undefined, earlier);
+    await accounts(f, [account]);
+    const first = await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.nextRun(await f.commit(first));
+    await f.wipe();
+    await accounts(f, [account]);
+    const replay = await f.map();
+    for (const [plan, instant] of [
+      [first, earlier],
+      [replay, SYNTHETIC_NOW],
+    ] as const) {
+      const facts = plan.writes.filter((w) => w.op.endsWith('.record'));
+      expect(facts).toHaveLength(2);
+      for (const fact of facts)
+        expect(fact.input).toEqual({
+          validDuring: { from: instant.toString(), to: null },
+        });
+    }
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(replay);
+    expect(counts.entities['section_assignment']?.created).toBe(1);
+    expect(counts.entities['group_membership']?.created).toBe(1);
+  },
+);

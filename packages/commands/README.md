@@ -472,3 +472,7 @@ The API passes the observed credential reference, including `null` for an unboun
 `import.update_source` rejects a change to the ChoirGenius site with `invalid_config` (422) when the source has a secret reference or any imported references. A trailing slash on `baseUrl` preserves the same origin. Admins can still edit the label and `historyFrom` while no run is active. Changing the configuration resets the connection status to `untested`.
 
 Only the matching job purposes can call `import.record_source_check`, `import.mark_fetched`, `import.record_progress`, `import.set_run_status` and `import.record_mapping`. Each `import.commit_batch` requires the dedicated `import.commit` purpose. See the [run lifecycle](../import/README.md#run-lifecycle).
+
+An import review kind may register a Zod `valueSet` for rules involving several items. Recording or resetting decisions checks the whole affected set under the run lock, including default values and earlier accepted decisions. Conflicting season edits return `invalid_value` with the request index and roll back together.
+
+For an existing external fact binding, the [people mapping](../import/README.md#people-structure-and-taxonomy) passes its `existingId` to `recordSectionHistory`, `recordGroupMembershipHistory` or `recordPositionHolderHistory`. Only `import.commit` may correct that row. The operation checks the tenant, person and target, skips an identical range and replaces a changed range by deleting and calling `openFact` with the same ID. New records still generate their own IDs.

@@ -162,6 +162,8 @@ export type ImportReviewCounts = z.infer<typeof ImportReviewCounts>;
 export const ImportRunCounts = z.strictObject({
   entities: z.record(z.string(), ImportEntityCounts),
   reviews: z.record(z.string(), ImportReviewCounts),
+  /** Source record counts with no product equivalent, keyed by record kind. */
+  dropped: z.record(z.string().regex(/^[a-z]+\.[a-z_]+$/), count).optional(),
 });
 export type ImportRunCounts = z.infer<typeof ImportRunCounts>;
 

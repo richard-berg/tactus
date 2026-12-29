@@ -153,8 +153,9 @@ async function insertRef(
   tx: CommandTx,
   ctx: HandlerContext,
   orgId: string,
+  runId: string,
   key: ExternalKey,
-  target: RefTarget,
+  target: RefTarget & { createdAsAlias: boolean },
 ): Promise<void> {
   const inserted = await tx
     .insert(externalRef)
@@ -162,6 +163,8 @@ async function insertRef(
       orgId,
       id: uuidv7(ctx.clock),
       sourceId: key.sourceId,
+      createdInRunId: runId,
+      createdAsAlias: target.createdAsAlias,
       externalType: key.type,
       externalId: key.id,
       entityType: target.entityType,
@@ -261,7 +264,8 @@ export async function commitBatch(
     }
 
     for (const key of missing) {
-      await insertRef(tx, ctx, orgId, key, {
+      await insertRef(tx, ctx, orgId, runId, key, {
+        createdAsAlias: write.key !== null && !sameKey(key, write.key),
         entityType,
         entityId,
       });

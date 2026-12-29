@@ -17,11 +17,11 @@ Define a stage with `defineStage`. Declare its unique name, prerequisite names i
 
 Call `decide` once per kind and subject. Build a stable key with `subjectKey(sourceId, type, externalId)`. It percent-encodes each part before joining with a slash. Include every fact relevant to the decision in the subject. The fingerprint is SHA-256 over canonical JSON with sorted object keys, ordered arrays and Temporal values rendered as strings. A Temporal value and its string representation therefore compare equally.
 
-A saved value applies only if its fingerprint matches and its schema still parses. Otherwise a blocking item is pending and a nonblocking item uses its default. Proposals may contain personal information but must exclude sensitive data. Restrict decision values to IDs, enums, flags and approved labels. A changed subject leaves its old decision intact.
+A saved value applies only if its fingerprint matches and its schema still parses. Otherwise a blocking item is pending and a nonblocking item uses its default. Proposals may contain personal information but must exclude sensitive data. Restrict decision values to IDs, enums, flags and approved labels. A changed subject leaves its old decision intact. When saved choices conflict in a new preview, `decide` accepts `reopen: true` to require a correction or reset under the original fingerprint. Pending items use their valid fallback for the preview.
 
-Remapping preserves a review ID only while the kind, subject key and fingerprint match. When another admin changes the facts behind a proposal, submitting or resetting its old ID returns `CommandNotFound`. Review kinds may define `valueFor(defaultValue)` to validate choices against the current item. Identity partitions must include every member key exactly once. An invalid choice rejects the entire batch with `invalid_value` and its index.
+Remapping preserves a review ID only while the kind, subject key and fingerprint match. When another admin changes the facts behind a proposal, submitting or resetting its old ID returns `CommandNotFound`. Review kinds may define `valueFor(defaultValue)` to validate choices against the current item. Identity partitions must include every member key exactly once. Sets of zero-based member indices in `proposal.linked` identify bindings to one existing person. A choice splitting them reopens for review with a default that keeps them together. An invalid choice rejects the entire batch with `invalid_value` and its index.
 
-`runMapping` uses the system purpose `job.import.map` or `job.import.commit`. It replaces review items and counts atomically through `import.record_mapping`. The preview consists of those rows and counts. Keep the returned plan in trusted worker memory. Recompute after a decision or snapshot change. Its review revision binds it to the saved values and the review content, independently of row order.
+`runMapping` uses the system purpose `job.import.map` or `job.import.commit`. It replaces review items and counts atomically through `import.record_mapping`. The preview consists of those rows and counts. Each run keeps the org name and time zone from `import.start_run`. For older runs, the first successful mapping pins these settings under the run lock. Later org edits apply to subsequent runs. Keep the returned plan in trusted worker memory. Recompute after a decision or snapshot change. Its review revision binds it to the saved values and the review content, independently of row order.
 
 ## Commit and resume
 
@@ -69,9 +69,9 @@ Only allowlisted fields enter the snapshot. Sensitive profile extras and photos 
 
 ## Identity matching
 
-Register `identityStage(providers)` before person and fact mappings. Each provider validates its snapshot record and returns a strict `PersonCandidate` or null. Give it an exclusive group per account system or season board and a continuity group for rosters that repeat across seasons. Only external references to OrgPersons count as existing identities.
+Register `identityStage(providers)` before person and fact mappings. Each provider validates its snapshot record and returns a strict `PersonCandidate` or null. Give it an exclusive group per account system or season board and a continuity group for rosters that repeat across seasons. Only external references to OrgPersons that predate this run count as existing identities. The lookup marks bindings added in earlier batches of this run with `createdInThisRun`. That keeps the reviewed matches and primary keys stable on retry. Commit checks all references, including those new bindings.
 
-Read `prior<IdentityResult>('identity')` and resolve each key with `clusterOf(key)`. Omit a skipped cluster and all facts keyed to it. The primary key and display name come from an existing reference first, then precedence and stable key order. Emails are normalized and deduplicated, primary first. The pure `matchPeople` entry point takes saved decisions and an existing-ID map indexed by `identityKey(key)`. It also returns the review items.
+Read `prior<IdentityResult>('identity')` and resolve each key with `clusterOf(key)`. Omit a skipped cluster and all facts keyed to it. For the primary key and display name, prefer an original binding over an existing alias (`createdAsAlias`). Either wins over unbound candidates. Break ties by source precedence and stable key order. Retaining both an administrator's original key and aliases through a wipe preserves the primary key and its saved choices. Emails are normalized and deduplicated. The primary candidate comes first unless providers supply a higher `emailPrecedence` for a contact source. The pure `matchPeople` entry point takes saved decisions and an existing-ID map indexed by `identityKey(key)`. It also returns the review items.
 
 | Review kind | Default | When an administrator must answer |
 | --- | --- | --- |
@@ -85,9 +85,39 @@ Email normalization trims and lowercases Unicode compatibility forms and retains
 
 Reviews use stable sorted external keys. Pair fingerprints depend only on normalized names and sorted addresses. The preview contains display names, addresses and short source labels. Providers must exclude sensitive fields.
 
+## People, structure and taxonomy
+
+The [worker factory](../../apps/api/src/jobs/imports.ts) uses `peopleStages` and `peopleWriters` by default. An explicit mapping can replace both together. The [API registry](src/api.ts) shares the [identity](src/identity/model.ts) and [mapping](src/mapping/reviews.ts) review schemas with these stages. The worker remains responsible for enabling the disposable Monday connector.
+
+1. `identityStage(peopleProviders)` prepares the roster board order once for this pass. An existing reference wins, followed by a CG account (300), a roster item (200 plus season ordinal) and an audition item (100). Each Monday board is exclusive. Only roster boards share continuity.
+2. `people` creates one OrgPerson per accepted cluster. Its primary key and every alias become external references. Later mappings can read `prior<PeopleResult>('people')` for the accepted clusters, CG accounts, roster rows and boards. For an approved merge, `accounts` lists the primary CG account first when it is the cluster anchor, then other accounts in external-key order. The first supplies the profile, the first with a voice supplies the CG part, and all contribute labels and subgroups once per person. This stage prepares both season reviews and groups each person's roster rows by approved season in `bySeason`.
+3. `structure` provides `prior<StructureResult>('structure')` with the ensemble key, seasons, approved ranges by board ID and both voice-part maps. Derived entities use the first source in stable ID order. Renaming a season keeps its source label as the key.
+4. `taxonomy` uses those same ranges and accepted people. The import instant for history without a source date is the run's stored start, unchanged across mapping passes and retries.
+
+[ADR-024](../../docs/technical-design.md#adr-024-phase-0-import-first-evaluation-accepted-2026-10-11) requires a wipe before a new bulk import. The wipe clears previous assignments and memberships. ChoirGenius-only history in a new run starts at that run's import instant. A retry of the same run reuses the original instant and fact keys.
+
+| Source and default | Review kind | Administrator choices |
+| --- | --- | --- |
+| CG names, nickname, pronouns, first phone, address and complete birthday. Without CG, split the latest Monday name at its last space. | Identity reviews above | Match, separate or skip people. A skipped cluster contributes no profile or history. |
+| The most recent Monday roster email comes first, followed by older rosters, auditions and CG. Only the first normalized address reaches the OrgPerson. | Identity reviews above | Review the source addresses together. Additional addresses stay in the preview and cluster. |
+| One default ensemble with the org's name | `structure.ensemble` | Rename the ensemble. |
+| Seasons start on 1 September | `structure.season_start` | Set one recurring `MM-DD` for the profile. |
+| Each roster board and each otherwise uncovered CG event year supplies a season. For example, `2025-26` runs from 1 September 2025 through 31 August 2026. | `structure.season` | Rename or change inclusive dates. Submit adjacent edits together. Overlapping dates and duplicate names reject the batch. If new seasons conflict with saved edits, the affected choices reopen. |
+| Voice labels such as Soprano 1 and S1 share a leaf under Soprano. The latest board supplies order and lowercase colors. A missing color uses the parent's palette entry. | `structure.voice_part` | Set parent, name, abbreviation and color or choose no section. An unrecognized label blocks until answered. An edit on either alias controls a shared leaf. Incompatible edits reopen together. A section and a parent cannot share a name, including when a section names itself as its parent. Rename one or choose a different parent. When merged rows assign different sections in one season, split the identity or resolve the conflicting labels to at most one section. |
+| Monday supplies each season's section. Adjacent ranges in the same section merge. People with only a CG account receive their CG section from the import instant. | `structure.section_disagreement` | Keep Monday or use CG for the latest conflicting season. |
+| CG labels and subgroups become manual groups from the import instant. | `taxonomy.cg_label`, `taxonomy.cg_subgroup` | Rename or drop each group. |
+| Monday Chorus emails and Social emails become manual groups. Section Leader and Section Coordinator become positions. A checked flag applies once per person and season, even across merged rows. | `taxonomy.monday_flag` | Set the name and choose group, position or drop. |
+| CG roles are dropped. They confer no permissions. | None | See the number of dropped role records in `counts.dropped['choirgenius.role']`. |
+
+All three taxonomy review kinds share the same group names. Duplicate group names or duplicate position names reopen every affected choice, including saved answers. Rename or drop a conflicting item to proceed. A group and a position may share a name.
+
+Profiles must pass `ProfileFields`. For example, a postal address needs a street line and a two-letter country code. If a source value cannot be represented, mapping stops with a fixed error that excludes contact data.
+
+Only labels and flags, approved dates, names and enumerated choices enter these new saved decisions. Label and flag fingerprints depend on their names, voice parts on label and color, seasons on their derived dates. Membership changes leave those decisions intact. The mapping never uses audition notes. Each history key includes the fact kind, cluster primary key, target key and start instant. A retry with an identical range is a no-op. A correction replaces the fact in the same transaction, retaining its ID and external binding.
+
 ## Run lifecycle
 
-The HTTP app imports `@tactus/import/api` for connector configuration schemas, review kinds, task definitions and flags. Its default registration includes the ChoirGenius and Monday configuration schemas and identity review kinds. This entry point has no connector sessions, worker job handlers or system actors. Keep registration in sync with the worker when adding a stage or connector.
+The HTTP app imports `@tactus/import/api` for connector configuration schemas, review kinds, task definitions and flags. Its default registration includes the ChoirGenius and Monday configuration schemas and the identity, structure and taxonomy review kinds. Both registries enforce each kind's `valueFor` and `valueSet` rules. This entry point has no connector sessions, worker job handlers or system actors. Keep registration in sync with the worker when adding a stage or connector.
 
 Use `importSchemaRegistry({ connectors, stages, flags })` in the API command context. The [worker factory](../../apps/api/src/jobs/imports.ts) supplies both connectors to `createImportWorker` from `@tactus/import/jobs` along with a `tactus_app` pool, clock, logger, secret reader, object store, `createGuardedClient` and entity writers. Both processes use `importFlagsFromEnv` to read the comma-separated org UUIDs in `TACTUS_MONDAY_IMPORT_ORGS`. An empty or missing list disables Monday for every org.
 

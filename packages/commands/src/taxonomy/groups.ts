@@ -24,6 +24,7 @@ import { checkExpression } from '../audience/expression.ts';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { manageDirectory } from '../permissions/directory.ts';
+import { prepareCorrection } from '../import/history.ts';
 import { tenantOf } from '../people/profile.ts';
 import { rejectTakenName, requireOrgPerson } from '../structure/shared.ts';
 import {
@@ -241,6 +242,8 @@ export interface RecordGroupMembershipHistoryInput {
   orgPersonId: string;
   /** Such as `seasonRange()` of an imported season. */
   validDuring: InstantRange;
+  /** Already bound by import.commit_batch for a retry or C6 correction. */
+  existingId?: string | undefined;
 }
 
 /**
@@ -253,11 +256,25 @@ export async function recordGroupMembershipHistory(
   tx: CommandTx,
   ctx: HandlerContext,
   input: RecordGroupMembershipHistoryInput,
-): Promise<{ groupMembershipId: string }> {
+): Promise<{ groupMembershipId: string; unchanged?: true }> {
   const orgId = tenantOf(ctx);
   await findManualGroup(tx, orgId, input.groupId);
   await requireOrgPerson(tx, orgId, input.orgPersonId);
-  const groupMembershipId = uuidv7(ctx.clock);
+  if (
+    input.existingId !== undefined &&
+    (await prepareCorrection(
+      tx,
+      ctx,
+      groupMembership,
+      input.existingId,
+      input.validDuring,
+      eq(groupMembership.orgPersonId, input.orgPersonId),
+      eq(groupMembership.groupId, input.groupId),
+    )) === 'unchanged'
+  ) {
+    return { groupMembershipId: input.existingId, unchanged: true };
+  }
+  const groupMembershipId = input.existingId ?? uuidv7(ctx.clock);
   const validDuring = {
     from: truncateInstant(input.validDuring.from),
     to: input.validDuring.to && truncateInstant(input.validDuring.to),

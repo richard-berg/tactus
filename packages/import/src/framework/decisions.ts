@@ -143,17 +143,18 @@ export function createDecisionCollector(
           const match = matchDecision(
             kind,
             currentFingerprint,
-            stored.get(key),
+            opts.reopen ? undefined : stored.get(key),
           );
+          const blocking = opts.blocking || opts.reopen === true;
 
           const item = MappingReviewItem.safeParse({
             kind: kind.kind,
             subjectKey: opts.subjectKey,
             fingerprint: currentFingerprint,
-            blocking: opts.blocking,
+            blocking,
             status: match.matched
               ? 'decided'
-              : opts.blocking
+              : blocking
                 ? 'pending'
                 : 'defaulted',
             proposal: proposal.data,

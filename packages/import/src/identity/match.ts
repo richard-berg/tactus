@@ -85,8 +85,8 @@ function separated(a: Member, b: Member) {
 
 function join(a: Member, b: Member) {
   if (a.group === b.group || separated(a, b)) return;
-  // Replay the same union in a second forest that refuses collisions.
-  // Thus two already attached subgroups survive a later ambiguous bridge.
+  // Preserve distinct subgroups across ambiguous bridges. A retained
+  // person's own bindings must stay together even for exclusive sources.
   const collides = a.defaultPart.some(
     (m) =>
       m.person.exclusiveGroup !== undefined &&
@@ -94,7 +94,7 @@ function join(a: Member, b: Member) {
         (n) => n.person.exclusiveGroup === m.person.exclusiveGroup,
       ),
   );
-  if (!collides) {
+  if (!collides || (a.entity !== undefined && a.entity === b.entity)) {
     for (const member of b.defaultPart) {
       member.defaultPart = a.defaultPart;
       a.defaultPart.push(member);
@@ -277,9 +277,38 @@ function partitionGroup(group: Member[], review: Reviewer): Member[][] {
 
   const ordered = [...group].sort(compare);
   const parts = [...new Set(ordered.map((m) => m.defaultPart))];
+  const options = subject(ordered);
+  const bindings = Map.groupBy(
+    ordered
+      .map((member, index) => ({ member, index }))
+      .filter(({ member }) => member.entity !== undefined),
+    ({ member }) => member.entity,
+  );
+  const linked = [...bindings.values()].filter((group) => group.length > 1);
+  const saved = review.savedDecision?.(
+    partition,
+    options.subjectKey,
+    options.subject,
+  );
+  const positions = new Map<string, number>();
+  for (const [index, keys] of saved?.entries() ?? []) {
+    for (const key of keys) positions.set(identityKey(key), index);
+  }
+  // Two writes targeting the same protected person would overwrite one
+  // another. Reopen the choice and show which member indices must stay together.
+  const reopen = linked.some(
+    (group) =>
+      new Set(group.map(({ member }) => positions.get(member.id))).size > 1,
+  );
   const answer = review.decide(partition, {
-    ...subject(ordered),
-    proposal: { members: ordered.map(preview) },
+    ...options,
+    reopen,
+    proposal: {
+      members: ordered.map(preview),
+      ...(linked.length && {
+        linked: linked.map((group) => group.map(({ index }) => index)),
+      }),
+    },
     defaultValue: parts.map((part) =>
       part.sort(compare).map((m) => m.person.key),
     ),
@@ -288,15 +317,29 @@ function partitionGroup(group: Member[], review: Reviewer): Member[][] {
   return partitionMembers(group, (m) => m.person.key, answer);
 }
 
-function makeCluster(part: Member[], review: Reviewer): IdentityCluster {
+function makeCluster(
+  part: Member[],
+  review: Reviewer,
+  aliases: ReadonlySet<string>,
+): IdentityCluster {
   const ordered = part.sort(compare);
   const [first] = ordered;
   if (!first) throw new ImportError('unexpected_response');
-  const primary =
-    ordered.find((m) => m.entity !== undefined) ??
-    ordered.reduce((a, b) =>
-      a.person.precedence >= b.person.precedence ? a : b,
-    );
+  // An alias remains evidence of identity, but must not displace the
+  // original anchor used by saved choices and history keys on later runs.
+  const existing = ordered.filter((m) => m.entity !== undefined);
+  const anchors = existing.filter((m) => !aliases.has(m.id));
+  const candidates = anchors.length
+    ? anchors
+    : existing.length
+      ? existing
+      : ordered;
+  const primary = candidates.reduce((a, b) =>
+    a.person.precedence >= b.person.precedence ? a : b,
+  );
+  const contacts = [primary, ...ordered.filter((m) => m !== primary)].sort(
+    (a, b) => (b.person.emailPrecedence ?? 0) - (a.person.emailPrecedence ?? 0),
+  );
   const keys = ordered.map((m) => m.person.key);
   const skipped =
     ordered.length === 1 &&
@@ -312,9 +355,7 @@ function makeCluster(part: Member[], review: Reviewer): IdentityCluster {
     primaryKey: primary.person.key,
     keys,
     displayName: primary.person.displayName,
-    emails: [
-      ...new Set([...primary.emails, ...ordered.flatMap((m) => m.emails)]),
-    ],
+    emails: [...new Set(contacts.flatMap((m) => m.emails))],
     ...(primary.entity === undefined
       ? {}
       : { existingEntityId: primary.entity }),
@@ -326,6 +367,7 @@ export function resolvePeople(
   candidates: PersonCandidate[],
   existing: Map<string, string>,
   review: Reviewer,
+  aliases: ReadonlySet<string> = new Set(),
 ): IdentityResult {
   const members = candidates
     .map((person) => new Member(person, existing.get(identityKey(person.key))))
@@ -336,7 +378,7 @@ export function resolvePeople(
   const byKey = new Map<string, IdentityCluster>();
   for (const group of groupMembers(members, review)) {
     for (const part of partitionGroup(group, review)) {
-      const cluster = makeCluster(part, review);
+      const cluster = makeCluster(part, review, aliases);
       clusters.push(cluster);
       for (const member of part) byKey.set(member.id, cluster);
     }

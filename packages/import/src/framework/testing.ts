@@ -262,3 +262,7 @@ function stage(job: boolean) {
     },
   });
 }
+
+export { peopleFixture } from '../mapping/testing.ts';
+export { fakeCg } from '../connectors/choirgenius/fixtures/fake-cg.ts';
+export { renderChoirGeniusSchedule } from '../connectors/choirgenius/fixtures/render.ts';

@@ -126,6 +126,30 @@
           },
           {
             "$ref": "#/components/schemas/ImportDecisionValue.identity.unmatched"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.structure.season_start"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.structure.season"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.structure.ensemble"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.structure.voice_part"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.structure.section_disagreement"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.taxonomy.cg_label"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.taxonomy.cg_subgroup"
+          },
+          {
+            "$ref": "#/components/schemas/ImportDecisionValue.taxonomy.monday_flag"
           }
         ],
         "discriminator": {
@@ -135,7 +159,15 @@
             "identity.shared_email": "#/components/schemas/ImportDecisionValue.identity.shared_email",
             "identity.link": "#/components/schemas/ImportDecisionValue.identity.link",
             "identity.partition": "#/components/schemas/ImportDecisionValue.identity.partition",
-            "identity.unmatched": "#/components/schemas/ImportDecisionValue.identity.unmatched"
+            "identity.unmatched": "#/components/schemas/ImportDecisionValue.identity.unmatched",
+            "structure.season_start": "#/components/schemas/ImportDecisionValue.structure.season_start",
+            "structure.season": "#/components/schemas/ImportDecisionValue.structure.season",
+            "structure.ensemble": "#/components/schemas/ImportDecisionValue.structure.ensemble",
+            "structure.voice_part": "#/components/schemas/ImportDecisionValue.structure.voice_part",
+            "structure.section_disagreement": "#/components/schemas/ImportDecisionValue.structure.section_disagreement",
+            "taxonomy.cg_label": "#/components/schemas/ImportDecisionValue.taxonomy.cg_label",
+            "taxonomy.cg_subgroup": "#/components/schemas/ImportDecisionValue.taxonomy.cg_subgroup",
+            "taxonomy.monday_flag": "#/components/schemas/ImportDecisionValue.taxonomy.monday_flag"
           }
         }
       },
@@ -230,6 +262,295 @@
           "value": {
             "type": "string",
             "enum": ["create", "skip"]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.structure.season_start": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.season_start"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "monthDay": {
+                "type": "string",
+                "pattern": "^\\d\\d-\\d\\d$/u"
+              }
+            },
+            "required": ["monthDay"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.structure.season": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.season"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "startsOn": {
+                "type": "string",
+                "format": "date"
+              },
+              "endsOn": {
+                "type": "string",
+                "format": "date"
+              }
+            },
+            "required": ["name", "startsOn", "endsOn"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.structure.ensemble": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.ensemble"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.structure.voice_part": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.voice_part"]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["section"]
+                  },
+                  "parent": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "abbreviation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  }
+                },
+                "required": ["action", "name", "abbreviation", "color"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["none"]
+                  }
+                },
+                "required": ["action"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.structure.section_disagreement": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.section_disagreement"]
+          },
+          "value": {
+            "type": "string",
+            "enum": ["monday", "choirgenius"]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.taxonomy.cg_label": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["taxonomy.cg_label"]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["group"]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "required": ["action", "name"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["drop"]
+                  }
+                },
+                "required": ["action"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.taxonomy.cg_subgroup": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["taxonomy.cg_subgroup"]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["group"]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "required": ["action", "name"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["drop"]
+                  }
+                },
+                "required": ["action"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportDecisionValue.taxonomy.monday_flag": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["taxonomy.monday_flag"]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["group"]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "required": ["action", "name"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["position"]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "required": ["action", "name"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["drop"]
+                  }
+                },
+                "required": ["action"],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "required": ["kind", "value"],
@@ -3326,6 +3647,13 @@
                   "required": ["pending", "decided", "defaulted"],
                   "additionalProperties": false
                 }
+              },
+              "dropped": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
             },
             "required": ["entities", "reviews"],
@@ -3359,7 +3687,15 @@
               "identity.shared_email",
               "identity.link",
               "identity.partition",
-              "identity.unmatched"
+              "identity.unmatched",
+              "structure.season_start",
+              "structure.season",
+              "structure.ensemble",
+              "structure.voice_part",
+              "structure.section_disagreement",
+              "taxonomy.cg_label",
+              "taxonomy.cg_subgroup",
+              "taxonomy.monday_flag"
             ]
           },
           "blocking": {
@@ -3409,6 +3745,30 @@
           },
           {
             "$ref": "#/components/schemas/ImportReviewProposal.identity.unmatched"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.structure.season_start"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.structure.season"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.structure.ensemble"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.structure.voice_part"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.structure.section_disagreement"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.taxonomy.cg_label"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.taxonomy.cg_subgroup"
+          },
+          {
+            "$ref": "#/components/schemas/ImportReviewProposal.taxonomy.monday_flag"
           }
         ],
         "discriminator": {
@@ -3418,7 +3778,15 @@
             "identity.shared_email": "#/components/schemas/ImportReviewProposal.identity.shared_email",
             "identity.link": "#/components/schemas/ImportReviewProposal.identity.link",
             "identity.partition": "#/components/schemas/ImportReviewProposal.identity.partition",
-            "identity.unmatched": "#/components/schemas/ImportReviewProposal.identity.unmatched"
+            "identity.unmatched": "#/components/schemas/ImportReviewProposal.identity.unmatched",
+            "structure.season_start": "#/components/schemas/ImportReviewProposal.structure.season_start",
+            "structure.season": "#/components/schemas/ImportReviewProposal.structure.season",
+            "structure.ensemble": "#/components/schemas/ImportReviewProposal.structure.ensemble",
+            "structure.voice_part": "#/components/schemas/ImportReviewProposal.structure.voice_part",
+            "structure.section_disagreement": "#/components/schemas/ImportReviewProposal.structure.section_disagreement",
+            "taxonomy.cg_label": "#/components/schemas/ImportReviewProposal.taxonomy.cg_label",
+            "taxonomy.cg_subgroup": "#/components/schemas/ImportReviewProposal.taxonomy.cg_subgroup",
+            "taxonomy.monday_flag": "#/components/schemas/ImportReviewProposal.taxonomy.monday_flag"
           }
         }
       },
@@ -3644,6 +4012,17 @@
                   "required": ["displayName", "emails", "context"],
                   "additionalProperties": false
                 }
+              },
+              "linked": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "minItems": 2
+                }
               }
             },
             "required": ["members"],
@@ -3679,6 +4058,355 @@
               }
             },
             "required": ["displayName", "emails", "context"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.structure.season_start": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.season_start"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "monthDay": {
+                "type": "string",
+                "pattern": "^\\d\\d-\\d\\d$/u"
+              }
+            },
+            "required": ["monthDay"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.structure.season": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.season"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "startsOn": {
+                "type": "string",
+                "format": "date"
+              },
+              "endsOn": {
+                "type": "string",
+                "format": "date"
+              }
+            },
+            "required": ["name", "startsOn", "endsOn"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.structure.ensemble": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.ensemble"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.structure.voice_part": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.voice_part"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "color": {
+                "type": ["string", "null"],
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "conflictingEdit": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["section"]
+                  },
+                  "parent": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "abbreviation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20
+                  },
+                  "color": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  }
+                },
+                "required": ["action", "name", "abbreviation", "color"],
+                "additionalProperties": false
+              },
+              "conflictingParent": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "conflictingParts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["label", "color"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.structure.section_disagreement": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["structure.section_disagreement"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string"
+              },
+              "monday": {
+                "type": "string"
+              },
+              "choirgenius": {
+                "type": "string"
+              },
+              "season": {
+                "type": "string"
+              }
+            },
+            "required": ["displayName", "monday", "choirgenius", "season"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.taxonomy.cg_label": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["taxonomy.cg_label"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "conflictingTarget": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["group"]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "required": ["action", "name"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["position"]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "required": ["action", "name"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.taxonomy.cg_subgroup": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["taxonomy.cg_subgroup"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "conflictingTarget": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["group"]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "required": ["action", "name"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["position"]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "required": ["action", "name"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewProposal.taxonomy.monday_flag": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["taxonomy.monday_flag"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "flag": {
+                "type": "string",
+                "enum": [
+                  "chorusEmails",
+                  "socialEmails",
+                  "sectionLeader",
+                  "sectionCoordinator"
+                ]
+              },
+              "conflictingTarget": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["group"]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "required": ["action", "name"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": ["position"]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "required": ["action", "name"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": ["flag"],
             "additionalProperties": false
           }
         },
@@ -8424,7 +9152,15 @@
                 "identity.shared_email",
                 "identity.link",
                 "identity.partition",
-                "identity.unmatched"
+                "identity.unmatched",
+                "structure.season_start",
+                "structure.season",
+                "structure.ensemble",
+                "structure.voice_part",
+                "structure.section_disagreement",
+                "taxonomy.cg_label",
+                "taxonomy.cg_subgroup",
+                "taxonomy.monday_flag"
               ]
             },
             "required": false,

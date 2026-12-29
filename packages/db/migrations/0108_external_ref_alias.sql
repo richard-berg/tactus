@@ -1,0 +1,1 @@
+ALTER TABLE "external_ref" ADD COLUMN "created_as_alias" boolean DEFAULT false NOT NULL;

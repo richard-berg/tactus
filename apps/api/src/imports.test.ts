@@ -14,13 +14,16 @@ import {
 } from '@tactus/import/api';
 import { createImportWorker } from '@tactus/import/jobs';
 import {
+  fakeCg,
   fakeJobConnector,
   fakeJobStage,
   fakeWriter,
+  renderChoirGeniusSchedule,
 } from '@tactus/import/testing';
 import { createMemoryObjectStore } from '@tactus/object-store/testing';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { createMemorySecrets } from '@tactus/secrets/testing';
+import { generateOrg } from '@tactus/synthetic';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
@@ -40,6 +43,7 @@ import { afterEach, expect, expectTypeOf, test, vi } from 'vitest';
 import { importSourceBody, REQUEST_BUILDERS } from './cross-tenant/requests.ts';
 import { setup, setupWithDb, VALID_ID } from './fixtures/app.ts';
 import { ADMIN, MEMBER, orgRequest, seedOrgLogins } from './fixtures/org.ts';
+import { createWorkerImports } from './jobs/imports.ts';
 import {
   AS_OF_HEADER,
   openApiDocument,
@@ -140,12 +144,14 @@ async function fixture(
     return (text ? JSON.parse(text) : null) as T;
   }
 
-  async function createSource() {
+  async function createSource(
+    config: z.input<typeof ChoirGeniusConfig> = importSourceBody.config,
+  ) {
     await send('profile', 'PUT', profile);
     const { id } = await send<{ id: string }>(
       'sources',
       'POST',
-      importSourceBody,
+      { ...importSourceBody, config },
       201,
     );
     return id;
@@ -195,6 +201,10 @@ test('production and fixture contracts expose only their registered review kinds
         mapping: {
           'identity.unmatched':
             '#/components/schemas/' + key + '.identity.unmatched',
+          'structure.season':
+            '#/components/schemas/' + key + '.structure.season',
+          'taxonomy.monday_flag':
+            '#/components/schemas/' + key + '.taxonomy.monday_flag',
         },
       },
     });
@@ -274,6 +284,113 @@ dbTest(
   },
 );
 
+function queueDrainer(
+  freshDb: FreshDb,
+  { db, pool, clock, logger }: Awaited<ReturnType<typeof fixture>>,
+  handlers: ReturnType<typeof createImportWorker>,
+) {
+  const workerPool = freshDb.workerPool();
+  const runner = createJobRunner({
+    pool,
+    clock,
+    log: logger,
+    taskHandlers: handlers,
+    cronHandlers: [],
+  });
+  return async () => {
+    for (let step = 0; step < 8; step++) {
+      await db.query(
+        "update graphile_worker._private_jobs set run_at=now()-interval '1 second'",
+      );
+      await runOnce({
+        ...runner.options,
+        pgPool: workerPool,
+        noHandleSignals: true,
+      });
+      if (
+        !(
+          await db.query(
+            "select 1 from graphile_worker.jobs where task_identifier like 'import.%'",
+          )
+        ).rows.length
+      )
+        return;
+    }
+    throw new Error('Import queue did not drain');
+  };
+}
+
+dbTest(
+  'the default API and worker share review kinds and validate season edits together',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const schedule = renderChoirGeniusSchedule(
+      generateOrg({ seed: 'cg-only', shape: 'tiny' }),
+    );
+    const cg = fakeCg({ ...credentials, schedule });
+    const handlers = createWorkerImports(
+      {
+        pool: f.pool,
+        clock: f.clock,
+        logger: f.logger,
+        objects: createMemoryObjectStore(),
+        secrets: f.secrets.reader,
+        http: () => cg.ctx.http,
+      },
+      importFlagsFromEnv({}),
+    );
+    const drain = queueDrainer(freshDb, f, handlers);
+    const sourceId = await f.createSource(cg.ctx.config);
+    await f.save(sourceId);
+    const run = 'runs/' + (await f.start()).id;
+    await drain();
+    const preview = await f.send<components['schemas']['ImportRun']>(run);
+    expect(preview.status).toBe('awaiting_review');
+    expect(preview.counts.dropped?.['choirgenius.role']).toBeGreaterThan(0);
+    const kind = 'structure.season';
+    const seasons = run + '/review-items?kind=' + kind;
+    const page = await f.send<{ items: components['schemas']['ReviewItem'][] }>(
+      seasons,
+    );
+    const [first, second] = page.items;
+    if (first?.defaultValue.kind !== kind || second?.defaultValue.kind !== kind)
+      throw new Error('Missing synthetic seasons');
+    const earlier = first.defaultValue.value;
+    const later = second.defaultValue.value;
+    const change = {
+      reviewItemId: first.id,
+      value: { kind, value: { ...earlier, name: later.name } },
+    };
+    const decisions = run + '/decisions';
+    expect(
+      await f.send(decisions, 'POST', { decisions: [change] }, 422),
+    ).toMatchObject({ code: 'invalid_value', details: { index: 0 } });
+    expect(await f.send(seasons)).toEqual(page);
+    // Neither rename is valid in isolation. The swap is valid as a batch.
+    await f.send(
+      decisions,
+      'POST',
+      {
+        decisions: [
+          change,
+          {
+            reviewItemId: second.id,
+            value: { kind, value: { ...later, name: earlier.name } },
+          },
+        ],
+      },
+      202,
+    );
+    await drain();
+    expect(await f.send(seasons + '&status=decided')).toMatchObject({
+      items: [
+        { decidedValue: change.value },
+        { decidedValue: { kind, value: { name: earlier.name } } },
+      ],
+    });
+  },
+);
+
 dbTest(
   'the HTTP wizard checks, maps, reviews, remaps, resets and commits via the real job queue',
   async ({ freshDb }) => {
@@ -302,35 +419,7 @@ dbTest(
         fetch: () => Promise.reject(new Error('Unexpected network call')),
       }),
     });
-    const workerPool = freshDb.workerPool();
-    const runner = createJobRunner({
-      pool,
-      clock,
-      log: logger,
-      taskHandlers: handlers,
-      cronHandlers: [],
-    });
-    const drain = async () => {
-      for (let step = 0; step < 8; step++) {
-        await db.query(
-          "update graphile_worker._private_jobs set run_at=now()-interval '1 second'",
-        );
-        await runOnce({
-          ...runner.options,
-          pgPool: workerPool,
-          noHandleSignals: true,
-        });
-        if (
-          !(
-            await db.query(
-              "select 1 from graphile_worker.jobs where task_identifier like 'import.%'",
-            )
-          ).rows.length
-        )
-          return;
-      }
-      throw new Error('Import queue did not drain');
-    };
+    const drain = queueDrainer(freshDb, f, handlers);
     await send('profile', 'GET', undefined, 404);
     const sourceId = await f.createSource();
     expect(await send('profile')).toMatchObject(profile);

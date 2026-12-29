@@ -44,6 +44,63 @@ async function review(
   return { run, subjects, target };
 }
 
+/** Check cross-item rules under the run lock, after applying the whole batch.
+ * Errors roll back the batch. A decision from an earlier preview only counts
+ * if it was still valid on this run and has the same subject fingerprint. */
+async function validateSets(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  { orgId, profileId, id }: typeof schema.importRun.$inferSelect,
+  subjects: readonly { kind: string; subjectKey: string }[],
+) {
+  const sets = imports(ctx).valueSets;
+  for (const kind of new Set(subjects.map((s) => s.kind))) {
+    const values = sets?.get(kind);
+    if (!values) continue;
+    const rows = await tx
+      .select({
+        key: item.subjectKey,
+        fallback: item.defaultValue,
+        value: decision.value,
+        saved: decision.id,
+      })
+      .from(item)
+      .leftJoin(
+        decision,
+        and(
+          eq(decision.orgId, orgId),
+          eq(decision.profileId, profileId),
+          eq(decision.kind, item.kind),
+          eq(decision.subjectKey, item.subjectKey),
+          eq(decision.fingerprint, item.fingerprint),
+          eq(item.status, 'decided'),
+        ),
+      )
+      .where(
+        and(eq(item.orgId, orgId), eq(item.runId, id), eq(item.kind, kind)),
+      );
+    const parsed = values.safeParse(
+      rows.map((row) => (row.saved ? row.value : row.fallback)),
+    );
+    if (!parsed.success) {
+      const invalid = new Set(
+        parsed.error.issues.map(({ path }) =>
+          typeof path[0] === 'number' ? rows[path[0]]?.key : undefined,
+        ),
+      );
+      const index = subjects.findLastIndex(
+        (s) => s.kind === kind && invalid.has(s.subjectKey),
+      );
+      throw new CommandRejected('invalid_value', {
+        status: 422,
+        problemDetails: {
+          index: index < 0 ? subjects.findIndex((s) => s.kind === kind) : index,
+        },
+      });
+    }
+  }
+}
+
 async function remap(
   tx: CommandTx,
   ctx: HandlerContext,
@@ -96,6 +153,7 @@ export const recordImportDecisionsCommand = defineCommand({
         });
     }
     await tx.update(item).set({ status: 'decided' }).where(target);
+    await validateSets(tx, ctx, run, subjects);
     await remap(tx, ctx, run, decisions.length);
   },
 });
@@ -123,6 +181,7 @@ export const resetImportDecisionsCommand = defineCommand({
           ),
         ),
       );
+    await validateSets(tx, ctx, run, subjects);
     await remap(tx, ctx, run, subjects.length);
   },
 });

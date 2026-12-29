@@ -33,6 +33,7 @@ import {
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { runOnce } from 'graphile-worker';
 import { expect, test, vi } from 'vitest';
+import { defaultImportRegistration, importSchemaRegistry } from './api.ts';
 import {
   fakeClassification,
   fakeJobConnector,
@@ -45,6 +46,7 @@ import {
   defineStage,
   identityStage,
   importFlagsFromEnv,
+  peopleStages,
   type MapStage,
 } from './index.ts';
 import { candidate } from './identity/testing.ts';
@@ -288,8 +290,23 @@ dbTest(
     expect(await f.row('import_run')).toMatchObject({
       status: 'queued',
       started_by: PERSON_LINKED,
+      org_name: 'Synthetic Org A',
+      time_zone: 'America/New_York',
     });
+    const queued = await f.query(
+      'select payload from graphile_worker._private_jobs',
+    );
     await f.drain();
+    expectNoCanaries(
+      [
+        queued,
+        await f.query(
+          "select payload from domain_event where type like 'import.%'",
+        ),
+        f.logs.text(),
+      ],
+      ['Synthetic Org A', 'America/New_York'],
+    );
     expect(await f.row('import_source')).toMatchObject({
       connection_status: 'ok',
     });
@@ -1460,6 +1477,21 @@ dbTest(
     expect(f.objects.keys().some((k) => k.startsWith(prefix))).toBe(false);
   },
 );
+
+test('the API and people worker share every review schema, task and cross-item rule', () => {
+  const registration = defaultImportRegistration();
+  const api = importSchemaRegistry(registration);
+  const worker = createImportRegistry({
+    stages: peopleStages,
+    flags: registration.flags,
+  });
+  expect(registration.stages.flatMap((stage) => stage.kinds)).toEqual(
+    peopleStages.flatMap((stage) => stage.kinds),
+  );
+  expect(api.tasks).toEqual(worker.tasks);
+  expect(api.decisions).toEqual(worker.decisions);
+  expect(api.valueSets).toEqual(worker.valueSets);
+});
 
 test('import jobs depend on the reader alone', async () => {
   const jobs = new URL('./jobs/', import.meta.url);
