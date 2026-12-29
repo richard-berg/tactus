@@ -74,7 +74,11 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 **Built (2026-12-28, #142).** Each global `rate_limit_bucket` stores a unique personal key made from the policy name and a keyed hash of the subject. The ID, token balance and wall-clock update time are directory data. Changes appear in the global audit log with the anonymous actor and request ID.
 
+**Built (2026-12-29, #141).** Each global `auth_passkey` belongs to a person and stores a unique credential ID, public key, signature counter, device metadata and creation time (directory). Its optional name is personal. The plugin also uses `auth_verification` for single-use WebAuthn challenges.
+
 `auth_account` records provider links. Both provider and account identifiers are personal. `auth_session` holds a sensitive token and expiry for one person. `auth_verification` holds a personal identifier, a sensitive code hash with its attempt count and an expiry. On first verification, remove only that person's links and previous sessions, then verify and issue the new session atomically.
+
+**Built (2026-12-29, #142).** Sign-in code identifiers use a keyed pseudonym of the normalized login. In the audit of the first verification flag change, the login and contact email fields use separate pseudonyms specific to the event. Other profile data and earlier history stay intact (ADR-022).
 
 | Entity | Scope | Key fields | Notes |
 |---|---|---|---|
@@ -151,7 +155,7 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 | Entity | Key fields | Time-ranged? |
 |---|---|---|
-| **Production** | ensemble, season, name, **state**, invitation-mode override, section minimums (for go/no-go; deferred to Phase 1, interview 2026-11-01), custom fields | No (state history comes from the audit log and domain events) |
+| **Production** | ensemble, season, name, **state**, `cancelled_at`, invitation-mode override, section minimums (for go/no-go; deferred to Phase 1, interview 2026-11-01), custom fields | No (state history comes from the audit log and domain events) |
 | **EventType** | name, color, `tracks_attendance`, default weight, default invitation mode, calendar feed | No |
 | **Event** | production (nullable = standalone), event type, title, `starts_at` / `ends_at` (UTC), time zone (IANA), `all_day`, call time, `location` (free text until the Venue entity ships with production ops, ADR-027; interview, 2026-11-01), **status** (`scheduled` / `tentative` / `cancelled`), `public`, weight override, invitation-mode override, calendar-feed override, series (nullable), overridden fields (when it belongs to a series), `schedule_changed_at` | No |
 | **EventSeries** | template fields (title, type, venue, wall-clock start/end/call time, time zone, production), rule (weekly on weekdays every N weeks / monthly by nth weekday / monthly by date), bound (production window, season, or end date), added dates, skipped dates | No |
@@ -196,6 +200,8 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 - **Precedence.** `effectiveWeight()` is the event's `weight_override` or else the type's `default_weight` (`numeric(5,2)`, read as an exact decimal string); `effectiveInvitationMode()` (TS and SQL) is event > production > event type.
 - **Deferred to Phase 1:** section minimums, calendar feeds and their overrides, series, overridden fields, and blackout dates.
 
+**Built (2026-12-29, #185).** Cancelling a production sets `production.cancelled_at` (`directory`) to the transition instant. Reopening clears it. Attendance scores keep events that started strictly before the current cancellation, including events already in progress. Events starting at or after cancellation are excluded even once their scheduled dates pass. The current production state applies under time travel, as for event status.
+
 **Built (2026-11, #33):** the roster tables are `roster_state_def`, `roster_entry`, `roster_event_override`, and `production_section_override`, all forced-RLS tenant tables with the audit recipe and every column `directory`; see "Rosters" in [`packages/db/README.md`](../packages/db/README.md#rosters) and [`packages/commands/README.md`](../packages/commands/README.md#rosters).
 - **States.** Org-named, unique per org, each with a fixed category (`candidate`, `on_roster`, `off_roster`). **A state's category can't change once any RosterEntry uses it** (`roster_state_in_use`), because that would silently rewrite history; its name, color, and order can.
 - **RosterEntry** is a time-ranged fact keyed by `(org_person, production)` (`roster_entry_no_overlap`, invariant 3). `roster.set_state` replaces it at an instant (a splice, C6) and emits `roster_entry.state_changed` with the state before and after; `recordRosterHistory()` inserts a given range for imports.
@@ -211,7 +217,7 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 | Entity | Key fields | Uniqueness |
 |---|---|---|
-| **Rsvp** | org_person, event, value (`yes` / `no` / `maybe` / `partial` / `virtual`), note (`personal`), **`source`** (`self` / `admin` / `import` / `automation`, the same vocabulary as domain-event sources; interview, 2026-11-01), `recorded_at` | one per `(org_person, event)` |
+| **Rsvp** | org_person, event, value (`yes` / `no` / `maybe` / `partial` / `virtual`), note (`personal`), **`source`** (`self` / `admin` / `import` / `automation`, the same vocabulary as domain-event sources; interview, 2026-11-01), `recorded_at`, `answer_changed_at`, `answer_imported` | one per `(org_person, event)` |
 | **AttendanceValueDef** | name, color, **category** (`present` / `partial` / `absent` / `excused`), **credit** (numeric; NULL means excluded from the count), `flag_in_debrief` | |
 | **Attendance** | org_person, event, value, source (`admin` / `kiosk` / `qr` / `leave` / `import`), note (`sensitive`, an admin's private note; interview, 2026-11-01), `recorded_at` | one per `(org_person, event)` |
 | **Leave** | org_person, date range, reason (`sensitive`), status (`requested` / `approved` / `denied` / `withdrawn`), approver | |
@@ -225,7 +231,8 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 - **Weighted attendance** = Σ(credit × event weight) over counted values.
 - **Absence points** per event = (1 − credit) × event weight, rounded per the org's absence-rounding setting. Values with NULL credit score nothing. Escalation thresholds and at-risk counts use absence points.
 - **Unmarked (interview, 2026-11-01):** a person expected at a past event (effectively on its roster, §3) with no mark counts as absent, flagged `unmarked`. `AttendanceScore` (§5) and the reports use the same rule.
-- **Marked vs. AWOL.** The 2026-11-01 interview described the cutoff as "before the event started." The [attendance policy](#escalation) counts an absence as **marked** if the person has a visible `no` RSVP recorded at or before the event's start (`recorded_at <= starts_at`). An imported `no` counts regardless of when it was recorded. Otherwise the absence is **AWOL**.
+- **Marked vs. AWOL.** The 2026-11-01 interview described the cutoff as "before the event started." The [attendance policy](#escalation) counts an absence as **marked** if the person has a visible RSVP whose value became `no` at or before the event's start. An imported `no` counts regardless of when it was recorded. Otherwise the absence is **AWOL**.
+  - **Built (2026-12-29, #185).** Only a change of answer resets its scoring time and import status (`answer_changed_at`, `answer_imported`, both `directory`). Saving the same answer or editing the note preserves both. The latest write's `recorded_at` and `source` still determine write precedence and time-travel visibility.
 - **Projected absences (interview, 2026-11-01):** a `partial` RSVP projects a credit of 0.5.
 - **How these are computed (2026-12, #62):** what's AWOL, unmarked, and projected, and every total, is defined once, by the attendance policy evaluator; see the "Built (2026-12, #62)" note under [Escalation](#escalation).
 - **`recorded_at`** is when the RSVP or mark was recorded. It defaults to now; imports set a best guess (ADR-024). `timeTravelFilter()` hides rows recorded after the pretend instant except imported RSVPs. Imported attendance becomes visible at the event's end.
@@ -243,7 +250,7 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 - **The guard trigger** `attendance_guard` (`tactus_attendance_guard()`, `SECURITY INVOKER`) enforces invariants 5, 19, and the database half of 6 for every writer: it locks the event and its type `FOR SHARE` and raises `P0001` with a literal message for a type that doesn't track attendance, a cancelled event, or an update that turns a real mark into a leave mark. The commands check first and reject with `event_not_attendance_tracked` or `event_cancelled`.
 - **Last writer wins** (invariant 34): the latest `recorded_at` wins, and a tie goes to the later arrival. A real mark always replaces a leave mark and a leave mark never replaces a real one, whatever the times. `recordedAt` from a client is clamped to no later than now. A losing write changes no row, so it's kept as an `rsvp.write_superseded` or `attendance.write_superseded` domain event (ADR-030). An exact repeat does nothing. `importRsvp()` never replaces a non-import RSVP.
 - **Exact arithmetic:** credits are `numeric(4,3)` in `[0, 1]` and weights `numeric(5,2)`, read as strings. `absencePoints()` and `weightedCredit()` in `@tactus/domain` compute in scaled integers, and `absencePointsSql()` and `weightedCreditSql()` in `numeric`; a property test keeps them equal.
-- **What scores count:** `countedAttendance()` covers marks only, on non-cancelled events whose type tracks attendance, with the effective weight; marks on events that later stop qualifying are kept and ignored. Unmarked absences are #62's.
+- **Which marks count?** `countedAttendance()` uses the effective weight for marks on events that pass `countsForAttendance()`. It ignores marks on events that later stop qualifying. The attendance policy handles unmarked absences.
 - The attendance note is the column `attendance_note`, so log redaction by key doesn't also catch the RSVP `note`.
 
 **Built (2026-11, #117):** the `leave` table, a forced-RLS tenant table with the audit recipe; see "Leave" in [`packages/db/README.md`](../packages/db/README.md#leave) and [`packages/commands/README.md`](../packages/commands/README.md#leave).
@@ -329,6 +336,8 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 ### Audience-expression grammar (v1)
 
+**Built (2026-12-29, #140).** Event and production-start reminders pass the occurrence's production to the audience resolver. The production references `subject` and `subjectPrevious` and season reference `subject` resolve to IDs before compilation. A recurring rule, group or report schedule using these references fails validation with `subjectRefOutsideRule`.
+
 ```
 Expr     := And(Expr[]) | Or(Expr[]) | Not(Expr) | Operand
 TimeRef  := Now | AsOf(date) | During(range) | AtFact      // AtFact = time of the enclosing fact
@@ -394,10 +403,10 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - **RSVP production targets:** E contains the production's non-cancelled events whose effective event/production/type invitation mode is not `calendar_only`. With `upcoming`, require `starts_at > evalAt`, strictly. `rsvp(all)` requires nonempty E and a matching answer on every event; `rsvp(any)` requires one. `notResponded(all)` requires nonempty E and no visible answer on any event; `notResponded(any)` requires at least one unanswered event. An empty E or null production matches no one in all four cases.
 - **Attendance:** match visible marks by category or value definition. Leave-sourced marks count normally; leave reasons are never read.
 - **Audition stage:** match any of a person's auditions in the category, optionally in a resolved season. An omitted season ignores seasons; an explicit null relative result matches no one. Notes are never read.
-- **Pipeline presets:** the five test-only definitions in `packages/audience/src/fixtures/pipeline.ts` prove that undecided, returner, joining-auditionee, uncommitted-auditionee, and departure audiences parse, validate, and evaluate. #65 owns their domain constants and installation.
+- **Pipeline presets.** The audience tests parse, validate and evaluate the five shared definitions in `packages/domain/src/reports/pipeline.ts`. The pipeline commands install them as saved audiences (§10).
 
 **History operands (2026-12, #119):**
-- **`AttendanceScore` events**, at its evaluation instant: non-cancelled events of productions whose type tracks attendance (§4; standalone events don't count yet), that started at or before that instant, and either belong to the production of a production scope or start in a range scope's `[from, to)`. An empty scope has none.
+- **`AttendanceScore`** counts events of productions that pass `countsForAttendance()`, including the production cancellation cutoff (§4). An event must have started by the evaluation instant and either belong to the selected production or start in the selected range `[from, to)`. An empty scope counts no events. Standalone events remain excluded.
 - **Counted marks** are the policy engine's (§9, #62), so the two agree: a visible mark scores its own credit and points, whether or not the person was expected. A person expected (effectively `on_roster` at the event's start) at a past event with no visible mark has an unmarked absence: credit 0. An in-progress event without a mark scores nothing yet.
 - **Measures**, with `w` the event's effective weight and `w′ = w` when `weighted`, else 1: `credit` is Σ credit × w′ over facts with a credit; `absencePoints` is Σ (1 − credit) × w, floored per fact under the org's `floor` rounding, and NULL credit scores 0; `rate` is Σ credit × w′ ÷ Σ w′ over facts with a credit. With no facts, `credit` and `absencePoints` are 0 and there is no rate, so no rate comparison matches (and `not` of one does).
 - **`Performed`** counts each production `p` where (1) `p` isn't cancelled; (2) `p` has an anchor (§3: its last non-cancelled event by `(starts_at, id)`); (3) the anchor's `starts_at` is in `within` (`[from, to)`) and at or before the evaluation instant; (4) the person's effective roster category at the anchor event (override, else entry at its start) is `on_roster`; and (5) `where`, if any, holds at that fact. A person who never performed counts 0.
@@ -516,11 +525,11 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 
 **Built (2026-12, #62):** the tables are `escalation_ladder` (`ensemble_id`, `name`, `scope`, `window_days`, `at_risk_threshold` (NULL means no at-risk list), `at_risk_counts_projected`) and `escalation_step` (`ladder_id`, `position`, `threshold`, `name`, `guidance`), all `directory`. There is **one ladder per ensemble**. `attendance_policy.configure` creates or replaces it, and `evaluateAttendancePolicy()` in `@tactus/commands` is the one definition of every number, as of the clock's instant:
 1. A person is **expected** at an event if their effective roster category at its start is `on_roster`. Candidates never are.
-2. **Counted events** are non-cancelled events of productions in the ladder's ensemble whose type tracks attendance. Standalone events aren't counted until invitations exist.
+2. **Counted events** are non-cancelled events of productions in the ladder's ensemble whose type tracks attendance. For a cancelled production they must have started before cancellation. Standalone events aren't counted until invitations exist.
 3. An event is **past** once it has ended, **in progress** from its start to its end, and otherwise **future**.
 4. **Points so far** come from past and in-progress events. A visible mark scores its own points, expected or not. An expected person with no visible mark at a past event scores as credit 0, flagged `unmarked`. An in-progress event without a mark scores nothing yet.
 5. **Projected points** come from future events. A visible mark (such as a leave mark) wins. Otherwise a visible RSVP `no` projects credit 0, `partial` projects 0.5, and anything else nothing.
-6. An absence (a mark in the `absent` category, or an unmarked one) is **marked** if the person has a visible `no` RSVP recorded at or before the event's start or an imported `no` RSVP. Otherwise it is **AWOL**. The [regression test](../packages/commands/src/attendance/policy.test.ts#L451-L471) checks that a member's `no` recorded exactly at the start yields `marked` and one recorded a microsecond later yields `awol`.
+6. An absence (a mark in the `absent` category, or an unmarked one) is **marked** if the person has a visible `no` RSVP whose answer was set at or before the event's start or came from an import. Otherwise it is **AWOL**. The [regression test](../packages/commands/src/attendance/policy.test.ts) checks that a member's `no` recorded exactly at the start yields `marked` and one recorded a microsecond later yields `awol`.
 7. Each absence carries the **running total** of points through its event, in `(starts_at, id)` order.
 8. The **step reached** is the highest whose threshold is at most the points (exact decimals).
 9. **At risk:** the ladder (or the caller's override) has a threshold, the person is expected at an event in scope, and their points so far, plus projected ones if it says so, reach it.
@@ -528,6 +537,10 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 11. With **no ladder**, the scope is the production, with no steps and no at-risk threshold.
 
 ## 10. Import, evaluation, and reports (ADR-024)
+
+**Built (2026-12-29, #65).** Each `pipeline_section` orders one manual or expression group in the next-production pipeline and marks it for action or information. The optional preset key identifies one of five ordinary saved audiences covering undecided singers, returners, joining and uncommitted auditionees, and departures. Membership is evaluated live at the requested instant. Deleting the group removes its section.
+
+**Built (2026-12-29, #139).** Each ReportSchedule names a registered kind, its parameters, a set of ISO weekdays and a local time in the org zone, one to ten audience or position recipients, an optional Reply-To position, and an active flag. Kind code decides whether to send. One `report_run` per scheduled instant records the result, recipient count, access exclusions and any fixed failure code. Changes invalidate pending plans. Deletion removes runs while retained notifications keep their origin ID.
 
 | Entity | Key fields |
 |---|---|
@@ -541,6 +554,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | **CapturedMail** | `org_id`, `id`, `origin` (report / reminder / list / notification), `origin_id`, `reason` (not_allowlisted / replay), `as_of` (replays only), `intended_recipients`, `from_header`, `reply_to`, `subject`, `text_body`, `html_body`, `headers`, `idempotency_key`, `captured_at` |
 | **MailAllowlistEntry** | `org_id`, `id`, normalized `address`, optional `note`, `created_at`. **Interview (2026-11-01):** a tenant table managed by org admins, at most 50 per org (revisit before public signup). It replaces the allowlist on Org. |
 | **PipelineSection** | a saved audience shown in the next-production pipeline view, and its order (interview, 2026-11-01) |
+
+**Pre-rehearsal dashboard (#64).** The `pre_rehearsal` ReportSchedule kind uses the next or in-progress attendance-tracking production event of an allowed type. It sends on the event’s local start date. Among expected singers, an excused mark takes precedence over intent. Yes, Partial and Virtual are confirmed. Other columns count Maybe, Absent and Not marked. Event attendance readers, including group-scoped section leaders, see all sections without notes or leave reasons.
 
 What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category. Report emails carry no member email addresses; names link to the app (interview, 2026-11-01).
 
@@ -557,6 +572,14 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
   - **Interview (2026-11-01).** Permission checks and role-assignment activity always use the wall clock (§5). A replay of a scheduled run is a command that takes its instant in the body, so it's never sent under time travel.
 
 ## 11. Notifications (ADR-026)
+
+**Built (2026-12-29, #140).** The [reminder presets](../packages/notify/README.md#reminder-presets) install editable rules and templates. `unanswered_rsvp_nag` lists each singer's unanswered upcoming events, optionally filtered by type. A recipient with no qualifying event is counted in `reminder_run.suppressed_empty`. The `welcome_new` and `welcome_returner` rules target members joining the subject production after sitting out its predecessor. Acceptance in the subject season distinguishes new members from returners.
+
+**Built (2026-12-29, #69).** `reminder_rule` stores a weekly local cadence or a minute offset from an event or the first non-cancelled event of a production. Rules can filter by event type or select an ensemble (defaulting to the org's default). Cancelled subjects never fire. `reminder_run` records one outcome per rule and event ID, production ID or recurring local date. Moving a subject cannot repeat its run. `reminder_skip` tracks missed relative occurrences by subject key and fire time, separately from completed runs. Each person gets at most one notification per run. Approved leave covering the local fire day or the subject event suppresses it. The cap defaults to one per person per rule per 24 hours. Urgency is normal or low, and the category excludes account security. See the [invariant 22 tests](../packages/mail/src/reminders.test.ts).
+
+**Built (2026-12-29, #68).** `notification` records a source as `origin` (report or reminder), `origin_id` (schedule or rule) and `run_id`. The unique key `(org_id, run_id, recipient_org_person_id)` enforces one inbox item per person per run. The rendered `email` is stored at commit and is null when there is no address. `notification_delivery` records the result per channel. Inbox state (`read_at`, `done_at`, `archived_at`) and `opened_at` await #88.
+
+**Built (2026-12-29, #67).** The org-scoped `message_template` stores a unique name, kind, subject, Markdown body, catalog version and update instant. The version 1 catalogs cover `event_relative`, `production_start_relative` and `recurring`. [Catalog tests](../packages/notify/src/templates/catalogs/catalogs.test.ts) enforce invariant 21 on every field, including list items.
 
 | Entity | Scope | Key fields |
 |---|---|---|
@@ -662,7 +685,9 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 9. Audience compilation emits only parameterized SQL. #38 covers exact SQL snapshots and literal invariance in `packages/audience/src/compile.test.ts`.
    - 2026-12-27 (#39) added `packages/audience/src/compiler-fuzz.test.ts` for statement shape, parameter binding and parser robustness. In the same directory, `equivalence.test.ts` compares results with an independent in-memory evaluator for two synthetic organizations and checks hostile literals, tenant isolation, complements and error redaction.
 10. `sensitive` values never appear in logs, Sentry events, emails, or push payloads (enforced with a redaction test over fixtures).
+    - [Template previews and author test sends](../apps/api/src/message-templates.test.ts) check the rendered response, captured mail, delivered MIME and logs with sensitive OrgPerson canaries.
     - The harness (2026-10-23, #23) is `canary()`, `expectNoCanaries()`, and `captureLogs()` from `@tactus/observability/testing`. [`packages/observability/src/invariant-10.test.ts`](../packages/observability/src/invariant-10.test.ts) plants a canary in every `sensitive` column of the synthetic fixture schema and of the production schema, logs it in every row and error shape, including real Drizzle and Postgres errors, and checks that no canary reaches the output.
+    - [Notification email](../packages/mail/src/invariant-10.test.ts) (#68) checks every merge catalog through the stored inbox, evaluation capture, recording provider, delivery rows and logs.
     - Each sink adds its own scenario to that test: logs (#23, done), Sentry (#50, done), mail (#66, #68), and push (#88). See [the package README](../packages/observability/README.md#adding-a-sink-to-the-invariant-10-test).
     - `AppError` (2026-11, #104) is covered by [`packages/observability/src/invariant-10-app-error.test.ts`](../packages/observability/src/invariant-10-app-error.test.ts): canaries in `details` and in `cause`, including real Drizzle and pg errors, never reach the logs. The mail transports' scenario (2026-11, #66) is [`packages/mail/src/invariant-10.test.ts`](../packages/mail/src/invariant-10.test.ts): what a message carries reaches no log line or error, whatever the server replies. An `AppError` thrown from an API route logs only its `errorName` ([`apps/api/src/app-error.test.ts`](../apps/api/src/app-error.test.ts)).
     - Hosted deployments (#123) extend this check to request, database and provider logs. Before #83 use synthetic canaries to verify that credentials, SQL parameters and failed row values stay out of diagnostics, including during emergency access and a restore drill. Record coverage gaps and resolve them with the operator. See [runtime checks](../infra/README.md#before-rollout-and-real-imports).
@@ -682,8 +707,9 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
 19. Attendance can't be recorded for a cancelled event. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
 20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.
-21. No message template can reference a `sensitive` field.
+21. No message template can reference a `sensitive` field. [Catalog sources](../packages/notify/src/templates/catalogs/catalogs.test.ts), [projection and rendering](../packages/notify/src/templates/engine.test.ts), [save-time validation](../packages/commands/src/notify/message-template.test.ts), [API errors](../apps/api/src/message-templates.test.ts).
 22. A reminder rule never messages a person on approved leave on the day it fires, never lists an event their leave marked, and never messages the same person twice in one run (wording updated in the interview, 2026-11-01).
+    - The [notification schema](../packages/test-db/src/notifications.test.ts) and [commit tests](../packages/mail/src/notifications.test.ts) cover duplicate recipients and repeated runs (#68). The [reminder tests](../packages/mail/src/reminders.test.ts) cover leave, overlapping audiences, concurrent ticks and rescheduling (#69). They also cover individual unanswered event lists and subject-relative welcomes (#140).
 23. Push is never delivered during a person's quiet hours unless the notification is urgent.
 24. An EngagementService's event belongs to the engagement's production.
 25. An UploadLink accepts exactly one upload, before it expires, for its one engagement and purpose.

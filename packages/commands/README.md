@@ -176,7 +176,7 @@ The people-and-orgs commands (#30) are in [`src/people/`](src/people). Each comm
 - **Custom values.** For each key in a create or update, including a null removal, consult the tenant's OrgPerson field definition. Sensitive fields additionally require `admin:write` and `people:read_sensitive` (currently only org admins, with operator bypass). Untouched values do not affect authorization. Personal profile reads still require `admin:read` pending per-field visibility.
 - **No change, no write.** The update commands read the row first and, if nothing differs, write nothing and emit nothing, so invariant 41 holds without `allowNoEvent`. They return `{ changed }`.
 - **Payloads** carry IDs and field names only, never profile values.
-- **Go-live gates (R8, #58).** [`src/people/go-live-gates.ts`](src/people/go-live-gates.ts) lists `GO_LIVE_GATES`, the three #88 features that must ship before any org goes live; the registered `org.go_live` refuses while any is unmet. #88 flips each entry in the commit that ships it. Review the evidence for each satisfied gate before merge. `goLive(tx, ctx, input, { gates })` is the operation: only #41's `packages/synthetic` seeding may call it with an empty gate list, and a structure test enforces that.
+- **Go-live gates (R8, #58).** [`src/people/go-live-gates.ts`](src/people/go-live-gates.ts) lists `GO_LIVE_GATES`, the three #88 features that must ship before any org goes live; the registered `org.go_live` refuses while any is unmet. #88 removes each missing feature from `liveMailReadiness()` in the commit that ships it. Review the evidence for each satisfied gate before merge. `goLive(tx, ctx, input, { gates })` is the operation: only #41's `packages/synthetic` seeding may call it with an empty gate list, and a structure test enforces that.
 - **Status guard (#58).** `requireEvaluation(tx)` in [`src/people/lifecycle.ts`](src/people/lifecycle.ts) locks the org row `FOR SHARE` and throws `CommandRejected('org_not_in_evaluation', 409)` for a live org; the wipe (#128, #52) and #126 use it. Taking the lock assigns a transaction ID, so a command that calls it without writing needs `allowNoEvent: true`.
 
 ### Linking, sync, and account deletion (#115)
@@ -336,6 +336,7 @@ The RSVP and attendance commands (#34) are in [`src/attendance/`](src/attendance
 | `attendance.record`           | `recordAttendance()`         | `{ orgPersonId, eventId, attendanceValueDefId, source, attendanceNote?, recordedAt? }` (`admin`, `kiosk`, `qr`) | A type that doesn't track attendance is `event_not_attendance_tracked`; a cancelled event is `event_cancelled` (the guard trigger is the backstop). Last writer wins. Returns `{ outcome }`.                                    | `attendance.recorded` (`from`, `to` as `{ attendanceValueDefId, category }`), or `attendance.write_superseded` |
 
 - **Last writer wins** (`resolveWrite()`, invariant 34): `recordedAt` defaults to the command's instant and is clamped to it. An exact repeat (same value, note, source, and time) is `unchanged` and does nothing. Otherwise the row is locked: a later or equal `recordedAt` applies; an earlier one is `superseded`, changes no row, and emits `*.write_superseded` with its value and time. A real mark always replaces a leave mark, and a leave mark never replaces a real one. A first write inserts with `ON CONFLICT DO NOTHING` and, if it lost a race, resolves against the row that won.
+- **Scoring (#185).** When an RSVP value stays the same, the answer's original time and import status still determine whether a visible `no` counts as prior notice. The latest save still controls time-travel visibility and write order.
 - **Operations with no command:** `importRsvp(tx, ctx, { orgPersonId, eventId, value, note? })` writes `source = 'import'` at the command's instant, skips the cancelled-event and org-setting checks, and never replaces a non-import RSVP (that write is superseded). `importAttendance(tx, ctx, { orgPersonId, eventId, attendanceValueDefId, attendanceNote? })` writes `source = 'import'` at the event's end (ADR-024). `writeLeaveMark(tx, ctx, { orgPersonId, eventId, attendanceValueDefId, leaveId })` writes `source = 'leave'` with `leave_id = leaveId` (#117), and is a no-op over a real mark. It locks the person's leave before writing. If withdrawal or denial wins the lock, the write is superseded. An approved leave can replace another leave's mark. Every other write sets `leave_id` to NULL, so a real mark replacing a leave mark clears it.
 - **Payloads** never carry `note` or `attendance_note`.
 
@@ -347,7 +348,7 @@ The RSVP and attendance commands (#34) are in [`src/attendance/`](src/attendance
 
 It requires a platform operator or org-wide `admin:write` and lists no `system` purpose. #132 calls the operation inside the import commit.
 
-`evaluateAttendancePolicy(tx, { clock, timeTravel, orgId }, { anchorEventId, override? })` is read-only: run it inside `withReadTransaction()`. It returns a `PolicyEvaluation` (`@tactus/domain`) for the anchor event's scope, as of `ctx.clock.now()`: each person's points so far, projected points, absences (AWOL or marked, with running totals), step reached, and at-risk status. The rules are in [domain model §9](../../docs/domain-model.md#escalation). A cancelled, standalone, or non-tracking anchor is `event_not_counted`. It never reads a note or a leave reason.
+`evaluateAttendancePolicy(tx, { clock, timeTravel, orgId }, { anchorEventId, override? })` is read-only: run it inside `withReadTransaction()`. It returns a `PolicyEvaluation` (`@tactus/domain`) for the anchor event's scope, as of `ctx.clock.now()`: each person's points so far, projected points, absences (AWOL or marked, with running totals), step reached, and at-risk status. The evaluator never reads a note or a leave reason. The rules are in [domain model §9](../../docs/domain-model.md#escalation). A cancelled, standalone, or non-tracking anchor is `event_not_counted`. For a cancelled production, only events that started before cancellation count. `production.transition` records the cutoff and clears it on reopening.
 
 ## Leave
 
@@ -394,9 +395,69 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 
 - **Sensitive notes.** `auditionNotes` is redacted by key in logs. No event payload has a notes field, rejection messages are fixed, and a unique violation (whose Drizzle error quotes the insert's parameters) becomes a plain `audition_exists`. The notes reach `audit_log`'s `old_row`/`new_row` by design (#27). [`src/auditions/auditions.test.ts`](src/auditions/auditions.test.ts) checks each path with canaries.
 
+## Notifications
+
+With org-wide `comms:write`, `reminder_preset.install` creates a template and a
+rule in one transaction. It emits their usual creation events followed by
+`reminder_preset.installed` with the preset key and both IDs. A collision on
+either name rejects the whole install with `name_taken`.
+
+The `reminder_rule.create`, `.update` and `.delete` commands require org-wide `comms:write`.
+Templates still in use cannot be deleted, even if a rule is inactive. Only
+`job.notify.org_tick` can run `reminder_rule.run`, `.record_failure` and `.skip`.
+See [reminder rules](../notify/README.md#reminder-rules).
+
+`report_schedule.create`, `.update` and `.delete` require admin write access. Pass the registry in `runCommand` options for validation. The `notify.tick` cron alone may run `notify.fan_out_ticks`. Its per-org jobs may run `report_schedule.run`, `.record_failure` and `.skip`. Skips advance the missed-occurrence watermark once per outage. See [report schedules](../notify/README.md#report-schedules).
+
+`message_template.create`, `message_template.update` and `message_template.delete`
+require org-wide `comms:write`. Create and update compile the full source against
+the current catalog and reject `invalid_template` with issue locations or
+`name_taken` on collisions. Updates preserve kind. The events carry only the
+template ID and, on creation, kind.
+
+Create and update also return the template in the writing transaction.
+`message_template.test_send` requires the same permission. The API injects
+`templateTestMail` into `runCommand` separately from the preview request.
+The command resolves the session actor's own org address, sends through
+`OrgMailer` and emits `message_template.test_sent` with just the outcome
+and template ID (null for drafts). The previewed member supplies merge
+fields only.
+
+Before rendering, the command takes a transaction-scoped advisory lock
+for the org and author. A separate query then sees the last sender's
+committed event. Ten `message_template.test_sent` events newer than one
+hour ago block another send or capture. The command returns the seconds
+until a slot opens without sending mail or emitting an event. The API
+also charges a token for each attempt.
+
+A source calls `commitPlannedEmails()` in its authorized command to write
+`notifications.committed` and enqueue `notify.deliver_email`. Only the system
+purpose `job.notify.deliver_email` can execute `notification_delivery.send`
+and `notification_delivery.fail`. Both lock the queued row and emit
+`notification_delivery.finished` once on a state change. The worker injects
+the gated sender, report access check and Graphile attempt count separately
+from the job payload. The access check uses the worker's wall clock after the
+delivery locks are held. The command's clock stays frozen for all writes.
+See [notification delivery](../notify/README.md#plan-and-commit).
+
 ## Extension points
 
 [`src/internal.ts`](src/internal.ts) holds the pre-connect checks, the authorization override, the `CommandTx` operations, and the post-handler hooks (run per org that got events; #40's refresh trigger). #114 registers the `system` opt-in ([`src/system-purposes.ts`](src/system-purposes.ts)) and `enqueue()` ([`src/jobs.ts`](src/jobs.ts)) there, and `run.ts` loads both. The package root doesn't export it, and a structure test fails if anything outside `packages/commands/src/` imports it.
+
+### Pipeline sections (#65)
+
+`pipeline.install_presets` requires `admin:write`. Pass an optional `keys`
+array to select among the [five presets](../notify/README.md#next-production-pipeline-65).
+Missing keys append in preset order through `createGroup`, including expression
+validation and refresh. A name collision rejects the whole batch with
+`name_taken` and the key. Exceeding 20 sections rejects with `too_many_sections`.
+A real install emits `pipeline.presets_installed` with the new keys and group IDs.
+
+`pipeline.set_sections` requires the same grant. Pass zero to 20 ordered
+`{groupId, emphasis}` entries. Duplicate IDs give `duplicate_group`, missing
+or foreign IDs give 404. Kept groups retain their preset keys. Removing a
+section leaves the group intact. A change emits `pipeline.sections_changed`
+with the new ordered group IDs. Both commands skip unchanged configurations.
 
 ## Import administration
 

@@ -11,7 +11,7 @@ const verifyBody = requestBody.extend({
   code: z.string().regex(/^[0-9]{6}$/),
 });
 
-const rateLimited = {
+export const rateLimited = {
   description: 'Too many requests',
   content: problemResponses['4XX'].content,
   headers: {
@@ -33,7 +33,7 @@ const rateLimited = {
   },
 } as const;
 
-const sessionResponse = {
+export const sessionResponse = {
   description: 'The signed-in person and session.',
   content: { 'application/json': { schema: SessionInfoSchema } },
 };

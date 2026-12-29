@@ -24,6 +24,7 @@ import { encodeInstant, type InstantRange } from '../temporal.ts';
 import {
   absencePointsSql,
   countedAttendance,
+  countsForAttendance,
   recordedAsOf,
   timeTravelFilter,
 } from './attendance.ts';
@@ -42,9 +43,14 @@ export function policyPhaseSql(startsAt: SQL, endsAt: SQL, at: At): SQL {
     when ${startsAt} <= ${instant} then 'in_progress' else 'future' end)`;
 }
 
-/** Decision 2: a production's event counts unless cancelled, or its type doesn't track attendance. */
-const countedEvent = (status: SQL, tracksAttendance: SQL): SQL =>
-  sql`${status} <> 'cancelled' and ${tracksAttendance}`;
+const countedEvent = countsForAttendance(
+  { status: sql`ps_event.status`, startsAt: sql`ps_event.starts_at` },
+  { tracksAttendance: sql`ps_type.tracks_attendance` },
+  {
+    state: sql`ps_production.state`,
+    cancelledAt: sql`ps_production.cancelled_at`,
+  },
+);
 
 /**
  * A parenthesized subquery of `(event_id, production_id, starts_at, ends_at, weight)`: the counted
@@ -82,7 +88,7 @@ export function attendanceScoreEvents(opts: {
       on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
     where ps_event.org_id = ${opts.orgId} and ps_production.org_id = ${opts.orgId}
       and ps_type.org_id = ${opts.orgId}
-      and ${countedEvent(sql`ps_event.status`, sql`ps_type.tracks_attendance`)}
+      and ${countedEvent}
       and ps_event.starts_at <= ${instantOf(opts.at)} and ${within})`;
 }
 
@@ -131,7 +137,7 @@ export function policyScopeEvents(opts: {
     join ${eventType} ps_type
       on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
     where ps_anchor.org_id = public.tactus_org_id() and ps_anchor.id = ${anchor}
-      and ${countedEvent(sql`ps_event.status`, sql`ps_type.tracks_attendance`)} and ${within})`;
+      and ${countedEvent} and ${within})`;
 }
 
 /**
@@ -144,7 +150,7 @@ export function policyScopeEvents(opts: {
  *
  * Reports pass the request's `timeTravel` (null for live reads). Explicit as-of queries such as
  * audience scores omit it to filter at `at`. Imported RSVPs are always visible. `rsvp_prior`
- * (decision 6) is true for a visible `no` that was recorded by the event's start, or imported.
+ * (decision 6) is true for a visible `no` whose value was set by the event's start, or imported.
  * `at` may be a column expression (join this `LATERAL` then). `orgPersonId` keeps one person's rows,
  * and `orgId` filters every table by tenant explicitly.
  */
@@ -186,7 +192,8 @@ export function policyFacts(opts: {
       pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
       pf_rsvp.value as rsvp_value,
       coalesce(pf_rsvp.value = 'no'
-        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        and (coalesce(pf_rsvp.answer_imported, pf_rsvp.source = 'import')
+          or coalesce(pf_rsvp.answer_changed_at, pf_rsvp.recorded_at) <= pf_event.starts_at), false)
         as rsvp_prior,
       pf_rsvp.source as rsvp_source
     from ${opts.scopeEvents} pf_event

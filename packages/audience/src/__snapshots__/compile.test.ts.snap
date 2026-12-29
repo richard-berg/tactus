@@ -16,7 +16,8 @@ exports[`compiler SQL security contract > attendanceScore-absencePoints-producti
       pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
       pf_rsvp.value as rsvp_value,
       coalesce(pf_rsvp.value = 'no'
-        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        and (coalesce(pf_rsvp.answer_imported, pf_rsvp.source = 'import')
+          or coalesce(pf_rsvp.answer_changed_at, pf_rsvp.recorded_at) <= pf_event.starts_at), false)
         as rsvp_prior,
       pf_rsvp.source as rsvp_source
     from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
@@ -28,7 +29,9 @@ exports[`compiler SQL security contract > attendanceScore-absencePoints-producti
       on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
     where ps_event.org_id = $5::uuid and ps_production.org_id = $6::uuid
       and ps_type.org_id = $7::uuid
-      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and (ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+    and (ps_production.state is distinct from 'cancelled'
+      or (ps_production.cancelled_at is not null and ps_event.starts_at < ps_production.cancelled_at)))
       and ps_event.starts_at <= $8::timestamptz and ps_event.production_id = $9::uuid) pf_event
     join lateral (
       select coalesce(pf_expected.org_person_id, pf_mark.org_person_id) as org_person_id,
@@ -81,19 +84,23 @@ exports[`compiler SQL security contract > attendanceScore-absencePoints-producti
     join "event" e on e.org_id = a.org_id and e.id = a.event_id
     join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
     join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
-    where e.status <> 'cancelled' and t.tracks_attendance
-      and a.org_id = $17::uuid and e.org_id = $18::uuid
-        and t.org_id = $19::uuid and d.org_id = $20::uuid
+    left join "production" ca_prod on ca_prod.org_id = e.org_id and ca_prod.id = e.production_id
+      and ca_prod.org_id = $17::uuid
+    where (e.status <> 'cancelled' and t.tracks_attendance
+    and (ca_prod.state is distinct from 'cancelled'
+      or (ca_prod.cancelled_at is not null and e.starts_at < ca_prod.cancelled_at)))
+      and a.org_id = $18::uuid and e.org_id = $19::uuid
+        and t.org_id = $20::uuid and d.org_id = $21::uuid
       
       and a.org_person_id = "op"."id") pf_counted
-          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $21::timestamptz)) pf_mark
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $22::timestamptz)) pf_mark
         on pf_mark.org_person_id = pf_expected.org_person_id
     ) pf_row on true
     left join "rsvp" pf_rsvp
-      on pf_rsvp.org_id = $22::uuid and pf_rsvp.event_id = pf_event.event_id
-      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $23::timestamptz or pf_rsvp.source = 'import')) pf_fact
+      on pf_rsvp.org_id = $23::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $24::timestamptz or pf_rsvp.source = 'import')) pf_fact
     where pf_fact.mark_value_def_id is not null
-      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $24::numeric, false)) order by "op"."id""
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $25::numeric, false)) order by "op"."id""
 `;
 
 exports[`compiler SQL security contract > attendanceScore-absencePoints-range: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-absencePoints-range 1`] = `
@@ -112,7 +119,8 @@ exports[`compiler SQL security contract > attendanceScore-absencePoints-range: e
       pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
       pf_rsvp.value as rsvp_value,
       coalesce(pf_rsvp.value = 'no'
-        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        and (coalesce(pf_rsvp.answer_imported, pf_rsvp.source = 'import')
+          or coalesce(pf_rsvp.answer_changed_at, pf_rsvp.recorded_at) <= pf_event.starts_at), false)
         as rsvp_prior,
       pf_rsvp.source as rsvp_source
     from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
@@ -124,7 +132,9 @@ exports[`compiler SQL security contract > attendanceScore-absencePoints-range: e
       on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
     where ps_event.org_id = $5::uuid and ps_production.org_id = $6::uuid
       and ps_type.org_id = $7::uuid
-      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and (ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+    and (ps_production.state is distinct from 'cancelled'
+      or (ps_production.cancelled_at is not null and ps_event.starts_at < ps_production.cancelled_at)))
       and ps_event.starts_at <= $8::timestamptz and $9::timestamptz is not null and ps_event.starts_at >= $10::timestamptz
       and ($11::timestamptz is null or ps_event.starts_at < $12::timestamptz)) pf_event
     join lateral (
@@ -178,19 +188,23 @@ exports[`compiler SQL security contract > attendanceScore-absencePoints-range: e
     join "event" e on e.org_id = a.org_id and e.id = a.event_id
     join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
     join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
-    where e.status <> 'cancelled' and t.tracks_attendance
-      and a.org_id = $20::uuid and e.org_id = $21::uuid
-        and t.org_id = $22::uuid and d.org_id = $23::uuid
+    left join "production" ca_prod on ca_prod.org_id = e.org_id and ca_prod.id = e.production_id
+      and ca_prod.org_id = $20::uuid
+    where (e.status <> 'cancelled' and t.tracks_attendance
+    and (ca_prod.state is distinct from 'cancelled'
+      or (ca_prod.cancelled_at is not null and e.starts_at < ca_prod.cancelled_at)))
+      and a.org_id = $21::uuid and e.org_id = $22::uuid
+        and t.org_id = $23::uuid and d.org_id = $24::uuid
       
       and a.org_person_id = "op"."id") pf_counted
-          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $24::timestamptz)) pf_mark
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $25::timestamptz)) pf_mark
         on pf_mark.org_person_id = pf_expected.org_person_id
     ) pf_row on true
     left join "rsvp" pf_rsvp
-      on pf_rsvp.org_id = $25::uuid and pf_rsvp.event_id = pf_event.event_id
-      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $26::timestamptz or pf_rsvp.source = 'import')) pf_fact
+      on pf_rsvp.org_id = $26::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $27::timestamptz or pf_rsvp.source = 'import')) pf_fact
     where pf_fact.mark_value_def_id is not null
-      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $27::numeric, false)) order by "op"."id""
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $28::numeric, false)) order by "op"."id""
 `;
 
 exports[`compiler SQL security contract > attendanceScore-credit-production: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-credit-production 1`] = `
@@ -209,7 +223,8 @@ exports[`compiler SQL security contract > attendanceScore-credit-production: exa
       pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
       pf_rsvp.value as rsvp_value,
       coalesce(pf_rsvp.value = 'no'
-        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        and (coalesce(pf_rsvp.answer_imported, pf_rsvp.source = 'import')
+          or coalesce(pf_rsvp.answer_changed_at, pf_rsvp.recorded_at) <= pf_event.starts_at), false)
         as rsvp_prior,
       pf_rsvp.source as rsvp_source
     from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
@@ -221,7 +236,9 @@ exports[`compiler SQL security contract > attendanceScore-credit-production: exa
       on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
     where ps_event.org_id = $6::uuid and ps_production.org_id = $7::uuid
       and ps_type.org_id = $8::uuid
-      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and (ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+    and (ps_production.state is distinct from 'cancelled'
+      or (ps_production.cancelled_at is not null and ps_event.starts_at < ps_production.cancelled_at)))
       and ps_event.starts_at <= $9::timestamptz and ps_event.production_id = $10::uuid) pf_event
     join lateral (
       select coalesce(pf_expected.org_person_id, pf_mark.org_person_id) as org_person_id,
@@ -274,19 +291,23 @@ exports[`compiler SQL security contract > attendanceScore-credit-production: exa
     join "event" e on e.org_id = a.org_id and e.id = a.event_id
     join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
     join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
-    where e.status <> 'cancelled' and t.tracks_attendance
-      and a.org_id = $18::uuid and e.org_id = $19::uuid
-        and t.org_id = $20::uuid and d.org_id = $21::uuid
+    left join "production" ca_prod on ca_prod.org_id = e.org_id and ca_prod.id = e.production_id
+      and ca_prod.org_id = $18::uuid
+    where (e.status <> 'cancelled' and t.tracks_attendance
+    and (ca_prod.state is distinct from 'cancelled'
+      or (ca_prod.cancelled_at is not null and e.starts_at < ca_prod.cancelled_at)))
+      and a.org_id = $19::uuid and e.org_id = $20::uuid
+        and t.org_id = $21::uuid and d.org_id = $22::uuid
       
       and a.org_person_id = "op"."id") pf_counted
-          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $22::timestamptz)) pf_mark
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $23::timestamptz)) pf_mark
         on pf_mark.org_person_id = pf_expected.org_person_id
     ) pf_row on true
     left join "rsvp" pf_rsvp
-      on pf_rsvp.org_id = $23::uuid and pf_rsvp.event_id = pf_event.event_id
-      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $24::timestamptz or pf_rsvp.source = 'import')) pf_fact
+      on pf_rsvp.org_id = $24::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $25::timestamptz or pf_rsvp.source = 'import')) pf_fact
     where pf_fact.mark_value_def_id is not null
-      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $25::numeric, false)) order by "op"."id""
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $26::numeric, false)) order by "op"."id""
 `;
 
 exports[`compiler SQL security contract > attendanceScore-credit-range: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-credit-range 1`] = `
@@ -305,7 +326,8 @@ exports[`compiler SQL security contract > attendanceScore-credit-range: exact SQ
       pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
       pf_rsvp.value as rsvp_value,
       coalesce(pf_rsvp.value = 'no'
-        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        and (coalesce(pf_rsvp.answer_imported, pf_rsvp.source = 'import')
+          or coalesce(pf_rsvp.answer_changed_at, pf_rsvp.recorded_at) <= pf_event.starts_at), false)
         as rsvp_prior,
       pf_rsvp.source as rsvp_source
     from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
@@ -317,7 +339,9 @@ exports[`compiler SQL security contract > attendanceScore-credit-range: exact SQ
       on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
     where ps_event.org_id = $6::uuid and ps_production.org_id = $7::uuid
       and ps_type.org_id = $8::uuid
-      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and (ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+    and (ps_production.state is distinct from 'cancelled'
+      or (ps_production.cancelled_at is not null and ps_event.starts_at < ps_production.cancelled_at)))
       and ps_event.starts_at <= $9::timestamptz and $10::timestamptz is not null and ps_event.starts_at >= $11::timestamptz
       and ($12::timestamptz is null or ps_event.starts_at < $13::timestamptz)) pf_event
     join lateral (
@@ -371,19 +395,23 @@ exports[`compiler SQL security contract > attendanceScore-credit-range: exact SQ
     join "event" e on e.org_id = a.org_id and e.id = a.event_id
     join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
     join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
-    where e.status <> 'cancelled' and t.tracks_attendance
-      and a.org_id = $21::uuid and e.org_id = $22::uuid
-        and t.org_id = $23::uuid and d.org_id = $24::uuid
+    left join "production" ca_prod on ca_prod.org_id = e.org_id and ca_prod.id = e.production_id
+      and ca_prod.org_id = $21::uuid
+    where (e.status <> 'cancelled' and t.tracks_attendance
+    and (ca_prod.state is distinct from 'cancelled'
+      or (ca_prod.cancelled_at is not null and e.starts_at < ca_prod.cancelled_at)))
+      and a.org_id = $22::uuid and e.org_id = $23::uuid
+        and t.org_id = $24::uuid and d.org_id = $25::uuid
       
       and a.org_person_id = "op"."id") pf_counted
-          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $25::timestamptz)) pf_mark
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $26::timestamptz)) pf_mark
         on pf_mark.org_person_id = pf_expected.org_person_id
     ) pf_row on true
     left join "rsvp" pf_rsvp
-      on pf_rsvp.org_id = $26::uuid and pf_rsvp.event_id = pf_event.event_id
-      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $27::timestamptz or pf_rsvp.source = 'import')) pf_fact
+      on pf_rsvp.org_id = $27::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $28::timestamptz or pf_rsvp.source = 'import')) pf_fact
     where pf_fact.mark_value_def_id is not null
-      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $28::numeric, false)) order by "op"."id""
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $29::numeric, false)) order by "op"."id""
 `;
 
 exports[`compiler SQL security contract > attendanceScore-rate-production: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-rate-production 1`] = `
@@ -402,7 +430,8 @@ exports[`compiler SQL security contract > attendanceScore-rate-production: exact
       pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
       pf_rsvp.value as rsvp_value,
       coalesce(pf_rsvp.value = 'no'
-        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        and (coalesce(pf_rsvp.answer_imported, pf_rsvp.source = 'import')
+          or coalesce(pf_rsvp.answer_changed_at, pf_rsvp.recorded_at) <= pf_event.starts_at), false)
         as rsvp_prior,
       pf_rsvp.source as rsvp_source
     from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
@@ -414,7 +443,9 @@ exports[`compiler SQL security contract > attendanceScore-rate-production: exact
       on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
     where ps_event.org_id = $7::uuid and ps_production.org_id = $8::uuid
       and ps_type.org_id = $9::uuid
-      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and (ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+    and (ps_production.state is distinct from 'cancelled'
+      or (ps_production.cancelled_at is not null and ps_event.starts_at < ps_production.cancelled_at)))
       and ps_event.starts_at <= $10::timestamptz and ps_event.production_id = $11::uuid) pf_event
     join lateral (
       select coalesce(pf_expected.org_person_id, pf_mark.org_person_id) as org_person_id,
@@ -467,19 +498,23 @@ exports[`compiler SQL security contract > attendanceScore-rate-production: exact
     join "event" e on e.org_id = a.org_id and e.id = a.event_id
     join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
     join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
-    where e.status <> 'cancelled' and t.tracks_attendance
-      and a.org_id = $19::uuid and e.org_id = $20::uuid
-        and t.org_id = $21::uuid and d.org_id = $22::uuid
+    left join "production" ca_prod on ca_prod.org_id = e.org_id and ca_prod.id = e.production_id
+      and ca_prod.org_id = $19::uuid
+    where (e.status <> 'cancelled' and t.tracks_attendance
+    and (ca_prod.state is distinct from 'cancelled'
+      or (ca_prod.cancelled_at is not null and e.starts_at < ca_prod.cancelled_at)))
+      and a.org_id = $20::uuid and e.org_id = $21::uuid
+        and t.org_id = $22::uuid and d.org_id = $23::uuid
       
       and a.org_person_id = "op"."id") pf_counted
-          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $23::timestamptz)) pf_mark
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $24::timestamptz)) pf_mark
         on pf_mark.org_person_id = pf_expected.org_person_id
     ) pf_row on true
     left join "rsvp" pf_rsvp
-      on pf_rsvp.org_id = $24::uuid and pf_rsvp.event_id = pf_event.event_id
-      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $25::timestamptz or pf_rsvp.source = 'import')) pf_fact
+      on pf_rsvp.org_id = $25::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $26::timestamptz or pf_rsvp.source = 'import')) pf_fact
     where pf_fact.mark_value_def_id is not null
-      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $26::numeric, false)) order by "op"."id""
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $27::numeric, false)) order by "op"."id""
 `;
 
 exports[`compiler SQL security contract > attendanceScore-rate-range: exact SQL, literal invariance, and numbered bound parameters > attendanceScore-rate-range 1`] = `
@@ -498,7 +533,8 @@ exports[`compiler SQL security contract > attendanceScore-rate-range: exact SQL,
       pf_row.mark_flag_in_debrief, pf_row.mark_source, pf_row.mark_points,
       pf_rsvp.value as rsvp_value,
       coalesce(pf_rsvp.value = 'no'
-        and (pf_rsvp.source = 'import' or pf_rsvp.recorded_at <= pf_event.starts_at), false)
+        and (coalesce(pf_rsvp.answer_imported, pf_rsvp.source = 'import')
+          or coalesce(pf_rsvp.answer_changed_at, pf_rsvp.recorded_at) <= pf_event.starts_at), false)
         as rsvp_prior,
       pf_rsvp.source as rsvp_source
     from (select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
@@ -510,7 +546,9 @@ exports[`compiler SQL security contract > attendanceScore-rate-range: exact SQL,
       on ps_type.org_id = ps_event.org_id and ps_type.id = ps_event.event_type_id
     where ps_event.org_id = $7::uuid and ps_production.org_id = $8::uuid
       and ps_type.org_id = $9::uuid
-      and ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+      and (ps_event.status <> 'cancelled' and ps_type.tracks_attendance
+    and (ps_production.state is distinct from 'cancelled'
+      or (ps_production.cancelled_at is not null and ps_event.starts_at < ps_production.cancelled_at)))
       and ps_event.starts_at <= $10::timestamptz and $11::timestamptz is not null and ps_event.starts_at >= $12::timestamptz
       and ($13::timestamptz is null or ps_event.starts_at < $14::timestamptz)) pf_event
     join lateral (
@@ -564,19 +602,23 @@ exports[`compiler SQL security contract > attendanceScore-rate-range: exact SQL,
     join "event" e on e.org_id = a.org_id and e.id = a.event_id
     join "event_type" t on t.org_id = e.org_id and t.id = e.event_type_id
     join "attendance_value_def" d on d.org_id = a.org_id and d.id = a.attendance_value_def_id
-    where e.status <> 'cancelled' and t.tracks_attendance
-      and a.org_id = $22::uuid and e.org_id = $23::uuid
-        and t.org_id = $24::uuid and d.org_id = $25::uuid
+    left join "production" ca_prod on ca_prod.org_id = e.org_id and ca_prod.id = e.production_id
+      and ca_prod.org_id = $22::uuid
+    where (e.status <> 'cancelled' and t.tracks_attendance
+    and (ca_prod.state is distinct from 'cancelled'
+      or (ca_prod.cancelled_at is not null and e.starts_at < ca_prod.cancelled_at)))
+      and a.org_id = $23::uuid and e.org_id = $24::uuid
+        and t.org_id = $25::uuid and d.org_id = $26::uuid
       
       and a.org_person_id = "op"."id") pf_counted
-          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $26::timestamptz)) pf_mark
+          where pf_counted.event_id = pf_event.event_id and (pf_counted.recorded_at <= $27::timestamptz)) pf_mark
         on pf_mark.org_person_id = pf_expected.org_person_id
     ) pf_row on true
     left join "rsvp" pf_rsvp
-      on pf_rsvp.org_id = $27::uuid and pf_rsvp.event_id = pf_event.event_id
-      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $28::timestamptz or pf_rsvp.source = 'import')) pf_fact
+      on pf_rsvp.org_id = $28::uuid and pf_rsvp.event_id = pf_event.event_id
+      and pf_rsvp.org_person_id = pf_row.org_person_id and (pf_rsvp.recorded_at <= $29::timestamptz or pf_rsvp.source = 'import')) pf_fact
     where pf_fact.mark_value_def_id is not null
-      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $29::numeric, false)) order by "op"."id""
+      or (pf_fact.expected and pf_fact.phase = 'past')) aud_score) >= $30::numeric, false)) order by "op"."id""
 `;
 
 exports[`compiler SQL security contract > attended-categories: exact SQL, literal invariance, and numbered bound parameters > attended-categories 1`] = `

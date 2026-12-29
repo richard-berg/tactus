@@ -71,12 +71,57 @@ interface AdapterOptions {
   };
 }
 
+type Key = NonNullable<Awaited<ReturnType<Store['lockCredential']>>>;
+type PasskeyAction =
+  | 'registerOptions'
+  | 'register'
+  | 'signInOptions'
+  | 'signIn'
+  | 'list'
+  | 'delete';
+
+interface PasskeyFlow {
+  readonly client: Client;
+  readonly action: PasskeyAction;
+  latest?: Verification;
+  consumed?: Verification;
+  key?: Key;
+  advanced?: boolean;
+  issued?: Session;
+}
+
+const counter = z.int().min(0).max(4294967295);
+const keyInput = z.strictObject({
+  id: z.uuidv7(),
+  userId: z.uuid(),
+  name: z.string().max(60).nullish(),
+  credentialID: z.string().min(1),
+  publicKey: z.string().min(1),
+  counter,
+  deviceType: z.string().min(1),
+  backedUp: z.boolean(),
+  aaguid: z.string().nullish(),
+  // An omitted or empty list arrives as ''. Splitting it would produce [''].
+  transports: z
+    .string()
+    .nullish()
+    .transform((value) => value || null),
+  createdAt: z.iso.datetime({ offset: true }),
+});
+
+function keyRow({ personId, createdAt, ...fields }: Key) {
+  return { ...fields, userId: personId, createdAt: createdAt.toString() };
+}
+
 interface Flow {
   readonly client: Client;
   readonly kind: 'issue' | 'verify';
   readonly person: Login;
   readonly email: string;
-  readonly identifier: string;
+  // Better Auth identifies codes by address. Only its in-memory calls see
+  // that identifier. All storage operations use the keyed identifier.
+  readonly pluginIdentifier: string;
+  readonly storedIdentifier: string;
   readonly lockIdentifier: string;
   active: boolean;
   latest: Verification | undefined;
@@ -110,6 +155,7 @@ function model(name: string) {
     case 'session':
     case 'verification':
     case 'account':
+    case 'passkey':
       return name;
     default:
       throw new Error('unmapped auth model');
@@ -206,10 +252,10 @@ function accountRow(row: Link) {
   };
 }
 
-function verificationRow(row: Verification) {
+function verificationRow(row: Verification, identifier = row.identifier) {
   return {
     id: row.id,
-    identifier: row.identifier,
+    identifier,
     value: row.value,
     expiresAt: row.expiresAt.toString(),
     ...dates(row),
@@ -239,9 +285,37 @@ type Remove = Parameters<CustomAdapter['delete']>[0];
 function storage(
   deps: Dependencies,
   flows: AsyncLocalStorage<Flow>,
+  passkeys: AsyncLocalStorage<PasskeyFlow>,
 ): CustomAdapter {
   function db() {
     return authStore(authClient().rows);
+  }
+
+  function ceremony(...allowed: PasskeyAction[]) {
+    const state = required(passkeys.getStore());
+    check(state.client === authClient() && allowed.includes(state.action));
+    return state;
+  }
+
+  function owner() {
+    const actor = authActor();
+    check(actor.kind === 'person');
+    return actor.personId;
+  }
+
+  async function readKey(where: readonly Where[]) {
+    const state = ceremony('delete', 'signIn');
+    check(!state.key);
+    let key: Key | undefined;
+    if (state.action === 'delete') {
+      key = await db().lockPasskey(owner(), clause(where, 'id'));
+    } else {
+      check(authActor().kind === 'anonymous' && !!state.consumed);
+      key = await db().lockCredential(clause(where, 'credentialID'));
+    }
+    if (!key) return null;
+    state.key = key;
+    return keyRow(key);
   }
 
   function flow(): Flow {
@@ -276,7 +350,7 @@ function storage(
   function identifier(value: string): Flow {
     const state = flow();
     check(
-      value === state.identifier ||
+      value === state.pluginIdentifier ||
         (state.kind === 'verify' &&
           !state.person.emailVerified &&
           state.resolved &&
@@ -336,10 +410,22 @@ function storage(
 
   async function readVerification(where: readonly Where[]) {
     const key = clause(where, 'identifier');
+    if (passkeys.getStore()) {
+      const state = ceremony('register', 'signIn');
+      // Only the plugin's random, signed challenge handles. Never OTPs or reservations.
+      check(/^[a-zA-Z0-9_-]{32}$/.test(key) && !state.latest);
+      const row = await db().latest(key);
+      if (!row) return null;
+      state.latest = row;
+      return verificationRow(row);
+    }
     const state = identifier(key);
-    const row = await db().latest(key);
-    if (key === state.identifier) state.latest = row;
-    return row ? verificationRow(row) : null;
+    const otp = key === state.pluginIdentifier;
+    const row = await db().latest(
+      otp ? state.storedIdentifier : state.lockIdentifier,
+    );
+    if (otp) state.latest = row;
+    return row ? verificationRow(row, key) : null;
   }
 
   async function readSession(where: readonly Where[], join: Read['join']) {
@@ -372,6 +458,8 @@ function storage(
     }
 
     switch (model(input.model)) {
+      case 'passkey':
+        return readKey(where);
       case 'user':
         return readUser(where);
       case 'session':
@@ -401,6 +489,12 @@ function storage(
     }
 
     switch (model(input.model)) {
+      case 'passkey': {
+        ceremony('registerOptions', 'list');
+        const id = owner();
+        check(clause(where, 'userId') === id);
+        return (await db().passkeys(id)).map(keyRow);
+      }
       case 'verification': {
         const row = await readVerification(where);
         return row ? [row] : [];
@@ -429,6 +523,30 @@ function storage(
 
   async function createVerification(data: unknown) {
     const value = verificationInput.parse(data);
+    if (passkeys.getStore()) {
+      const state = ceremony('registerOptions', 'signInOptions');
+      check(/^[a-zA-Z0-9_-]{32}$/.test(value.identifier));
+      const challenge = z
+        .object({
+          type: z.string(),
+          userData: z.object({ id: z.string() }),
+          expectedChallenge: z.string().min(1),
+        })
+        .parse(JSON.parse(value.value));
+      if (state.action === 'registerOptions') {
+        check(
+          challenge.type === 'registration' &&
+            challenge.userData.id === owner(),
+        );
+      } else {
+        check(
+          challenge.type === 'authentication' &&
+            authActor().kind === 'anonymous' &&
+            challenge.userData.id === '',
+        );
+      }
+      return verificationRow(required(await db().createVerification(value)));
+    }
     const state = identifier(value.identifier);
     const store = db();
 
@@ -457,7 +575,7 @@ function storage(
     if (state.kind === 'issue') {
       check(!state.createdCode);
       check(/^[^:]+:0$/.test(value.value));
-      await store.deleteVerifications(state.identifier);
+      await store.deleteVerifications(state.storedIdentifier);
       state.createdCode = true;
     } else {
       const consumed = required(state.consumed);
@@ -473,17 +591,18 @@ function storage(
           value.createdAt.equals(consumed.createdAt) &&
           value.expiresAt.equals(consumed.expiresAt),
       );
-      check((await store.latest(state.identifier)) === undefined);
+      check((await store.latest(state.storedIdentifier)) === undefined);
       state.restored = true;
     }
 
     const row = required(
       await store.createVerification({
         ...value,
+        identifier: state.storedIdentifier,
         id: uuidv7(deps.clock),
       }),
     );
-    return verificationRow(row);
+    return verificationRow(row, state.pluginIdentifier);
   }
 
   function create<T extends Record<string, unknown>>(
@@ -492,16 +611,38 @@ function storage(
   async function create(input: Create): Promise<unknown> {
     authClient();
     switch (model(input.model)) {
+      case 'passkey': {
+        const state = ceremony('register');
+        const { userId, createdAt, ...data } = keyInput.parse(input.data);
+        check(!!state.consumed && !state.key && userId === owner());
+        const row = await db().createPasskey({
+          ...data,
+          personId: userId,
+          createdAt: instant(createdAt),
+        });
+        if (!row) return null;
+        state.key = row;
+        return keyRow(row);
+      }
       case 'verification':
         return createVerification(input.data);
       case 'session': {
         const data = sessionInput.parse(input.data);
-        const state = verifiedLogin();
-        check(
-          data.userId === state.person.id &&
-            (state.person.emailVerified || state.promoted) &&
-            !state.reserved,
-        );
+        const keyFlow = passkeys.getStore();
+        const state = keyFlow ? ceremony('signIn') : verifiedLogin();
+        if ('person' in state) {
+          check(
+            data.userId === state.person.id &&
+              (state.person.emailVerified || state.promoted) &&
+              !state.reserved,
+          );
+        } else {
+          check(
+            state.advanced === true &&
+              !state.issued &&
+              data.userId === state.key?.personId,
+          );
+        }
 
         const row = required(
           await db().createSession({
@@ -526,6 +667,22 @@ function storage(
   async function update(input: Update): Promise<unknown> {
     authClient();
     switch (model(input.model)) {
+      case 'passkey': {
+        const state = ceremony('signIn');
+        const key = required(state.key);
+        const patch = z.strictObject({ counter }).parse(input.update);
+        check(
+          !state.advanced &&
+            clause(input.where, 'id') === key.id &&
+            (patch.counter > key.counter ||
+              (patch.counter === 0 && key.counter === 0)),
+        );
+        const row = required(
+          await db().updateCounter(key.personId, key.id, patch.counter),
+        );
+        state.advanced = true;
+        return keyRow(row);
+      }
       case 'user': {
         firstVerification.parse(input.update);
         const state = cleanup();
@@ -561,6 +718,12 @@ function storage(
   async function remove(input: Remove): Promise<void> {
     authClient();
     switch (model(input.model)) {
+      case 'passkey': {
+        const key = required(ceremony('delete').key);
+        check(clause(input.where, 'id') === key.id && key.personId === owner());
+        check((await db().deletePasskey(owner(), key.id)).length === 1);
+        return;
+      }
       case 'account': {
         const state = cleanup();
         const id = clause(input.where, 'id');
@@ -600,7 +763,7 @@ function storage(
         }
 
         check(state.kind === 'issue' && !state.createdCode);
-        await db().deleteVerifications(key);
+        await db().deleteVerifications(state.storedIdentifier);
         return;
       }
 
@@ -625,31 +788,39 @@ function storage(
       }
 
       case 'verification': {
-        const state = flow();
+        const state = passkeys.getStore()
+          ? ceremony('signIn', 'register')
+          : flow();
         const where = input.where;
 
-        if (where.length === 1) {
+        if ('kind' in state && where.length === 1) {
           check(
             state.kind === 'issue' &&
               !state.createdCode &&
-              clause(where, 'identifier') === state.identifier,
+              clause(where, 'identifier') === state.pluginIdentifier,
           );
-          return (await db().deleteVerifications(state.identifier)).length;
+          return (await db().deleteVerifications(state.storedIdentifier))
+            .length;
         }
 
-        check(state.kind === 'verify' && where.length === 3);
-        const latest = required(state.latest);
         check(
-          clause(where.slice(0, 1), 'identifier') === state.identifier &&
+          (!('kind' in state) || state.kind === 'verify') && where.length === 3,
+        );
+        const latest = required(state.latest);
+        const identifier =
+          'kind' in state ? state.pluginIdentifier : latest.identifier;
+        check(
+          clause(where.slice(0, 1), 'identifier') === identifier &&
             clause(where.slice(1, 2), 'id', 'ne') === latest.id,
         );
         const cutoff = instant(clause(where.slice(2), 'createdAt', 'lte'));
         check(cutoff.equals(latest.createdAt));
 
-        return (await db().deleteOlder(state.identifier, latest.id, cutoff))
+        return (await db().deleteOlder(latest.identifier, latest.id, cutoff))
           .length;
       }
 
+      case 'passkey':
       case 'user':
       case 'account':
         return denied();
@@ -660,19 +831,23 @@ function storage(
   async function consumeOne(input: Remove): Promise<unknown> {
     authClient();
     check(model(input.model) === 'verification');
-    const state = flow();
+    const state = passkeys.getStore() ? ceremony('signIn', 'register') : flow();
     const latest = required(state.latest);
     check(
-      state.kind === 'verify' &&
+      (!('kind' in state) ||
+        (state.kind === 'verify' &&
+          latest.identifier === state.storedIdentifier)) &&
         state.consumed === undefined &&
-        latest.identifier === state.identifier &&
         clause(input.where, 'id') === latest.id,
     );
 
-    const row = await db().consume(state.identifier, latest.id);
+    const row = await db().consume(latest.identifier, latest.id);
     if (!row) return null;
     state.consumed = row;
-    return verificationRow(row);
+    return verificationRow(
+      row,
+      'kind' in state ? state.pluginIdentifier : row.identifier,
+    );
   }
 
   function unsupported(input: { model: string }): Promise<never> {
@@ -696,6 +871,7 @@ function storage(
 }
 
 const selections = {
+  passkey: Object.keys(keyInput.shape),
   user: [
     'id',
     'locale',
@@ -778,6 +954,10 @@ function guard(base: DBAdapter, bound?: Client): DBAdapter {
       return run(() => {
         validateRead(input);
         switch (model(input.model)) {
+          case 'passkey':
+            check(!Object.hasOwn(input.data, 'id'));
+            fields(input.data, selections.passkey);
+            break;
           case 'session':
             check(!Object.hasOwn(input.data, 'id'));
             fields(input.data, [
@@ -833,6 +1013,9 @@ function guard(base: DBAdapter, bound?: Client): DBAdapter {
     update<T>(input: Parameters<DBAdapter['update']>[0]) {
       return run(() => {
         switch (model(input.model)) {
+          case 'passkey':
+            fields(input.update, ['counter']);
+            break;
           case 'user':
             fields(input.update, ['emailVerified', 'updatedAt']);
             check(input.update.emailVerified === true);
@@ -896,10 +1079,12 @@ function invalidCode(error: unknown): boolean {
 
 /**
  * The composition root supplies the real Better Auth constructor with its
- * emailOTP plugin configured for hashed sign-in codes and five attempts.
+ * emailOTP plugin configured for hashed sign-in codes and five attempts,
+ * and the passkey plugin for WebAuthn.
  *
- * Keep the resulting auth instance private. Only the two methods below enter
- * the OTP flow. Session lookup and sign-out use independent withAuthScope calls.
+ * Keep the resulting auth instance private. Only requestEmailCode and
+ * verifyEmailCode enter the OTP flow. Passkeys use their own scoped state.
+ * Session lookup and sign-out use independent withAuthScope calls.
  *
  * The transaction starts before acquiring the person lock. The lock serializes
  * issuance, consumption, restoration and first verification across processes.
@@ -911,6 +1096,7 @@ export function createAuthAdapter<A extends AuthInstance>(
   build: (options: AdapterOptions) => A,
 ) {
   const flows = new AsyncLocalStorage<Flow>();
+  const passkeys = new AsyncLocalStorage<PasskeyFlow>();
 
   const database: DBAdapterInstance = (options) => {
     const factory = createAdapterFactory({
@@ -923,7 +1109,7 @@ export function createAuthAdapter<A extends AuthInstance>(
         debugLogs: false,
         transaction: false,
       },
-      adapter: () => storage(deps, flows),
+      adapter: () => storage(deps, flows, passkeys),
     });
     return guard(factory(options));
   };
@@ -959,7 +1145,8 @@ export function createAuthAdapter<A extends AuthInstance>(
         person,
         email,
         kind: request.kind,
-        identifier: deps.signInIdentifier(email),
+        pluginIdentifier: `sign-in-otp-${email}`,
+        storedIdentifier: deps.signInIdentifier(email),
         lockIdentifier: `revoke-unproven-account-access:${person.id}`,
         active: true,
         latest: undefined,
@@ -1006,7 +1193,7 @@ export function createAuthAdapter<A extends AuthInstance>(
               error instanceof APIError &&
               error.body?.code === 'OTP_EXPIRED'
             ) {
-              await store.deleteVerifications(state.identifier);
+              await store.deleteVerifications(state.storedIdentifier);
             }
 
             // Better Auth has already restored a wrong guess with its
@@ -1043,6 +1230,14 @@ export function createAuthAdapter<A extends AuthInstance>(
   return {
     database,
 
+    runPasskey<T>(
+      action: PasskeyAction,
+      work: (state: Readonly<PasskeyFlow>) => Promise<T>,
+    ) {
+      const state: PasskeyFlow = { action, client: authClient() };
+      return passkeys.run(state, () => work(state));
+    },
+
     async requestEmailCode(ctx: Context, email: string): Promise<void> {
       await execute(ctx, email, { kind: 'issue' }, () => Promise.resolve());
     },
@@ -1056,8 +1251,7 @@ export function createAuthAdapter<A extends AuthInstance>(
       return execute(ctx, email, { kind: 'verify', code }, finish);
     },
 
-    // Expose only the approved session operations from the surrounding
-    // createAuth() composition root. Keep the OTP endpoints private.
+    // Only the composition root wraps the approved endpoints.
     auth,
   };
 }

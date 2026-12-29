@@ -292,6 +292,7 @@ Both are declared in [`src/schema/audit.ts`](src/schema/audit.ts) and have the s
 The rules:
 
 - **Values of every class.** Audit rows hold whole rows, `sensitive` values included, so `old_row` and `new_row` are `sensitive`: the logger redacts them by key, and they never go to logs, Sentry, or notifications. RLS isolates tenants but doesn't decide which history a user may see, so **any feature that reads the audit tables must filter by each column's data class and per-field visibility** before showing a value. That filtering isn't built yet. Every purge path must delete the matching audit rows too: tenant purge, person purge, and purge-after rules such as ADR-017's tour-ID forms.
+- **First verification (#142).** [Migration 0089](migrations/0089_first_verification_audit.sql) adds a `BEFORE INSERT` trigger to `global_audit_log`. It applies only to `tactus_app` writes as `anonymous` that change only `person.email_verified` from false to true. In both images, a non-null `login_email` becomes `login:<audit ID>` and a non-null `email` becomes `contact:<audit ID>`. The trigger preserves nulls, all other columns, event metadata, existing history and the live person record. `checkAuditCoverage()` checks the trigger.
 - **No-op updates** (`to_jsonb(OLD) = to_jsonb(NEW)`) write nothing.
 - **Time comes from the app's `Clock`.** `recorded_at` and the ID's 48-bit timestamp come from `tactus.now`, never the database clock, so one transaction has one instant and time travel works. `tactus_uuidv7()` matches `uuidv7()`: 48 bits of milliseconds, then 74 random bits from `gen_random_uuid()`, with no counter.
 - **Source is a link, not a column.** The domain event (#28) carries the semantic source (`rsvp`, `form`, `admin`, `automation`); join it to audit rows on `xact_id`. Every migration in one `migrate()` run shares one `xact_id`.
@@ -442,7 +443,7 @@ The tenant tables `mail_allowlist_entry` and `captured_mail` have forced RLS and
 
 The global `rate_limit_bucket` table holds a unique personal key (policy name plus HMAC), a `numeric(12,4)` token balance and a wall-clock `updated_at`. Its audit triggers record the pseudonymous key. The limiter never sends an email or IP address to Postgres.
 
-`person.login_email` is a nullable, unique login address. `person.email` is shared contact data. The [global authentication tables](src/schema/auth.ts) hold provider links (`auth_account`), active tokens (`auth_session`) and expiring proof records (`auth_verification`). Each table has a global audit trigger. See [the authentication model](../../docs/domain-model.md#1-people-and-orgs) for the write limits.
+`person.login_email` is a nullable, unique login address. `person.email` is shared contact data. The [global authentication tables](src/schema/auth.ts) hold discoverable passkeys for individual people (`auth_passkey`), provider links (`auth_account`), active tokens (`auth_session`) and expiring proof records (`auth_verification`). Each table has a global audit trigger. See [the authentication model](../../docs/domain-model.md#1-people-and-orgs) for the write limits.
 
 The people-and-orgs core ([domain model §1](../../docs/domain-model.md#1-people-and-orgs), #30) is declared in [`src/schema/people.ts`](src/schema/people.ts). Its value lists and Zod contracts (`ORG_STATUSES`, `HOME_REGIONS`, `ABSENCE_ROUNDING`, `SHARED_PROFILE_FIELDS`, `OrgSlug`, `IanaTimeZone`, `LocaleTag`, `PostalAddress`, `ProfileFields`, `ProfileFieldsPatch`) are in `@tactus/domain`; the commands that write them are in [`@tactus/commands`](../commands/README.md#people-and-orgs).
 
@@ -534,7 +535,7 @@ Event types, productions, and events ([domain model §3](../../docs/domain-model
 | Table        | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `event_type` | `name` (unique per org, `event_type_name_idx`), `color` (lower-case `#rrggbb`), `tracks_attendance`, `default_weight` (`numeric(5,2)`, `>= 0`), and `default_invitation_mode`.                                                                                                                                                                                                                                                                                                                                                               |
-| `production` | `ensemble_id`, `season_id`, `name` (not unique), `state`, `invitation_mode_override`, and `custom` (`production_custom_idx`). `production_ensemble_key`, the unique constraint `(org_id, id, ensemble_id)`, is the target of #33's same-ensemble references. Indexed on `season_id` and `(ensemble_id, state)`.                                                                                                                                                                                                                                      |
+| `production` | `ensemble_id`, `season_id`, `name` (not unique), `state`, `cancelled_at`, `invitation_mode_override`, and `custom` (`production_custom_idx`). `production_ensemble_key`, the unique constraint `(org_id, id, ensemble_id)`, is the target of #33's same-ensemble references. Indexed on `season_id` and `(ensemble_id, state)`.                                                                                                                                                                                                                                      |
 | `event`      | `production_id` (NULL for a standalone event), `event_type_id`, `title`, `starts_at` and `ends_at` (`ends_at > starts_at`), `time_zone` (IANA, non-empty), `all_day` with `start_date`/`end_date` (set exactly when `all_day`, `end_date >= start_date`), `call_at` (at or before `starts_at`, never all-day), `location`, `status`, `public`, `weight_override` (`numeric(5,2)`, `>= 0`), `invitation_mode_override`, `schedule_changed_at`, and `custom` (`event_custom_idx`). `event_production_key` `(org_id, id, production_id)` is the target of #33's "this event belongs to this production" references. Indexed on `starts_at`, `(production_id, starts_at)`, and `event_type_id`. |
 
 - **Value lists.** `production_state_check`, `event_status_check`, and the three `*_invitation_mode*_check`s list literals, compared with the `@tactus/domain` lists by [`packages/test-db/src/schedule.test.ts`](../test-db/src/schedule.test.ts).
@@ -578,11 +579,12 @@ RSVPs, attendance values, and attendance marks ([domain model §4](../../docs/do
 
 | Table                  | What it holds                                                                                                                                                                                                                                   |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rsvp`                 | `org_person_id`, `event_id`, `value`, `note` (`personal`), `source` (`self`, `admin`, `import`, or `automation`), and `recorded_at`. One per `(org_person_id, event_id)` (`rsvp_key`, invariant 4).                                              |
+| `rsvp`                 | `org_person_id`, `event_id`, `value`, `note` (`personal`), `source` (`self`, `admin`, `import`, or `automation`), `recorded_at`, `answer_changed_at`, and `answer_imported`. One per `(org_person_id, event_id)` (`rsvp_key`, invariant 4).                                              |
 | `attendance_value_def` | `name` (unique per org), `color`, `sort_order`, `category` (`present`, `partial`, `absent`, `excused`), `credit` (`numeric(4,3)` in `[0, 1]`, string mode; NULL excludes the value from the count), and `flag_in_debrief`.                   |
 | `attendance`           | `org_person_id`, `event_id`, `attendance_value_def_id`, `source` (`admin`, `kiosk`, `qr`, `leave`, or `import`), `attendance_note` (`sensitive`; not `note`, so key redaction doesn't also catch the RSVP note), and `recorded_at`. One per `(org_person_id, event_id)` (`attendance_key`). |
 
 - **Migrations.** `0039_attendance` is generated. `0040` to `0042` are the `<table>_rls_audit` recipes. `0043_attendance_guard` adds `tactus_attendance_guard()` and its trigger.
+- **Scoring cutoffs (#185).** Migration `0093` adds three `directory` columns. Migration `0094` uses each tenant's domain events to recover the latest cancellation of a currently cancelled production and the last change to an RSVP value when it differs from the latest save. Without separate answer history, use `recorded_at` and whether `source` is `import`. A cancelled production with an unknown cutoff contributes no events. The migration leaves the original events, marks, and write timestamps intact.
 - **The guard.** `attendance_guard` (`BEFORE INSERT OR UPDATE ON attendance FOR EACH ROW`) locks the event row and its type row `FOR SHARE`, so a concurrent cancellation or type change either waits for the write or is seen by it, and raises `P0001` with a literal message for a type that doesn't track attendance (invariant 5), a cancelled event (invariant 19), or an update from a non-leave `source` to `leave` (invariant 6). It's `SECURITY INVOKER`, with `search_path = ''`, schema-qualified names, no dynamic SQL, and `EXECUTE` revoked from `PUBLIC`. A missing event is left to the foreign key.
 
 ### SQL builders
@@ -590,7 +592,8 @@ RSVPs, attendance values, and attendance marks ([domain model §4](../../docs/do
 In [`src/queries/attendance.ts`](src/queries/attendance.ts), built with the `sql` template only.
 
 - `absencePointsSql(credit, weight, rounding)` is `(1 − credit) × weight` in `numeric`, floored when `rounding` (bound, or an SQL expression) is `'floor'`, and 0 for a NULL credit. `weightedCreditSql(credit, weight)` is `credit × weight`, NULL for a NULL credit. A property test checks both against `absencePoints()` and `weightedCredit()`.
-- `countedAttendance({ eventId?, orgPersonId?, rounding? })` is a parenthesized subquery of the counted marks: `org_person_id`, `event_id`, `attendance_value_def_id`, `category`, `credit`, `weight` (the effective weight), `absence_points`, `weighted_credit`, `flag_in_debrief`, `source`, and `recorded_at`. Only marks on non-cancelled events whose type tracks attendance count. `rounding` defaults to the tenant's `org_settings.absence_rounding`. Unmarked absences aren't here (#62).
+- `countsForAttendance(event, eventType, production)` requires a non-cancelled event whose type tracks attendance. If its production is cancelled, the event must have started strictly before `production.cancelled_at`. This applies to marks, policy anchors and scopes, and audience scores.
+- `countedAttendance({ eventId?, orgPersonId?, rounding? })` is a parenthesized subquery of the counted marks: `org_person_id`, `event_id`, `attendance_value_def_id`, `category`, `credit`, `weight` (the effective weight), `absence_points`, `weighted_credit`, `flag_in_debrief`, `source`, and `recorded_at`. It applies `countsForAttendance()`. `rounding` defaults to the tenant's `org_settings.absence_rounding`. Unmarked absences aren't here (#62).
 - Every request or report reading RSVP or attendance rows adds `timeTravelFilter(table, ctx.timeTravel)` to `and(...)`. Live reads omit the predicate, avoiding misses from clock skew. Historical reads apply `recordedAsOf()` at the pinned instant, keeping imported RSVPs visible even before import and showing imported marks from the event's end. Audience compilation uses its own evaluation instant directly.
 - `recordedAsOf(table, at)` is `recorded_at <= at` for `rsvp` or `attendance`, plus every `import` RSVP: the one definition (K6), which #59's `timeTravelFilter()` wraps. Tables and Drizzle aliases both work (#120); RSVP detection uses its `value` column, not object identity, and the source predicate uses the caller's alias.
 
@@ -658,7 +661,7 @@ In [`src/queries/rosters.ts`](src/queries/rosters.ts), built with the `sql` temp
 - `effectiveRosterCategory(orgPersonId, eventId, at?)` is its scalar form: the category, or NULL.
 - `effectiveSections({ productionId?, orgPersonId? })` is a subquery of `(org_person_id, production_id, section_id, source)` (decision 2, X5): the override (`'override'`); else the person's assignment in the production's ensemble active at its anchor's `starts_at` (`'anchor'`, the instant #37 and #119 use for `AtFact`); else, when they left before the anchor or every event is cancelled, the assignment overlapping the production's span that started last (`'span'`). A production with no events has no span or anchor, so it has no rows, overrides included.
 - `effectiveSection(orgPersonId, productionId)` is its scalar form: the section ID, or NULL.
-- `eventSections({ eventId?, at? })` is a subquery of `(org_person_id, event_id, section_id)`: for a production event, `effectiveSections()` of its production (`at` doesn't apply); for a standalone event, the person's assignment in the org's default ensemble active at `at`, which defaults to the event's `starts_at`. The debrief's section subtotals use it.
+- `eventSections({ eventId?, at?, orgId? })` is a subquery of `(org_person_id, event_id, section_id)`: for a production event, `effectiveSections()` of its production (`at` doesn't apply); for a standalone event, the person's assignment in the org's default ensemble active at `at`, which defaults to the event's `starts_at`. Pass `orgId` to scope every table explicitly. The pre-rehearsal dashboard uses it for section subtotals.
 
 ## Auditions
 
@@ -716,3 +719,34 @@ The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign k
 `import_run.uploads` maps each fetched source ID to its completed upload ID. Both are directory UUIDs. The run survives an evaluation wipe so the worker can reopen its snapshot after the wipe purges domain events.
 
 `import_decision` keeps saved choices by profile, kind and subject. The command layer replaces `import_review_item` rows and run counts together. A unique `external_ref` maps a source, external type and external ID to an entity within the org. The writer checks that polymorphic target. Subject keys, proposals and external IDs are personal data. Store only an opaque credential reference and keep source snapshots outside Postgres. See the [import engine](../import/README.md) for replay and batch semantics.
+
+## Notifications
+
+The audited tenant tables `reminder_rule` and `reminder_run` (#69) hold directory data.
+A rule stores a typed trigger, audience, template, frequency cap and optional Reply-To position.
+Its revision prevents stale commits after editing. Each run records counts and one outcome per
+rule and occurrence key. The directory count `suppressed_empty` (#140) defaults to zero and
+counts recipients excluded because a required template list was empty.
+The audited tenant table `reminder_skip` records a directory-class
+occurrence key and missed instant for relative triggers. Wipes purge all three tables.
+Personal message data stays in `notification`.
+
+`report_schedule` (#139) stores directory-class cadence, audience expressions, positions and parameters. A revision binds queued mail to its schedule. `report_run` records one outcome per tenant, schedule and instant, including an access warning count. Both are audited tenant tables and purged on wipe.
+
+`message_template` (#67) holds org-authored Liquid source, its trigger kind
+and catalog version, and the last update instant. Names are unique within an
+org. All columns are directory data. Merge data exists only at render time.
+The evaluation wipe purges templates.
+
+`notification` (#68) records one inbox item per tenant, run and OrgPerson.
+Its payload and rendered email are personal. The cap index supports reads
+by origin, recipient and creation time. `notification_delivery` has one row
+per notification and channel, a personal normalized destination, directory
+outcome codes and an optional tenant foreign key to `captured_mail`.
+The evaluation wipe purges both tables.
+
+`pipeline_section` (#65) stores ordered report sections with directory-class
+group ID, sort order, emphasis and optional preset key. Unique indexes
+scope group, order and non-null key to the tenant. The composite foreign
+key cascades group deletion to the section. The table has forced RLS and
+the standard audit triggers.

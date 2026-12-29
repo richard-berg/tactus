@@ -16,6 +16,8 @@ import {
 import {
   AUDIENCE_REFRESH_STATUSES,
   GROUP_KINDS,
+  PIPELINE_PRESET_KEYS,
+  PIPELINE_EMPHASES,
   ORG_ROLES,
   seasonRange,
 } from '@tactus/domain';
@@ -309,6 +311,8 @@ describe('the taxonomy tables', () => {
           'person_group_kind_check',
           'role_assignment_role_check',
           'audience_refresh_status_check',
+          'pipeline_section_emphasis_check',
+          'pipeline_section_preset_key_check',
         ],
       ],
     );
@@ -319,6 +323,8 @@ describe('the taxonomy tables', () => {
     ).toEqual({
       person_group_kind_check: [...GROUP_KINDS],
       role_assignment_role_check: [...ORG_ROLES],
+      pipeline_section_emphasis_check: [...PIPELINE_EMPHASES],
+      pipeline_section_preset_key_check: [...PIPELINE_PRESET_KEYS],
       audience_refresh_status_check: [...AUDIENCE_REFRESH_STATUSES],
     });
   });

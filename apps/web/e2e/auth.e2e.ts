@@ -203,7 +203,7 @@ for (const step of ['email', 'code']) {
     await page.goto(pseudoUrl('/sign-in'));
     if (step === 'code') {
       await page.getByRole('textbox').fill(UNKNOWN);
-      await page.getByRole('button').click();
+      await page.getByRole('button').first().click();
       await expect(page.getByText(UNKNOWN)).toBeVisible();
     }
     await expect(page.getByRole('textbox')).toBeVisible();

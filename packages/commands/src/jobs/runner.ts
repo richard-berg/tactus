@@ -2,7 +2,8 @@
 // ADR-005). In apps/api, only the worker may import it: what it runs, it runs as a system actor.
 import { timeContext, Temporal, type Clock } from '@tactus/clock';
 import { SYSTEM_PURPOSE_PATTERN, uuidv7, WORKER_SCHEMA } from '@tactus/db';
-import { EVENT_SOURCES } from '@tactus/domain';
+import { deliverEmailTask, EVENT_SOURCES } from '@tactus/domain';
+import { canReceiveReport } from '@tactus/notify';
 import { graphileLogFactory, type Logger } from '@tactus/observability';
 import {
   Logger as GraphileLogger,
@@ -16,7 +17,9 @@ import {
   CommandMisuseError,
   CommandRejected,
 } from '../errors.ts';
-import { runCommand } from '../run.ts';
+import { orgTickTask } from '../notify/tick.ts';
+import type { NotificationSender } from '../notify/delivery.ts';
+import { runCommand, withReadTransaction } from '../run.ts';
 import { systemActor } from '../system.ts';
 import {
   jobRegistryProblems,
@@ -77,6 +80,9 @@ const cronSchema = z.object({
 });
 
 export interface JobRunnerOptions {
+  reports?: NonNullable<JobContext['reports']>;
+  notifyConfig?: NonNullable<JobContext['notifyConfig']>;
+  sendNotification?: NotificationSender;
   /** A `tactus_app` pool, for the commands jobs run. */
   pool: Pool;
   clock: Clock;
@@ -121,8 +127,21 @@ export function createJobRunner(options: JobRunnerOptions) {
   ): JobContext {
     const { id: jobId, attempts, max_attempts } = helpers.job;
     const { orgId, requestId, source } = origin;
+    const read: NonNullable<JobContext['read']> = (instant, fn) => {
+      if (!orgId) throw new CommandMisuseError('scope_needs_org');
+      const ctx = {
+        ...timeContext(clock, { instant }),
+        orgId,
+        requestId,
+        actor: systemActor(`job.${task}`),
+      };
+      return withReadTransaction(pool, ctx, (tx) => fn(tx, ctx));
+    };
     return {
       ...origin,
+      ...(options.reports && { reports: options.reports }),
+      ...(options.notifyConfig && { notifyConfig: options.notifyConfig }),
+      ...(task === orgTickTask.name && { read }),
       task,
       jobId,
       attempt: attempts,
@@ -145,7 +164,31 @@ export function createJobRunner(options: JobRunnerOptions) {
           },
           command,
           input,
-          events === undefined ? {} : { events },
+          {
+            ...(events && { events }),
+            ...(options.reports && { reports: options.reports }),
+            ...(task === deliverEmailTask.name && {
+              job: {
+                attempt: attempts,
+                // Keep the command's timestamp frozen, including during a lock wait.
+                // Only the authorization check needs the wall clock after that wait.
+                async checkReportAccess(tx, schedule, subject, orgPersonId) {
+                  if (!options.reports) return false;
+                  return canReceiveReport(
+                    tx,
+                    options.reports,
+                    schedule,
+                    subject,
+                    orgPersonId,
+                    clock.now(),
+                  );
+                },
+                ...(options.sendNotification && {
+                  sendNotification: options.sendNotification,
+                }),
+              },
+            }),
+          },
         );
       },
     };

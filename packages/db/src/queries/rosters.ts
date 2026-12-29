@@ -217,15 +217,20 @@ export function effectiveSection(
  * `at` doesn't apply); for a standalone event, their assignment in the org's default ensemble active
  * at `at`, which defaults to the event's `starts_at`. The debrief's section subtotals use it.
  */
-export function eventSections(opts: { eventId?: Ref; at?: At } = {}): SQL {
+export function eventSections(
+  opts: { eventId?: Ref; at?: At; orgId?: SQL } = {},
+): SQL {
+  const tenant = (column: SQL) => filter(column, opts.orgId);
   const at = opts.at ?? sql`evs_event.starts_at`;
   const sections = effectiveSections({
     productionId: sql`evs_event.production_id`,
+    ...(opts.orgId ? { orgId: opts.orgId } : {}),
   });
   return sql`(select evs_section.org_person_id, evs_event.id as event_id, evs_section.section_id
       from ${event} evs_event
       join lateral ${sections} evs_section on true
-      where evs_event.production_id is not null ${filter(sql`evs_event.id`, opts.eventId)}
+      where evs_event.production_id is not null ${tenant(sql`evs_event.org_id`)}
+        ${filter(sql`evs_event.id`, opts.eventId)}
     union all
     select evs_a.org_person_id, evs_event.id as event_id, evs_a.section_id
       from ${event} evs_event
@@ -234,5 +239,7 @@ export function eventSections(opts: { eventId?: Ref; at?: At } = {}): SQL {
       join ${sectionAssignment} evs_a
         on evs_a.org_id = evs_event.org_id and evs_a.ensemble_id = evs_ensemble.id
         and ${activeAt(sql`evs_a.valid_during`, at)}
-      where evs_event.production_id is null ${filter(sql`evs_event.id`, opts.eventId)})`;
+      where evs_event.production_id is null ${tenant(sql`evs_event.org_id`)}
+        ${tenant(sql`evs_ensemble.org_id`)} ${tenant(sql`evs_a.org_id`)}
+        ${filter(sql`evs_event.id`, opts.eventId)})`;
 }

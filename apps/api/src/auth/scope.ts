@@ -123,8 +123,8 @@ async function runScoped<T>(
           rowMode: 'array',
           types: {
             getTypeParser(oid): (value: string) => unknown {
-              // The auth projection contains only text, UUIDs, timestamps
-              // and booleans. Drizzle parses instants from PostgreSQL text.
+              // The auth projection contains only text, UUIDs, timestamps,
+              // booleans and bigint counters. Drizzle parses instants and counters.
               return oid === types.builtins.BOOL
                 ? (raw) => raw === 't'
                 : (raw) => raw;
@@ -153,9 +153,10 @@ async function runScoped<T>(
 
 /**
  * ADR-022: Better Auth sessions, verification, person.email_verified and the
- * scoped removal of unproven links at first verification.
+ * scoped removal of unproven links at first verification. The passkey plugin
+ * also registers and removes owned credentials and updates counters on sign-in.
  * The adapter enforces those write limits. Creation and domain writes require commands.
- * Use anonymous for code requests, verification and lookup, and the person for sign-out.
+ * Use anonymous for sign-in and lookup, the person for passkey management and sign-out.
  *
  * The callback must await every query it starts. One still running when it settles rolls everything
  * back, the callback's own writes included.

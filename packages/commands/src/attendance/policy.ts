@@ -4,6 +4,7 @@
 // and never selects a note or a leave reason.
 import type { Clock, TimeTravel } from '@tactus/clock';
 import {
+  countsForAttendance,
   decodeInstant,
   encodeInstant,
   getAttendancePolicy,
@@ -222,8 +223,7 @@ type Person = PolicyEvaluation['people'][number];
 async function countedAnchor(tx: ReadTx, orgId: string, anchorEventId: string) {
   const [anchor] = await tx
     .select({
-      status: event.status,
-      tracksAttendance: eventType.tracksAttendance,
+      counts: countsForAttendance(event, eventType, production),
       productionId: production.id,
       ensembleId: production.ensembleId,
       seasonId: production.seasonId,
@@ -247,8 +247,7 @@ async function countedAnchor(tx: ReadTx, orgId: string, anchorEventId: string) {
   if (!anchor) throw new CommandNotFound();
   const { productionId, ensembleId, seasonId } = anchor;
   if (
-    anchor.status === 'cancelled' ||
-    !anchor.tracksAttendance ||
+    !anchor.counts ||
     productionId === null ||
     ensembleId === null ||
     seasonId === null

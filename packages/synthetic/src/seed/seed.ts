@@ -154,6 +154,10 @@ async function readRows(
       .select()
       .from(schema.mailAllowlistEntry)
       .where(eq(schema.mailAllowlistEntry.orgId, orgId)),
+    messageTemplate: await db
+      .select()
+      .from(schema.messageTemplate)
+      .where(eq(schema.messageTemplate.orgId, orgId)),
     capturedMail: await db
       .select()
       .from(schema.capturedMail)

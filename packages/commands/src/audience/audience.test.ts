@@ -482,6 +482,14 @@ describe('invariant 8: expression groups form a directed acyclic graph', () => {
           { kind: 'inSection', section: S.alto, at: { kind: 'atFact' } },
           { code: 'atFactOutsideHistory', path: ['root', 'at'] },
         ],
+        [
+          {
+            kind: 'roster',
+            production: { kind: 'subjectPrevious' },
+            state: { category: 'on_roster' },
+          },
+          { code: 'subjectRefOutsideRule', path: ['root', 'production'] },
+        ],
       ];
       for (const [root, issue] of cases) {
         const before = await writes(t.migrator);

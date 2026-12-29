@@ -145,6 +145,7 @@ describe('seeding', () => {
         for (const table of [
           schema.mailAllowlistEntry,
           schema.capturedMail,
+          schema.messageTemplate,
           schema.orgPerson,
           schema.production,
           schema.event,
@@ -177,6 +178,7 @@ describe('seeding', () => {
         expect(emitted('production.state_changed')).toBeGreaterThan(0);
         expect(emitted('org.created')).toBe(1);
         expect(emitted('mail_allowlist_entry.added')).toBe(1);
+        expect(emitted('message_template.created')).toBe(1);
         expect(await db.select().from(schema.capturedMail)).toMatchObject([
           {
             orgId: ORG_A,
@@ -205,6 +207,7 @@ describe('seeding', () => {
           org_settings: a.rows.orgSettings,
           mail_allowlist_entry: a.rows.mailAllowlistEntry,
           captured_mail: a.rows.capturedMail,
+          message_template: a.rows.messageTemplate,
           org_person: a.rows.orgPerson,
           ensemble: a.rows.ensemble,
           section: a.rows.section,

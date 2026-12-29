@@ -56,6 +56,24 @@ describe('parseAppConfig', () => {
     });
   });
 
+  test('accepts a separate notification domain and leaves it unset without configuration', () => {
+    expect(parseAppConfig(validEnv()).notifyMailDomain).toBeUndefined();
+    const config = parseAppConfig({
+      ...validEnv(),
+      TACTUS_NOTIFY_MAIL_DOMAIN: 'notify.example.test',
+      TACTUS_MAIL_FROM_DOMAINS: 'mail.example.test,org-a.notify.example.test',
+    });
+    expect(config.notifyMailDomain).toBe('notify.example.test');
+    expect(config.auth.mailFrom.address).toBe('login@mail.example.test');
+  });
+
+  test.each(['', 'https://notify.example.test', 'notify..example.test'])(
+    'rejects an invalid notification domain',
+    (value) => {
+      rejected('TACTUS_NOTIFY_MAIL_DOMAIN', value);
+    },
+  );
+
   test('does not read the worker bootstrap list', () => {
     const env = validEnv();
     Object.defineProperty(env, 'TACTUS_BOOTSTRAP_EMAILS', {
@@ -220,6 +238,7 @@ describe('parseAppConfig', () => {
     'TACTUS_APP_ORIGIN',
     'TACTUS_AUTH_SECRET',
     'TACTUS_AUTH_MAIL_FROM',
+    'TACTUS_NOTIFY_MAIL_DOMAIN',
     'TACTUS_SMTP_PORT',
     'TACTUS_MAIL_PROVIDER',
   ])('invariant 10: %s errors disclose no supplied value', (variable) => {

@@ -16,8 +16,11 @@ import {
   arbitraryExpression,
 } from './testing/arbitraries.ts';
 import { settings } from './testing/settings.ts';
-import { pipelinePresets } from './fixtures/pipeline.ts';
-import { type AudienceExpression, type Expr } from '@tactus/domain';
+import {
+  PIPELINE_PRESETS,
+  type AudienceExpression,
+  type Expr,
+} from '@tactus/domain';
 import {
   canary,
   captureLogs,
@@ -168,7 +171,7 @@ dbTest(
             n: 1,
           };
           const examples: AudienceExpression[] = [
-            ...Object.values(pipelinePresets),
+            ...PIPELINE_PRESETS.map(({ expression }) => expression),
             { version: 1, root: { ...performed, where: section } },
             { version: 1, root: { kind: 'and', of: [section, performed] } },
           ];

@@ -270,6 +270,8 @@ const rsvps = (): RsvpRow[] =>
     note: null,
     source,
     recordedAt: instant(recordedAt),
+    answerChangedAt: null,
+    answerImported: null,
   }));
 
 /**

@@ -138,6 +138,7 @@ const production = (
   id: productionId,
   invitationModeOverride: null,
   custom: {},
+  cancelledAt: null,
   ...fields,
 });
 

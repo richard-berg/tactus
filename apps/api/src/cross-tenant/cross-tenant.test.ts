@@ -1,3 +1,10 @@
+import { timeContext } from '@tactus/clock';
+import {
+  runCommand,
+  createReportScheduleCommand,
+  createMessageTemplateCommand,
+  createReminderRuleCommand,
+} from '@tactus/commands';
 import { schema, uuidv7 } from '@tactus/db';
 import { createMemorySecrets } from '@tactus/secrets/testing';
 import {
@@ -13,6 +20,7 @@ import {
   ORG_A,
   ORG_B,
   SYNTHETIC_NOW,
+  SYNTHETIC_REQUEST_ID,
   withNow,
 } from '@tactus/test-db/fixtures';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -21,18 +29,27 @@ import { setup, setupWithDb } from '../fixtures/app.ts';
 import { signedIn } from '../fixtures/cross-tenant.ts';
 import { openApiDocument, specOperations } from '../openapi.ts';
 import { crossTenantCases, registry, runCase, type Tenant } from './harness.ts';
-import { importSourceBody } from './requests.ts';
+import { importSourceBody, reportBody, reminderBody } from './requests.ts';
 
 type ImportTable =
   'importProfile' | 'importSource' | 'importRun' | 'importReviewItem';
+type ExtraTable = ImportTable | 'reportSchedule' | 'reminderRule';
+
 function tenant(
   { orgId, rows }: SeededOrg,
-  imports: ReadonlyMap<ImportTable, string>,
+  extra: ReadonlyMap<ExtraTable, string>,
+  templateId: string,
 ): Tenant {
   const org = rows.org[0];
   if (!org) throw new Error('Missing synthetic org');
-  const tokens = new Set([orgId, org.name, org.slug, ...imports.values()]);
-  const ids = new Map<string, string>(imports);
+  const tokens = new Set([
+    orgId,
+    org.name,
+    org.slug,
+    ...extra.values(),
+    templateId,
+  ]);
+  const ids = new Map<string, string>(extra);
   for (const [table, records] of Object.entries(rows)) {
     for (const row of records) {
       for (const [key, value] of Object.entries(row)) {
@@ -52,6 +69,7 @@ function tenant(
 async function seed(freshDb: FreshDb, positiveWrite?: string) {
   const { writer } = createMemorySecrets();
   const fixture = setupWithDb(freshDb, undefined, undefined, {
+    notifyMailDomain: 'mail.example.test',
     secretWriter: writer,
   });
   const [a, b] = await seedSyntheticOrgs(fixture.pool, [
@@ -147,10 +165,54 @@ async function seed(freshDb: FreshDb, positiveWrite?: string) {
       [admin.personId],
     ),
   );
+  async function seedTenant(org: SeededOrg) {
+    const person = org.rows.orgPerson.find(
+      (row) => row.id === org.handles.admin,
+    );
+    const position = org.rows.position[0];
+    if (!person?.personId || !position)
+      throw new Error('Missing report fixture');
+    const ctx = {
+      ...timeContext(fixture.clock, null),
+      orgId: org.orgId,
+      actor: { kind: 'person', id: person.personId },
+      requestId: SYNTHETIC_REQUEST_ID,
+      source: 'admin',
+    } as const;
+    const row = await runCommand(
+      fixture.pool,
+      ctx,
+      createReportScheduleCommand,
+      reportBody(position.id, 'Scheduled'),
+      { reports: fixture.deps.reports },
+    );
+    // Keep the primary fixture template available to the independent DELETE case.
+    const { templateId } = await runCommand(
+      fixture.pool,
+      ctx,
+      createMessageTemplateCommand,
+      {
+        name: 'Scheduled reminder',
+        kind: 'event_relative',
+        subject: 'Reminder',
+        body: '{{ event.title }}',
+      },
+    );
+    const rule = await runCommand(
+      fixture.pool,
+      ctx,
+      createReminderRuleCommand,
+      reminderBody(templateId, person.id, 'Scheduled reminder'),
+    );
+    const extra = new Map<ExtraTable, string>(await importsFor(org));
+    extra.set('reportSchedule', row.id);
+    extra.set('reminderRule', rule.id);
+    return tenant(org, extra, templateId);
+  }
   const env = {
     ...(await signedIn(fixture, admin.personId, db)),
-    a: tenant(a, await importsFor(a)),
-    b: tenant(b, await importsFor(b)),
+    a: await seedTenant(a),
+    b: await seedTenant(b),
     sensitivePrefix: SYNTHETIC_SENSITIVE_PREFIX,
   };
   return { app: fixture.app, env };
@@ -167,7 +229,7 @@ const operations = [...specOperations(doc)];
 const cases = crossTenantCases(doc, {
   ...registry,
   resources: registry.resources satisfies Readonly<
-    Record<string, SyntheticTableKey | ImportTable>
+    Record<string, SyntheticTableKey | ExtraTable>
   >,
 });
 const suites = new Set<string>();

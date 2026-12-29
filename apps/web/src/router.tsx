@@ -5,12 +5,18 @@ import {
   redirect,
 } from '@tanstack/react-router';
 import pseudoMessages from 'virtual:tactus-pseudo-messages';
+import { Passkeys } from './auth/Passkeys.tsx';
+import { messages as authMessages } from './auth/messages.ts';
 import { SignIn } from './auth/SignIn.tsx';
 import {
   requireSession,
   useSession,
   type RouterContext,
 } from './auth/session.ts';
+import { Schedule } from './routes/Schedule.tsx';
+import { ProductionPage } from './routes/ProductionPage.tsx';
+import { EventPage } from './routes/EventPage.tsx';
+import { schedule } from './schedule/messages.ts';
 import { People } from './routes/People.tsx';
 import { PersonPage } from './routes/PersonPage.tsx';
 import { people } from './people/messages.ts';
@@ -100,6 +106,13 @@ const standalone = createRoute({
   component: Standalone,
 });
 
+const passkeysRoute = createRoute({
+  getParentRoute: () => standalone,
+  path: '/account/passkeys',
+  component: Passkeys,
+  staticData: { title: authMessages.passkeys },
+});
+
 const homeRoute = createRoute({
   getParentRoute: () => standalone,
   path: '/',
@@ -159,6 +172,34 @@ const personRoute = createRoute({
   staticData: { title: people.profile },
 });
 
+const scheduleRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'schedule',
+  validateSearch: (search: Record<string, unknown>): { seasonId?: string } =>
+    typeof search['seasonId'] === 'string'
+      ? { seasonId: search['seasonId'] }
+      : {},
+  beforeLoad: requireCapability('schedule:read'),
+  component: Schedule,
+  staticData: { title: schedule.title },
+});
+
+const productionRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'productions/$productionId',
+  beforeLoad: requireCapability('schedule:read'),
+  component: ProductionPage,
+  staticData: { title: schedule.production },
+});
+
+const eventRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'events/$eventId',
+  beforeLoad: requireCapability('schedule:read'),
+  component: EventPage,
+  staticData: { title: schedule.event },
+});
+
 // The separate Playwright bundle exercises guards and the original #70 health probe.
 const e2e = pseudoMessages !== null;
 const healthRoutes = e2e
@@ -213,6 +254,7 @@ export const routeTree = rootRoute.addChildren([
   signedIn.addChildren([
     standalone.addChildren([
       homeRoute,
+      passkeysRoute,
       pickerRoute,
       missingRoute,
       ...healthRoutes,
@@ -222,6 +264,9 @@ export const routeTree = rootRoute.addChildren([
         overviewRoute,
         peopleRoute,
         personRoute,
+        scheduleRoute,
+        productionRoute,
+        eventRoute,
         ...guardRoutes,
       ]),
     ]),

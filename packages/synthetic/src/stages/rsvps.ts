@@ -37,6 +37,9 @@ export const rsvpsStage: GenerationStage = {
       }
       for (const orgPersonId of answering) {
         const hours = rng.int(1, 14 * 24);
+        const recordedAt = truncateInstant(
+          (future ? anchor : event.startsAt).subtract({ hours }),
+        );
         rows.rsvp.push({
           orgId,
           id: ctx.newId(),
@@ -53,9 +56,9 @@ export const rsvpsStage: GenerationStage = {
             rng.chance(adminShare) || !linked.has(orgPersonId)
               ? 'admin'
               : 'self',
-          recordedAt: truncateInstant(
-            (future ? anchor : event.startsAt).subtract({ hours }),
-          ),
+          recordedAt,
+          answerChangedAt: recordedAt,
+          answerImported: false,
         });
       }
     }

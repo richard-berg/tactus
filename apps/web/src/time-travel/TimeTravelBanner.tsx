@@ -7,8 +7,25 @@ import { useCan, useOrg } from '../org/index.ts';
 import { AsOfPicker, ZonedInstant } from './AsOfPicker.tsx';
 import { useSelection, useTimeTravel } from './hooks.ts';
 import { messages } from './messages.ts';
+import type { Snapshot } from './state.ts';
 const endedMessage: MessageDescriptor = messages.ended;
 const viewingMessage: MessageDescriptor = messages.viewing;
+
+export function TimeTravelAnnouncement({
+  initialVersion,
+  selection: { version, asOf, refused },
+}: {
+  initialVersion: number;
+  selection: Snapshot;
+}) {
+  return (
+    <div aria-live="polite" className="sr-only">
+      {initialVersion !== version && !refused && (
+        <FormattedMessage {...(asOf ? messages.entered : messages.exited)} />
+      )}
+    </div>
+  );
+}
 
 export function TimeTravelBanner() {
   const org = useOrg();
