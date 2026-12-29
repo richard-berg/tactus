@@ -590,6 +590,48 @@ test('split returns scalar items for indexing, iteration and string filters', as
   expect((await renderTemplate(fallback, person('Jo'), opts)).text).toBe('Jo');
 });
 
+test('empty RSVP and location defaults render without masking missing fields', async () => {
+  const t = compileTemplate(
+    {
+      subject: 'RSVP {{ recipient.rsvp | default:empty }}',
+      body: 'Location [{{ event.location | default:nil }}]',
+    },
+    CATALOGS.event_relative,
+  );
+  if ('issues' in t) throw new Error('Invalid event template fixture');
+  const data = (rsvp: string, location: string) => ({
+    recipient: { rsvp },
+    event: { location },
+  });
+  expect(await renderTemplate(t, data('yes', 'Studio'), opts)).toMatchObject({
+    subject: 'RSVP yes',
+    text: 'Location [Studio]',
+  });
+  expect(await renderTemplate(t, data('', ''), opts)).toMatchObject({
+    subject: 'RSVP',
+    text: 'Location []',
+  });
+  await expect(
+    renderTemplate(t, { recipient: {}, event: { location: '' } }, opts),
+  ).rejects.toMatchObject({
+    code: 'unknown_field',
+  });
+});
+
+test.each(['nil', 'null', 'blank', 'empty'])(
+  '%s renders as empty text for output, echo and text filters',
+  async (literal) => {
+    const body =
+      'A{{ ' +
+      literal +
+      ' }}B{% assign x = ' +
+      literal +
+      ' %}' +
+      "{% echo x %}C{{ x | escape }}D{{ x | url_encode }}E{{ x | split:',' | size }}";
+    expect((await renderTemplate(compile(body), {}, opts)).text).toBe('ABCDE0');
+  },
+);
+
 test('default preserves only the selected catalog instant for date_local', async () => {
   const starts_at = '2026-03-08T07:30:00Z';
   const event = (call_at: string) => ({
