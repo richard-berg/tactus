@@ -46,3 +46,19 @@ output "service_accounts" {
 output "artifact_repository" {
   value = module.env.artifact_repository
 }
+
+# Review activation separately per environment. A flag or tfvars file cannot
+# authorize public ingress or supply an unreviewed deployment image.
+module "runtime" {
+  source     = "../../modules/gcp-runtime"
+  count      = 0
+  depends_on = [module.env]
+
+  env              = "staging"
+  image_digest     = null
+  bootstrap_emails = ""
+}
+
+output "runtime" {
+  value = one(module.runtime[*].runtime)
+}

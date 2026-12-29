@@ -51,7 +51,12 @@ export async function createGroup(
   let expression = null;
   if (kind === 'expression') {
     await lockAudiences(tx, orgId);
-    expression = await checkExpression(tx, ctx, groupId, input.expression);
+    ({ expression } = await checkExpression(
+      tx,
+      ctx,
+      groupId,
+      input.expression,
+    ));
   }
   await rejectTakenName('person_group_name_idx', () =>
     tx.insert(personGroup).values({

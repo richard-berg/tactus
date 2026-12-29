@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { FormattedMessage, useIntl, type MessageDescriptor } from 'react-intl';
-import { useApi, useClock } from '../app/context.ts';
+import { useAsOfClock } from '../time-travel/hooks.ts';
+import { useApi } from '../app/context.ts';
 import { SignOut } from '../auth/SignOut.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { formatInstant } from '../format/index.ts';
@@ -120,7 +121,7 @@ const dateMessage: MessageDescriptor = messages.date;
 export function Overview() {
   const org = useOrg();
   const intl = useIntl();
-  const date = formatInstant(useClock().now(), {
+  const date = formatInstant(useAsOfClock().now(), {
     locale: intl.locale,
     timeZone: org.timeZone,
     style: 'date',

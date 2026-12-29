@@ -137,7 +137,9 @@ last refresh went. Manual groups have no rows there.
 
 - `assertAcyclicGroups(tx, ctx, { groupId, expression })` throws `GroupCycleError` (with the
   `cycle` of group IDs) if the change would let expression groups reach a cycle from that group.
-  Every reference counts, including inside `not` and `performed.where`; manual groups are leaves.
+  Every reference counts, including inside `not` and `performed.where`. Manual groups are leaves.
+  The same check returns `duringDependents`, the sorted IDs of groups that reference the group
+  directly with `during`. These references require the group to stay manual.
 - `refreshGroup(tx, ctx, groupId)` evaluates the group at `ctx.now` in a savepoint, writes only
   the difference, and emits `audience.membership_changed` when members change. An `AudienceError`
   keeps the current members and records `failed` with its code.

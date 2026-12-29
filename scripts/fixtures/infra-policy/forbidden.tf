@@ -27,3 +27,22 @@ resource "google_secret_manager_secret_version" "example" {} # secret version
 data "google_secret_manager_secret_version_access" "example" {} # secret version
 resource "random_password" "example" {} # credential value
 locals { secret_data = "example" } # credential value
+resource "google_sql_database_instance" "example" {} # Cloud SQL
+cloud_sql_instance { instances = [] } # Cloud SQL
+locals { path = "/cloudsql" } # Cloud SQL
+output "cloud_sql_connection" { value = "" } # Cloud SQL
+resource "neon_project" "example" { plan = "scale" } # hosted database provisioning
+locals { url = "postgres://canary:canary@example.invalid/example" } # literal database URL
+resource "aws_iam_access_key" "sender" {} # AWS access key
+resource "aws_iam_user_login_profile" "sender" {} # AWS console login
+resource "aws_iam_role_policy_attachment" "example" { policy_arn = "arn:aws:iam::aws:policy/AmazonSESFullAccess" } # AWS managed full access
+data "aws_iam_policy_document" "example" { statement { actions = ["ses:SendEmail", "*"] } } # wildcard action
+locals { statement = { Action = "*" } } # wildcard action
+locals { statement = { "Action": ["*"] } } # wildcard action
+resource "aws_iam_user" "sender" {} # AWS user path
+resource "aws_iam_user" "sender" { path = "/" } # AWS user path
+provider "aws" { access_key = var.value } # credential argument
+provider "aws" { secret_key = var.value } # credential argument
+provider "aws" { token = var.value } # credential argument
+provider "aws" { profile = var.value } # credential argument
+provider "aws" { shared_credentials_files = [var.value] } # credential argument

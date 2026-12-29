@@ -1,0 +1,14 @@
+{
+  "namePrefix": "tactus-staging",
+  "platform": { "configurationSetName": "tactus-staging-platform-tx" },
+  "orgs": {
+    "01920000-0000-7000-8000-000000007f01": {
+      "tenantName": "tactus-staging-org-01920000-0000-7000-8000-000000007f01",
+      "configurationSetName": "tactus-staging-org-01920000-0000-7000-8000-000000007f01-tx"
+    },
+    "01920000-0000-7000-8000-000000007f02": {
+      "tenantName": "tactus-staging-org-01920000-0000-7000-8000-000000007f02",
+      "configurationSetName": "tactus-staging-org-01920000-0000-7000-8000-000000007f02-tx"
+    }
+  }
+}

@@ -1,10 +1,13 @@
-// Starts Sentry, and with it OpenTelemetry, before the app's modules load:
-// `node --import ./dist/instrument.js dist/main.js` (ADR-018). Without `SENTRY_DSN` it does nothing.
+// Preloaded by the API and imported first by the worker (ADR-018). Both need the
+// fatal handlers, even without a DSN.
 import * as Sentry from '@sentry/node';
 import { SystemClock } from '@tactus/clock';
 import { schema, sensitiveColumns } from '@tactus/db';
 import { redactionPolicy, type Message } from '@tactus/observability';
-import { sentryOptions } from '@tactus/observability/sentry';
+import {
+  installFatalHandlers,
+  sentryOptions,
+} from '@tactus/observability/sentry';
 import { z } from 'zod';
 import { createAppLogger } from './logging.ts';
 
@@ -29,15 +32,19 @@ const Dsn = z
 
 const policy = redactionPolicy(sensitiveColumns(schema));
 
+function logger() {
+  return createAppLogger(process.env, { clock: new SystemClock(), policy });
+}
+
 /** For a bad setting: writes its literal fatal record and ends the process. */
 function refuse<M extends string>(message: Message<M>): never {
-  createAppLogger(process.env, { clock: new SystemClock(), policy }).fatal(
-    message,
-  );
+  logger().fatal(message);
   process.exit(1);
 }
 
-const rate = SampleRate.safeParse(process.env['SENTRY_TRACES_SAMPLE_RATE']);
+const rate = SampleRate.safeParse(
+  process.env['SENTRY_TRACES_SAMPLE_RATE'] || undefined,
+);
 if (!rate.success) {
   refuse('SENTRY_TRACES_SAMPLE_RATE must be a number from 0 to 1');
 }
@@ -48,13 +55,55 @@ if (!dsn.success) {
   refuse('SENTRY_DSN is not a valid DSN');
 }
 if (dsn.data !== '') {
-  Sentry.init(
-    sentryOptions({
-      dsn: dsn.data,
-      environment: process.env['TACTUS_ENV'] ?? 'local',
-      release: process.env['TACTUS_RELEASE'] ?? 'unknown',
-      tracesSampleRate: rate.data,
-      policy,
-    }),
-  );
+  try {
+    Sentry.init(
+      sentryOptions({
+        dsn: dsn.data,
+        environment: process.env['TACTUS_ENV'] ?? 'local',
+        release: process.env['TACTUS_RELEASE'] ?? 'unknown',
+        tracesSampleRate: rate.data,
+        policy,
+      }),
+    );
+  } catch {
+    // SDK setup errors can include the entire proxy URL, including credentials.
+    refuse('Sentry initialization failed');
+  }
+}
+
+installFatalHandlers(logger());
+
+/** Report only fixed worker diagnostics, never a job payload or database connection error. */
+export function reportWorkerFailure<M extends string>(
+  message: Message<M>,
+  jobId?: string,
+): void {
+  try {
+    if (Sentry.isInitialized()) {
+      Sentry.captureMessage(message, {
+        level: 'error',
+        tags: { component: 'worker', jobId },
+      });
+    }
+  } catch {
+    // Reporting must not affect retries or shutdown.
+  }
+}
+
+/**
+ * Called after runWorker has finished and set process.exitCode. Even a successful
+ * flush can leave a response socket open. Let Node exit naturally when possible,
+ * but cap the remaining lifetime without changing the worker's exit code.
+ */
+export async function flushWorkerReports(): Promise<void> {
+  if (!Sentry.isInitialized()) return;
+  const timeout = 2000;
+  const deadline = setTimeout(() => process.exit(), timeout);
+  try {
+    await Sentry.flush(timeout);
+  } catch {
+    // Reporting is best-effort.
+  } finally {
+    deadline.unref();
+  }
 }
