@@ -304,7 +304,9 @@ const cases: [string, string, (org: SyntheticOrg, secret: string) => string][] =
     ],
     ...(
       [
+        ['production', 'cancelledAt'],
         ['rsvp', 'recordedAt'],
+        ['rsvp', 'answerChangedAt'],
         ['audition', 'inquiredAt'],
         ['leave', 'approvedAt'],
         ['leave', 'endedAt'],
