@@ -3128,6 +3128,7 @@ export interface components {
       value: {
         /** @enum {string} */
         preset: 'generic' | 'cantori';
+        conflictingLeaveValue?: string;
       };
     };
     'ImportReviewProposal.attendance.skipped': {

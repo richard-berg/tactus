@@ -14,6 +14,7 @@ import type {
 } from '@tactus/domain';
 import type { ObjectStore } from '@tactus/object-store';
 import type { z } from 'zod';
+import type { LeaveValue } from '../leave-value.ts';
 import type { SnapshotReader } from './snapshot.ts';
 
 export type { EntityWriter, PlannedWrite } from '@tactus/commands';
@@ -73,6 +74,7 @@ export interface DecideOptions<P, V> {
 export interface StageInput {
   orgId: string;
   org: Readonly<{ name: string; timeZone: string }>;
+  readonly leaveValue?: LeaveValue;
   /** Frozen across preview, decision changes and every commit retry. */
   importedAt: Temporal.Instant;
   preset: ProfilePreset;

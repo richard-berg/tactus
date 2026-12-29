@@ -973,7 +973,7 @@
               },
               "label": {
                 "type": "string",
-                "minLength": 1
+                "pattern": "\\S"
               }
             },
             "required": ["enabled", "label"],
@@ -5985,7 +5985,7 @@
               },
               "label": {
                 "type": "string",
-                "minLength": 1
+                "pattern": "\\S"
               }
             },
             "required": ["enabled", "label"],
@@ -6093,6 +6093,11 @@
               "preset": {
                 "type": "string",
                 "enum": ["generic", "cantori"]
+              },
+              "conflictingLeaveValue": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
               }
             },
             "required": ["preset"],

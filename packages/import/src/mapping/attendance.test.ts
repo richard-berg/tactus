@@ -1,4 +1,9 @@
-import { Temporal } from '@tactus/clock';
+import { Temporal, timeContext } from '@tactus/clock';
+import {
+  configureAttendancePolicyCommand,
+  defineCommand,
+  runCommand,
+} from '@tactus/commands';
 import {
   effectiveWeight,
   getAttendancePolicy,
@@ -22,10 +27,12 @@ import {
   ORG_A,
   ORG_B,
   SYNTHETIC_NOW,
+  SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { expect, vi } from 'vitest';
+import type { Client } from 'pg';
+import { expect, test, vi } from 'vitest';
 import { fingerprint } from '../framework/index.ts';
 import { attendanceValues } from './attendance-reviews.ts';
 import {
@@ -141,6 +148,13 @@ async function review(f: Fixture, kind: string, id = 'default') {
     ),
   );
 }
+
+test.each(['generic', 'cantori'])(
+  'saved %s attendance proposals still parse without leave conflict data',
+  (preset) => {
+    expect(attendanceValues.proposal.parse({ preset })).toEqual({ preset });
+  },
+);
 
 dbTest(
   'Cantori imports the policy, scores every marked cell at the event end and preserves the original RSVP instant on retry',
@@ -591,6 +605,254 @@ dbTest(
         { source: 'admin', value: 'no' },
         { source: 'self', value: 'no' },
       ]);
+    });
+  },
+);
+
+async function configureLeaveValue(
+  f: Fixture,
+  client: Client,
+  credit: string | null,
+) {
+  const db = drizzle({ client });
+  const local = {
+    orgId: ORG_A,
+    id: uuidv7(f.clock),
+    name: 'Excused',
+    category: 'excused',
+    sortOrder: 17,
+    credit,
+    color: '#123456',
+    flagInDebrief: true,
+  };
+  await asTenant(client, ORG_A, async () => {
+    await db.insert(attendanceValueDef).values(local);
+    await db
+      .update(orgSettings)
+      .set({ leaveAttendanceValueId: local.id })
+      .where(eq(orgSettings.orgId, ORG_A));
+  });
+  return local;
+}
+
+dbTest(
+  'Cantori binds a retained Excused leave value without rewriting it on the first commit or replay',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, {
+      ...mapping,
+      preset: 'cantori',
+    });
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const local = await configureLeaveValue(f, client, null);
+    await snapshot(f, 1);
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    const first = await f.commit(plan);
+    expect(first.entities.attendance_value_def).toEqual({
+      created: 4,
+      updated: 0,
+      unchanged: 1,
+    });
+    const retry = await f.map('job.import.commit');
+    const replay = await f.commit(retry);
+    expect(replay.entities.attendance_value_def).toEqual({
+      created: 0,
+      updated: 0,
+      unchanged: 5,
+    });
+    await asTenant(client, ORG_A, async () => {
+      expect((await getOrgSettings(db)).leaveAttendanceValueId).toBe(local.id);
+      const [retained] = await db
+        .select()
+        .from(attendanceValueDef)
+        .where(
+          and(
+            eq(attendanceValueDef.orgId, ORG_A),
+            eq(attendanceValueDef.id, local.id),
+          ),
+        );
+      expect(retained).toMatchObject(local);
+      const [binding] = await db
+        .select()
+        .from(externalRef)
+        .where(
+          and(
+            eq(externalRef.orgId, ORG_A),
+            eq(externalRef.sourceId, f.cgId),
+            eq(externalRef.externalType, 'import.attendance_value'),
+            eq(externalRef.externalId, local.name),
+          ),
+        );
+      expect(binding?.entityId).toBe(local.id);
+      const { domainEvent } = schema;
+      expect(
+        await db
+          .select()
+          .from(domainEvent)
+          .where(
+            and(
+              eq(domainEvent.orgId, ORG_A),
+              eq(domainEvent.type, 'attendance_value_def.changed'),
+            ),
+          ),
+      ).toEqual([]);
+      // An admin edit after preview must also survive a stale retry.
+      await db
+        .update(attendanceValueDef)
+        .set({ credit: '1.000' })
+        .where(
+          and(
+            eq(attendanceValueDef.orgId, ORG_A),
+            eq(attendanceValueDef.id, local.id),
+          ),
+        );
+    });
+    await expect(f.commit(retry)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+  },
+);
+
+dbTest(
+  'a different credit on the configured leave value blocks review until the name collision is resolved',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, {
+      ...mapping,
+      preset: 'cantori',
+    });
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const { id } = await configureLeaveValue(f, client, '1.000');
+    await snapshot(f, 1);
+    const blocked = await f.map();
+    const item = await review(f, 'attendance.values');
+    expect(item).toMatchObject({
+      blocking: true,
+      status: 'pending',
+      proposal: { conflictingLeaveValue: 'Excused' },
+    });
+    await expect(f.commit(blocked)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    await f.review();
+    const values = attendanceValues.value.parse(item.defaultValue);
+    required(values.defs.find((def) => def.name === 'Excused')).name =
+      'Imported Excused';
+    await f.save([{ reviewItemId: item.id, value: ImportJson.parse(values) }]);
+    const corrected = await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.commit(corrected);
+    await asTenant(client, ORG_A, async () => {
+      expect((await getOrgSettings(db)).leaveAttendanceValueId).toBe(id);
+      const [retained] = await db
+        .select()
+        .from(attendanceValueDef)
+        .where(
+          and(
+            eq(attendanceValueDef.orgId, ORG_A),
+            eq(attendanceValueDef.id, id),
+          ),
+        );
+      expect(retained).toMatchObject({ name: 'Excused', credit: '1.000' });
+    });
+  },
+);
+
+dbTest(
+  'a first admin policy committed while the Cantori import waits survives intact',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, {
+      ...mapping,
+      preset: 'cantori',
+    });
+    await snapshot(f, 1);
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.commit({
+      ...plan,
+      writes: plan.writes.filter((w) => w.stage !== 'attendance'),
+    });
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const [ensemble] = await asTenant(client, ORG_A, () =>
+      db.select().from(schema.ensemble).where(eq(schema.ensemble.orgId, ORG_A)),
+    );
+    const policy = {
+      ...ATTENDANCE_POLICY_PRESETS.cantori,
+      ensembleId: required(ensemble).id,
+      name: 'Synthetic admin policy',
+      steps: [{ name: 'Review', threshold: '8', guidance: '' }],
+    };
+    const written = Promise.withResolvers<undefined>();
+    const admin = defineCommand({
+      ...configureAttendancePolicyCommand,
+      async handler(tx, ctx, input) {
+        const result = await configureAttendancePolicyCommand.handler(
+          tx,
+          ctx,
+          input,
+        );
+        written.resolve(undefined);
+        // Release the first transaction only when the import is blocked on its policy lock.
+        const waiters = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks
+            where locktype = 'advisory' and not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        return result;
+      },
+    });
+    const [created, counts] = await Promise.all([
+      runCommand(
+        freshDb.appPool(),
+        {
+          ...timeContext(f.clock, null),
+          orgId: ORG_A,
+          requestId: uuidv7(f.clock),
+          actor: { kind: 'person', id: SYNTHETIC_OPERATOR },
+          source: 'admin',
+        },
+        admin,
+        policy,
+      ),
+      written.promise.then(() =>
+        f.commit({
+          ...plan,
+          writes: plan.writes.filter((w) => w.stage === 'attendance'),
+        }),
+      ),
+    ]);
+    expect(created.changed).toBe(true);
+    expect(counts.entities.attendance_policy).toEqual({
+      created: 0,
+      updated: 0,
+      unchanged: 1,
+    });
+    await asTenant(client, ORG_A, async () => {
+      expect(await getAttendancePolicy(db, policy.ensembleId)).toEqual({
+        ...policy,
+        id: created.ladderId,
+      });
+      const { domainEvent } = schema;
+      expect(
+        await db
+          .select({ source: domainEvent.source })
+          .from(domainEvent)
+          .where(
+            and(
+              eq(domainEvent.orgId, ORG_A),
+              eq(domainEvent.type, 'attendance_policy.configured'),
+            ),
+          ),
+      ).toEqual([{ source: 'admin' }]);
     });
   },
 );

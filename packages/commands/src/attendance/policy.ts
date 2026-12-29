@@ -92,12 +92,13 @@ function isSamePolicy(
 /**
  * Creates the ensemble's ladder, or replaces it and all its steps, and emits
  * `attendance_policy.configured`. An identical policy writes and emits nothing. Another org's ensemble
- * is `CommandNotFound`. #132 calls this inside the import commit.
+ * is `CommandNotFound`. Imports use `create_if_missing` to keep any policy that won the lock.
  */
 export async function configureAttendancePolicy(
   tx: CommandTx,
   ctx: HandlerContext,
   input: ConfigureAttendancePolicyInput,
+  mode: 'replace' | 'create_if_missing' = 'replace',
 ): Promise<{ ladderId: string; changed: boolean }> {
   const orgId = tenantOf(ctx);
   const { ensembleId, ...policy } = input;
@@ -127,7 +128,10 @@ export async function configureAttendancePolicy(
     sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
   );
   const current = await getAttendancePolicy(tx, ensembleId);
-  if (current && isSamePolicy(current, policy)) {
+  if (
+    current &&
+    (mode === 'create_if_missing' || isSamePolicy(current, policy))
+  ) {
     return { ladderId: current.id, changed: false };
   }
   const ladderId = current?.id ?? uuidv7(ctx.clock);
