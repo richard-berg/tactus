@@ -1061,6 +1061,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
 - **Our own apps:**
   - **Web:** the SPA and the API share one host. Cloudflare serves the SPA from the CDN at `/` and routes `/api` to Cloud Run, through an edge Worker (ADR-013). Sessions use Better Auth's HttpOnly, `SameSite=Lax` cookie with the `__Host-` prefix (interview, 2026-11-01), plus CSRF protection.
     - **2026-11 (#25)** The web session uses `__Host-tactus_session` over HTTPS. ADR-021 requires matching Origin or Sec-Fetch-Site on cookie-authenticated writes and login, rejecting any contradictory signal.
+    - **2026-11 design (#148).** The planned Worker will serve static assets with SPA fallback, proxy `/api/*` and overwrite `x-tactus-client-ip` with the connecting IP. The API supports an optional origin lock (2026-12) that requires the shared `x-tactus-edge-auth` credential on every request except `GET /api/v1/health`. Leave the lock off until the trusted edge overwrites that header. Client IP trust remains a separate setting.
   - **Native:** Better Auth bearer session tokens, kept in the OS secure store.
   - Both use the same endpoints and the same permission checks as third parties.
 - **Third-party credentials:**

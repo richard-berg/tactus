@@ -17,8 +17,8 @@ import {
 import type { Context, Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
-import { matchedRoutes } from 'hono/route';
 import { csrf } from './csrf.ts';
+import { edgeAuth, isHealthProbe } from './edge-auth.ts';
 import { securityHeaders } from './security-headers.ts';
 import { createAuth } from './auth/auth.ts';
 import { sessionMiddleware } from './auth/middleware.ts';
@@ -37,7 +37,12 @@ import {
   requestEmailCode,
   verifyEmailCode,
 } from './routes/auth.ts';
-import type { AppDeps, AppEnv, RequestContext } from './context.ts';
+import {
+  matchedRoute,
+  type AppDeps,
+  type AppEnv,
+  type RequestContext,
+} from './context.ts';
 import { registerDocs } from './docs.ts';
 import { timeTravel, timeTravelHeaders } from './time-travel.ts';
 import { openApiDocument, AS_OF_HEADER, AS_OF_LIMIT } from './openapi.ts';
@@ -60,12 +65,11 @@ import { registerPreRehearsal } from './routes/pre-rehearsal.ts';
 import { productReports } from './reports.ts';
 import { registerEvaluation } from './routes/evaluation.ts';
 import { orgContext } from './org.ts';
-import { registerHealth } from './routes/health.ts';
+import { getHealth, registerHealth } from './routes/health.ts';
 
 /** 1 MiB, applied before any parsing. */
 export const MAX_BODY_BYTES = 1_048_576;
 const REQUEST_ID_HEADER = 'X-Request-Id';
-const HEALTH_ROUTE = '/api/v1/health';
 const INTERNAL_ERROR_DETAIL =
   'An unexpected error occurred. Quote the instance when reporting it.';
 
@@ -110,6 +114,9 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
 
   app.use(securityHeaders);
   app.use('/api/v1/*', timeTravelHeaders);
+  // First gate, inside the request ID and response header wrappers.
+  const { edgeSecret } = deps.auth;
+  if (edgeSecret !== undefined) app.use(edgeAuth(edgeSecret, deps.logger));
   app.use(csrf(deps.appOrigin));
   app.use(async (c, next) => {
     try {
@@ -123,6 +130,8 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   app.use(accessLog);
   const session = sessionMiddleware(auth);
   app.use((c, next) => {
+    // The public liveness exception must never allow a session lookup or refresh.
+    if (edgeSecret !== undefined && isHealthProbe(c)) return next();
     // Sign-in operations are anonymous. Even a returning browser must pass
     // the limiter before any lookup, including an existing session.
     if (
@@ -290,7 +299,7 @@ async function accessLog(c: Context<AppEnv>, next: Next): Promise<void> {
     const route = matchedRoute(c);
     const healthy =
       method === 'GET' &&
-      route === HEALTH_ROUTE &&
+      route === getHealth.path &&
       status >= 200 &&
       status < 300;
     if (!healthy) {
@@ -336,12 +345,6 @@ function internalError(
     'unhandled error',
   );
   return problem(c, 'internal-error', { detail: INTERNAL_ERROR_DETAIL });
-}
-
-/** The pattern of the handler (not middleware) that matched, such as `/api/v1/things/:id`. */
-function matchedRoute(c: Context<AppEnv>): string | null {
-  const handlers = matchedRoutes(c).filter((route) => route.method !== 'ALL');
-  return handlers.at(-1)?.path ?? null;
 }
 
 function errorName(thrown: unknown): string {
