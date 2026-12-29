@@ -30,8 +30,25 @@ import {
 const IDLE_TASK = 'tactus.idle';
 
 /** graphile-worker's logger, writing to `log` without graphile's message text or metadata. */
-export function createGraphileLogger(log: Logger): GraphileLogger {
-  return new GraphileLogger(graphileLogFactory(log));
+export function createGraphileLogger(
+  log: Logger,
+  onCronError?: () => void,
+): GraphileLogger {
+  const factory = graphileLogFactory(log);
+  return new GraphileLogger((scope) => {
+    const write = factory(scope);
+    return (level, message) => {
+      write(level);
+      // Graphile 0.18 retries cron without an error event or a distinct log scope.
+      // Match only its fixed prefix. The rest may contain raw database errors.
+      if (
+        level === 'error' &&
+        message.startsWith('Cron hit an error; restarting in ')
+      ) {
+        onCronError?.();
+      }
+    };
+  });
 }
 
 const envelopeSchema = z.object({
@@ -66,6 +83,7 @@ export interface JobRunnerOptions {
   log: Logger;
   taskHandlers: readonly TaskHandler[];
   cronHandlers: readonly CronHandler[];
+  onCronError?: () => void;
   /** For tests: the event schema commands emit under, instead of the product's. */
   events?: z.ZodType<{ type: string }>;
 }
@@ -209,7 +227,7 @@ export function createJobRunner(options: JobRunnerOptions) {
       // Pinned, so GRAPHILE_WORKER_SCHEMA can't move it.
       schema: WORKER_SCHEMA,
       taskList,
-      logger: createGraphileLogger(log),
+      logger: createGraphileLogger(log, options.onCronError),
       // Batched, even with no delay, because a stop awaits its batches. Without batching nothing
       // awaits the write that completes or fails a job, and closing the pool can drop it.
       preset: {

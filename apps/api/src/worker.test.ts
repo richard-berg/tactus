@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   createSyntheticTables,
@@ -53,6 +54,8 @@ function start(
   const exited = once(child, 'close').then(([code]) => ({
     code: code as number | null,
     output,
+    // The messages not already consumed via message(), for checking the exact report count.
+    messages,
   }));
   const message = () =>
     Promise.race([
@@ -116,6 +119,41 @@ async function setup(freshDb: FreshDb) {
   return { migrator, ping, jobs, touched };
 }
 
+// Fail the selected queue write with a value that must never reach diagnostics.
+// An advisory lock lets a test hold the write in flight until the worker has seen a signal.
+async function failingQueue(
+  freshDb: FreshDb,
+  write: 'claim' | 'result' | 'cron',
+) {
+  const t = await setup(freshDb);
+  const marker = canary('queue-write');
+  await t.migrator.query(`
+    create function graphile_worker.synthetic_failure() returns trigger language plpgsql as $fn$
+    begin
+      perform pg_advisory_xact_lock(189);
+      raise exception 'queue write failed %', current_setting('synthetic.failure');
+    end
+    $fn$;
+  `);
+  const triggers = {
+    claim: `create trigger synthetic_failure before update of attempts on graphile_worker._private_jobs
+            for each row execute function graphile_worker.synthetic_failure()`,
+    result: `create trigger synthetic_failure before delete or update of last_error on graphile_worker._private_jobs
+             for each row execute function graphile_worker.synthetic_failure()`,
+    cron: `create trigger synthetic_failure before insert on graphile_worker._private_known_crontabs
+           for each row execute function graphile_worker.synthetic_failure()`,
+  };
+  await t.migrator.query(triggers[write]);
+  const queue = new URL(freshDb.url('worker'));
+  queue.searchParams.set('options', '-c synthetic.failure=' + marker);
+  const environment = {
+    ...env(freshDb),
+    DATABASE_URL_WORKER: queue.href,
+    TACTUS_WORKER_CONCURRENCY: '1',
+  };
+  return { ...t, marker, environment };
+}
+
 const queued = (task: string) => ({ task, attempts: 0, locked: false });
 
 describe('--once', () => {
@@ -134,6 +172,52 @@ describe('--once', () => {
   );
 
   dbTest(
+    'reports only a fixed message and job ID for a failed attempt, leaving it queued for retry',
+    async ({ freshDb }) => {
+      const t = await setup(freshDb);
+      await t.ping(false);
+      const { rows } = await t.migrator.query<{ id: string }>(
+        'select id::text from graphile_worker.jobs',
+      );
+      const failure = canary('job-failure');
+      const { message, exited } = start(
+        FIXTURE,
+        { ...env(freshDb), TEST_JOB_FAILURE: failure },
+        ['--once'],
+      );
+      const report = await message();
+      const { code, output } = await exited;
+      expectNoCanaries([output, report], [failure]);
+      expect(report).toEqual({ message: 'job failed', jobId: rows[0]?.id });
+      expect(code).toBe(0);
+      expect(await t.jobs()).toEqual([
+        { ...queued('synthetic.ping'), attempts: 1 },
+      ]);
+    },
+  );
+
+  dbTest(
+    'reports acquisition failure without Graphile tracing the raw database error in --once mode',
+    async ({ freshDb }) => {
+      const t = await failingQueue(freshDb, 'claim');
+      await t.ping(false);
+      const { message, exited } = start(FIXTURE, t.environment, ['--once']);
+      const report = await message();
+      const { code, output } = await exited;
+      expectNoCanaries([output, report], [t.marker]);
+      expect(report).toEqual({ message: 'failed to acquire a job' });
+      expect(code).toBe(0);
+      expect(records(output)).toContainEqual(
+        expect.objectContaining({
+          level: 'error',
+          msg: 'failed to acquire a job',
+        }),
+      );
+      expect(await t.jobs()).toEqual([queued('synthetic.ping')]);
+    },
+  );
+
+  dbTest(
     'with the product registry, which is empty, exits 0',
     async ({ freshDb }) => {
       const { code, output } = await start(WORKER, env(freshDb), ['--once'])
@@ -144,7 +228,170 @@ describe('--once', () => {
   );
 });
 
+dbTest(
+  'a long-running worker reports a failed acquisition and retries the job after recovery',
+  async ({ freshDb }) => {
+    const t = await setup(freshDb);
+    await t.ping(true);
+    // Fail only the UPDATE that claims a job. The queue, role checks and listener stay healthy.
+    await t.migrator.query(
+      'alter table graphile_worker._private_jobs add constraint synthetic_no_claim check (attempts = 0)',
+    );
+    const { child, message, exited } = start(FIXTURE, {
+      ...env(freshDb),
+      TACTUS_WORKER_CONCURRENCY: '1',
+    });
+    try {
+      expect(await message()).toEqual({ message: 'failed to acquire a job' });
+      expect(await t.jobs()).toEqual([queued('synthetic.ping')]);
+      await t.migrator.query(
+        'alter table graphile_worker._private_jobs drop constraint synthetic_no_claim',
+      );
+      expect(await message()).toBe('started');
+      child.kill('SIGTERM');
+      expect(await message()).toBe('signalled');
+      child.send('release');
+      const { code, output } = await exited;
+      expect(code).toBe(0);
+      expect(output).not.toContain('synthetic_no_claim');
+      expect(await t.touched()).toBeGreaterThan(0);
+    } finally {
+      if (child.exitCode === null) child.kill('SIGKILL');
+    }
+  },
+);
+
+dbTest(
+  'one idle connection failure produces one report and one log record',
+  async ({ freshDb }) => {
+    const t = await setup(freshDb);
+    await t.ping(true);
+    const app = await freshDb.app();
+    const { child, message, exited } = start(FIXTURE, {
+      ...env(freshDb),
+      DATABASE_URL: freshDb.url('app') + '?application_name=synthetic_idle',
+      TACTUS_WORKER_CONCURRENCY: '1',
+    });
+    try {
+      // The worker has released its app posture-check connection and the job is waiting.
+      expect(await message()).toBe('started');
+      const { rows } = await app.query(
+        `select pg_terminate_backend(pid) as terminated from pg_stat_activity
+         where datname = current_database() and usename = current_user
+           and application_name = $1 and state = 'idle'`,
+        ['synthetic_idle'],
+      );
+      expect(rows).toEqual([{ terminated: true }]);
+      const failure = 'a database connection failed';
+      expect(await message()).toEqual({ message: failure });
+      child.kill('SIGTERM');
+      expect(await message()).toBe('signalled');
+      child.send('release');
+      const { code, output } = await exited;
+      expect(code).toBe(0);
+      expect(records(output).filter((r) => r['msg'] === failure)).toHaveLength(
+        1,
+      );
+    } finally {
+      if (child.exitCode === null) child.kill('SIGKILL');
+    }
+  },
+);
+
+dbTest(
+  'a live batch write failure stops the worker and is reported once',
+  async ({ freshDb }) => {
+    const t = await failingQueue(freshDb, 'result');
+    await t.ping(false);
+    const { exited } = start(FIXTURE, t.environment);
+    const { code, output, messages } = await exited;
+    expectNoCanaries([output, messages], [t.marker]);
+    expect(code).toBe(1);
+    expect(messages).toEqual([{ message: 'failed to record a job result' }]);
+  },
+);
+
 describe('graceful stop', () => {
+  dbTest(
+    'a claim that fails after SIGINT is reported once without tracing the database error',
+    async ({ freshDb }) => {
+      const t = await failingQueue(freshDb, 'claim');
+      await t.ping(false);
+      await t.migrator.query('select pg_advisory_lock(189)');
+      const { child, message, exited } = start(FIXTURE, t.environment);
+      try {
+        try {
+          const blockedClaims = async () => {
+            const { rowCount } = await t.migrator.query(`
+              select 1 from pg_locks where locktype = 'advisory' and not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+            `);
+            return rowCount;
+          };
+          await expect.poll(blockedClaims, { timeout: 20_000 }).toBe(1);
+          child.kill('SIGINT');
+          expect(await message()).toBe('signalled');
+        } finally {
+          await t.migrator.query('select pg_advisory_unlock(189)');
+        }
+        const { code, output, messages } = await exited;
+        expectNoCanaries([output, messages], [t.marker]);
+        expect(code).toBe(0);
+        expect(messages).toEqual([{ message: 'failed to acquire a job' }]);
+        expect(records(output)).toContainEqual(
+          expect.objectContaining({
+            level: 'error',
+            msg: 'failed to acquire a job',
+          }),
+        );
+        expect(await t.jobs()).toEqual([queued('synthetic.ping')]);
+      } finally {
+        if (child.exitCode === null) child.kill('SIGKILL');
+      }
+    },
+  );
+
+  for (const result of ['success', 'failure'] as const) {
+    dbTest(
+      `one report for a failed queue write after SIGTERM (job ${result})`,
+      async ({ freshDb }) => {
+        const t = await failingQueue(freshDb, 'result');
+        await t.ping(true);
+        const { child, message, exited } = start(FIXTURE, {
+          ...t.environment,
+          ...(result === 'failure' ? { TEST_JOB_FAILURE: t.marker } : {}),
+        });
+        try {
+          expect(await message()).toBe('started');
+          child.kill('SIGTERM');
+          expect(await message()).toBe('signalled');
+          child.send('release');
+          const { code, output, messages } = await exited;
+          expectNoCanaries([output, messages], [t.marker]);
+          expect(code).toBe(0);
+          const jobFailure = {
+            message: 'job failed',
+            jobId: expect.any(String) as unknown,
+          };
+          const writeFailure = { message: 'failed to record a job result' };
+          expect(messages).toEqual(
+            result === 'failure' ? [jobFailure, writeFailure] : [writeFailure],
+          );
+          expect(
+            records(output).filter((r) => r['msg'] === writeFailure.message),
+          ).toHaveLength(1);
+          // The successful command commits both of org A's rows before the queue write.
+          expect(await t.touched()).toBe(result === 'success' ? 2 : 0);
+          expect(await t.jobs()).toEqual([
+            { task: 'synthetic.ping', attempts: 1, locked: true },
+          ]);
+        } finally {
+          if (child.exitCode === null) child.kill('SIGKILL');
+        }
+      },
+    );
+  }
+
   for (const [mode, args] of [
     ['long-running', []],
     ['--once', ['--once']],
@@ -175,6 +422,30 @@ describe('graceful stop', () => {
 });
 
 dbTest(
+  'reports a cron registration failure without exposing the database error',
+  async ({ freshDb }) => {
+    const t = await failingQueue(freshDb, 'cron');
+    const { child, message, exited } = start(FIXTURE, {
+      ...t.environment,
+      TEST_CRON: '1',
+    });
+    try {
+      const report = await message();
+      child.kill('SIGTERM');
+      const { code, output, messages } = await exited;
+      expectNoCanaries([output, report, messages], [t.marker]);
+      expect(report).toEqual({ message: 'failed to schedule cron jobs' });
+      expect(code).toBe(0);
+      expect(records(output)).toContainEqual(
+        expect.objectContaining({ level: 'error', msg: 'graphile-worker' }),
+      );
+    } finally {
+      if (child.exitCode === null) child.kill('SIGKILL');
+    }
+  },
+);
+
+dbTest(
   'long-running, it schedules and runs cron items as tactus_worker',
   async ({ freshDb }) => {
     const t = await setup(freshDb);
@@ -183,7 +454,10 @@ dbTest(
       `insert into graphile_worker._private_known_crontabs (identifier, known_since)
        values ('synthetic.tick', now() - interval '1 day')`,
     );
-    const { child, message, exited } = start(FIXTURE, env(freshDb));
+    const { child, message, exited } = start(FIXTURE, {
+      ...env(freshDb),
+      TEST_CRON: '1',
+    });
     expect(await message()).toBe('ticked');
     child.kill('SIGTERM');
     expect((await exited).code).toBe(0);
