@@ -12,7 +12,7 @@ import type { SeedOptions } from './options.ts';
 
 // The whole tiny plan, pinned by participation.test.ts. Update together.
 export const GENERATOR_VERSION =
-  '5b577b96ea6dc06f9bc78e4eedfce846f06594f2330f6f6430ec6709cc6190cc';
+  '53ee5b348fe31fc407934e2282d45d89f74114be2593f7cee5052aa64d9ecbf4';
 
 export type ExportArchive = (
   env: Record<string, string>,
