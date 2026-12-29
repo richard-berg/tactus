@@ -5,6 +5,7 @@ import {
   sign,
 } from 'node:crypto';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
+import * as database from '@tactus/db';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import { withNow } from '@tactus/test-db/fixtures';
 import { createLogger, redactionPolicy } from '@tactus/observability';
@@ -31,7 +32,7 @@ function sha256(value: string | Buffer) {
 }
 
 // A synthetic ES256 authenticator with a fixed COSE key layout.
-function authenticator() {
+function authenticator(idLength = 32) {
   const { publicKey, privateKey } = generateKeyPairSync('ec', {
     namedCurve: 'prime256v1',
   });
@@ -42,7 +43,9 @@ function authenticator() {
     Buffer.from('225820', 'hex'),
     Buffer.from(z.string().parse(y), 'base64url'),
   ]);
-  const credential = randomBytes(32);
+  const credential = randomBytes(idLength);
+  const length = Buffer.alloc(2);
+  length.writeUInt16BE(credential.byteLength);
   const id = credential.toString('base64url');
   const common = {
     id,
@@ -68,7 +71,7 @@ function authenticator() {
       rp,
       Buffer.from([0x45, 0, 0, 0, 0]),
       Buffer.alloc(16),
-      Buffer.from([0, 32]),
+      length,
       credential,
       cose,
     ]);
@@ -213,6 +216,28 @@ async function setup(freshDb: FreshDb) {
     return { key, creation };
   }
 
+  async function rejectRegistration(
+    kind: string,
+    invalid: (challenge: string) => ReturnType<typeof device.creation>,
+  ) {
+    const start = await request(options, member);
+    const { challenge } = creationOptions.parse(await start.json());
+    const token = member + '; ' + cookie(start);
+    const rejected = await request(keys, token, {
+      response: invalid(challenge),
+    });
+    expect(rejected.status, kind).toBe(400);
+    expect(await rejected.json()).toMatchObject({
+      type: problemTypeUri('passkey-failed'),
+    });
+    await audit(rejected, MEMBER, ['auth_verification.delete']);
+    const retry = await request(keys, token, {
+      response: device.creation(challenge),
+    });
+    expect(retry.status, kind).toBe(400);
+    await audit(retry, MEMBER, []);
+  }
+
   async function startLogin() {
     const start = await request(login, member);
     expect(start.status).toBe(200);
@@ -232,6 +257,7 @@ async function setup(freshDb: FreshDb) {
     audit,
     request,
     enroll,
+    rejectRegistration,
     startLogin,
   };
 }
@@ -437,21 +463,9 @@ dbTest(
         'truncated',
         'trailing',
       ] as const) {
-        const start = await f.request(options, f.member);
-        const { challenge } = creationOptions.parse(await start.json());
-        const token = f.member + '; ' + cookie(start);
-        const rejected = await f.request(keys, token, {
-          response: f.device.creation(challenge, kind),
-        });
-        expect(rejected.status, kind).toBe(400);
-        expect(await rejected.json()).toMatchObject({
-          type: problemTypeUri('passkey-failed'),
-        });
-        await f.audit(rejected, MEMBER, ['auth_verification.delete']);
-        const retry = await f.request(keys, token, {
-          response: f.device.creation(challenge),
-        });
-        expect(retry.status, kind).toBe(400);
+        await f.rejectRegistration(kind, (challenge) =>
+          f.device.creation(challenge, kind),
+        );
       }
       expect((await f.db.query('select id from auth_passkey')).rows).toEqual(
         [],
@@ -461,6 +475,91 @@ dbTest(
     } finally {
       network.mockRestore();
     }
+  },
+);
+
+dbTest(
+  'registration consumes the challenge if the attested ID is empty, oversized or inconsistent with either external ID',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    const other = randomBytes(32).toString('base64url');
+    for (const [kind, device, overrides] of [
+      ['empty', authenticator(0), { id: other, rawId: other }],
+      ['oversized', authenticator(1024), {}],
+      ['both', f.device, { id: other, rawId: other }],
+      ['id', f.device, { id: other }],
+      ['rawId', f.device, { rawId: other }],
+    ] as const) {
+      await f.rejectRegistration(kind, (challenge) => ({
+        ...device.creation(challenge),
+        ...overrides,
+      }));
+    }
+    expect((await f.db.query('select id from auth_passkey')).rows).toEqual([]);
+
+    const longest = authenticator(1023);
+    const start = await f.request(options, f.member);
+    const { challenge } = creationOptions.parse(await start.json());
+    const saved = await f.request(keys, f.member + '; ' + cookie(start), {
+      response: longest.creation(challenge),
+    });
+    expect(saved.status).toBe(201);
+    expect(
+      (await f.db.query('select credential_id from auth_passkey')).rows,
+    ).toEqual([{ credential_id: longest.id }]);
+  },
+);
+
+dbTest(
+  'all passkey account operations return 401 if the session is revoked after the initial lookup',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    const { key } = await f.enroll();
+    const start = await f.request(options, f.member);
+    const { challenge } = creationOptions.parse(await start.json());
+    const registration = { response: authenticator().creation(challenge) };
+    const realStore = database.authStore;
+    for (const request of [
+      (session: string) => f.request(options, session),
+      (session: string) =>
+        f.request(keys, session + '; ' + cookie(start), registration),
+      (session: string) => f.request(keys, session, undefined, 'GET'),
+      (session: string) =>
+        f.request(keys + '/' + key.id, session, undefined, 'DELETE'),
+    ]) {
+      const session = await sessionCookieFor(f.app, MEMBER);
+      // Revoke on another connection while Hono holds its valid snapshot.
+      const hook = vi
+        .spyOn(database, 'authStore')
+        .mockImplementationOnce((rows) => {
+          const store = realStore(rows);
+          return {
+            ...store,
+            async session(token) {
+              const snapshot = await store.session(token);
+              if (!snapshot) throw new Error('Expected a valid session');
+              await withNow(f.db, () =>
+                f.db.query('delete from auth_session where id=$1', [
+                  snapshot.session.id,
+                ]),
+              );
+              return snapshot;
+            },
+          };
+        });
+      try {
+        const result = await request(session);
+        expect(result.status).toBe(401);
+        expect(await result.json()).toMatchObject({
+          type: problemTypeUri('unauthenticated'),
+        });
+        await f.audit(result, MEMBER, []);
+      } finally {
+        hook.mockRestore();
+      }
+    }
+    const list = await f.request(keys, f.member, undefined, 'GET');
+    expect(await list.json()).toEqual({ items: [key] });
   },
 );
 
