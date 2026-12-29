@@ -1,4 +1,4 @@
-import { FixedClock, timeContext } from '@tactus/clock';
+import { FixedClock, Temporal, timeContext } from '@tactus/clock';
 import {
   commitImportRunCommand,
   defineCommand,
@@ -6,6 +6,7 @@ import {
   resetImportDecisionsCommand,
   runCommand,
   setImportRunStatusCommand,
+  updateOrgCommand,
   wipeOrgData,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
@@ -43,16 +44,23 @@ import { peopleStages, peopleWriters } from './index.ts';
 export async function peopleFixture(
   freshDb: FreshDb,
   workspaceId?: string,
-  {
+  options:
+    | Temporal.Instant
+    | {
+        firstStartedAt?: Temporal.Instant;
+        preset?: ProfilePreset;
+        stages?: readonly MapStage[];
+        writers?: readonly EntityWriter<unknown>[];
+      } = {},
+) {
+  const {
+    firstStartedAt = SYNTHETIC_NOW,
     preset = 'generic',
     stages = peopleStages,
     writers = peopleWriters,
-  }: {
-    preset?: ProfilePreset;
-    stages?: readonly MapStage[];
-    writers?: readonly EntityWriter<unknown>[];
-  } = {},
-) {
+  } = options instanceof Temporal.Instant
+    ? { firstStartedAt: options }
+    : options;
   const clock = new FixedClock(SYNTHETIC_NOW);
   const id = () => uuidv7(clock);
   const orgId = ORG_A;
@@ -93,9 +101,9 @@ export async function peopleFixture(
         label: 'Synthetic Monday',
         config: { workspaceId },
       });
-    await seedRun();
+    await seedRun(firstStartedAt);
   });
-  async function seedRun() {
+  async function seedRun(startedAt = clock.now()) {
     await db.insert(importRun).values({
       orgId,
       id: runId,
@@ -104,7 +112,7 @@ export async function peopleFixture(
       status: 'mapping',
       mode: 'initial',
       autoCommit: false,
-      startedAt: clock.now(),
+      startedAt,
       progress: { phase: 'mapping', done: 0 },
       counts: { entities: {}, reviews: {} },
     });
@@ -150,6 +158,8 @@ export async function peopleFixture(
     map: async (
       purpose: 'job.import.map' | 'job.import.commit' = 'job.import.map',
     ) => runMapping(deps, { ...args(), purpose, ...(await mappingPass()) }),
+    updateOrg: (name: string, timeZone: string) =>
+      runCommand(pool, ctx, updateOrgCommand, { name, timeZone }),
     beginCommit: () => runCommand(pool, ctx, commitImportRunCommand, { runId }),
     async nextRun(counts: ImportRunCounts) {
       await runCommand(

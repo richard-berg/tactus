@@ -515,6 +515,31 @@ describe('the import tables', () => {
   );
 
   dbTest(
+    'an import run has both mapping settings or neither on a legacy row',
+    async ({ freshDb }) => {
+      const { app, a } = await seeded(freshDb);
+      const target = and(
+        eq(importRun.orgId, ORG_A),
+        eq(importRun.id, a.run.id),
+      );
+      const orgName = 'Synthetic choir';
+      const timeZone = 'UTC';
+      for (const partial of [{ orgName }, { timeZone }])
+        await expectViolation(
+          app,
+          ORG_A,
+          CHECK_VIOLATION,
+          (db) => db.update(importRun).set(partial).where(target),
+          'incomplete org snapshot',
+          'import_run_org_snapshot_check',
+        );
+      await tenant(app, ORG_A, (db) =>
+        db.update(importRun).set({ orgName, timeZone }).where(target),
+      );
+    },
+  );
+
+  dbTest(
     'external IDs preserve 512 characters and reject 513 without truncation',
     async ({ freshDb }) => {
       const { app, a } = await seeded(freshDb);

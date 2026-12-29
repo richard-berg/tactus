@@ -111,6 +111,10 @@ export const importRun = tenantTable(
     ),
     mode: dataClass('directory', text('mode').$type<ImportRunMode>().notNull()),
     autoCommit: dataClass('directory', boolean('auto_commit').notNull()),
+    /** Mapping inputs survive edits to the org and retries after a partial
+     * commit. Both are NULL until the next mapping of a pre-upgrade run. */
+    orgName: dataClass('directory', text('org_name')),
+    timeZone: dataClass('directory', text('time_zone')),
     startedAt: dataClass('directory', instant('started_at').notNull()),
     finishedAt: dataClass('directory', instant('finished_at')),
     progress: dataClass(
@@ -144,6 +148,10 @@ export const importRun = tenantTable(
         )`,
       ),
     tenantIndex(t, 'import_run_started_idx').on(t.startedAt),
+    check(
+      'import_run_org_snapshot_check',
+      sql`(${t.orgName} is null) = (${t.timeZone} is null)`,
+    ),
     // Mirrors IMPORT_RUN_STATUSES.
     check(
       'import_run_status_check',

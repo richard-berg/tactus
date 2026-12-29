@@ -40,6 +40,7 @@ const voicePart = {
     label: z.string(),
     color: HexColor.nullable(),
     conflictingEdit: section.optional(),
+    conflictingParent: SectionName.optional(),
     conflictingParts: z.array(z.string()).optional(),
   }),
   value: z.discriminatedUnion('action', [
@@ -206,25 +207,43 @@ async function mapSections(
   const choirgenius = new Map<string, ExternalKey>();
   // Preserve board order and source keys, but let an edit on *any* alias
   // determine the shared leaf. Reopen incompatible explicit choices together.
-  const edits = new Map<string, z.infer<typeof section>>();
+  const choices = new Map<
+    string,
+    { value: z.infer<typeof section>; edited: boolean }
+  >();
   const conflicts = new Set<string>();
   const names = new Map<string, string>();
   const entries = [...(await voices(input, data))].map(({ key, color }) => {
     const subject = { label: key.id, color };
     const id = identityKey(key);
     const saved = input.savedDecision?.(voicePart, id, subject);
-    if (saved?.action === 'section') {
-      const prior = edits.get(saved.name);
-      if (prior && canonicalJson(prior) !== canonicalJson(saved))
-        conflicts.add(saved.name);
-      edits.set(saved.name, saved);
-    }
     const fallback = parseLabel(key.id, color);
     const value = saved ?? fallback;
-    if (key.type === 'monday.voice_part' && value.action === 'section')
-      names.set(key.id, value.name);
+    if (value.action === 'section') {
+      const prior = choices.get(value.name);
+      if (
+        saved &&
+        prior?.edited &&
+        canonicalJson(prior.value) !== canonicalJson(value)
+      )
+        conflicts.add(value.name);
+      if (saved || !prior)
+        choices.set(value.name, { value, edited: saved !== undefined });
+      if (key.type === 'monday.voice_part') names.set(key.id, value.name);
+    }
     return { key, id, subject, saved, fallback };
   });
+  // Section names are unique across the whole ensemble, including roots.
+  // Check the effective choices after edits on aliases have been resolved.
+  const parentConflicts = new Map<string, string>();
+  for (const {
+    value: { name, parent },
+  } of choices.values()) {
+    if (parent && choices.has(parent)) {
+      parentConflicts.set(name, parent);
+      parentConflicts.set(parent, parent);
+    }
+  }
   const incompatible = incompatibleParts(data.people, names);
   for (const [
     index,
@@ -233,9 +252,15 @@ async function mapSections(
     const { label } = subject;
     const others =
       key.type === 'monday.voice_part' ? incompatible.get(label) : undefined;
+    const selected = saved ?? fallback;
+    const conflictingParent =
+      selected.action === 'section'
+        ? parentConflicts.get(selected.name)
+        : undefined;
     const reopen =
       others !== undefined ||
-      (saved?.action === 'section' && conflicts.has(saved.name));
+      conflictingParent !== undefined ||
+      (selected.action === 'section' && conflicts.has(selected.name));
     const value = input.decide(voicePart, {
       subjectKey: id,
       subject,
@@ -244,21 +269,22 @@ async function mapSections(
         ...(reopen &&
           saved?.action === 'section' && { conflictingEdit: saved }),
         ...(others && { conflictingParts: [...others].sort() }),
+        ...(conflictingParent && { conflictingParent }),
       },
       defaultValue: fallback,
       blocking: fallback.action === 'none',
       reopen,
       sortKey: String(index + 1).padStart(6, '0'),
     });
-    if (value.action === 'none') continue;
+    if (reopen || value.action === 'none') continue;
 
     // Section names are unique within the ensemble. "S1" and "Soprano 1"
     // resolve to the same product row. Bind both source keys to that row.
     let leaf = leaves.get(value.name);
     if (!leaf) {
-      const { name, abbreviation, color, parent } = conflicts.has(value.name)
-        ? value
-        : (edits.get(value.name) ?? value);
+      const { name, abbreviation, color, parent } = required(
+        choices.get(value.name),
+      ).value;
       let parentSectionId: ExternalKey | undefined;
       if (parent) {
         parentSectionId = roots.get(parent);

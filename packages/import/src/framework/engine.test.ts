@@ -505,6 +505,29 @@ describe('mapping and profile replay', () => {
   );
 
   dbTest(
+    'a stale mapping cannot replace an earlier preview with different org settings',
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      await f.map();
+      const reviews = await f.reviews();
+      await expect(
+        runCommand(
+          f.deps.pool,
+          { ...f.ctx, actor: systemActor('job.import.map') },
+          recordMappingCommand,
+          {
+            runId: f.runId,
+            org: { name: 'Another choir', timeZone: 'UTC' },
+            items: [],
+          },
+        ),
+      ).rejects.toMatchObject({ code: 'commit_conflict' });
+      expect(await f.reviews()).toEqual(reviews);
+      expect(await f.events('import.mapping_recorded')).toHaveLength(1);
+    },
+  );
+
+  dbTest(
     'matching fingerprints replay the stored value, including false',
     async ({ freshDb }) => {
       const f = await fixture(freshDb);

@@ -11,6 +11,7 @@ import {
   ORG_A,
   ORG_B,
   ORG_B_EVENT_TYPES,
+  SYNTHETIC_NOW,
 } from '@tactus/test-db/fixtures';
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -165,6 +166,48 @@ dbTest(
         .map((w) => w.key?.id),
     ).toEqual(['21', '24']);
     expect(events(revised)[2]?.refs?.productionId?.id).toBe('24');
+  },
+);
+
+dbTest(
+  'schedule decisions and commit retries retain the reviewed zone and the run’s local date',
+  async ({ freshDb }) => {
+    // October 30 in New York, October 31 in UTC and at the worker clock.
+    const f = await peopleFixture(freshDb, undefined, {
+      ...mapping,
+      firstStartedAt: SYNTHETIC_NOW.subtract({ hours: 10 }),
+    });
+    await snapshot(f, [
+      { ...retreat, startsAt: '2026-10-01T19:00', endsAt: '2026-10-01T21:00' },
+      { ...performance, date: '2026-10-30' },
+    ]);
+    const preview = await f.map();
+    expect(events(preview)[0]?.input).toMatchObject({
+      timing: {
+        startsAt: '2026-10-01T23:00:00Z',
+        timeZone: 'America/New_York',
+      },
+    });
+    expect(
+      preview.writes.find((w) => w.op === 'production.upsert')?.input,
+    ).toMatchObject({ state: 'confirmed' });
+    const rules = await item(f, 'weight_rules');
+    await f.review();
+    await f.updateOrg('Changed during review', 'UTC');
+    await f.save([{ reviewItemId: rules.id, value: rules.defaultValue }]);
+    const approved = await f.map();
+    expect(approved.writes).toEqual(preview.writes);
+    await f.review();
+    await f.beginCommit();
+    await f.commit({
+      ...approved,
+      writes: approved.writes.filter((w) => w.op !== 'event.upsert'),
+    });
+    await f.updateOrg('Changed during commit', 'Europe/London');
+    const retry = await f.map('job.import.commit');
+    expect(retry.writes).toEqual(approved.writes);
+    expect(retry.reviewRevision).toBe(approved.reviewRevision);
+    expect((await f.commit(retry)).entities.event?.created).toBe(2);
   },
 );
 

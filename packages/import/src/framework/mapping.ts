@@ -62,6 +62,8 @@ async function readMappingState(
       .select({
         profileId: importRun.profileId,
         importedAt: importRun.startedAt,
+        orgName: importRun.orgName,
+        timeZone: importRun.timeZone,
         uploads: importRun.uploads,
         preset: importProfile.preset,
       })
@@ -169,7 +171,10 @@ async function readMappingState(
       },
     };
 
-    const { name, timeZone } = await getOrg(db);
+    const { name, timeZone } =
+      run.orgName !== null && run.timeZone !== null
+        ? { name: run.orgName, timeZone: run.timeZone }
+        : await getOrg(db);
     return {
       org: Object.freeze({ name, timeZone }),
       importedAt: run.importedAt,
@@ -328,6 +333,7 @@ export async function runMapping(
       {
         runId,
         mappingId: args.mappingId,
+        org: state.org,
         items,
         ...(dropped.size && { dropped: Object.fromEntries(dropped) }),
       },
