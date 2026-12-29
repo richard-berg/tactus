@@ -406,7 +406,9 @@ A source calls `commitPlannedEmails()` in its authorized command to write
 purpose `job.notify.deliver_email` can execute `notification_delivery.send`
 and `notification_delivery.fail`. Both lock the queued row and emit
 `notification_delivery.finished` once on a state change. The worker injects
-the gated sender and Graphile attempt count separately from the job payload.
+the gated sender, report access check and Graphile attempt count separately
+from the job payload. The access check uses the worker's wall clock after the
+delivery locks are held. The command's clock stays frozen for all writes.
 See [notification delivery](../notify/README.md#plan-and-commit).
 
 ## Extension points

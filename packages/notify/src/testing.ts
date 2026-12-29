@@ -6,7 +6,7 @@ import { defineCatalog } from './templates/catalogs/index.ts';
 
 const { event: e, rsvp: r, orgPerson: p } = schema;
 const body =
-  '{% for row in rows %}{{ row.person }} {{ row.answer }}\n{% endfor %}';
+  '{% for row in rows %}{{ row.person }} {{ row.answer }}\n{% else %}No RSVPs to list.{% endfor %}';
 const parameters = z.strictObject({
   includeMissing: z.boolean().default(true),
 });

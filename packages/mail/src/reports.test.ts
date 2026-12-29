@@ -71,6 +71,17 @@ dbTest(
     expect(plans[0]?.mail?.subject).toMatch(/RSVPs 7:00\sPM/);
     expect(plans[0]?.mail?.text).toContain('Lin pending');
     expect(plans[0]?.mail?.html).toContain('Lin pending');
+    // The event still warrants a report when every visible row is filtered out.
+    expect(
+      await replay({ ...schedule, parameters: { includeMissing: false } }),
+    ).toMatchObject([
+      {
+        mail: {
+          text: 'No RSVPs to list.',
+          html: '<pre>No RSVPs to list.</pre>',
+        },
+      },
+    ]);
     expect(await a.jobs()).toEqual([]);
     await expect(
       replay({ ...schedule, kind: 'unknown' }),
@@ -363,9 +374,9 @@ for (const login of ['missing', 'unverified'] as const)
     },
   );
 
-for (const change of ['address', 'roles'] as const)
+for (const change of ['address', 'roles', 'role revocation'] as const)
   dbTest(
-    'delivery rechecks ' + change + ' after waiting on the lifecycle lock',
+    'delivery rechecks ' + change + ' after waiting for locks',
     async ({ freshDb }) => {
       const f = await setupNotifications(freshDb);
       const { create, tick, execute, readRuns } = await setupReports(f);
@@ -375,11 +386,21 @@ for (const change of ['address', 'roles'] as const)
       await execute('notify.org_tick', payload);
       const [job] = await f.jobs();
       if (!job) throw new Error('Missing queued delivery');
+      const startedAt = firesAt.add({ minutes: 1 });
+      let now = startedAt;
+      const clock = { now: () => now };
+      const orgPersonId = ORG_A_PEOPLE[0]?.id;
       const locked = Promise.withResolvers<undefined>();
       const edit = asTenant(f.client, ORG_A, async () => {
-        await f.client.query('select id from org where id=$1 for update', [
-          ORG_A,
-        ]);
+        if (change === 'role revocation')
+          await f.client.query(
+            "select id from role_assignment where org_id=$1 and org_person_id=$2 and role <> 'member' for update",
+            [ORG_A, orgPersonId],
+          );
+        else
+          await f.client.query('select id from org where id=$1 for update', [
+            ORG_A,
+          ]);
         locked.resolve(undefined);
         // Commit the change only once the worker is waiting on this transaction.
         await expect
@@ -393,7 +414,9 @@ for (const change of ['address', 'roles'] as const)
             { timeout: 5000 },
           )
           .toHaveLength(1);
-        const orgPersonId = ORG_A_PEOPLE[0]?.id;
+        // The revoked role was still valid at command start. Its range ends
+        // exactly at the new wall-clock instant while the delivery waits.
+        now = startedAt.add({ minutes: 1 });
         if (change === 'address')
           await f.client.query(
             'update org_person set email=$1 where org_id=$2 and id=$3',
@@ -402,18 +425,36 @@ for (const change of ['address', 'roles'] as const)
         else
           await f.client.query(
             "update role_assignment set valid_during=tstzrange(lower(valid_during),$1) where org_id=$2 and org_person_id=$3 and role <> 'member'",
-            [firesAt.toString(), ORG_A, orgPersonId],
+            [
+              (change === 'roles' ? firesAt : now).toString(),
+              ORG_A,
+              orgPersonId,
+            ],
           );
       });
       await Promise.all([
         edit,
-        locked.promise.then(() => execute('notify.deliver_email', job.payload)),
+        locked.promise.then(() =>
+          execute('notify.deliver_email', job.payload, clock),
+        ),
       ]);
       expect(f.provider.sent).toEqual([]);
       expect(await f.captured()).toEqual([]);
-      expect((await f.read()).deliveries).toMatchObject([
+      const { deliveries } = await f.read();
+      expect(deliveries).toMatchObject([
         { status: 'failed', errorKind: 'gate_error' },
       ]);
+      expect(deliveries[0]?.updatedAt.equals(startedAt)).toBe(true);
+      const { rows } = await asTenant(f.client, ORG_A, () =>
+        f.client.query(
+          `select a.recorded_at=$2 as audit_frozen, e.occurred_at=$2 as event_frozen
+             from audit_log a join domain_event e using(org_id, xact_id)
+            where a.org_id=$1 and a.table_name='notification_delivery' and a.op='update'
+              and e.type='notification_delivery.finished'`,
+          [ORG_A, startedAt.toString()],
+        ),
+      );
+      expect(rows).toEqual([{ audit_frozen: true, event_frozen: true }]);
       expect(await readRuns()).toMatchObject([{ excludedCount: 3 }]);
     },
   );
