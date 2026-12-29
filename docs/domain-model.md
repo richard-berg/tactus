@@ -68,6 +68,8 @@ erDiagram
 
 ## 1. People and orgs
 
+**Built (2026-12-29, #73, W6).** In Phase 0, only holders of `admin:read` can see `personal` fields in the directory profile. Per-field visibility follows in Phase 1. The directory and profile exclude sensitive fields.
+
 A person can have a unique, normalized `login_email` for sign-in. A null value means the person has no login. A separate contact address (`email`) can belong to several profiles. Editing it never affects sign-in, `email_verified` or current sessions. A contact match never links profiles.
 
 **Built (2026-12-28, #142).** Each global `rate_limit_bucket` stores a unique personal key made from the policy name and a keyed hash of the subject. The ID, token balance and wall-clock update time are directory data. Changes appear in the global audit log with the anonymous actor and request ID.
