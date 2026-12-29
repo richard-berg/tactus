@@ -25,7 +25,7 @@ import {
   expectNoCanaries,
 } from '@tactus/observability/testing';
 import { generateOrg } from '@tactus/synthetic';
-import { dbTest } from '@tactus/test-db';
+import { dbTest, type FreshDb } from '@tactus/test-db';
 import { asTenant, ORG_A } from '@tactus/test-db/fixtures';
 import { expect } from 'vitest';
 import { fakeMonday } from './fixtures/fake-monday.ts';
@@ -37,7 +37,7 @@ function required<T>(value: T | undefined): T {
   return value;
 }
 
-function scenario(rowName: string) {
+function scenario(rowName: string, secondLabel: string) {
   const org = generateOrg({ seed: 'attendance-import', shape: 'tiny' });
   const monday = renderMonday(org);
   const board = required(
@@ -48,7 +48,7 @@ function scenario(rowName: string) {
   board.columns = board.columns.filter(
     (c) => c.id === cycle.id || !c.id.startsWith('cycle_'),
   );
-  const labels = ['Yes', 'Partial', 'Maybe', 'No', 'Sub'];
+  const labels = [secondLabel, 'Partial', 'Maybe', 'No', 'Sub'];
   cycle.title = 'Autumn Oct 10, 2026';
   cycle.settings_str = JSON.stringify({
     labels: Object.fromEntries(labels.entries()),
@@ -138,53 +138,105 @@ function writes(plan: MappingResult, op: string) {
   return plan.writes.filter((w) => w.op === op);
 }
 
+async function fixture(freshDb: FreshDb, secondLabel = 'Yes') {
+  const missing = canary('grid-row');
+  const { monday, schedule, account, ambiguous, board } = scenario(
+    missing,
+    secondLabel,
+  );
+  const f = await peopleFixture(freshDb, monday.workspaceId, {
+    preset: 'cantori',
+    stages: [...peopleStages, scheduleStage, rostersStage, attendanceStage],
+    writers: [
+      ...peopleWriters,
+      ...scheduleWriters,
+      ...rosterWriters,
+      ...attendanceWriters,
+    ],
+  });
+  const logs = captureLogs();
+  const log = createLogger({
+    clock: f.clock,
+    policy: redactionPolicy(sensitiveColumns(schema)),
+    destination: logs.destination,
+  });
+  const token = canary('token');
+  const password = canary('password');
+  const cg = fakeCg({ schedule, password });
+  const grids = f.snapshot.writer(f.cgId, ChoirGeniusRecords);
+  await choirGeniusConnector.fetch(
+    { ...cg.ctx, clock: f.clock, log, progress: () => {} },
+    grids,
+  );
+  await grids.close();
+  const fake = fakeMonday(monday, { clock: f.clock, token });
+  const boards = f.snapshot.writer(f.mondayId, MondayRecords);
+  await mondayConnector.fetch(
+    {
+      config: f.config,
+      credentials: { token },
+      signal: new AbortController().signal,
+      clock: f.clock,
+      http: fake.http,
+      log,
+      sleep: () => Promise.resolve(),
+      progress: () => {},
+    },
+    boards,
+  );
+  await boards.close();
+
+  return { f, account, ambiguous, board, missing, token, password, logs };
+}
+
+dbTest(
+  'a partial override preserves the exact nonblank Monday label selected by the admin',
+  async ({ freshDb }) => {
+    const { f, account } = await fixture(freshDb, 'Partial ');
+    const initial = await f.map();
+    expect(writes(initial, 'roster_override.upsert')).toMatchObject([
+      { refs: { orgPersonId: { id: account(0).uid } } },
+    ]);
+    const items = await f.items();
+    const rule = required(
+      items.find((i) => i.kind === 'rosters.partial_override'),
+    );
+    const spaced = required(
+      items.find(
+        (i) =>
+          i.kind === 'rosters.status_label' &&
+          i.fingerprint === fingerprint('Partial '),
+      ),
+    );
+    await f.review();
+    await expect(
+      f.save([
+        { reviewItemId: rule.id, value: { enabled: true, label: '   ' } },
+      ]),
+    ).rejects.toMatchObject({ code: 'invalid_value' });
+    await f.save([
+      {
+        reviewItemId: spaced.id,
+        value: {
+          action: 'state',
+          name: 'Alternate',
+          category: 'on_roster',
+          color: '#123456',
+        },
+      },
+      { reviewItemId: rule.id, value: { enabled: true, label: 'Partial ' } },
+    ]);
+    expect(writes(await f.map(), 'roster_override.upsert')).toMatchObject([
+      { refs: { orgPersonId: { id: account(1).uid } } },
+    ]);
+  },
+);
+
 dbTest(
   'rendered Monday cycles and CG grids share identity decisions, per-date overrides and replay-safe facts',
   async ({ freshDb }) => {
-    const missing = canary('grid-row');
-    const { monday, schedule, account, ambiguous, board } = scenario(missing);
-    const f = await peopleFixture(freshDb, monday.workspaceId, {
-      preset: 'cantori',
-      stages: [...peopleStages, scheduleStage, rostersStage, attendanceStage],
-      writers: [
-        ...peopleWriters,
-        ...scheduleWriters,
-        ...rosterWriters,
-        ...attendanceWriters,
-      ],
-    });
-    const logs = captureLogs();
-    const log = createLogger({
-      clock: f.clock,
-      policy: redactionPolicy(sensitiveColumns(schema)),
-      destination: logs.destination,
-    });
-    const token = canary('token');
-    const password = canary('password');
-    const cg = fakeCg({ schedule, password });
-    const grids = f.snapshot.writer(f.cgId, ChoirGeniusRecords);
-    await choirGeniusConnector.fetch(
-      { ...cg.ctx, clock: f.clock, log, progress: () => {} },
-      grids,
-    );
-    await grids.close();
-    const fake = fakeMonday(monday, { clock: f.clock, token });
-    const boards = f.snapshot.writer(f.mondayId, MondayRecords);
-    await mondayConnector.fetch(
-      {
-        config: f.config,
-        credentials: { token },
-        signal: new AbortController().signal,
-        clock: f.clock,
-        http: fake.http,
-        log,
-        sleep: () => Promise.resolve(),
-        progress: () => {},
-      },
-      boards,
-    );
-    await boards.close();
-
+    const { f, account, ambiguous, board, missing, token, password, logs } =
+      await fixture(freshDb);
     const initial = await f.map();
     expect(await f.map()).toEqual(initial);
     const items = await f.items();

@@ -1,5 +1,6 @@
 import {
   CommandNotFound,
+  CommandRejected,
   configureAttendancePolicy,
   createAttendanceValueDef,
   createRosterStateDef,
@@ -14,7 +15,7 @@ import {
   type CommandTx,
   type WriteOutcome,
 } from '@tactus/commands';
-import { getAttendancePolicy, getOrgSettings, schema } from '@tactus/db';
+import { getOrgSettings, schema } from '@tactus/db';
 import {
   ATTENDANCE_POLICY_PRESETS,
   CreateAttendanceValueDefInput,
@@ -26,9 +27,10 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { defineWriter, type EntityWriter } from '../framework/index.ts';
+import { configuredLeaveValue, matchLeaveValue } from '../leave-value.ts';
 import { history, recorded, resolve, updated } from './writers.ts';
 
-const { attendance, ensemble, orgSettings, rosterEventOverride, rsvp } = schema;
+const { attendance, orgSettings, rosterEventOverride, rsvp } = schema;
 const entryRefs = SetRosterStateInput.omit({ at: true })
   .extend({ rosterStateDefId: z.uuid() })
   .strict();
@@ -130,6 +132,14 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
     entityType: 'attendance_value_def',
     input: CreateAttendanceValueDefInput.strict(),
     async write(tx, ctx, { input, existingId }) {
+      // Recheck even on replay, when the first batch has already bound the local value.
+      const leave = await configuredLeaveValue(tx, tenantOf(ctx), 'share');
+      if (leave) {
+        const match = matchLeaveValue(leave, input, existingId);
+        if (match === 'conflict')
+          throw new CommandRejected('commit_conflict', { status: 409 });
+        if (match === 'reuse') return { id: leave.id, outcome: 'unchanged' };
+      }
       if (existingId)
         return updated(
           existingId,
@@ -181,22 +191,13 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
     input: z.strictObject({ preset: z.literal('cantori') }),
     async write(tx, ctx, { input, refs }) {
       const { ensembleId } = resolve(policyRefs, refs);
-      // Take the same lock as configureAttendancePolicy before testing for absence.
-      const [found] = await tx
-        .select({ id: ensemble.id })
-        .from(ensemble)
-        .where(
-          and(eq(ensemble.orgId, tenantOf(ctx)), eq(ensemble.id, ensembleId)),
-        )
-        .for('no key update');
-      if (!found) throw new CommandNotFound();
-      const policy = await getAttendancePolicy(tx, ensembleId);
-      if (policy) return { id: policy.id, outcome: 'unchanged' };
-      const { ladderId } = await configureAttendancePolicy(tx, ctx, {
-        ensembleId,
-        ...ATTENDANCE_POLICY_PRESETS[input.preset],
-      });
-      return { id: ladderId, outcome: 'created' };
+      const { ladderId, changed } = await configureAttendancePolicy(
+        tx,
+        ctx,
+        { ensembleId, ...ATTENDANCE_POLICY_PRESETS[input.preset] },
+        'create_if_missing',
+      );
+      return { id: ladderId, outcome: changed ? 'created' : 'unchanged' };
     },
   }),
   defineWriter({

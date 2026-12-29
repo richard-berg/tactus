@@ -10,6 +10,7 @@ import {
   type PlannedWrite,
   type StageInput,
 } from '../framework/index.ts';
+import { matchLeaveValue } from '../leave-value.ts';
 import { attendanceValues, rsvpValues, skipped } from './attendance-reviews.ts';
 import type { PersonGrid } from './grids.ts';
 import { required } from './people.ts';
@@ -62,15 +63,35 @@ function preferences(
     subjectKey: subjectKey(sourceId, rsvpValues.kind, 'default'),
     defaultValue: { '1': 'yes', '0.5': 'maybe', '0': 'no', v: 'virtual' },
   });
-  const { defs, map } = input.decide(attendanceValues, {
-    ...shared,
-    subjectKey: subjectKey(sourceId, attendanceValues.kind, 'default'),
-    defaultValue: presetValues(input.preset),
-  });
   const valueKey = (name: string) => ({
     sourceId,
     type: 'import.attendance_value',
     id: name,
+  });
+  const key = subjectKey(sourceId, attendanceValues.kind, 'default');
+  const defaults = presetValues(input.preset);
+  const selected =
+    input.savedDecision?.(attendanceValues, key, input.preset) ?? defaults;
+  const { leaveValue } = input;
+  const conflict =
+    leaveValue &&
+    selected.defs.some(
+      (def) =>
+        matchLeaveValue(
+          leaveValue,
+          def,
+          input.refs.get(valueKey(def.name))?.entityId,
+        ) === 'conflict',
+    );
+  const { defs, map } = input.decide(attendanceValues, {
+    ...shared,
+    subjectKey: key,
+    proposal: {
+      ...shared.proposal,
+      ...(conflict && { conflictingLeaveValue: leaveValue.name }),
+    },
+    reopen: conflict === true,
+    defaultValue: defaults,
   });
   for (const [index, def] of defs.entries()) {
     writes.push({
