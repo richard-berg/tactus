@@ -27,3 +27,10 @@ variable "region" {
     error_message = "Use the approved us-east1 region."
   }
 }
+
+variable "r2_secret_containers" {
+  description = "Plan empty R2 credential containers separately from IAM and runtime activation."
+  type        = bool
+  nullable    = false
+  default     = false
+}

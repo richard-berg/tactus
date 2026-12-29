@@ -9,6 +9,7 @@ import {
   ImportJson,
   ImportSourceInput,
   SetImportSourceSecretInput,
+  StorableImportJson,
   UpdateImportSourceInput,
   type ConnectorKind,
   type ImportSourceConfig,
@@ -108,6 +109,8 @@ function configFor(
   const config = z.record(z.string(), ImportJson).safeParse(result.data);
   if (
     !config.success ||
+    // Connector transforms and defaults can introduce new text.
+    !StorableImportJson.safeParse(config.data).success ||
     (typeof value === 'object' &&
       value !== null &&
       Object.keys(value).some((k) => !Object.hasOwn(config.data, k)))

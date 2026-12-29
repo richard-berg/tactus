@@ -9,6 +9,7 @@ import {
   type Permissions,
   type Target,
 } from '@tactus/commands';
+import type { DbExecutor } from '@tactus/db';
 import type { Capability } from '@tactus/domain';
 import {
   commandContext,
@@ -16,6 +17,18 @@ import {
   type OrgContext,
   type RequestContext,
 } from './context.ts';
+
+export function livePermissions(
+  db: DbExecutor,
+  ctx: RequestContext & { orgPersonId: string },
+): Permissions {
+  return createPermissions(db, {
+    orgPersonId: ctx.orgPersonId,
+    at: ctx.wallClock.now(),
+    resolver: defaultResolver,
+    logger: ctx.log,
+  });
+}
 
 /** Share in-flight answers within this request. Never retain a transaction or a checker. */
 export function requestPermissions(
@@ -29,14 +42,7 @@ export function requestPermissions(
 
   function check<T>(fn: (permissions: Permissions) => Promise<T>) {
     return withReadTransaction(deps.pool, live, (db) =>
-      fn(
-        createPermissions(db, {
-          orgPersonId: ctx.orgPersonId,
-          at: live.wallClock.now(),
-          resolver: defaultResolver,
-          logger: ctx.log,
-        }),
-      ),
+      fn(livePermissions(db, ctx)),
     );
   }
 

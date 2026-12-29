@@ -122,6 +122,8 @@ For local storage configure `TACTUS_SECRET_STORE=file`, `TACTUS_SECRETS_DIR` and
 
 Set `TACTUS_MONDAY_IMPORT_ORGS` to the same comma-separated org UUIDs in the API and worker. Monday is disabled by default. A [Monday configuration](../../packages/import-monday/README.md) needs only a `workspaceId` string of 1–20 digits. Board patterns and column titles have defaults. Removing an org from the list blocks new credentials and runs with Monday sources. Admins can still list and delete those sources.
 
+Source labels and configuration text must use well-formed Unicode and exclude NUL. Invalid text returns 422 with a pointer under `/body/label` or `/body/config`. The command checks configuration text again after applying connector defaults and transformations.
+
 Use `limit` and the previous page's `nextCursor` UUID as `cursor`. A null cursor ends the list. A proposal, default or answer is tagged with its kind, for example `{ "kind": "identity.unmatched", "value": "skip" }` for a decision value. Send that value alongside `reviewItemId` in the `decisions` array. A changed fingerprint sets `changedSinceDecision` without applying the old answer. An invalid answer rejects the whole batch with `command-rejected`, code `invalid_value` and a zero-based `details.index`.
 
 The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, contact addresses, structure and taxonomy. In `identity.partition`, each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. The read-only `people.emails` proposal shows addresses missing from identity reviews in contact order. Its `first` default identifies the address that will be imported. Omit this item from decision submissions.
@@ -236,7 +238,7 @@ After session lookup, [`orgContext`](src/org.ts) requires a signed-in person (40
 
 Use `requireOrg(c)` for a context with `org`, `orgPersonId` and `permissions` present. [`ctx.permissions`](src/permissions.ts) implements `can`, `assert`, `orgCapabilities` and `isSelf`. Each uncached check uses a short tenant transaction, the wall clock and the live scope resolver. Only this request shares answers. A missing or foreign target raises 404 on assertion. A visible target without the grant raises 403.
 
-For a read, `orgRead(c, capability, fn)` checks the org-wide capability and runs the callback in a tenant read transaction using the request's domain clock. Pass `null` for a read open to anyone with login access. Include explicit org filters in queries. For a write, call `runCommand` with the session actor and org from the request. The command's `authorize` step checks permissions independently inside its own transaction.
+For a read, `orgRead(c, capability, fn)` checks the org-wide capability and runs the callback in a tenant read transaction using the request's domain clock. For a scoped read, pass the target as the fourth argument. Its wall-clock permission check shares the callback's database snapshot so a concurrent event move cannot change the production between authorization and lookup. Pass `null` for a read open to anyone with login access. Include explicit org filters in queries. For a write, call `runCommand` with the session actor and org from the request. The command's `authorize` step checks permissions independently inside its own transaction.
 
 ```ts
 // Read handler
@@ -471,6 +473,18 @@ The root [`Dockerfile`](../../Dockerfile) builds one minimal image, `app`, which
 | Migrator | `apps/api/dist/bin/migrate.js` | #45 |
 | DB bootstrap | `apps/api/dist/bin/db-bootstrap.js` | #49 |
 | Synthetic seed | `packages/synthetic/dist/bin/seed.js` | #122 (ships in the production image, behind its own guard) |
+
+### Deployment migrations
+
+The [migration job](src/bin/migrate.ts) runs once per deployment, before a new revision receives traffic. From a built workspace run `node apps/api/dist/bin/migrate.js`. The image already supplies Node and starts in `/app`, so its argument is `apps/api/dist/bin/migrate.js`. Run one migration job at a time.
+
+Set `DATABASE_URL` to the direct `tactus_migrator` PostgreSQL URL for the database created by [bootstrap](../../packages/db/README.md#database-bootstrap-49). Use the same role URL format as bootstrap. For a hosted database require verified TLS and inject the URL from Secret Manager inside the job. Keep it off the CI runner and command line.
+
+[`runMigrate({ env, clock, logger, connect })`](src/bin/migrate.ts) checks the connected role with `checkRolePosture()` before applying any migration. It runs the `migrate()` function from `@tactus/db`, then checks forced row-level security and audit coverage against the resulting catalog, even on a rerun with nothing pending. Success exits 0 and logs `migrations applied`, the number of new Drizzle journal entries in `applied`, and `durationMs`. Graphile Worker maintains a separate migration history.
+
+Missing or invalid configuration, connection errors, failed migrations and failed checks exit 1. Stop the deployment. Review the reported phase or catalog problems without logging the URL or raw database errors. A coverage failure occurs after commit. Repair it with a forward migration before retrying. The local `db:migrate` command and `packages/db/dist/bin/migrate.js` remain available for development and omit these deployment checks.
+
+To test the image argument from a built checkout with disposable Postgres, run `pnpm --filter '@tactus/api...' build` followed by `TACTUS_TEST_COMPILED_CLI=1 pnpm --filter @tactus/api exec vitest run src/bin/migrate.test.ts`.
 
 ### Build and run
 
