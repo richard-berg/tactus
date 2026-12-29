@@ -629,6 +629,31 @@
             },
             "required": ["email", "phone", "address", "birthday"]
           },
+          "productions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "productionId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "stateDefId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "category": {
+                  "type": ["string", "null"],
+                  "enum": ["candidate", "on_roster", "off_roster", null]
+                }
+              },
+              "required": ["productionId", "name", "stateDefId", "category"]
+            },
+            "description": "Active production entries. Empty without rosters:read."
+          },
           "sectionHistory": {
             "type": "array",
             "items": {
@@ -710,6 +735,7 @@
           "asOf",
           "bio",
           "personal",
+          "productions",
           "sectionHistory",
           "groups",
           "positions"
@@ -886,6 +912,12 @@
             "type": "integer",
             "minimum": 0
           },
+          "canReadRoster": {
+            "type": "boolean"
+          },
+          "canReadAttendance": {
+            "type": "boolean"
+          },
           "asOf": {
             "type": "string",
             "format": "date-time"
@@ -906,6 +938,8 @@
           "span",
           "anchorAt",
           "eventCount",
+          "canReadRoster",
+          "canReadAttendance",
           "asOf",
           "events"
         ]
@@ -1138,6 +1172,283 @@
           "production",
           "scheduleChangedAt"
         ]
+      },
+      "RosterView": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "abbreviation": {
+                  "type": ["string", "null"]
+                },
+                "color": {
+                  "type": ["string", "null"],
+                  "pattern": "^#[0-9a-f]{6}$"
+                },
+                "parentSectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "order": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "abbreviation",
+                "color",
+                "parentSectionId",
+                "order"
+              ]
+            }
+          },
+          "stateDefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-f]{6}$"
+                },
+                "order": {
+                  "type": "integer"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": ["candidate", "on_roster", "off_roster"]
+                }
+              },
+              "required": ["id", "name", "color", "order", "category"]
+            }
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "orgPersonId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "givenName": {
+                  "type": "string"
+                },
+                "familyName": {
+                  "type": ["string", "null"]
+                },
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "sectionSource": {
+                  "type": ["string", "null"],
+                  "enum": ["override", "anchor", "span", null]
+                },
+                "stateDefId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "eventOverrides": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "eventId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "category": {
+                        "type": "string",
+                        "enum": ["on_roster", "off_roster"]
+                      }
+                    },
+                    "required": ["eventId", "category"]
+                  }
+                }
+              },
+              "required": [
+                "orgPersonId",
+                "displayName",
+                "givenName",
+                "familyName",
+                "sectionId",
+                "sectionSource",
+                "stateDefId",
+                "eventOverrides"
+              ]
+            }
+          }
+        },
+        "required": ["asOf", "sections", "stateDefs", "entries"]
+      },
+      "AttendanceGrid": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventSummary"
+            }
+          },
+          "valueDefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-f]{6}$"
+                },
+                "order": {
+                  "type": "integer"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": ["present", "partial", "absent", "excused"]
+                },
+                "credit": {
+                  "type": ["string", "null"]
+                },
+                "flagInDebrief": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "color",
+                "order",
+                "category",
+                "credit",
+                "flagInDebrief"
+              ]
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "orgPersonId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "givenName": {
+                  "type": "string"
+                },
+                "familyName": {
+                  "type": ["string", "null"]
+                },
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "cells": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "eventId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "rosterCategory": {
+                        "type": ["string", "null"],
+                        "enum": ["candidate", "on_roster", "off_roster", null]
+                      },
+                      "rsvp": {
+                        "type": ["string", "null"],
+                        "enum": [
+                          "yes",
+                          "no",
+                          "maybe",
+                          "partial",
+                          "virtual",
+                          null
+                        ]
+                      },
+                      "attendanceValueId": {
+                        "type": ["string", "null"],
+                        "format": "uuid"
+                      },
+                      "attendanceSource": {
+                        "type": ["string", "null"],
+                        "enum": [
+                          "admin",
+                          "kiosk",
+                          "qr",
+                          "leave",
+                          "import",
+                          null
+                        ]
+                      },
+                      "unmarked": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "eventId",
+                      "rosterCategory",
+                      "rsvp",
+                      "attendanceValueId",
+                      "attendanceSource",
+                      "unmarked"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "orgPersonId",
+                "displayName",
+                "givenName",
+                "familyName",
+                "sectionId",
+                "cells"
+              ]
+            }
+          }
+        },
+        "required": ["asOf", "events", "valueDefs", "rows"]
       },
       "MailAllowlistEntry": {
         "type": "object",
@@ -3556,6 +3867,132 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EventDetail"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/productions/{productionId}/roster": {
+      "get": {
+        "tags": ["rosters"],
+        "operationId": "getProductionRoster",
+        "summary": "List active roster entries and event overrides by effective section",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "productionId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Roster and section definitions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RosterView"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/productions/{productionId}/attendance": {
+      "get": {
+        "tags": ["rosters"],
+        "operationId": "getProductionAttendance",
+        "summary": "Show attendance and RSVPs by person and event",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "productionId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One cell per event in start time and ID order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceGrid"
                 }
               }
             }

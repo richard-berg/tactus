@@ -1,8 +1,10 @@
 import { z } from '@hono/zod-openapi';
 import { Temporal, timeContext } from '@tactus/clock';
+import * as commands from '@tactus/commands';
 import {
   createProductionCommand,
   createEventCommand,
+  grantRoleCommand,
   runCommand,
   setEventStatusCommand,
   updateEventCommand,
@@ -130,9 +132,15 @@ dbTest(
       a.handles.currentProduction,
     );
     const path = 'productions/' + summary.id;
-    expect(await get(path)).toEqual({ ...summary, events, asOf: now });
+    const detail = {
+      ...summary,
+      events,
+      canReadRoster: true,
+      canReadAttendance: true,
+    };
+    expect(await get(path)).toEqual({ ...detail, asOf: now });
     const asOf = '2026-10-20T23:00:00Z';
-    expect(await get(path, asOf)).toEqual({ ...summary, events, asOf });
+    expect(await get(path, asOf)).toEqual({ ...detail, asOf });
     const next = 'events/' + a.handles.nextRehearsal;
     expect(await get(next, asOf)).toEqual({
       ...z.looseObject({ asOf: z.string() }).parse(await get(next)),
@@ -148,6 +156,59 @@ dbTest(
     expect(await get('events/' + a.handles.cancelledEvent)).toMatchObject({
       status: 'cancelled',
     });
+  },
+);
+
+dbTest(
+  'invariant 52: a production manager sees only the authorized event snapshot across a concurrent move',
+  async ({ freshDb }) => {
+    const fixture = await withFormerLogin(freshDb);
+    const { a, former, formerRequest: manager, pool } = fixture;
+    const { currentProduction, pastProduction, pastRehearsal } = a.handles;
+    const path = 'events/' + pastRehearsal;
+    await runCommand(pool, context(fixture), grantRoleCommand, {
+      orgPersonId: former.id,
+      role: 'production_manager',
+      productionId: currentProduction,
+    });
+    const before = await read(fixture)(path);
+    const create = commands.createPermissions;
+    // Commit on a second connection after the real scope check, before
+    // getEvent selects the title and joins the production.
+    const hook = vi
+      .spyOn(commands, 'createPermissions')
+      .mockImplementation((db, options) => {
+        const permissions = create(db, options);
+        return {
+          ...permissions,
+          async assert(capability, target) {
+            await permissions.assert(capability, target);
+            if (
+              capability === 'schedule:read' &&
+              target?.kind === 'event' &&
+              target.eventId === pastRehearsal
+            ) {
+              await runCommand(pool, context(fixture), updateEventCommand, {
+                eventId: pastRehearsal,
+                productionId: pastProduction,
+                title: 'Moved rehearsal',
+              });
+            }
+          },
+        };
+      });
+    try {
+      expect(await read({ ...fixture, request: manager })(path)).toEqual(
+        before,
+      );
+    } finally {
+      hook.mockRestore();
+    }
+    expect(await read(fixture)(path)).toMatchObject({
+      production: { id: pastProduction },
+      title: 'Moved rehearsal',
+    });
+    expect((await manager(path)).status).toBe(403);
   },
 );
 
@@ -319,6 +380,8 @@ dbTest(
       span: null,
       anchorAt: null,
       eventCount: 0,
+      canReadRoster: false,
+      canReadAttendance: false,
       events: [],
     });
     const startsAt = '2026-12-10T20:00:00Z';
