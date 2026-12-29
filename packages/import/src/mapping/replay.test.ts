@@ -98,7 +98,7 @@ dbTest(
       asTenant(client, ORG_A, () =>
         db.select().from(cluster).where(eq(cluster.orgId, ORG_A)),
       );
-    const snapshot = async () => {
+    const snapshot = async (extra: MondayRosterItem[] = []) => {
       await accounts(f, [
         {
           ...account,
@@ -106,7 +106,7 @@ dbTest(
           emails: ['alias@example.test'],
         },
       ]);
-      await monday(f, [roster]);
+      await monday(f, [roster, ...extra]);
     };
     await snapshot();
     const initial = await f.map();
@@ -196,6 +196,47 @@ dbTest(
     expect(replay.writes).toEqual(approved.writes);
     expect(replay.counts.reviews['identity.unmatched']?.decided).toBe(1);
     expect(await directory()).toHaveLength(1);
+
+    // A new record shares the alias's email. An evaluation wipe removes
+    // both bindings, but the original link must survive until review.
+    await f.review();
+    await f.beginCommit();
+    await f.nextRun(await f.commit(replay));
+    const extra = {
+      ...roster,
+      itemId: '11',
+      name: 'River Example',
+      email: 'alias@example.test',
+    };
+    await snapshot([extra]);
+    await f.wipe();
+    const conflict = await f.map();
+    const pair = await item(f, 'identity.email_match');
+    expect(pair).toMatchObject({
+      status: 'pending',
+      blocking: true,
+      defaultValue: 'different',
+    });
+    expect(
+      conflict.writes.filter((w) => w.op === 'org_person.upsert'),
+    ).toContainEqual(expect.objectContaining(person));
+    await f.review();
+    await expect(f.beginCommit()).rejects.toMatchObject({
+      code: 'review_pending',
+    });
+    await f.save([{ reviewItemId: pair.id, value: 'different' }]);
+    const corrected = await f.map();
+    expect(corrected.writes).toEqual(conflict.writes);
+    await f.review();
+    await f.beginCommit();
+    await f.nextRun(await f.commit(corrected));
+    await snapshot([extra]);
+    await f.wipe();
+    const correctedReplay = await f.map();
+    expect(correctedReplay.writes).toEqual(corrected.writes);
+    expect(
+      correctedReplay.counts.reviews['identity.email_match']?.decided,
+    ).toBe(1);
   },
 );
 
@@ -1232,6 +1273,71 @@ function person(plan: MappingResult, id: string) {
     plan.writes.find((w) => w.op === 'org_person.upsert' && w.key?.id === id),
   );
 }
+
+dbTest(
+  'with no roster, profile emails skip invalid CG and audition addresses on preview and replay',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    const snapshot = async () => {
+      await accounts(f, [
+        {
+          ...account,
+          emails: ['bad..address@example.test', 'valid@example.test'],
+        },
+        {
+          ...account,
+          accountId: '21',
+          displayName: 'Pat Example',
+          emails: ['pat@example.test'],
+        },
+      ]);
+      const audition = {
+        boardId: auditionBoard.boardId,
+        groupId: 'synthetic',
+        groupTitle: 'Auditions',
+        auditionDate: '2035-09-10',
+      };
+      await monday(
+        f,
+        [],
+        [board, auditionBoard],
+        [
+          {
+            ...audition,
+            itemId: '31',
+            name: 'Pat EXAMPLE',
+            email: 'bad..pat@example.test',
+          },
+          {
+            ...audition,
+            itemId: '32',
+            name: 'Jo Example',
+            email: 'bad..jo@example.test',
+          },
+        ],
+      );
+    };
+    await snapshot();
+    await f.map();
+    const pair = await item(f, 'identity.link');
+    await f.review();
+    await f.save([{ reviewItemId: pair.id, value: 'same' }]);
+    const approved = await f.map();
+    expect(person(approved, '20').input).toMatchObject({
+      email: 'valid@example.test',
+    });
+    expect(person(approved, '21').input).toMatchObject({
+      email: 'pat@example.test',
+    });
+    expect(person(approved, '32').input).not.toHaveProperty('email');
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(approved);
+    await f.nextRun(counts);
+    await snapshot();
+    expect((await f.map()).writes).toEqual(approved.writes);
+  },
+);
 
 dbTest(
   'rosters outrank later, same-season and undated auditions through season edits and replay while CG names win',

@@ -77,13 +77,15 @@ Read `prior<IdentityResult>('identity')` and resolve each key with `clusterOf(ke
 
 | Review kind | Default | When an administrator must answer |
 | --- | --- | --- |
-| `identity.email_match` | Same person | Optional. A split prevents indirect matches through other addresses. |
+| `identity.email_match` | Same person, or different when a saved manual link is at risk | Required when an automatic match would replace a manual link on an unbound record. A split prevents indirect matches through other addresses. |
 | `identity.shared_email` | Different people | Optional. Accounts in the same exclusive group can share an address. |
-| `identity.link` | Same for an exact normalized name, different for a partial name, conflicting emails or different existing identities | Always |
+| `identity.link` | Same for an exact normalized name, different for a partial name, conflicting emails, different existing identities or a manual link at risk | Always |
 | `identity.partition` | Separate repeated exclusive keys, keeping earlier attachments | Always. Include each member key exactly once. |
 | `identity.unmatched` | Create | Optional. Skip the person or select another current cluster to link. An invalidated link requires review. |
 
-The identity stage publishes one searchable projection per available cluster, including retained people with no review item. The projection contains the elected key, name, normalized emails, source context and a revision covering the current members. The picker is independent of the review counts. A manual link adds a singleton’s key as an alias of the selected cluster and keeps the target’s elected primary. The profile saves only the external key and revision with the link action. Neither a prior split nor a partition can be bypassed through an indirect link. Missing, skipped or changed targets reopen the decision. A link cannot merge distinct retained identities.
+The identity stage publishes one searchable projection per available cluster, including retained people with no review item. The picker shows the base identity before manual links and season edits. Its name and valid email addresses follow source precedence. Reordering seasons can change the final profile’s preferred name or email while leaving the picker and its revision unchanged. Each projection also contains the elected key, source context and a revision covering the current members. The picker is independent of the review counts.
+
+A manual link adds a singleton’s key as an alias of the selected cluster and keeps the target’s elected primary. The profile saves only the external key and revision with the link action. Neither a prior split nor a partition can be bypassed through an indirect link. Missing, skipped or changed targets reopen the decision. When a new email match or roster continuation would absorb the unbound source of a saved link, the pair requires review before commit. Choosing different people keeps the original link if it is still valid. Choosing the same person explicitly accepts the new match. A link cannot merge distinct retained identities.
 
 Email normalization trims and lowercases Unicode compatibility forms and retains dots and plus tags. Name matching ignores accents, punctuation, common titles and suffixes. First and last tokens suggest a partial match. Equal full names on different boards in a continuity group carry forward automatically when addresses agree or are absent.
 

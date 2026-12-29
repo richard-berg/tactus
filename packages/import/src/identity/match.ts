@@ -30,7 +30,7 @@ import {
 } from './model.ts';
 
 export type IdentityDecisions = readonly StoredDecision[];
-type Reviewer = Pick<StageInput, 'decide' | 'savedDecision'>;
+type Reviewer = Pick<StageInput, 'decide' | 'savedDecision' | 'wouldReopen'>;
 
 class Member {
   readonly id: string;
@@ -73,12 +73,16 @@ function preview(member: Member) {
   };
 }
 
+// Long, percent-encoded keys can exceed a PostgreSQL index entry.
+function indexedKey(key: string, digest?: string) {
+  return key.length > 2048 ? (digest ?? fingerprint(key)) : key;
+}
+
 function subject(members: Member[]) {
   const key = members.map((m) => m.id).join('|');
   const digest = fingerprint(key);
   return {
-    // Long, percent-encoded keys can exceed a PostgreSQL index entry.
-    subjectKey: key.length > 2048 ? digest : key,
+    subjectKey: indexedKey(key, digest),
     // Subject keys are personal. The directory sort key must be opaque.
     sortKey: digest,
     subject: members.map((m) => ({
@@ -134,7 +138,7 @@ function differentEntities(a: Member, b: Member) {
 
 // Only normalized email or first/last token peers can propose an edge.
 // Sorting each neighborhood deduplicates pairs that share several keys.
-function* peers(members: Member[]) {
+function* peers(members: Member[], manualLinks: ReadonlySet<Member>) {
   const buckets = new Map<string, Member[]>();
   for (const right of members) {
     const matches = new Set<Member>();
@@ -155,12 +159,26 @@ function* peers(members: Member[]) {
       const exclusive =
         left.person.exclusiveGroup !== undefined &&
         left.person.exclusiveGroup === right.person.exclusiveGroup;
+      // A default merge would swallow the source before its manual link
+      // can be checked against the current target. Ask about this edge first.
+      const preserveLink =
+        !(sameEmail && exclusive) &&
+        (manualLinks.has(left) || manualLinks.has(right));
       const continuity =
+        !preserveLink &&
         sameName &&
         !exclusive &&
         left.person.continuityGroup !== undefined &&
         left.person.continuityGroup === right.person.continuityGroup;
-      yield { left, right, sameEmail, sameName, exclusive, continuity };
+      yield {
+        left,
+        right,
+        sameEmail,
+        sameName,
+        exclusive,
+        continuity,
+        preserveLink,
+      };
     }
   }
 }
@@ -180,15 +198,15 @@ function conflictSubject(pair: Pair) {
 }
 
 function reviewPair(pair: Pair, review: Reviewer, conflict: boolean) {
-  const { left, right, sameEmail, exclusive } = pair;
+  const { left, right, sameEmail, exclusive, preserveLink } = pair;
   const options = conflict ? conflictSubject(pair) : subject([left, right]);
   const proposal = { left: preview(left), right: preview(right) };
   if (sameEmail && !conflict) {
     return review.decide(exclusive ? sharedEmail : emailMatch, {
       ...options,
       proposal,
-      defaultValue: exclusive ? 'different' : 'same',
-      blocking: false,
+      defaultValue: exclusive || preserveLink ? 'different' : 'same',
+      blocking: preserveLink,
     });
   }
   const why = conflict ? 'existing_entities' : reason(pair);
@@ -199,15 +217,20 @@ function reviewPair(pair: Pair, review: Reviewer, conflict: boolean) {
       review.savedDecision?.(link, options.subjectKey, options.subject) ===
         'same',
     proposal: { ...proposal, reason: why },
-    defaultValue: why === 'name' ? 'same' : 'different',
+    defaultValue: why === 'name' && !preserveLink ? 'same' : 'different',
     blocking: true,
   });
 }
 
 function groupMembers(members: Member[], review: Reviewer) {
   const anchors = new Map<string, Member>();
+  const manualLinks = new Set<Member>();
   for (const member of members) {
-    if (member.entity === undefined) continue;
+    if (member.entity === undefined) {
+      if (review.wouldReopen?.(unmatched, indexedKey(member.id)))
+        manualLinks.add(member);
+      continue;
+    }
     const anchor = anchors.get(member.entity);
     if (anchor) join(anchor, member);
     anchors.set(member.entity, member);
@@ -219,7 +242,7 @@ function groupMembers(members: Member[], review: Reviewer) {
   // Discover every saved split first. A late conflict can involve a
   // currently unanchored endpoint, so look it up independently of the
   // ordinary proposal kind and current group membership.
-  for (const pair of peers(members)) {
+  for (const pair of peers(members, manualLinks)) {
     const { left, right, sameEmail, exclusive } = pair;
     if (left.group === right.group) continue;
     const options = subject([left, right]);
@@ -592,6 +615,7 @@ export function matchPeople(input: {
   const result = resolvePeople(input.candidates, existing, {
     decide,
     savedDecision: collector.savedDecision,
+    wouldReopen: collector.wouldReopen,
   });
   return { ...result, items: collector.items() };
 }
