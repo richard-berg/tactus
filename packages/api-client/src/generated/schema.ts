@@ -2212,6 +2212,9 @@ export interface components {
             unchanged: number;
           };
         };
+        planned?: {
+          [key: string]: number;
+        };
         reviews: {
           [key: string]: {
             pending: number;

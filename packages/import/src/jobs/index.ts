@@ -77,6 +77,9 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
   const { clock, pool, objects, stages, writers, logger } = deps;
   const imports = createImportRegistry(deps);
   validateWriters(writers);
+  const entityTypes = new Map(
+    writers.map(({ op, entityType }) => [op, entityType]),
+  );
   const connectors: readonly RegisteredConnector[] = deps.connectors ?? [
     choirGeniusConnector,
   ];
@@ -391,6 +394,7 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
         const plan = await deadline.wait(
           runMapping(engine, {
             ...args,
+            entityTypes,
             ...(mappingId && { mappingId }),
             purpose: task === 'map' ? 'job.import.map' : 'job.import.commit',
           }),

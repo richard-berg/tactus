@@ -505,6 +505,51 @@ describe('mapping and profile replay', () => {
   );
 
   dbTest(
+    'the preview groups planned writes by registered type without resolving aliases or running writers',
+    async ({ freshDb }) => {
+      const f = await fixture(freshDb);
+      const natural = defineStage({
+        name: 'fake.natural',
+        after: [followUp.name],
+        kinds: [],
+        run: () =>
+          Promise.resolve({
+            writes: [
+              { op: 'fake.additional', key: null, input: {} },
+              { op: 'fake.other', key: null, input: {} },
+            ],
+          }),
+      });
+      const entityTypes = new Map([
+        [fakeWriter.op, fakeWriter.entityType],
+        ['fake.additional', fakeWriter.entityType],
+        ['fake.other', 'synthetic_other'],
+      ]);
+      const map = () =>
+        runMapping(f.deps, {
+          orgId: f.orgId,
+          runId: f.runId,
+          requestId: f.requestId,
+          stages: [...stages, natural],
+          entityTypes,
+        });
+      const plan = await map();
+      expect(plan.counts.planned).toEqual({
+        synthetic_parent: 6,
+        synthetic_other: 1,
+      });
+      expect(plan.counts.entities).toEqual({});
+      expect(await f.state()).toEqual({ parents: [], refs: [] });
+      expect(await f.batches()).toEqual([]);
+
+      // An unregistered operation cannot become a directory key or yield a partial preview.
+      entityTypes.delete('fake.other');
+      await expectConflict(map());
+      expect(await f.events('import.mapping_recorded')).toHaveLength(1);
+    },
+  );
+
+  dbTest(
     'a stale mapping cannot replace an earlier preview with different org settings',
     async ({ freshDb }) => {
       const f = await fixture(freshDb);

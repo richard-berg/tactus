@@ -70,6 +70,7 @@ export const RecordMappingInput = z.strictObject({
   mappingId: z.uuid().optional(),
   org: CreateOrgInput.pick({ name: true, timeZone: true }).strict().optional(),
   items: z.array(MappingReviewItem),
+  planned: ImportRunCounts.shape.planned,
   dropped: ImportRunCounts.shape.dropped,
 });
 
@@ -174,6 +175,7 @@ export async function recordMapping(
 
   const counts: ImportRunCounts = {
     entities: {},
+    ...(input.planned && { planned: input.planned }),
     reviews: Object.fromEntries(reviews),
     ...(input.dropped && { dropped: input.dropped }),
   };
