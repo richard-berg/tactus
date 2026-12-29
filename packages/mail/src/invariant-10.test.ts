@@ -1,5 +1,7 @@
 import {
   runCommand,
+  createMessageTemplateCommand,
+  createReminderRuleCommand,
   installPipelinePresetsCommand,
   withReadTransaction,
 } from '@tactus/commands';
@@ -17,6 +19,7 @@ import {
   asTenant,
   ORG_A,
   ORG_B,
+  ORG_A_PEOPLE,
   seedAuditions,
   seedLeave,
 } from '@tactus/test-db/fixtures';
@@ -489,7 +492,7 @@ dbTest(
 );
 
 dbTest(
-  'invariant 10: pipeline JSON, inbox, captured report and logs omit sensitive fields',
+  'invariant 10: pipeline, reminder runs, inbox, sent and captured mail and logs omit sensitive fields',
   async ({ freshDb }) => {
     const fixture = await setupNotifications(freshDb);
     const { client, pool, ctx, logs, jobs, read, captured, provider } = fixture;
@@ -548,6 +551,34 @@ dbTest(
       buildPipelineView(tx, ctx),
     );
     expect(view.sections).toHaveLength(5);
+    const { templateId } = await runCommand(
+      pool,
+      ctx,
+      createMessageTemplateCommand,
+      {
+        name: 'Synthetic reminder',
+        kind: 'recurring',
+        subject: 'Hello {{ recipient.first_name }}',
+        body: '{{ context_production.name }}',
+      },
+    );
+    await runCommand(pool, ctx, createReminderRuleCommand, {
+      name: 'Synthetic reminder',
+      templateId,
+      trigger: {
+        kind: 'recurring',
+        cadence: { weekdays: [5], time: '09:00' },
+        contextProduction: { kind: 'current' },
+      },
+      audience: {
+        version: 1,
+        root: {
+          kind: 'people',
+          ids: ORG_A_PEOPLE.slice(0, 2).map((p) => p.id),
+        },
+      },
+    });
+    await fixture.allow('alto@example.test');
     await reports.create('Synthetic pipeline', {
       kind: 'pipeline',
       cadence: { weekdays: [5], time: '09:00' },
@@ -560,11 +591,28 @@ dbTest(
     const runs = await reports.readRuns();
     expect(runs).toMatchObject([{ outcome: 'sent', recipientCount: 1 }]);
     const all = await captured(ORG_A);
-    expect(all).toHaveLength(1);
+    const reminders = await withReadTransaction(pool, ctx, (tx) =>
+      tx.select().from(schema.reminderRun),
+    );
+    expect(reminders).toMatchObject([{ outcome: 'sent', recipientCount: 2 }]);
+    expect(all).toHaveLength(2);
+    expect(all.find((row) => row.origin === 'reminder')?.subject).toBe(
+      'Hello Lin',
+    );
     expect(JSON.stringify(all)).toContain('Tenor Synthetic');
-    expect(provider.sent).toHaveLength(0);
+    expect(provider.sent).toHaveLength(1);
+    expect(provider.sent[0]?.mail.subject).toBe('Hello Al');
     expectNoCanaries(
-      [view, runs, await read(), all, reports.capture.text(), logs.text()],
+      [
+        view,
+        runs,
+        reminders,
+        provider.sent[0]?.mail,
+        await read(),
+        all,
+        reports.capture.text(),
+        logs.text(),
+      ],
       Object.values(planted),
     );
   },

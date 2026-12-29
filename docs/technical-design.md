@@ -936,6 +936,8 @@ Entities are in [domain-model.md](domain-model.md) §3 and §12.
 
 ## ADR-026 Notification model (accepted 2026-10-11)
 
+**Built (2026-12-29, #69).** Reminders check approved leave on the org-local fire day and during the subject event (R9). Rules allow normal or low urgency and cap each recipient at 1–10 notifications in a rolling 1–365 day window. The default is one per day. Staff receive no copies.
+
 **Built (2026-12-29, #139).** A notification tick catches up the last hour. Report planning runs read-only at the scheduled instant. Access uses the current wall clock at both planning and delivery.
 
 **Built (2026-12-29, #68).** Phase 0 records inbox items and delivers only email. There are no domain-event sources yet. Until position aliases ship, Reply-To lists up to five active holders. Preferences, one-click unsubscribe and open tracking (#88) must ship before any org goes live. Both `org.go_live` and delivery use `liveMailReadiness()`. A live org can currently receive only account and security notifications. Every message still goes through the org mail gate.

@@ -435,6 +435,60 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/reminder-rules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List reminder rules */
+    get: operations['listReminderRules'];
+    put?: never;
+    /** Create a reminder rule */
+    post: operations['createReminderRule'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reminder-rules/{ruleId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read a reminder rule */
+    get: operations['getReminderRule'];
+    /** Replace a reminder rule */
+    put: operations['updateReminderRule'];
+    post?: never;
+    /** Delete a reminder rule and its runs */
+    delete: operations['deleteReminderRule'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/reminder-rules/{ruleId}/runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List runs, newest occurrence first */
+    get: operations['listReminderRuns'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/message-templates': {
     parameters: {
       query?: never;
@@ -1038,6 +1092,183 @@ export interface components {
           sectionId: string | null;
         }[];
       }[];
+    };
+    ReminderRule: {
+      name: string;
+      trigger:
+        | {
+            /** @enum {string} */
+            kind: 'event_relative';
+            offsetMinutes: number;
+            eventTypeIds: string[] | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'production_start_relative';
+            offsetMinutes: number;
+            /** Format: uuid */
+            ensembleId: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'recurring';
+            cadence: {
+              weekdays: number[];
+              time: string;
+            };
+            contextProduction:
+              | {
+                  /** @enum {string} */
+                  kind: 'id';
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'current' | 'next';
+                  ensemble?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'previous';
+                  n: number;
+                  ensemble?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'subject' | 'subjectPrevious';
+                }
+              | null;
+          };
+      audience: {
+        [key: string]: unknown;
+      };
+      /** Format: uuid */
+      templateId: string;
+      /**
+       * @default reminders
+       * @enum {string}
+       */
+      category:
+        | 'schedule_changes'
+        | 'reminders'
+        | 'mentions_comments'
+        | 'bulletins'
+        | 'tasks'
+        | 'admin_reports';
+      /**
+       * @default normal
+       * @enum {string}
+       */
+      urgency: 'normal' | 'low';
+      /**
+       * Format: uuid
+       * @default null
+       */
+      replyToPositionId: string | null;
+      /** @default 1 */
+      capCount: number;
+      /** @default 1 */
+      capDays: number;
+      /** @default true */
+      active: boolean;
+      /** Format: uuid */
+      id: string;
+    };
+    ReminderRuleInput: {
+      name: string;
+      trigger:
+        | {
+            /** @enum {string} */
+            kind: 'event_relative';
+            offsetMinutes: number;
+            eventTypeIds: string[] | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'production_start_relative';
+            offsetMinutes: number;
+            /** Format: uuid */
+            ensembleId: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'recurring';
+            cadence: {
+              weekdays: number[];
+              time: string;
+            };
+            contextProduction:
+              | {
+                  /** @enum {string} */
+                  kind: 'id';
+                  id: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'current' | 'next';
+                  ensemble?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'previous';
+                  n: number;
+                  ensemble?: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'subject' | 'subjectPrevious';
+                }
+              | null;
+          };
+      audience: {
+        [key: string]: unknown;
+      };
+      /** Format: uuid */
+      templateId: string;
+      /**
+       * @default reminders
+       * @enum {string}
+       */
+      category:
+        | 'schedule_changes'
+        | 'reminders'
+        | 'mentions_comments'
+        | 'bulletins'
+        | 'tasks'
+        | 'admin_reports';
+      /**
+       * @default normal
+       * @enum {string}
+       */
+      urgency: 'normal' | 'low';
+      /**
+       * Format: uuid
+       * @default null
+       */
+      replyToPositionId: string | null;
+      /** @default 1 */
+      capCount: number;
+      /** @default 1 */
+      capDays: number;
+      /** @default true */
+      active: boolean;
+    };
+    ReminderRun: {
+      occurrenceKey: string;
+      /** Format: date-time */
+      firesAt: string;
+      subject: {
+        /** @enum {string} */
+        type: 'event' | 'production';
+        /** Format: uuid */
+        id: string;
+      } | null;
+      /** @enum {string} */
+      outcome: 'sent' | 'nothing_to_send' | 'failed';
+      recipientCount: number;
+      suppressedLeave: number;
+      suppressedCap: number;
+      noAddress: number;
     };
     MessageTemplate: {
       name: string;
@@ -2589,6 +2820,283 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['PipelineView'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listReminderRules: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Rules. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ReminderRule'][];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  createReminderRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReminderRuleInput'];
+      };
+    };
+    responses: {
+      /** @description Created rule. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReminderRule'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getReminderRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Rule. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReminderRule'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  updateReminderRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ReminderRuleInput'];
+      };
+    };
+    responses: {
+      /** @description Updated rule. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ReminderRule'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  deleteReminderRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted rule. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listReminderRuns: {
+    parameters: {
+      query?: {
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ruleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Runs. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ReminderRun'][];
+            /** Format: uuid */
+            nextCursor: string | null;
+          };
         };
       };
       /** @description Client error */

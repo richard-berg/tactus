@@ -3,6 +3,7 @@ export const PARAM_RESOURCES = {
   orgPersonId: 'orgPerson',
   eventId: 'event',
   ensembleId: 'ensemble',
+  ruleId: 'reminderRule',
   scheduleId: 'reportSchedule',
   templateId: 'messageTemplate',
   mailAllowlistEntryId: 'mailAllowlistEntry',

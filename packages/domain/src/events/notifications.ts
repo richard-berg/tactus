@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { REPORT_OUTCOMES } from '../scheduling.ts';
 import { directoryText } from './payload.ts';
 import {
+  REMINDER_OUTCOMES,
   NOTIFICATION_ORIGINS,
   TEMPLATE_KINDS,
   TemplateTestOutcome,
@@ -61,7 +62,32 @@ export const reportRunCompleted = defineEvent('report_run.completed', {
   outcome: z.enum(REPORT_OUTCOMES),
   recipientCount: z.int().nonnegative(),
 });
+const ruleId = z.uuid();
+export const reminderRuleCreated = defineEvent('reminder_rule.created', {
+  ruleId,
+});
+export const reminderRuleChanged = defineEvent('reminder_rule.changed', {
+  ruleId,
+});
+export const reminderRuleDeleted = defineEvent('reminder_rule.deleted', {
+  ruleId,
+});
+export const reminderRuleSkipped = defineEvent('reminder_rule.skipped', {
+  ruleId,
+  skipped: z.int().positive(),
+});
+export const reminderRunCompleted = defineEvent('reminder_run.completed', {
+  ruleId,
+  runId: z.uuid(),
+  outcome: z.enum(REMINDER_OUTCOMES),
+  recipientCount: z.int().nonnegative(),
+});
 export const notificationEvents = [
+  reminderRuleCreated,
+  reminderRuleChanged,
+  reminderRuleDeleted,
+  reminderRuleSkipped,
+  reminderRunCompleted,
   notificationsCommitted,
   notificationDeliveryFinished,
   reportScheduleCreated,

@@ -393,6 +393,11 @@ The audition commands (#36) are in [`src/auditions/`](src/auditions), each also 
 
 ## Notifications
 
+The `reminder_rule.create`, `.update` and `.delete` commands require org-wide `comms:write`.
+Templates still in use cannot be deleted, even if a rule is inactive. Only
+`job.notify.org_tick` can run `reminder_rule.run`, `.record_failure` and `.skip`.
+See [reminder rules](../notify/README.md#reminder-rules).
+
 `report_schedule.create`, `.update` and `.delete` require admin write access. Pass the registry in `runCommand` options for validation. The `notify.tick` cron alone may run `notify.fan_out_ticks`. Its per-org jobs may run `report_schedule.run`, `.record_failure` and `.skip`. Skips advance the missed-occurrence watermark once per outage. See [report schedules](../notify/README.md#report-schedules).
 
 `message_template.create`, `message_template.update` and `message_template.delete`

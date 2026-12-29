@@ -1,6 +1,11 @@
 import { timeContext } from '@tactus/clock';
-import { runCommand, createReportScheduleCommand } from '@tactus/commands';
-import { reportBody } from './requests.ts';
+import {
+  runCommand,
+  createReportScheduleCommand,
+  createMessageTemplateCommand,
+  createReminderRuleCommand,
+} from '@tactus/commands';
+import { reportBody, reminderBody } from './requests.ts';
 import {
   generateOrg,
   seedSyntheticOrgs,
@@ -22,13 +27,21 @@ import { signedIn } from '../fixtures/cross-tenant.ts';
 import { openApiDocument, specOperations } from '../openapi.ts';
 import { crossTenantCases, registry, runCase, type Tenant } from './harness.ts';
 
-function tenant({ orgId, rows }: SeededOrg, scheduleId: string): Tenant {
+function tenant(
+  { orgId, rows }: SeededOrg,
+  scheduleId: string,
+  ruleId: string,
+  templateId: string,
+): Tenant {
   const org = rows.org[0];
   if (!org) throw new Error('Missing synthetic org');
   const tokens = new Set([orgId, org.name, org.slug]);
   const ids = new Map<string, string>();
   ids.set('reportSchedule', scheduleId);
   tokens.add(scheduleId);
+  ids.set('reminderRule', ruleId);
+  tokens.add(ruleId);
+  tokens.add(templateId);
   for (const [table, records] of Object.entries(rows)) {
     for (const row of records) {
       for (const [key, value] of Object.entries(row)) {
@@ -77,20 +90,39 @@ async function seed(freshDb: FreshDb) {
     const position = org.rows.position[0];
     if (!person?.personId || !position)
       throw new Error('Missing report fixture');
+    const ctx = {
+      ...timeContext(fixture.clock, null),
+      orgId: org.orgId,
+      actor: { kind: 'person', id: person.personId },
+      requestId: SYNTHETIC_REQUEST_ID,
+      source: 'admin',
+    } as const;
     const row = await runCommand(
       fixture.pool,
-      {
-        ...timeContext(fixture.clock, null),
-        orgId: org.orgId,
-        actor: { kind: 'person', id: person.personId },
-        requestId: SYNTHETIC_REQUEST_ID,
-        source: 'admin',
-      },
+      ctx,
       createReportScheduleCommand,
       reportBody(position.id, 'Scheduled'),
       { reports: fixture.deps.reports },
     );
-    return tenant(org, row.id);
+    // Keep the primary fixture template available to the independent DELETE case.
+    const { templateId } = await runCommand(
+      fixture.pool,
+      ctx,
+      createMessageTemplateCommand,
+      {
+        name: 'Scheduled reminder',
+        kind: 'event_relative',
+        subject: 'Reminder',
+        body: '{{ event.title }}',
+      },
+    );
+    const rule = await runCommand(
+      fixture.pool,
+      ctx,
+      createReminderRuleCommand,
+      reminderBody(templateId, person.id, 'Scheduled reminder'),
+    );
+    return tenant(org, row.id, rule.id, templateId);
   }
   const env = {
     ...(await signedIn(fixture, admin.personId, db)),
@@ -112,7 +144,7 @@ const operations = [...specOperations(doc)];
 const cases = crossTenantCases(doc, {
   ...registry,
   resources: registry.resources satisfies Readonly<
-    Record<string, SyntheticTableKey | 'reportSchedule'>
+    Record<string, SyntheticTableKey | 'reportSchedule' | 'reminderRule'>
   >,
 });
 const suites = new Set<string>();

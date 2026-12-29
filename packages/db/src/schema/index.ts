@@ -20,6 +20,8 @@ export {
   messageTemplate,
   notification,
   notificationDelivery,
+  reminderRule,
+  reminderRun,
   reportSchedule,
   reportRun,
 } from './notifications.ts';

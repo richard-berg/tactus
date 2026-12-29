@@ -720,6 +720,11 @@ The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign k
 
 ## Notifications
 
+The audited tenant tables `reminder_rule` and `reminder_run` (#69) hold directory data.
+A rule stores a typed trigger, audience, template, frequency cap and optional Reply-To position.
+Its revision prevents stale commits after editing. Each run records counts and one outcome per
+rule and occurrence key. The wipe purges both tables. Personal message data stays in `notification`.
+
 `report_schedule` (#139) stores directory-class cadence, audience expressions, positions and parameters. A revision binds queued mail to its schedule. `report_run` records one outcome per tenant, schedule and instant, including an access warning count. Both are audited tenant tables and purged on wipe.
 
 `message_template` (#67) holds org-authored Liquid source, its trigger kind

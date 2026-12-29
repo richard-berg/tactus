@@ -1,4 +1,17 @@
 import {
+  createReminderRuleCommand,
+  updateReminderRuleCommand,
+  deleteReminderRuleCommand,
+} from './reminder-rule.ts';
+import {
+  runReminderRuleCommand,
+  recordReminderFailureCommand,
+  skipReminderOccurrencesCommand,
+} from './reminder-run.ts';
+export * from './reminder-rule.ts';
+export * from './reminder-run.ts';
+export * from './reminder-finder.ts';
+import {
   createReportScheduleCommand,
   updateReportScheduleCommand,
   deleteReportScheduleCommand,
@@ -27,6 +40,12 @@ export * from './message-template.ts';
 export * from './delivery.ts';
 
 export const notifyCommands = [
+  createReminderRuleCommand,
+  updateReminderRuleCommand,
+  deleteReminderRuleCommand,
+  runReminderRuleCommand,
+  recordReminderFailureCommand,
+  skipReminderOccurrencesCommand,
   createReportScheduleCommand,
   updateReportScheduleCommand,
   deleteReportScheduleCommand,

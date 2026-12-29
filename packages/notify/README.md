@@ -155,6 +155,47 @@ number on completion. Other errors and exhausted retries become `failed`
 with fixed codes. Delivery is **at least once**. If a provider accepts the
 message and the database commit fails, the retry may send another copy.
 
+## Reminder rules
+
+Each rule references a saved template of the same kind. Org-wide `comms:write`
+allows creation, replacement and deletion. `comms:read` allows reading rules and
+cursor-paged run counts. A referenced template cannot be deleted. Deleting a
+rule removes its runs and leaves the originating rule ID on inbox items.
+
+| Trigger | Fire time | Occurrence key |
+| --- | --- | --- |
+| `event_relative` | Event start plus a minute offset, optionally filtered by event type | `event:<id>` |
+| `production_start_relative` | First non-cancelled event start plus a minute offset in the selected or default ensemble | `production:<id>` |
+| `recurring` | Weekly cadence in the org time zone, with optional context production | `recurring:<YYYY-MM-DD>` |
+
+Cancelled events and productions never fire. The org tick considers active
+rules in the same 60-minute window as reports, from the latest edit onward.
+It warns on missed occurrences and skips them. A unique key prevents another
+run after a reschedule, a retry or a concurrent tick. A revision check discards
+work invalidated by an edit. The worker commits notifications, deliveries,
+jobs and the completed run together. Empty runs record `nothing_to_send`.
+Planning errors produce a terminal `failed` run with a fixed error code.
+
+For replay, use `findOccurrences(tx, ctx, rule, { after, upTo })` to discover
+subjects in the half-open window `(after, upTo]`, including previously run
+occurrences. Call `planReminderRun(ctx, tx, rule, occurrence, deps)` in a
+read-only tenant transaction with the clock pinned to `occurrence.firesAt`.
+Pass the notification configuration and `inertTokenMinter`. Capture
+`.planned` directly without committing. The worker passes `noTokenMinter`.
+
+The planner evaluates the audience at the fire instant and suppresses
+approved leave as of that instant. It checks the org-local calendar day
+from midnight to the next midnight and any overlap with the subject event's
+`[starts_at, ends_at)`, using the first event for a production. It then counts
+each person's notifications for that rule in
+`(firesAt - capDays × 24 hours, firesAt]`. The default cap is one per day.
+The worker rechecks the cap under the rule lock at commit to account for
+other delayed or simultaneous runs. Each distinct recipient gets one inbox
+item, even with no address. Runs store suppression and missing-address counts.
+Position holders supply Reply-To. There are no staff copies. Normal and low
+urgency are allowed, and account security is reserved for the system.
+The same evaluation and live delivery gates apply as for reports.
+
 ## Report schedules
 
 Inject a registry from the composition root with

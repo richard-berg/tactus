@@ -1,0 +1,492 @@
+import { FixedClock, Temporal, timeContext } from '@tactus/clock';
+import {
+  createMessageTemplateCommand,
+  createReminderRuleCommand,
+  runCommand,
+  withReadTransaction,
+} from '@tactus/commands';
+import { schema, uuidv7 } from '@tactus/db';
+import type { ReminderTrigger } from '@tactus/domain';
+import {
+  findOccurrences,
+  inertTokenMinter,
+  planReminderRun,
+  type ReminderRuleRow,
+} from '@tactus/notify';
+import { dbTest } from '@tactus/test-db';
+import {
+  asTenant,
+  ORG_A,
+  ORG_B,
+  ORG_A_ENSEMBLES,
+  ORG_A_PEOPLE,
+  ORG_B_PEOPLE,
+  ORG_A_POSITIONS,
+  ORG_A_EVENTS,
+  ORG_A_PRODUCTIONS,
+  ORG_A_EVENT_TYPES,
+  ORG_A_LEAVES,
+  seedLeave,
+} from '@tactus/test-db/fixtures';
+import { expect } from 'vitest';
+import { setupNotifications } from './fixtures/notifications.ts';
+import { setupReports } from './fixtures/reports.ts';
+
+const instant = (s: string) => Temporal.Instant.from(s);
+const first = instant('2026-11-10T00:00:00Z');
+const tuesday = instant('2026-11-03T12:30:00Z');
+const event: ReminderTrigger = {
+  kind: 'event_relative',
+  offsetMinutes: -1440,
+  eventTypeIds: [ORG_A_EVENT_TYPES.rehearsal],
+};
+const production: ReminderTrigger = {
+  kind: 'production_start_relative',
+  ensembleId: null,
+  offsetMinutes: -14 * 1440,
+};
+const weekly: ReminderTrigger = {
+  kind: 'recurring',
+  cadence: { weekdays: [2], time: '07:30' },
+  contextProduction: { kind: 'current' },
+};
+const ids = ORG_A_PEOPLE.map((p) => p.id);
+const people = { kind: 'people', ids };
+const audience = { version: 1, root: { kind: 'or', of: [people, people] } };
+const config = {
+  appOrigin: 'https://app.example.org',
+  mailDomain: 'mail.example.org',
+};
+
+async function setup(f: Awaited<ReturnType<typeof setupNotifications>>) {
+  const { client, pool, ctx } = f;
+  const worker = await setupReports(f);
+  await seedLeave(client);
+  async function create(
+    name: string,
+    trigger: ReminderTrigger,
+    patch: Record<string, unknown> = {},
+    body = 'Hello {{ recipient.first_name }}',
+  ) {
+    const { templateId } = await runCommand(
+      pool,
+      ctx,
+      createMessageTemplateCommand,
+      {
+        name,
+        kind: trigger.kind,
+        subject: 'Reminder for {{ recipient.first_name }}',
+        body,
+      },
+    );
+    return runCommand(pool, ctx, createReminderRuleCommand, {
+      name,
+      templateId,
+      trigger,
+      audience,
+      ...patch,
+    });
+  }
+  const readRuns = () =>
+    withReadTransaction(pool, ctx, (tx) =>
+      tx.select().from(schema.reminderRun).orderBy(schema.reminderRun.firesAt),
+    );
+  const occurrences = (
+    rule: ReminderRuleRow,
+    after: Temporal.Instant,
+    upTo: Temporal.Instant,
+  ) =>
+    withReadTransaction(pool, ctx, (tx) =>
+      findOccurrences(tx, ctx, rule, { after, upTo }),
+    );
+  async function replay(rule: ReminderRuleRow, firesAt: Temporal.Instant) {
+    const pinned = {
+      ...ctx,
+      ...timeContext(new FixedClock(firesAt.add({ hours: 3 })), {
+        instant: firesAt,
+      }),
+    };
+    const [occurrence] = await occurrences(
+      rule,
+      firesAt.subtract({ minutes: 1 }),
+      firesAt,
+    );
+    if (!occurrence) throw new Error('Missing synthetic occurrence');
+    return withReadTransaction(pool, pinned, (tx) =>
+      planReminderRun(pinned, tx, rule, occurrence, {
+        tokens: inertTokenMinter,
+        config,
+      }),
+    );
+  }
+  async function tick(now: Temporal.Instant, concurrent = false) {
+    const envelopes = await worker.tick(now);
+    const envelope = envelopes.find((item) => item.orgId === ctx.orgId);
+    const run = () => worker.execute('notify.org_tick', envelope, now);
+    if (concurrent) await Promise.all([run(), run()]);
+    else await run();
+  }
+  return {
+    create,
+    readRuns,
+    replay,
+    occurrences,
+    tick,
+    capture: worker.capture,
+  };
+}
+
+dbTest(
+  'invariant 22: local fire date and subject intervals, approval cutoff, requested, denied and withdrawn leave',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, replay, occurrences } = await setup(f);
+    const e = await create('Event', { ...event, offsetMinutes: -2880 });
+    const p = await create('Production', {
+      ...production,
+      offsetMinutes: -2880,
+    });
+    const recurring = await create('Weekly', {
+      ...weekly,
+      cadence: { weekdays: [6], time: '19:00' },
+    });
+    const firesAt = first.subtract({ hours: 48 }); // Saturday evening in New York
+    const leave = async (
+      day: string,
+      approvedAt = instant('2026-10-31T00:00:00Z'),
+    ) =>
+      asTenant(f.client, ORG_A, () =>
+        f.client.query(
+          'update leave set starts_on=$1,ends_on=$1,approved_at=$2 where org_id=$3 and id=$4',
+          [day, approvedAt.toString(), ORG_A, ORG_A_LEAVES.linApproved],
+        ),
+      );
+    const check = async (rule: ReminderRuleRow, suppressed: boolean) => {
+      const plan = await replay(rule, firesAt);
+      expect(plan.suppressed).toEqual({ leave: Number(suppressed), cap: 0 });
+      expect(plan.planned.map((item) => item.orgPersonId)).toEqual(
+        suppressed ? ids.slice(1) : ids,
+      );
+    };
+    await check(e, true);
+    await check(p, true);
+    await check(recurring, false);
+    for (const [day, expected] of [
+      ['2026-11-06', false],
+      ['2026-11-07', true],
+      ['2026-11-08', false],
+    ] as const) {
+      await leave(day);
+      for (const rule of [e, p, recurring]) await check(rule, expected);
+    }
+    await leave('2026-11-07', firesAt.add({ seconds: 1 }));
+    await check(e, false);
+    await leave('2026-11-07', firesAt);
+    await check(e, true);
+    const requested = instant('2026-11-21T15:00:00Z');
+    const current = { ...e, trigger: { ...event, offsetMinutes: 0 } };
+    expect((await replay(current, requested)).suppressed.leave).toBe(0);
+    await asTenant(f.client, ORG_A, () =>
+      f.client.query(
+        "update leave set status='denied' where org_id=$1 and id=$2",
+        [ORG_A, ORG_A_LEAVES.tenorRequested],
+      ),
+    );
+    expect((await replay(current, requested)).suppressed.leave).toBe(0);
+    expect(
+      (await replay(current, instant('2026-12-01T00:00:00Z'))).suppressed.leave,
+    ).toBe(0);
+    expect(await occurrences(p, firesAt, firesAt)).toEqual([]);
+    expect(await f.jobs()).toEqual([]);
+  },
+);
+
+dbTest(
+  'invariant 22: occurrence keys, default ensemble, cancelled subjects, type filters, absolute offsets and local Tuesdays across DST',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, occurrences } = await setup(f);
+    const e = await create('Event', event),
+      p = await create('Production', production),
+      r = await create('Weekly', weekly);
+    const from = instant('2026-10-20T00:00:00Z');
+    const through = instant('2026-12-31T00:00:00Z');
+    const events = await occurrences(e, from, through);
+    const winter = ORG_A_EVENTS.winter;
+    expect(events.map((o) => o.key)).toEqual(
+      [
+        winter.rehearsal1,
+        winter.rehearsal2,
+        winter.retreat,
+        winter.rehearsal4,
+      ].map((id) => 'event:' + id),
+    );
+    expect(events[0]?.firesAt.toString()).toBe('2026-11-09T00:00:00Z');
+    expect(await occurrences(p, from, through)).toMatchObject([
+      {
+        key: 'production:' + ORG_A_PRODUCTIONS.winter,
+        firesAt: first.subtract({ hours: 336 }),
+      },
+    ]);
+    expect(
+      await occurrences(
+        {
+          ...p,
+          trigger: { ...production, ensembleId: ORG_A_ENSEMBLES.chamber },
+        },
+        from,
+        through,
+      ),
+    ).toEqual([]);
+    await asTenant(f.client, ORG_A, () =>
+      f.client.query(
+        "update production set state='cancelled',cancelled_at=$1 where org_id=$2 and id=$3",
+        [first.toString(), ORG_A, ORG_A_PRODUCTIONS.winter],
+      ),
+    );
+    expect(await occurrences(p, from, through)).toEqual([]);
+    expect(await occurrences(e, from, through)).toEqual([]);
+    expect(
+      (await occurrences(r, instant('2026-10-27T00:00:00Z'), tuesday)).map(
+        (o) => [o.key, o.firesAt.toString()],
+      ),
+    ).toEqual([
+      ['recurring:2026-10-27', '2026-10-27T11:30:00Z'],
+      ['recurring:2026-11-03', '2026-11-03T12:30:00Z'],
+    ]);
+  },
+);
+
+dbTest(
+  'invariant 22: simultaneous ticks, merged audiences, pinned RSVP cutoff, personal rendering, position reply and gate',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, readRuns, tick, replay } = await setup(f);
+    await asTenant(f.client, ORG_A, async () => {
+      await f.client.query(
+        'update rsvp set recorded_at=case when org_person_id=$1 then $2::timestamptz else $3::timestamptz end where org_id=$4 and event_id=$5',
+        [
+          ids[0],
+          tuesday.subtract({ minutes: 30 }).toString(),
+          tuesday.add({ minutes: 1 }).toString(),
+          ORG_A,
+          ORG_A_EVENTS.winter.rehearsal1,
+        ],
+      );
+      await f.client.query(
+        'update org_person set email=case when id=$1 then $2 when id=$3 then $4 else null end where org_id=$5',
+        [ids[1], 'alto@example.org', ids[3], 'bass@example.org', ORG_A],
+      );
+    });
+    await f.allow('alto@example.org');
+    const rule = await create(
+      'Weekly',
+      weekly,
+      {
+        capDays: 6,
+        replyToPositionId: ORG_A_POSITIONS.sectionCoordinator,
+        audience: {
+          version: 1,
+          root: {
+            kind: 'and',
+            of: [
+              audience.root,
+              {
+                kind: 'notResponded',
+                target: { event: ORG_A_EVENTS.winter.rehearsal1 },
+              },
+            ],
+          },
+        },
+      },
+      'Hello {{ recipient.first_name }} {{ context_production.name }}',
+    );
+    const now = tuesday.add({ minutes: 1 });
+    await tick(now, true);
+    const runs = await readRuns();
+    expect(runs).toMatchObject([
+      {
+        outcome: 'sent',
+        recipientCount: 3,
+        noAddress: 1,
+        occurrenceKey: 'recurring:2026-11-03',
+      },
+    ]);
+    const { notifications } = await f.read();
+    expect(notifications.map((n) => n.recipientOrgPersonId)).toEqual(
+      ids.slice(1),
+    );
+    expect(notifications[0]?.email).toMatchObject({
+      subject: 'Reminder for Al',
+      text: 'Hello Al Synthetic Winter Concert',
+      replyTo: [{ address: 'bass@example.org' }],
+      to: [{ address: 'alto@example.org' }],
+    });
+    expect(notifications[1]?.email).toBeNull();
+    expect(notifications[2]?.email?.subject).toBe('Reminder for Bass');
+    const jobs = await f.jobs();
+    expect(jobs).toHaveLength(2);
+    for (const job of jobs) await f.attempt(job);
+    expect(f.provider.sent).toHaveLength(1);
+    expect(await f.captured()).toMatchObject([
+      { intendedRecipients: ['bass@example.org'] },
+    ]);
+    // Notifications committed at 07:31 aren't visible at 07:30.
+    expect((await replay(rule, tuesday)).planned).toHaveLength(3);
+    await tick(now.add({ hours: 168 }));
+    expect((await readRuns())[1]).toMatchObject({
+      recipientCount: 2,
+      suppressedCap: 0,
+      suppressedLeave: 0,
+    });
+  },
+);
+
+dbTest(
+  'invariant 22: delayed same-day ticks serialize per-rule caps, rescheduling never repeats a run, stale subjects warn once',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, tick, readRuns, capture } = await setup(f);
+    const target = { version: 1, root: { kind: 'people', ids: [ids[1]] } };
+    const one = await create('One', event, { audience: target, capDays: 6 });
+    const two = await create('Two', event, { audience: target, capCount: 2 });
+    const now = first.subtract({ hours: 24 }).add({ minutes: 1 });
+    const move = (id: string, at: Temporal.Instant) =>
+      asTenant(f.client, ORG_A, () =>
+        f.client.query(
+          'update event set starts_at=$1,ends_at=$2 where org_id=$3 and id=$4',
+          [at.toString(), at.add({ hours: 2 }).toString(), ORG_A, id],
+        ),
+      );
+    const winter = ORG_A_EVENTS.winter;
+    await move(winter.rehearsal2, first.subtract({ minutes: 10 }));
+    await move(winter.retreat, first.subtract({ minutes: 20 }));
+    await move(winter.rehearsal4, first.subtract({ hours: 2 }));
+    await tick(now, true);
+    const runs = await readRuns();
+    expect(runs).toHaveLength(6);
+    expect(
+      runs.filter((r) => r.ruleId === one.id).map((r) => r.suppressedCap),
+    ).toEqual([0, 1, 1]);
+    expect(
+      runs.filter((r) => r.ruleId === two.id).map((r) => r.suppressedCap),
+    ).toEqual([0, 0, 1]);
+    expect((await f.read()).notifications).toHaveLength(3);
+    await move(winter.rehearsal1, first.add({ hours: 2 }));
+    await tick(now.add({ hours: 2 }));
+    expect(await readRuns()).toEqual(runs);
+    expect(capture.text().match(/stale reminders skipped/g)).toHaveLength(2);
+  },
+);
+
+dbTest(
+  'invariant 22: fire-day leave is counted and delivery respects the live gate',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb, ORG_B);
+    const { create, tick, readRuns } = await setup(f);
+    const person = ORG_B_PEOPLE[0]?.id;
+    await asTenant(f.client, ORG_B, () =>
+      f.client.query(
+        'update org_person set email=$1 where org_id=$2 and id=$3',
+        ['linked@example.org', ORG_B, person],
+      ),
+    );
+    await create(
+      'Weekly',
+      { ...weekly, cadence: { weekdays: [2], time: '12:30' } },
+      { audience: { version: 1, root: { kind: 'people', ids: [person] } } },
+    );
+    await tick(tuesday);
+    const [job] = await f.jobs();
+    if (!job) throw new Error('Missing reminder delivery');
+    await f.attempt(job);
+    expect((await f.read()).deliveries).toMatchObject([
+      { errorKind: 'live_not_ready' },
+    ]);
+    expect(f.provider.sent).toEqual([]);
+    await tick(tuesday.add({ hours: 168 }));
+    expect((await readRuns())[1]).toMatchObject({
+      outcome: 'nothing_to_send',
+      suppressedLeave: 1,
+      recipientCount: 0,
+    });
+  },
+);
+
+dbTest(
+  'invariant 22: a new event reaches the next tick, late inserts warn once and leave covering just the event is counted',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, tick, readRuns, capture } = await setup(f);
+    const firesAt = first.subtract({ hours: 48 });
+    const trigger = {
+      ...event,
+      offsetMinutes: -2880,
+      eventTypeIds: [ORG_A_EVENT_TYPES.board],
+    };
+    await create('New events', trigger);
+    const add = (start: Temporal.Instant, createdAt: Temporal.Instant) => {
+      const id = uuidv7(new FixedClock(createdAt));
+      return asTenant(
+        f.client,
+        ORG_A,
+        async () => {
+          await f.client.query(
+            "insert into event(org_id,id,title,event_type_id,status,time_zone,starts_at,ends_at) values($1,$2,'Synthetic meeting',$3,'scheduled','America/New_York',$4,$5)",
+            [
+              ORG_A,
+              id,
+              ORG_A_EVENT_TYPES.board,
+              start.toString(),
+              start.add({ hours: 1 }).toString(),
+            ],
+          );
+          return id;
+        },
+        createdAt,
+      );
+    };
+    await tick(firesAt.subtract({ minutes: 31 }));
+    const due = await add(first, firesAt.subtract({ minutes: 30 }));
+    await add(first.subtract({ hours: 2 }), firesAt);
+    await tick(firesAt.add({ minutes: 1 }));
+    await tick(firesAt.add({ minutes: 2 }));
+    expect(await readRuns()).toMatchObject([
+      { subjectId: due, suppressedLeave: 1, recipientCount: 3 },
+    ]);
+    expect(capture.text().match(/stale reminders skipped/g)).toHaveLength(1);
+    expect(capture.records()).toContainEqual(
+      expect.objectContaining({ skipped: 1 }),
+    );
+  },
+);
+
+dbTest(
+  'a planning error completes one failed run without deliveries and does not block other rules',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, tick, readRuns, capture } = await setup(f);
+    const broken = await create('Broken', weekly);
+    await create('Inactive', weekly, { active: false });
+    await create('Healthy', weekly);
+    await asTenant(f.client, ORG_A, () =>
+      f.client.query(
+        'update message_template set catalog_version=999 where org_id=$1 and id=$2',
+        [ORG_A, broken.templateId],
+      ),
+    );
+    await tick(tuesday, true);
+    const runs = await readRuns();
+    expect(runs).toHaveLength(2);
+    expect(runs.find((r) => r.ruleId === broken.id)).toMatchObject({
+      outcome: 'failed',
+      errorKind: 'plan_error',
+      recipientCount: 0,
+    });
+    expect(runs.find((r) => r.ruleId !== broken.id)?.outcome).toBe('sent');
+    expect(
+      (await f.read()).notifications.some((r) => r.originId === broken.id),
+    ).toBe(false);
+    expect(capture.text().match(/reminder planning failed/g)).toHaveLength(1);
+  },
+);

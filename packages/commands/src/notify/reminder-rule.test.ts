@@ -1,0 +1,165 @@
+import { schema } from '@tactus/db';
+import { dbTest } from '@tactus/test-db';
+import {
+  ORG_A,
+  ORG_B,
+  ORG_A_PEOPLE,
+  PERSON_LINKED,
+  PERSON_UNLINKED,
+  seedTaxonomy,
+  asTenant,
+} from '@tactus/test-db/fixtures';
+import { expect } from 'vitest';
+import { runCommand, withReadTransaction } from '../run.ts';
+import { systemActor } from '../system.ts';
+import { context } from '../testing/fixtures.ts';
+import { createMessageTemplateCommand } from './message-template.ts';
+import {
+  createReminderRuleCommand,
+  updateReminderRuleCommand,
+  deleteReminderRuleCommand,
+} from './reminder-rule.ts';
+import {
+  recordReminderFailureCommand,
+  runReminderRuleCommand,
+} from './reminder-run.ts';
+
+dbTest(
+  'reminder revisions invalidate in-flight plans, no-ops emit nothing and only the org tick may record a run',
+  async ({ freshDb }) => {
+    const db = await freshDb.migrator();
+    await seedTaxonomy(db);
+    const pool = freshDb.appPool();
+    const admin = context({
+      orgId: ORG_A,
+      actor: { kind: 'person', id: PERSON_LINKED },
+    });
+    const worker = context({
+      orgId: ORG_A,
+      actor: systemActor('job.notify.org_tick'),
+    });
+    const { templateId } = await runCommand(
+      pool,
+      admin,
+      createMessageTemplateCommand,
+      {
+        name: 'Synthetic',
+        kind: 'recurring',
+        subject: 'Hello',
+        body: 'Example',
+      },
+    );
+    const input = {
+      name: 'Rule',
+      templateId,
+      trigger: {
+        kind: 'recurring',
+        cadence: { weekdays: [6], time: '22:00' },
+        contextProduction: null,
+      },
+      audience: {
+        version: 1,
+        root: { kind: 'people', ids: [ORG_A_PEOPLE[0]?.id] },
+      },
+    };
+    await expect(
+      runCommand(
+        pool,
+        { ...admin, actor: { kind: 'person', id: PERSON_UNLINKED } },
+        createReminderRuleCommand,
+        input,
+      ),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    const row = await runCommand(pool, admin, createReminderRuleCommand, input);
+    const ruleId = row.id;
+    const edit = { ruleId, ...input };
+    expect(
+      await runCommand(pool, admin, updateReminderRuleCommand, edit),
+    ).toEqual(row);
+    await expect(
+      runCommand(
+        pool,
+        { ...admin, orgId: ORG_B },
+        updateReminderRuleCommand,
+        edit,
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+    for (const [kind, trigger] of [
+      ['task_due_relative', 'task_due_relative'],
+      ['recurring', 'event_relative'],
+    ] as const)
+      await expect(
+        asTenant(db, ORG_A, () =>
+          db.query(
+            'update reminder_rule set trigger_kind=$1,trigger=$2 where org_id=$3 and id=$4',
+            [kind, { kind: trigger }, ORG_A, ruleId],
+          ),
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+    const current = await runCommand(pool, admin, updateReminderRuleCommand, {
+      ...edit,
+      name: 'Edited',
+    });
+    const target = {
+      ruleId,
+      revision: row.revision,
+      occurrence: {
+        firesAt: '2026-11-01T02:00:00Z',
+        key: 'recurring:2026-10-31',
+        subject: null,
+      },
+    };
+    const commit = {
+      ...target,
+      plan: { planned: [], suppressed: { leave: 0, cap: 0 }, noAddress: 0 },
+    };
+    await expect(
+      runCommand(pool, admin, runReminderRuleCommand, commit),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    expect(await runCommand(pool, worker, runReminderRuleCommand, commit)).toBe(
+      false,
+    );
+    const failure = {
+      ...target,
+      revision: current.revision,
+      errorKind: 'plan_error',
+    };
+    expect(
+      await runCommand(pool, worker, recordReminderFailureCommand, failure),
+    ).toBe(true);
+    expect(
+      await runCommand(pool, worker, recordReminderFailureCommand, failure),
+    ).toBe(false);
+    const [run] = await withReadTransaction(pool, admin, (tx) =>
+      tx.select().from(schema.reminderRun),
+    );
+    expect(run?.errorKind).toBe('plan_error');
+    await runCommand(pool, admin, deleteReminderRuleCommand, { ruleId });
+    await withReadTransaction(pool, admin, async (tx) => {
+      expect(await tx.select().from(schema.reminderRun)).toEqual([]);
+      const events = await tx
+        .select({
+          type: schema.domainEvent.type,
+          payload: schema.domainEvent.payload,
+        })
+        .from(schema.domainEvent);
+      expect(events).toHaveLength(5);
+      expect(events).toEqual(
+        expect.arrayContaining([
+          { type: 'reminder_rule.created', payload: { ruleId } },
+          { type: 'reminder_rule.changed', payload: { ruleId } },
+          {
+            type: 'reminder_run.completed',
+            payload: {
+              ruleId,
+              runId: run?.id,
+              outcome: 'failed',
+              recipientCount: 0,
+            },
+          },
+          { type: 'reminder_rule.deleted', payload: { ruleId } },
+        ]),
+      );
+    });
+  },
+);
