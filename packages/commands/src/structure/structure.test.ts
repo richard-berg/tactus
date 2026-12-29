@@ -529,6 +529,97 @@ describe('rejections', () => {
 });
 
 describe('ensembles', () => {
+  async function concurrentChanges<I, O>(
+    pool: Pool,
+    command: CommandDefinition<string, I, O, DomainEvent>,
+    first: I,
+    second: I,
+  ) {
+    const written = Promise.withResolvers<undefined>();
+    const holdFirst = defineCommand({
+      ...command,
+      async handler(tx, ctx, input) {
+        const result = await command.handler(tx, ctx, input);
+        written.resolve(undefined);
+        // Release the first write only once the second is waiting on its lock.
+        const waiters = async () => {
+          const { rows } = await tx.execute(sql`
+            select 1 from pg_locks where locktype = 'advisory' and not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          return rows;
+        };
+        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+        return result;
+      },
+    });
+    return Promise.all([
+      runCommand(pool, inOrg(), holdFirst, first),
+      written.promise.then(() => runCommand(pool, inOrg(), command, second)),
+    ]);
+  }
+
+  dbTest(
+    'a concurrent second creation with isDefault false preserves the first ensemble as default',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb, { structure: false });
+      const [first, second] = await concurrentChanges(
+        pool,
+        createEnsembleCommand,
+        { name: 'First', isDefault: true },
+        { name: 'Second', isDefault: false },
+      );
+      expect(
+        await rowsOf(
+          migrator,
+          'select id, is_default from ensemble where org_id=$1 order by name',
+          [ORG_A],
+        ),
+      ).toEqual([
+        { id: first.ensembleId, is_default: true },
+        { id: second.ensembleId, is_default: false },
+      ]);
+      expect(await eventsOf(migrator)).toMatchObject([
+        {
+          type: 'ensemble.defined',
+          payload: { ...first, isDefault: true, previousDefaultId: null },
+        },
+        {
+          type: 'ensemble.defined',
+          payload: { ...second, isDefault: false, previousDefaultId: null },
+        },
+      ]);
+    },
+  );
+
+  dbTest(
+    'a waiting switch to the same default returns unchanged without another write or event',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const input = { ensembleId: E.chamber, isDefault: true };
+      const before = (await auditOf(migrator, 'ensemble')).length;
+      expect(
+        await concurrentChanges(pool, updateEnsembleCommand, input, input),
+      ).toEqual([{ changed: ['is_default'] }, { changed: [] }]);
+      expect((await auditOf(migrator, 'ensemble')).slice(before)).toMatchObject(
+        [
+          { op: 'update', row_id: E.chorus },
+          { op: 'update', row_id: E.chamber },
+        ],
+      );
+      expect(await eventsOf(migrator)).toMatchObject([
+        {
+          type: 'ensemble.changed',
+          payload: {
+            ensembleId: E.chamber,
+            changedFields: ['is_default'],
+            previousDefaultId: E.chorus,
+          },
+        },
+      ]);
+    },
+  );
+
   dbTest(
     'the first is the default even with isDefault: false; a new default clears the old one in the same transaction',
     async ({ freshDb }) => {
