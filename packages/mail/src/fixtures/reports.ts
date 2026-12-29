@@ -16,6 +16,7 @@ import {
   planReportRun,
   preRehearsalReportKind,
   pipelineReportKind,
+  rehearsalDebriefReportKind,
   type ReportScheduleRow,
 } from '@tactus/notify';
 import { rsvpListReportKind } from '@tactus/notify/testing';
@@ -59,6 +60,7 @@ export async function setupReports(
       kind,
       preRehearsalReportKind,
       pipelineReportKind,
+      rehearsalDebriefReportKind,
       {
         ...kind,
         kind: 'silent',

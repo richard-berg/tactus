@@ -1,6 +1,7 @@
 import type { Temporal, TimeContext } from '@tactus/clock';
 import {
   getOrg,
+  effectiveInvitationMode,
   effectiveRosterStatuses,
   productionAnchors,
   productionFirstEvents,
@@ -25,7 +26,8 @@ interface LoadArgs {
   loadUnanswered?: boolean;
 }
 
-const { event, production, season, rsvp, attendance, orgPerson } = schema;
+const { event, eventType, production, season, rsvp, attendance, orgPerson } =
+  schema;
 
 function summary(row: {
   title: string;
@@ -194,6 +196,14 @@ async function unansweredEvents(
     })
     .from(event)
     .innerJoin(
+      production,
+      and(eq(production.orgId, orgId), eq(production.id, event.productionId)),
+    )
+    .innerJoin(
+      eventType,
+      and(eq(eventType.orgId, orgId), eq(eventType.id, event.eventTypeId)),
+    )
+    .innerJoin(
       sql`${statuses} roster`,
       sql`roster.event_id = ${event.id} and roster.category = 'on_roster'`,
     )
@@ -220,6 +230,10 @@ async function unansweredEvents(
         eq(event.orgId, orgId),
         eq(event.productionId, contextProduction),
         ne(event.status, 'cancelled'),
+        ne(
+          effectiveInvitationMode(event, production, eventType),
+          'calendar_only',
+        ),
         gt(event.startsAt, now),
         contextEventTypeIds
           ? inArray(event.eventTypeId, contextEventTypeIds)

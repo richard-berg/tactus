@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./attendance-policy-settings": {
+      "@tactus/source": "./src/attendance-policy-settings.ts",
+      "types": "./dist/attendance-policy-settings.d.ts",
+      "default": "./dist/attendance-policy-settings.js"
+    },
     "./edge": {
       "@tactus/source": "./src/edge.ts",
       "types": "./dist/edge.d.ts",

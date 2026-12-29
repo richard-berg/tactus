@@ -21,8 +21,9 @@ export function useOrg(): OrgSummary {
 }
 
 export function useOrgMembership() {
-  const { orgPersonId, displayName } = useOrgContext().membership;
-  return { orgPersonId, displayName };
+  const { orgPersonId, displayName, productionAttendance } =
+    useOrgContext().membership;
+  return { orgPersonId, displayName, productionAttendance };
 }
 
 export function useOrgCapabilities() {

@@ -138,6 +138,7 @@ async function startSite(
         TACTUS_AUTH_MAIL_FROM: 'Tactus <login@mail.example.test>',
         TACTUS_MAIL_PROVIDER: 'smtp',
         TACTUS_MAIL_FROM_DOMAINS: 'mail.example.test',
+        TACTUS_NOTIFY_MAIL_DOMAIN: 'mail.example.test',
         TACTUS_SMTP_HOST: mail.host,
         TACTUS_SMTP_PORT: String(mail.smtpPort),
         TACTUS_SMTP_SECURITY: 'none',
