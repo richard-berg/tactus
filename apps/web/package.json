@@ -16,6 +16,7 @@
   "dependencies": {
     "@radix-ui/react-dropdown-menu": "^2.3.1",
     "@radix-ui/react-slot": "^1.5.3",
+    "@sentry/browser": "10.78.2",
     "@simplewebauthn/browser": "13.3.0",
     "@tactus/api-client": "workspace:*",
     "@tactus/clock": "workspace:*",
@@ -45,6 +46,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "31.3.0",
     "pg": "^8.23.1",
     "tailwindcss": "^4.3.5",
     "vite": "^8.4.4"

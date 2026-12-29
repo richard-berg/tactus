@@ -1,4 +1,5 @@
 import { AppOrigin } from '@tactus/domain';
+import { EdgeSecret } from '@tactus/domain/edge';
 import { Buffer } from 'node:buffer';
 import {
   MailConfigError,
@@ -87,14 +88,6 @@ const authSecret = z.string().refine((value) => {
   return bytes.length >= 32 && bytes.toString('base64') === value;
 });
 
-// Compare the literal header value. Visible ASCII makes every character one byte.
-// Exclude commas so joined duplicate fields can never match.
-const edgeSecret = z
-  .string()
-  .min(32)
-  .regex(/^[!-~]+$/)
-  .refine((value) => !value.includes(','));
-
 const address = z.email().max(254);
 
 function parseFrom(value: string, domains: readonly string[]): MailAddress {
@@ -153,7 +146,7 @@ export function parseAppConfig(env: Env): AppConfig {
   const database = read(env, 'DATABASE_URL', databaseUrl);
   const origin = read(env, 'TACTUS_APP_ORIGIN', AppOrigin);
   const secret = read(env, 'TACTUS_AUTH_SECRET', authSecret);
-  const edge = read(env, 'TACTUS_EDGE_SECRET', edgeSecret.optional());
+  const edge = read(env, 'TACTUS_EDGE_SECRET', EdgeSecret.optional());
   const clientIpHeader = read(
     env,
     'TACTUS_CLIENT_IP_HEADER',
