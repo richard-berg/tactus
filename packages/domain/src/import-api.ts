@@ -153,6 +153,7 @@ interface ReviewSchemas {
   kind: string;
   proposal: z.ZodType;
   value: z.ZodType;
+  readOnly?: boolean;
 }
 
 // Stored answers may be scalars, arrays or objects. Tag each on the wire and
@@ -165,9 +166,12 @@ export function importReviewSchemas(
   kinds: readonly ReviewSchemas[],
   named: NameSchema,
 ) {
-  const [first, ...rest] = kinds;
-  if (!first) throw new Error('Missing import review schemas');
-  const tagged = (field: 'value' | 'proposal', name: string) => {
+  const tagged = (
+    field: 'value' | 'proposal',
+    name: string,
+    [first, ...rest]: readonly ReviewSchemas[],
+  ) => {
+    if (!first) throw new Error('Missing import review schemas');
     const option = (k: ReviewSchemas) =>
       named(name + '.' + k.kind, taggedImportValue(k.kind, k[field]));
     return named(
@@ -175,8 +179,21 @@ export function importReviewSchemas(
       z.discriminatedUnion('kind', [option(first), ...rest.map(option)]),
     );
   };
-  const proposal = tagged('proposal', 'ImportReviewProposal');
-  const value = tagged('value', 'ImportDecisionValue');
+  const proposal = tagged('proposal', 'ImportReviewProposal', kinds);
+  const value = tagged(
+    'value',
+    'ImportDecisionValue',
+    kinds.filter((k) => !k.readOnly),
+  );
+  // A display-only fallback belongs in responses, never in decision requests.
+  const readOnly = kinds
+    .filter((k) => k.readOnly)
+    .map((k) =>
+      named(
+        'ImportReviewDefault.' + k.kind,
+        taggedImportValue(k.kind, k.value),
+      ),
+    );
   const item = named(
     'ReviewItem',
     z.strictObject({
@@ -185,7 +202,7 @@ export function importReviewSchemas(
       blocking: z.boolean(),
       status: z.enum(REVIEW_ITEM_STATUSES),
       proposal,
-      defaultValue: value,
+      defaultValue: readOnly.length ? z.union([value, ...readOnly]) : value,
       decidedValue: value.optional(),
       changedSinceDecision: z.boolean(),
     }),

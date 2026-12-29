@@ -20,6 +20,7 @@ export interface ImportRegistry {
   };
   connectorEnabled(orgId: string, kind: ConnectorKind): boolean;
   configurations: ReadonlyMap<ConnectorKind, z.ZodType>;
+  valueSets?: ReadonlyMap<string, z.ZodType>;
   decisions: ReadonlyMap<
     string,
     z.ZodType | ((defaultValue: unknown) => z.ZodType)

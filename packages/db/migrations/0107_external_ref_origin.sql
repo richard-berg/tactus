@@ -1,0 +1,2 @@
+ALTER TABLE "external_ref" ADD COLUMN "created_in_run_id" uuid;--> statement-breakpoint
+ALTER TABLE "external_ref" ADD CONSTRAINT "external_ref_created_in_run_id_fkey" FOREIGN KEY ("org_id","created_in_run_id") REFERENCES "public"."import_run"("org_id","id") ON DELETE no action ON UPDATE no action;

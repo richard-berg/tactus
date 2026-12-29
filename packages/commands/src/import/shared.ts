@@ -21,7 +21,7 @@ export async function lockImportRun(
   ctx: HandlerContext,
   runId: string,
   mappingId?: string,
-): Promise<{ orgId: string; profileId: string }> {
+) {
   if (ctx.source !== 'import') throw new CommandForbidden();
 
   const orgId = tenantOf(ctx);
@@ -29,6 +29,8 @@ export async function lockImportRun(
   const [run] = await tx
     .select({
       profileId: importRun.profileId,
+      orgName: importRun.orgName,
+      timeZone: importRun.timeZone,
       status: importRun.status,
       progress: importRun.progress,
       wipe: importRun.wipe,
@@ -50,5 +52,6 @@ export async function lockImportRun(
   )
     commitConflict();
 
-  return { orgId, profileId: run.profileId };
+  const { profileId, orgName, timeZone } = run;
+  return { orgId, profileId, orgName, timeZone };
 }

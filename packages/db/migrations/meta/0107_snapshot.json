@@ -1,5 +1,5 @@
 {
-  "id": "1636ec6e-68b5-4c24-9cd6-5e2f1bf693e6",
+  "id": "d7485abc-6841-40e5-8274-dfee4a4e1086",
   "prevId": "6a4d61dd-27aa-4bd5-a713-bc5da4590366",
   "version": "7",
   "dialect": "postgresql",
@@ -2841,6 +2841,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "created_in_run_id": {
+          "name": "created_in_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "external_type": {
           "name": "external_type",
           "type": "text",
@@ -2936,6 +2942,21 @@
           "columnsFrom": [
             "org_id",
             "source_id"
+          ],
+          "columnsTo": [
+            "org_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "external_ref_created_in_run_id_fkey": {
+          "name": "external_ref_created_in_run_id_fkey",
+          "tableFrom": "external_ref",
+          "tableTo": "import_run",
+          "columnsFrom": [
+            "org_id",
+            "created_in_run_id"
           ],
           "columnsTo": [
             "org_id",
@@ -3683,19 +3704,6 @@
           "type": "boolean",
           "primaryKey": false,
           "notNull": true
-        },
-        "wipe": {
-          "name": "wipe",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "wiped_at": {
-          "name": "wiped_at",
-          "type": "timestamptz",
-          "primaryKey": false,
-          "notNull": false
         },
         "started_at": {
           "name": "started_at",

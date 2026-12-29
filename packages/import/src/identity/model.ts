@@ -13,6 +13,8 @@ export const PersonCandidate = z.strictObject({
   emails: z.array(z.string()),
   context: z.string().max(200),
   precedence: z.number().int(),
+  /** Contact precedence can differ from the preferred source for names. */
+  emailPrecedence: z.int().optional(),
 });
 export type PersonCandidate = z.infer<typeof PersonCandidate>;
 
@@ -22,6 +24,8 @@ export interface IdentityCluster {
   keys: ExternalKey[];
   displayName: string;
   emails: string[];
+  /** Some addresses are absent from all identity proposals. */
+  needsEmailPreview?: true;
   existingEntityId?: string;
   skipped: boolean;
 }
@@ -119,7 +123,11 @@ export function partitionMembers<T>(
 
 export const partition = {
   kind: 'identity.partition',
-  proposal: z.strictObject({ members: z.array(side) }),
+  proposal: z.strictObject({
+    members: z.array(side),
+    /** Zero-based member positions, without exposing internal entity IDs. */
+    linked: z.array(z.array(z.int().nonnegative()).min(2)).optional(),
+  }),
   value: partitionValue,
   sourceIds(value: z.output<typeof partitionValue>) {
     return value.flatMap((part) => part.map((key) => key.sourceId));

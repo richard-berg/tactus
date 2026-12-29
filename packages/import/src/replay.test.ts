@@ -340,6 +340,8 @@ dbTest(
       status: 'committed',
       wipe: true,
       startedBy: PERSON_LINKED,
+      orgName: 'Synthetic Org A',
+      timeZone: 'America/New_York',
       counts: {
         entities: { org_person: { created: 3, unchanged: 1 } },
         reviews: { 'fake.identity': { decided: 4, pending: 0 } },
@@ -386,12 +388,21 @@ dbTest(
     expect(next).toHaveLength(8);
     for (const [index, ref] of old.entries()) {
       const current = next[index];
+      const alias = ref.externalType === 'fake.person_alias';
+      expect(ref).toMatchObject({
+        createdInRunId: previous.runId,
+        createdAsAlias: alias,
+        personPrimary: !alias,
+      });
       if (ref.entityId === orgPersonId) expect(current).toEqual(ref);
       else {
         expect(current).toMatchObject({
           externalType: ref.externalType,
           externalId: ref.externalId,
           sourceId: ref.sourceId,
+          createdInRunId: runId,
+          createdAsAlias: alias,
+          personPrimary: !alias,
         });
         expect(current?.entityId).not.toEqual(ref.entityId);
         expect(current?.id).not.toEqual(ref.id);
@@ -444,6 +455,34 @@ dbTest(
     expect(counts.auditDeleted).toBeGreaterThanOrEqual(oldAudit.length);
     expect(await f.state(ORG_B)).toEqual(otherBefore);
     expect(f.objects.keys()).toEqual([other.key]);
+  },
+);
+
+dbTest(
+  'an administrator keeps both keys when absent from a snapshot and is updated in place on return',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    await f.initial();
+    const { orgPersonId } = await f.addAdmin();
+    const bindings = async () =>
+      (await f.refs()).filter((ref) => ref.entityId === orgPersonId);
+    const original = await bindings();
+    expect(original).toHaveLength(2);
+    f.people.shift();
+    expect(await f.run(await f.startWipe())).toMatchObject({
+      status: 'committed',
+      counts: { entities: { org_person: { created: 3, unchanged: 0 } } },
+    });
+    expect(await bindings()).toEqual(original);
+    f.people.unshift(person);
+    expect(await f.run(await f.startWipe())).toMatchObject({
+      status: 'committed',
+      counts: {
+        entities: { org_person: { created: 3, unchanged: 1 } },
+        reviews: { 'fake.identity': { decided: 4, pending: 0 } },
+      },
+    });
+    expect(await bindings()).toEqual(original);
   },
 );
 

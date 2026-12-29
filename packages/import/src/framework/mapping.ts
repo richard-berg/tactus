@@ -5,7 +5,7 @@ import {
   withReadTransaction,
   type CommandContext,
 } from '@tactus/commands';
-import { schema, uuidv7, type DbExecutor } from '@tactus/db';
+import { getOrg, schema, uuidv7, type DbExecutor } from '@tactus/db';
 import {
   ExternalKey,
   ImportRunUploads,
@@ -39,7 +39,7 @@ import type {
 const { importRun, importProfile, importSource, importDecision, externalRef } =
   schema;
 
-interface MappingState {
+interface MappingState extends Pick<StageInput, 'org' | 'importedAt'> {
   uploads: ReadonlyMap<string, string>;
   preset: ProfilePreset;
   sources: readonly ImportSourceRow[];
@@ -61,6 +61,9 @@ async function readMappingState(
     const [run] = await db
       .select({
         profileId: importRun.profileId,
+        importedAt: importRun.startedAt,
+        orgName: importRun.orgName,
+        timeZone: importRun.timeZone,
         uploads: importRun.uploads,
         preset: importProfile.preset,
       })
@@ -122,6 +125,9 @@ async function readMappingState(
           id: externalRef.externalId,
           entityType: externalRef.entityType,
           entityId: externalRef.entityId,
+          createdInRunId: externalRef.createdInRunId,
+          createdAsAlias: externalRef.createdAsAlias,
+          personPrimary: externalRef.personPrimary,
         })
         .from(externalRef)
         .where(
@@ -143,6 +149,9 @@ async function readMappingState(
           Object.freeze({
             entityType: ref.entityType,
             entityId: ref.entityId,
+            createdInThisRun: ref.createdInRunId === runId.toLowerCase(),
+            createdAsAlias: ref.createdAsAlias,
+            personPrimary: ref.personPrimary,
           }),
         );
       }
@@ -164,7 +173,13 @@ async function readMappingState(
       },
     };
 
+    const { name, timeZone } =
+      run.orgName !== null && run.timeZone !== null
+        ? { name: run.orgName, timeZone: run.timeZone }
+        : await getOrg(db);
     return {
+      org: Object.freeze({ name, timeZone }),
+      importedAt: run.importedAt,
       uploads: new Map(Object.entries(ImportRunUploads.parse(run.uploads))),
       preset: run.preset,
       sources: Object.freeze(sources.map((source) => Object.freeze(source))),
@@ -259,6 +274,7 @@ export async function runMapping(
     const decisions = createDecisionCollector(state.decisions);
     const completed = new Map<string, unknown>();
     const writes: StagedWrite[] = [];
+    const dropped = new Map<string, number>();
 
     for (const stage of stages) {
       deps.signal?.throwIfAborted();
@@ -268,6 +284,8 @@ export async function runMapping(
 
       const input: StageInput = {
         orgId,
+        org: state.org,
+        importedAt: state.importedAt,
         preset: state.preset,
         sources: state.sources,
         snapshot,
@@ -298,6 +316,9 @@ export async function runMapping(
           writes.push(stageWrite(stage.name, write));
         }
 
+        for (const [kind, count] of Object.entries(result.dropped ?? {})) {
+          dropped.set(kind, (dropped.get(kind) ?? 0) + count);
+        }
         completed.set(stage.name, result.data);
       } finally {
         active = false;
@@ -314,7 +335,9 @@ export async function runMapping(
       {
         runId,
         mappingId: args.mappingId,
+        org: state.org,
         items,
+        ...(dropped.size && { dropped: Object.fromEntries(dropped) }),
       },
       { signal: deps.signal },
     );

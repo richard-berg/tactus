@@ -7,3 +7,5 @@ export {
   importFlagsFromEnv,
   type ImportRegistration,
 } from './jobs/tasks.ts';
+
+export * from './mapping/index.ts';

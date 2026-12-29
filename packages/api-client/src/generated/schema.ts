@@ -955,7 +955,15 @@ export interface components {
       | components['schemas']['ImportDecisionValue.identity.shared_email']
       | components['schemas']['ImportDecisionValue.identity.link']
       | components['schemas']['ImportDecisionValue.identity.partition']
-      | components['schemas']['ImportDecisionValue.identity.unmatched'];
+      | components['schemas']['ImportDecisionValue.identity.unmatched']
+      | components['schemas']['ImportDecisionValue.structure.season_start']
+      | components['schemas']['ImportDecisionValue.structure.season']
+      | components['schemas']['ImportDecisionValue.structure.ensemble']
+      | components['schemas']['ImportDecisionValue.structure.voice_part']
+      | components['schemas']['ImportDecisionValue.structure.section_disagreement']
+      | components['schemas']['ImportDecisionValue.taxonomy.cg_label']
+      | components['schemas']['ImportDecisionValue.taxonomy.cg_subgroup']
+      | components['schemas']['ImportDecisionValue.taxonomy.monday_flag'];
     'ImportDecisionValue.identity.email_match': {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -1004,6 +1012,125 @@ export interface components {
       kind: 'identity.unmatched';
       /** @enum {string} */
       value: 'create' | 'skip';
+    };
+    'ImportDecisionValue.structure.season_start': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.season_start';
+      value: {
+        monthDay: string;
+      };
+    };
+    'ImportDecisionValue.structure.season': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.season';
+      value: {
+        name: string;
+        /** Format: date */
+        startsOn: string;
+        /** Format: date */
+        endsOn: string;
+      };
+    };
+    'ImportDecisionValue.structure.ensemble': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.ensemble';
+      value: {
+        name: string;
+      };
+    };
+    'ImportDecisionValue.structure.voice_part': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.voice_part';
+      value:
+        | {
+            /** @enum {string} */
+            action: 'section';
+            parent?: string;
+            name: string;
+            abbreviation: string;
+            color: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'none';
+          };
+    };
+    'ImportDecisionValue.structure.section_disagreement': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.section_disagreement';
+      /** @enum {string} */
+      value: 'monday' | 'choirgenius';
+    };
+    'ImportDecisionValue.taxonomy.cg_label': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.cg_label';
+      value:
+        | {
+            /** @enum {string} */
+            action: 'group';
+            name: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'drop';
+          };
+    };
+    'ImportDecisionValue.taxonomy.cg_subgroup': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.cg_subgroup';
+      value:
+        | {
+            /** @enum {string} */
+            action: 'group';
+            name: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'drop';
+          };
+    };
+    'ImportDecisionValue.taxonomy.monday_flag': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.monday_flag';
+      value:
+        | {
+            /** @enum {string} */
+            action: 'group';
+            name: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'position';
+            name: string;
+          }
+        | {
+            /** @enum {string} */
+            action: 'drop';
+          };
     };
     Health: {
       /** @enum {string} */
@@ -2092,6 +2219,9 @@ export interface components {
             defaulted: number;
           };
         };
+        dropped?: {
+          [key: string]: number;
+        };
       };
     };
     ReviewItem: {
@@ -2103,12 +2233,35 @@ export interface components {
         | 'identity.shared_email'
         | 'identity.link'
         | 'identity.partition'
-        | 'identity.unmatched';
+        | 'identity.unmatched'
+        | 'structure.season_start'
+        | 'structure.season'
+        | 'people.emails'
+        | 'structure.ensemble'
+        | 'structure.voice_part'
+        | 'structure.section_disagreement'
+        | 'taxonomy.cg_label'
+        | 'taxonomy.cg_subgroup'
+        | 'taxonomy.monday_flag';
       blocking: boolean;
       /** @enum {string} */
       status: 'pending' | 'decided' | 'defaulted';
       proposal: components['schemas']['ImportReviewProposal'];
-      defaultValue: components['schemas']['ImportDecisionValue'];
+      defaultValue:
+        | components['schemas']['ImportDecisionValue.identity.email_match']
+        | components['schemas']['ImportDecisionValue.identity.shared_email']
+        | components['schemas']['ImportDecisionValue.identity.link']
+        | components['schemas']['ImportDecisionValue.identity.partition']
+        | components['schemas']['ImportDecisionValue.identity.unmatched']
+        | components['schemas']['ImportDecisionValue.structure.season_start']
+        | components['schemas']['ImportDecisionValue.structure.season']
+        | components['schemas']['ImportDecisionValue.structure.ensemble']
+        | components['schemas']['ImportDecisionValue.structure.voice_part']
+        | components['schemas']['ImportDecisionValue.structure.section_disagreement']
+        | components['schemas']['ImportDecisionValue.taxonomy.cg_label']
+        | components['schemas']['ImportDecisionValue.taxonomy.cg_subgroup']
+        | components['schemas']['ImportDecisionValue.taxonomy.monday_flag']
+        | components['schemas']['ImportReviewDefault.people.emails'];
       decidedValue?: components['schemas']['ImportDecisionValue'];
       changedSinceDecision: boolean;
     };
@@ -2117,7 +2270,16 @@ export interface components {
       | components['schemas']['ImportReviewProposal.identity.shared_email']
       | components['schemas']['ImportReviewProposal.identity.link']
       | components['schemas']['ImportReviewProposal.identity.partition']
-      | components['schemas']['ImportReviewProposal.identity.unmatched'];
+      | components['schemas']['ImportReviewProposal.identity.unmatched']
+      | components['schemas']['ImportReviewProposal.structure.season_start']
+      | components['schemas']['ImportReviewProposal.structure.season']
+      | components['schemas']['ImportReviewProposal.people.emails']
+      | components['schemas']['ImportReviewProposal.structure.ensemble']
+      | components['schemas']['ImportReviewProposal.structure.voice_part']
+      | components['schemas']['ImportReviewProposal.structure.section_disagreement']
+      | components['schemas']['ImportReviewProposal.taxonomy.cg_label']
+      | components['schemas']['ImportReviewProposal.taxonomy.cg_subgroup']
+      | components['schemas']['ImportReviewProposal.taxonomy.monday_flag'];
     'ImportReviewProposal.identity.email_match': {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -2190,6 +2352,7 @@ export interface components {
           emails: string[];
           context: string;
         }[];
+        linked?: number[][];
       };
     };
     'ImportReviewProposal.identity.unmatched': {
@@ -2203,6 +2366,163 @@ export interface components {
         emails: string[];
         context: string;
       };
+    };
+    'ImportReviewProposal.structure.season_start': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.season_start';
+      value: {
+        monthDay: string;
+      };
+    };
+    'ImportReviewProposal.structure.season': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.season';
+      value: {
+        name: string;
+        /** Format: date */
+        startsOn: string;
+        /** Format: date */
+        endsOn: string;
+      };
+    };
+    'ImportReviewProposal.people.emails': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'people.emails';
+      value: {
+        displayName: string;
+        emails: string[];
+      };
+    };
+    'ImportReviewProposal.structure.ensemble': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.ensemble';
+      value: {
+        name: string;
+      };
+    };
+    'ImportReviewProposal.structure.voice_part': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.voice_part';
+      value: {
+        label: string;
+        color: string | null;
+        conflictingEdit?: {
+          /** @enum {string} */
+          action: 'section';
+          parent?: string;
+          name: string;
+          abbreviation: string;
+          color: string;
+        };
+        conflictingParent?: string;
+        conflictingParts?: string[];
+      };
+    };
+    'ImportReviewProposal.structure.section_disagreement': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'structure.section_disagreement';
+      value: {
+        displayName: string;
+        monday: string;
+        choirgenius: string;
+        season: string;
+      };
+    };
+    'ImportReviewProposal.taxonomy.cg_label': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.cg_label';
+      value: {
+        name: string;
+        /** @enum {boolean} */
+        invalidName?: true;
+        conflictingTarget?:
+          | {
+              /** @enum {string} */
+              action: 'group';
+              name: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'position';
+              name: string;
+            };
+      };
+    };
+    'ImportReviewProposal.taxonomy.cg_subgroup': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.cg_subgroup';
+      value: {
+        name: string;
+        /** @enum {boolean} */
+        invalidName?: true;
+        conflictingTarget?:
+          | {
+              /** @enum {string} */
+              action: 'group';
+              name: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'position';
+              name: string;
+            };
+      };
+    };
+    'ImportReviewProposal.taxonomy.monday_flag': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'taxonomy.monday_flag';
+      value: {
+        /** @enum {string} */
+        flag:
+          | 'chorusEmails'
+          | 'socialEmails'
+          | 'sectionLeader'
+          | 'sectionCoordinator';
+        conflictingTarget?:
+          | {
+              /** @enum {string} */
+              action: 'group';
+              name: string;
+            }
+          | {
+              /** @enum {string} */
+              action: 'position';
+              name: string;
+            };
+      };
+    };
+    'ImportReviewDefault.people.emails': {
+      /** @enum {string} */
+      kind: 'people.emails';
+      /** @enum {string} */
+      value: 'first';
     };
   };
   responses: never;
@@ -5300,7 +5620,16 @@ export interface operations {
           | 'identity.shared_email'
           | 'identity.link'
           | 'identity.partition'
-          | 'identity.unmatched';
+          | 'identity.unmatched'
+          | 'structure.season_start'
+          | 'structure.season'
+          | 'people.emails'
+          | 'structure.ensemble'
+          | 'structure.voice_part'
+          | 'structure.section_disagreement'
+          | 'taxonomy.cg_label'
+          | 'taxonomy.cg_subgroup'
+          | 'taxonomy.monday_flag';
         status?: 'pending' | 'decided' | 'defaulted';
       };
       header?: {

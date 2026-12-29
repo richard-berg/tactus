@@ -1,4 +1,4 @@
-import type { Clock } from '@tactus/clock';
+import type { Clock, Temporal } from '@tactus/clock';
 import type {
   CommandContext,
   EntityWriter,
@@ -27,6 +27,12 @@ export type ImportSourceRow = Readonly<
 export interface ExternalRefTarget {
   readonly entityType: string;
   readonly entityId: string;
+  /** A batch in the run being mapped created this binding. */
+  readonly createdInThisRun?: boolean;
+  /** The binding was an alias of another key when first committed. */
+  readonly createdAsAlias?: boolean;
+  /** This was the last committed primary key of the retained person. */
+  readonly personPrimary?: boolean;
 }
 
 export interface ExternalRefLookup {
@@ -37,10 +43,14 @@ export interface ReviewKind<P, V> {
   kind: string;
   proposal: z.ZodType<P>;
   value: z.ZodType<V>;
+  /** Informational only. Its default is visible but accepts no decision. */
+  readOnly?: boolean;
   /** Tenant references carried inside a valid answer, resolved before accepting an HTTP batch. */
   sourceIds?(value: V): readonly string[];
   /** Some choices must cover the exact keys in this review item's default. */
   valueFor?: (defaultValue: unknown) => z.ZodType<V>;
+  /** Validate all effective values for this kind together, including defaults. */
+  valueSet?: z.ZodType<V[]>;
 }
 
 export interface DecideOptions<P, V> {
@@ -49,11 +59,17 @@ export interface DecideOptions<P, V> {
   proposal: P;
   defaultValue: V;
   blocking: boolean;
+  /** A previously valid answer conflicts with another item in this preview.
+   * Require a fresh answer or reset, keeping the same subject fingerprint. */
+  reopen?: boolean;
   sortKey: string;
 }
 
 export interface StageInput {
   orgId: string;
+  org: Readonly<{ name: string; timeZone: string }>;
+  /** Frozen across preview, decision changes and every commit retry. */
+  importedAt: Temporal.Instant;
   preset: ProfilePreset;
   sources: readonly ImportSourceRow[];
   snapshot: SnapshotReader;
@@ -75,6 +91,7 @@ export interface StageInput {
 export interface StageResult {
   writes: PlannedWrite[];
   data?: unknown;
+  dropped?: ImportRunCounts['dropped'];
 }
 
 export interface MapStage {

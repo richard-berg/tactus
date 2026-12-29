@@ -5,6 +5,7 @@ import {
   fingerprint,
   ImportError,
   type StageInput,
+  type ExternalRefTarget,
   type StoredDecision,
 } from '../framework/index.ts';
 import {
@@ -31,6 +32,7 @@ class Member {
   readonly name: ReturnType<typeof normalizeName>;
   readonly emails: string[];
   readonly apart = new Set<Member>();
+  inProposal = false;
   group: Member[];
   defaultPart: Member[];
 
@@ -56,7 +58,9 @@ function compare(a: Member, b: Member) {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-function preview({ person }: Member) {
+function preview(member: Member) {
+  member.inProposal = true;
+  const { person } = member;
   return {
     displayName: person.displayName,
     emails: person.emails,
@@ -85,8 +89,8 @@ function separated(a: Member, b: Member) {
 
 function join(a: Member, b: Member) {
   if (a.group === b.group || separated(a, b)) return;
-  // Replay the same union in a second forest that refuses collisions.
-  // Thus two already attached subgroups survive a later ambiguous bridge.
+  // Preserve distinct subgroups across ambiguous bridges. A retained
+  // person's own bindings must stay together even for exclusive sources.
   const collides = a.defaultPart.some(
     (m) =>
       m.person.exclusiveGroup !== undefined &&
@@ -94,7 +98,7 @@ function join(a: Member, b: Member) {
         (n) => n.person.exclusiveGroup === m.person.exclusiveGroup,
       ),
   );
-  if (!collides) {
+  if (!collides || (a.entity !== undefined && a.entity === b.entity)) {
     for (const member of b.defaultPart) {
       member.defaultPart = a.defaultPart;
       a.defaultPart.push(member);
@@ -277,9 +281,38 @@ function partitionGroup(group: Member[], review: Reviewer): Member[][] {
 
   const ordered = [...group].sort(compare);
   const parts = [...new Set(ordered.map((m) => m.defaultPart))];
+  const options = subject(ordered);
+  const bindings = Map.groupBy(
+    ordered
+      .map((member, index) => ({ member, index }))
+      .filter(({ member }) => member.entity !== undefined),
+    ({ member }) => member.entity,
+  );
+  const linked = [...bindings.values()].filter((group) => group.length > 1);
+  const saved = review.savedDecision?.(
+    partition,
+    options.subjectKey,
+    options.subject,
+  );
+  const positions = new Map<string, number>();
+  for (const [index, keys] of saved?.entries() ?? []) {
+    for (const key of keys) positions.set(identityKey(key), index);
+  }
+  // Two writes targeting the same protected person would overwrite one
+  // another. Reopen the choice and show which member indices must stay together.
+  const reopen = linked.some(
+    (group) =>
+      new Set(group.map(({ member }) => positions.get(member.id))).size > 1,
+  );
   const answer = review.decide(partition, {
-    ...subject(ordered),
-    proposal: { members: ordered.map(preview) },
+    ...options,
+    reopen,
+    proposal: {
+      members: ordered.map(preview),
+      ...(linked.length && {
+        linked: linked.map((group) => group.map(({ index }) => index)),
+      }),
+    },
     defaultValue: parts.map((part) =>
       part.sort(compare).map((m) => m.person.key),
     ),
@@ -288,15 +321,34 @@ function partitionGroup(group: Member[], review: Reviewer): Member[][] {
   return partitionMembers(group, (m) => m.person.key, answer);
 }
 
-function makeCluster(part: Member[], review: Reviewer): IdentityCluster {
+type Binding = Pick<
+  ExternalRefTarget,
+  'entityId' | 'createdAsAlias' | 'personPrimary'
+>;
+
+// A retained alias can take over when the original source row disappears.
+// Its last committed election wins even if the original later returns.
+function priority(binding: Binding | undefined): number {
+  if (!binding) return 0;
+  if (binding.personPrimary) return 3;
+  return binding.createdAsAlias ? 1 : 2;
+}
+
+function makeCluster(
+  part: Member[],
+  review: Reviewer,
+  existing: ReadonlyMap<string, Binding>,
+): IdentityCluster {
   const ordered = part.sort(compare);
   const [first] = ordered;
   if (!first) throw new ImportError('unexpected_response');
-  const primary =
-    ordered.find((m) => m.entity !== undefined) ??
-    ordered.reduce((a, b) =>
-      a.person.precedence >= b.person.precedence ? a : b,
-    );
+  const primary = ordered.reduce((a, b) => {
+    const rank = priority(existing.get(a.id)) - priority(existing.get(b.id));
+    return (rank || a.person.precedence - b.person.precedence) >= 0 ? a : b;
+  });
+  const contacts = [primary, ...ordered.filter((m) => m !== primary)].sort(
+    (a, b) => (b.person.emailPrecedence ?? 0) - (a.person.emailPrecedence ?? 0),
+  );
   const keys = ordered.map((m) => m.person.key);
   const skipped =
     ordered.length === 1 &&
@@ -307,14 +359,19 @@ function makeCluster(part: Member[], review: Reviewer): IdentityCluster {
       defaultValue: 'create',
       blocking: false,
     }) === 'skip';
+  const emails = [...new Set(contacts.flatMap((m) => m.emails))];
+  const shown = new Set(
+    ordered.filter((m) => m.inProposal).flatMap((m) => m.emails),
+  );
   return {
     clusterId: fingerprint(ordered.map((m) => m.id)),
     primaryKey: primary.person.key,
     keys,
     displayName: primary.person.displayName,
-    emails: [
-      ...new Set([...primary.emails, ...ordered.flatMap((m) => m.emails)]),
-    ],
+    emails,
+    ...(emails.some((email) => !shown.has(email)) && {
+      needsEmailPreview: true,
+    }),
     ...(primary.entity === undefined
       ? {}
       : { existingEntityId: primary.entity }),
@@ -324,11 +381,14 @@ function makeCluster(part: Member[], review: Reviewer): IdentityCluster {
 
 export function resolvePeople(
   candidates: PersonCandidate[],
-  existing: Map<string, string>,
+  existing: ReadonlyMap<string, Binding>,
   review: Reviewer,
 ): IdentityResult {
   const members = candidates
-    .map((person) => new Member(person, existing.get(identityKey(person.key))))
+    .map(
+      (person) =>
+        new Member(person, existing.get(identityKey(person.key))?.entityId),
+    )
     .sort(compare);
   if (new Set(members.map((m) => m.id)).size !== members.length)
     throw new ImportError('unexpected_response');
@@ -336,7 +396,7 @@ export function resolvePeople(
   const byKey = new Map<string, IdentityCluster>();
   for (const group of groupMembers(members, review)) {
     for (const part of partitionGroup(group, review)) {
-      const cluster = makeCluster(part, review);
+      const cluster = makeCluster(part, review, existing);
       clusters.push(cluster);
       for (const member of part) byKey.set(member.id, cluster);
     }
@@ -351,7 +411,10 @@ export function matchPeople(input: {
 }): IdentityResult & { items: MappingReviewItem[] } {
   const collector = createDecisionCollector(input.decisions);
   const decide = collector.forStage({ kinds });
-  const result = resolvePeople(input.candidates, input.existing, {
+  const existing = new Map(
+    [...input.existing].map(([id, entityId]) => [id, { entityId }]),
+  );
+  const result = resolvePeople(input.candidates, existing, {
     decide,
     savedDecision: collector.savedDecision,
   });

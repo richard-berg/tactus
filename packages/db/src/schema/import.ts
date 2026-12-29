@@ -113,6 +113,10 @@ export const importRun = tenantTable(
     autoCommit: dataClass('directory', boolean('auto_commit').notNull()),
     wipe: dataClass('directory', boolean('wipe').notNull().default(false)),
     wipedAt: dataClass('directory', instant('wiped_at')),
+    /** Mapping inputs survive edits to the org and retries after a partial
+     * commit. Both are NULL until the next mapping of a pre-upgrade run. */
+    orgName: dataClass('directory', text('org_name')),
+    timeZone: dataClass('directory', text('time_zone')),
     startedAt: dataClass('directory', instant('started_at').notNull()),
     finishedAt: dataClass('directory', instant('finished_at')),
     progress: dataClass(
@@ -146,6 +150,10 @@ export const importRun = tenantTable(
         )`,
       ),
     tenantIndex(t, 'import_run_started_idx').on(t.startedAt),
+    check(
+      'import_run_org_snapshot_check',
+      sql`(${t.orgName} is null) = (${t.timeZone} is null)`,
+    ),
     // Mirrors IMPORT_RUN_STATUSES.
     check(
       'import_run_status_check',
@@ -271,6 +279,21 @@ export const externalRef = tenantTable(
   'external_ref',
   {
     sourceId: dataClass('directory', uuid('source_id').notNull()),
+    /** Resuming a partial commit must use only earlier identity anchors.
+     * NULL for bindings made before run provenance was recorded. */
+    createdInRunId: dataClass('directory', uuid('created_in_run_id')),
+    /** Preserve the original anchor when a later import adds aliases.
+     * Earlier rows retain their original primary-key precedence. */
+    createdAsAlias: dataClass(
+      'directory',
+      boolean('created_as_alias').notNull().default(false),
+    ),
+    /** Last committed primary for a person. The selected key can have
+     * started as an alias when an older source record disappears. */
+    personPrimary: dataClass(
+      'directory',
+      boolean('person_primary').notNull().default(false),
+    ),
     externalType: dataClass('directory', text('external_type').notNull()),
     /** Derived source keys can contain personal data. */
     externalId: dataClass('personal', text('external_id').notNull()),
@@ -283,12 +306,23 @@ export const externalRef = tenantTable(
       columns: [t.sourceId],
       foreignTable: importSource,
     }),
+    tenantForeignKey(t, {
+      columns: [t.createdInRunId],
+      foreignTable: importRun,
+    }),
     tenantUniqueIndex(t, 'external_ref_key_idx').on(
       t.sourceId,
       t.externalType,
       t.externalId,
     ),
     tenantIndex(t, 'external_ref_entity_idx').on(t.entityType, t.entityId),
+    tenantUniqueIndex(t, 'external_ref_person_primary_idx')
+      .on(t.entityId)
+      .where(sql`${t.personPrimary}`),
+    check(
+      'external_ref_person_primary_check',
+      sql`not ${t.personPrimary} or ${t.entityType} = 'org_person'`,
+    ),
     check(
       'external_ref_external_id_check',
       sql`length(${t.externalId}) <= 512`,

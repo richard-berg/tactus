@@ -154,7 +154,9 @@ export const startImportRunCommand = defineCommand({
     await requireEvaluation(tx);
     const orgId = tenantOf(ctx);
     if (ctx.actor.kind !== 'person') throw new CommandForbidden();
-    if (wipe && confirmSlug !== (await getOrg(tx)).slug)
+    // requireEvaluation holds a share lock on this tenant's org row.
+    const { slug, name, timeZone } = await getOrg(tx);
+    if (wipe && confirmSlug !== slug)
       throw new CommandRejected('confirm_mismatch', { status: 422 });
     const profile = await idleProfile(tx, orgId);
     // Capture predecessors under the profile lock, even with tied timestamps.
@@ -184,6 +186,8 @@ export const startImportRunCommand = defineCommand({
       orgId,
       profileId: profile.id,
       startedBy: ctx.actor.id,
+      orgName: name,
+      timeZone,
       startedAt: ctx.now,
       mode,
       autoCommit,

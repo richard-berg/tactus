@@ -1,0 +1,3 @@
+ALTER TABLE "external_ref" ADD COLUMN "person_primary" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "external_ref_person_primary_idx" ON "external_ref" USING btree ("org_id","entity_id") WHERE "external_ref"."person_primary";--> statement-breakpoint
+ALTER TABLE "external_ref" ADD CONSTRAINT "external_ref_person_primary_check" CHECK (not "external_ref"."person_primary" or "external_ref"."entity_type" = 'org_person');

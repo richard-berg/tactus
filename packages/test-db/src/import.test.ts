@@ -515,6 +515,31 @@ describe('the import tables', () => {
   );
 
   dbTest(
+    'an import run has both mapping settings or neither on a legacy row',
+    async ({ freshDb }) => {
+      const { app, a } = await seeded(freshDb);
+      const target = and(
+        eq(importRun.orgId, ORG_A),
+        eq(importRun.id, a.run.id),
+      );
+      const orgName = 'Synthetic choir';
+      const timeZone = 'UTC';
+      for (const partial of [{ orgName }, { timeZone }])
+        await expectViolation(
+          app,
+          ORG_A,
+          CHECK_VIOLATION,
+          (db) => db.update(importRun).set(partial).where(target),
+          'incomplete org snapshot',
+          'import_run_org_snapshot_check',
+        );
+      await tenant(app, ORG_A, (db) =>
+        db.update(importRun).set({ orgName, timeZone }).where(target),
+      );
+    },
+  );
+
+  dbTest(
     'external IDs preserve 512 characters and reject 513 without truncation',
     async ({ freshDb }) => {
       const { app, a } = await seeded(freshDb);
@@ -703,6 +728,58 @@ describe('import uniqueness', () => {
   }
 
   dbTest(
+    'only a person key can be primary and the preference is unique within its tenant',
+    async ({ freshDb }) => {
+      const { app, a, b } = await seeded(freshDb);
+      await tenant(app, ORG_A, async (db) => {
+        const [original] = await db
+          .update(externalRef)
+          .set({ personPrimary: true })
+          .where(
+            and(eq(externalRef.orgId, ORG_A), eq(externalRef.id, a.ref.id)),
+          )
+          .returning({ primary: externalRef.personPrimary });
+        expect(original?.primary).toBe(true);
+      });
+      const extra = {
+        ...a.ref,
+        id: a.nextId(),
+        externalId: 'second',
+        personPrimary: true,
+      };
+      await expectViolation(
+        app,
+        ORG_A,
+        UNIQUE_VIOLATION,
+        (db) => db.insert(externalRef).values(extra),
+        'two preferred person keys',
+        'external_ref_person_primary_idx',
+      );
+      await expectViolation(
+        app,
+        ORG_A,
+        CHECK_VIOLATION,
+        (db) =>
+          db
+            .insert(externalRef)
+            .values({ ...extra, entityType: 'section', entityId: a.nextId() }),
+        'preferred non-person key',
+        'external_ref_person_primary_check',
+      );
+      await tenant(app, ORG_B, (db) => insertRows(db, b));
+      await tenant(app, ORG_B, (db) =>
+        db.insert(externalRef).values({
+          ...b.ref,
+          id: b.nextId(),
+          externalId: 'second',
+          entityId: a.ref.entityId,
+          personPrimary: true,
+        }),
+      );
+    },
+  );
+
+  dbTest(
     'external_ref is unique per org, source, external type, and external ID',
     async ({ freshDb }) => {
       const { app, a } = await seeded(freshDb);
@@ -873,6 +950,25 @@ describe('import tenant isolation', () => {
 
       // The same child rows succeed with B's own parents.
       await tenant(app, ORG_B, (db) => insertRows(db, b));
+      const bind = (createdInRunId: string) => (db: Db) =>
+        db
+          .update(externalRef)
+          .set({ createdInRunId })
+          .where(
+            and(eq(externalRef.orgId, ORG_B), eq(externalRef.id, b.ref.id)),
+          )
+          .returning({ runId: externalRef.createdInRunId });
+      await expectViolation(
+        app,
+        ORG_B,
+        FOREIGN_KEY_VIOLATION,
+        bind(a.run.id),
+        'external_ref.created_in_run_id',
+        'external_ref_created_in_run_id_fkey',
+      );
+      expect(await tenant(app, ORG_B, bind(b.run.id))).toEqual([
+        { runId: b.run.id },
+      ]);
     },
   );
 
