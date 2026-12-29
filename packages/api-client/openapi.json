@@ -3458,17 +3458,6 @@
                         "additionalProperties": false
                       },
                       {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "type": "string",
-                            "enum": ["subject", "subjectPrevious"]
-                          }
-                        },
-                        "required": ["kind"],
-                        "additionalProperties": false
-                      },
-                      {
                         "type": "null"
                       }
                     ]
@@ -3720,17 +3709,6 @@
                           }
                         },
                         "required": ["kind", "n"],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "type": "string",
-                            "enum": ["subject", "subjectPrevious"]
-                          }
-                        },
-                        "required": ["kind"],
                         "additionalProperties": false
                       },
                       {
