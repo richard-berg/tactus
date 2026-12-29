@@ -22,6 +22,7 @@ import {
 import { deadJobsCron } from './jobs/dead-jobs.ts';
 
 const DatabaseUrl = z.string().regex(/^postgres(ql)?:\/\/./);
+const ImportMode = z.enum(['off', 'local']).default('off');
 const Concurrency = z
   .string()
   .regex(/^[0-9]+$/)
@@ -79,6 +80,9 @@ export function parseSettings({
     return {
       problem: 'TACTUS_BOOTSTRAP_EMAILS contains an invalid entry',
     } as const;
+  const importMode = ImportMode.safeParse(env['TACTUS_IMPORT_WORKER']);
+  if (!importMode.success)
+    return { problem: 'TACTUS_IMPORT_WORKER must be off or local' } as const;
   let importFlags;
   try {
     importFlags = importFlagsFromEnv(env);
@@ -89,6 +93,7 @@ export function parseSettings({
   }
   return {
     emails,
+    importMode: importMode.data,
     importFlags,
     once: args.length === 1,
     queueUrl: queueUrl.data,
@@ -151,6 +156,17 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
   if ('problem' in settings) {
     return fail(settings.problem);
   }
+  let imports;
+  if (settings.importMode === 'local') {
+    try {
+      // Keep connectors and storage clients out of the default worker.
+      const env = { ...options.env };
+      const { prepareLocalImports } = await import('./jobs/imports.ts');
+      imports = await prepareLocalImports(env, settings.importFlags);
+    } catch {
+      return fail('invalid local import worker configuration');
+    }
+  }
   const { once, concurrency } = settings;
 
   // Signals are caught from the start, so one that arrives during startup still stops cleanly.
@@ -195,7 +211,10 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
       }),
       clock,
       log,
-      taskHandlers,
+      taskHandlers: [
+        ...taskHandlers,
+        ...(imports?.({ pool: app, clock, logger: log }) ?? []),
+      ],
       cronHandlers: [
         ...cronHandlers,
         deadJobsCron(queue, log),

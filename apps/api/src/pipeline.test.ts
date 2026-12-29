@@ -237,19 +237,22 @@ dbTest(
       body: JSON.stringify(patch),
     });
     const missing = '01920000-0000-7000-8000-000000007f09';
+    const attendanceKinds = ['pre_rehearsal', 'rehearsal_debrief'];
     const rejected = [
       { kind: 'pipeline', parameters: { ensembleId: ORG_B_ENSEMBLES.chorus } },
       { kind: 'pipeline', parameters: { ensembleId: missing } },
-      {
-        kind: 'pre_rehearsal',
-        parameters: {
-          eventTypeIds: [
-            ORG_A_EVENT_TYPES.concert,
-            ORG_B_EVENT_TYPES.rehearsal,
-          ],
+      ...attendanceKinds.flatMap((kind) => [
+        {
+          kind,
+          parameters: {
+            eventTypeIds: [
+              ORG_A_EVENT_TYPES.concert,
+              ORG_B_EVENT_TYPES.rehearsal,
+            ],
+          },
         },
-      },
-      { kind: 'pre_rehearsal', parameters: { eventTypeIds: [missing] } },
+        { kind, parameters: { eventTypeIds: [missing] } },
+      ]),
     ];
     for (const patch of rejected)
       expect((await admin(path, write({ ...base, ...patch }))).status).toBe(
@@ -276,17 +279,19 @@ dbTest(
       expect(await (await admin(item)).json()).toEqual(original);
     }
     const local = ORG_A_EVENT_TYPES.rehearsal;
-    const updated = await admin(
-      item,
-      write(
-        {
-          ...base,
-          kind: 'pre_rehearsal',
-          parameters: { eventTypeIds: [local, local.toUpperCase()] },
-        },
-        'PUT',
-      ),
-    );
-    expect(updated.status).toBe(200);
+    for (const kind of attendanceKinds) {
+      const updated = await admin(
+        item,
+        write(
+          {
+            ...base,
+            kind,
+            parameters: { eventTypeIds: [local, local.toUpperCase()] },
+          },
+          'PUT',
+        ),
+      );
+      expect(updated.status).toBe(200);
+    }
   },
 );

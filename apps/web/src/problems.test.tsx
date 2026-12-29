@@ -75,6 +75,22 @@ test('each slug reads differently', () => {
 });
 
 test.each([
+  ['mail_allowlist_full', 'evaluation.allowlist.full'],
+  ['replay_subject_required', 'evaluation.replay.subject-required'],
+  ['replay_subject_not_allowed', 'evaluation.replay.subject-not-allowed'],
+  ['replay_subject_type_mismatch', 'evaluation.replay.subject-type-mismatch'],
+  ['constructor', 'problem.command-rejected'],
+  ['unknown', 'problem.command-rejected'],
+])('localizes %s only when it is a command rejection', (code, expected) => {
+  expect(problemMessage({ ...problem('command-rejected'), code }).id).toBe(
+    expected,
+  );
+  expect(problemMessage({ ...problem('forbidden'), code }).id).toBe(
+    'problem.forbidden',
+  );
+});
+
+test.each([
   ['1', '1 minute'],
   ['60', '1 minute'],
   ['61', '2 minutes'],
