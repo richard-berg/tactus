@@ -804,6 +804,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - **External IDs:** every imported row records its source and external ID. Profile replay and any later incremental refresh depend on them.
   - **Identity matching:** by normalized email first, then by normalized name. The preview lists proposed matches, conflicts, and unmatched people for the admin to confirm.
     - **Interview (2026-11-01):** email matches are accepted automatically, but shown and reversible. Name-only matches need the admin. When both sources have a person, CG wins for names and profile fields, and the emails are combined, Monday's latest first.
+    - **Monday contact precedence (2026-12-29, #56).** A roster always takes precedence over an audition, even when the audition is newer. Without a CG account, use the name on the latest roster by approved season dates. For email, try all rosters from newest to oldest before falling back to auditions and then CG.
 - **Connectors** run in the worker, written in TypeScript. All their HTTP goes through the guarded client (ADR-021).
   - **ChoirGenius:** a product feature for any CG customer. It imports the org's own data by signing in with the admin credentials the org provides.
     - **Interview (2026-11-01):** the site URL must be `https://<site>.choirgenius.com`. It fetches every account the admin can see.
