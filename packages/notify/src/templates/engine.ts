@@ -8,6 +8,7 @@ import {
   Liquid,
   LiquidError,
   UndefinedVariableError,
+  toValue,
   type Template,
 } from 'liquidjs';
 import MarkdownIt from 'markdown-it';
@@ -89,8 +90,10 @@ class CatalogInstant extends Drop {
   }
 }
 
-function scalarText(value: unknown): string {
-  if (value instanceof CatalogInstant) return value.valueOf();
+function scalarText(input: unknown): string {
+  // Unwrap Liquid Drops (including nil, blank, empty and catalog instants)
+  // only for text. The result must still be a scalar.
+  const value: unknown = toValue(input);
   if (value == null) return '';
   if (
     typeof value === 'string' ||
