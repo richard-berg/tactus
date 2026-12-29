@@ -107,6 +107,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/people': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List people with current section assignments */
+    get: operations['listPeople'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/people/{orgPersonId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get a person, section history, groups and positions */
+    get: operations['getPerson'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/mail-allowlist': {
     parameters: {
       query?: never;
@@ -276,6 +310,91 @@ export interface components {
       | 'admin:read'
       | 'admin:write'
       | 'admin:read_sensitive';
+    PeoplePage: {
+      items: components['schemas']['PersonListItem'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+      /** @description First page only. Each section in ensemble and sibling order, with the IDs of itself and its descendants. */
+      sectionOptions?: components['schemas']['SectionOption'][];
+    };
+    PersonListItem: {
+      /** Format: uuid */
+      id: string;
+      givenName: string;
+      familyName: string | null;
+      preferredName: string | null;
+      displayName: string;
+      pronouns: string | null;
+      linked: boolean;
+      sections: components['schemas']['SectionRef'][];
+    };
+    SectionRef: {
+      /** Format: uuid */
+      ensembleId: string;
+      /** Format: uuid */
+      sectionId: string;
+      name: string;
+      abbreviation: string | null;
+      color: string | null;
+      /** Format: uuid */
+      parentSectionId: string | null;
+    };
+    SectionOption: components['schemas']['SectionRef'] & {
+      matchingSectionIds: string[];
+    };
+    PersonDetail: {
+      /** Format: uuid */
+      id: string;
+      givenName: string;
+      familyName: string | null;
+      preferredName: string | null;
+      displayName: string;
+      pronouns: string | null;
+      linked: boolean;
+      sections: components['schemas']['SectionRef'][];
+      /** Format: date-time */
+      asOf: string;
+      bio: string | null;
+      personal: {
+        email: string | null;
+        phone: string | null;
+        address: {
+          lines: string[];
+          locality?: string;
+          region?: string;
+          postalCode?: string;
+          country: string;
+        } | null;
+        /** Format: date */
+        birthday: string | null;
+      } | null;
+      sectionHistory: {
+        section: components['schemas']['SectionRef'];
+        /** Format: date-time */
+        from: string;
+        /** Format: date-time */
+        to: string | null;
+      }[];
+      groups: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        /** Format: date-time */
+        from: string;
+        /** Format: date-time */
+        to: string | null;
+      }[];
+      positions: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        /** Format: date-time */
+        from: string;
+        /** Format: date-time */
+        to: string | null;
+      }[];
+    };
     MailAllowlistEntry: {
       /** Format: uuid */
       id: string;
@@ -629,6 +748,97 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['OrgMembership'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listPeople: {
+    parameters: {
+      query?: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Directory in ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PeoplePage'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getPerson: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        orgPersonId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Profile with contact information for admins only. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PersonDetail'];
         };
       };
       /** @description Client error */

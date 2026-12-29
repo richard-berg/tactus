@@ -67,26 +67,35 @@ export async function lockAudiences(
 }
 
 /** The groups a stored expression references, anywhere in it. It needn't parse. */
-function references(expression: unknown): string[] {
+function references(expression: unknown) {
   if (!expression || typeof expression !== 'object') return [];
-  const ids: string[] = [];
+  const refs: { id: string; during: boolean }[] = [];
   for (const node of kindNodes(expression)) {
     if (node['kind'] === 'inGroup' && typeof node['group'] === 'string') {
-      ids.push(node['group']);
+      const at = node['at'];
+      refs.push({
+        id: node['group'],
+        during:
+          typeof at === 'object' &&
+          at !== null &&
+          'kind' in at &&
+          at.kind === 'during',
+      });
     }
   }
-  return ids;
+  return refs;
 }
 
 /**
  * Throws `GroupCycleError` if giving `groupId` this expression (`null`: making it manual) would let
  * expression groups reach a cycle from it. References to manual groups are leaves.
+ * Also reports groups that require this group to stay manual, from the same locked graph.
  */
 export async function assertAcyclicGroups(
   tx: AudienceTx,
   ctx: AudienceWriteContext,
   change: { groupId: string; expression: AudienceExpression | null },
-): Promise<void> {
+): Promise<{ duringDependents: string[] }> {
   const orgId = orgOf(ctx);
   await lockAudiences(tx, orgId);
   // References and stored IDs are lower case; a caller's ID needn't be.
@@ -111,11 +120,19 @@ export async function assertAcyclicGroups(
     const next = graph.get(id);
     if (next === undefined || done.has(id)) return;
     path.push(id);
-    next.forEach(visit);
+    for (const ref of next) visit(ref.id);
     path.pop();
     done.add(id);
   };
   visit(groupId);
+
+  const duringDependents: string[] = [];
+  for (const [id, refs] of graph) {
+    if (refs.some((ref) => ref.id === groupId && ref.during)) {
+      duringDependents.push(id);
+    }
+  }
+  return { duringDependents: duringDependents.sort() };
 }
 
 export interface GroupRefresh {

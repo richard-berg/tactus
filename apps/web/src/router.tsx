@@ -11,6 +11,9 @@ import {
   useSession,
   type RouterContext,
 } from './auth/session.ts';
+import { People } from './routes/People.tsx';
+import { PersonPage } from './routes/PersonPage.tsx';
+import { people } from './people/messages.ts';
 import { HomePage } from './routes/HomePage.tsx';
 import { NotFoundPage } from './routes/NotFoundPage.tsx';
 import { Standalone } from './routes/RootLayout.tsx';
@@ -140,6 +143,22 @@ const overviewRoute = createRoute({
   staticData: { title: messages.overview },
 });
 
+const peopleRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'people',
+  beforeLoad: requireCapability('people:read'),
+  component: People,
+  staticData: { title: people.title },
+});
+
+const personRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'people/$orgPersonId',
+  beforeLoad: requireCapability('people:read'),
+  component: PersonPage,
+  staticData: { title: people.profile },
+});
+
 // The separate Playwright bundle exercises guards and the original #70 health probe.
 const e2e = pseudoMessages !== null;
 const healthRoutes = e2e
@@ -198,6 +217,13 @@ export const routeTree = rootRoute.addChildren([
       missingRoute,
       ...healthRoutes,
     ]),
-    orgRoute.addChildren([pages.addChildren([overviewRoute, ...guardRoutes])]),
+    orgRoute.addChildren([
+      pages.addChildren([
+        overviewRoute,
+        peopleRoute,
+        personRoute,
+        ...guardRoutes,
+      ]),
+    ]),
   ]),
 ]);

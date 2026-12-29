@@ -1,3 +1,4 @@
+import { people } from '../people/messages.ts';
 import type { Capability } from '@tactus/domain';
 import type { MessageDescriptor } from 'react-intl';
 import { messages } from './messages.ts';
@@ -19,6 +20,14 @@ export const navItems: readonly NavItem[] = [
     requires: null,
     group: 'main',
     order: 0,
+  },
+  {
+    id: 'people',
+    to: '/o/$orgSlug/people',
+    label: people.title,
+    requires: 'people:read',
+    group: 'main',
+    order: 10,
   },
 ];
 

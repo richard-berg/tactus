@@ -143,6 +143,122 @@
     "defaultMessage": "Overview",
     "description": "Navigation label and browser page name."
   },
+  "people.address": {
+    "defaultMessage": "Address {value}",
+    "description": "Postal address on separate lines."
+  },
+  "people.all": {
+    "defaultMessage": "All sections",
+    "description": "Unfiltered section option."
+  },
+  "people.birthday": {
+    "defaultMessage": "Birthday · {date}",
+    "description": "Month and day of birth."
+  },
+  "people.child": {
+    "defaultMessage": "{parent}: {child}",
+    "description": "A section and its subdivision."
+  },
+  "people.contact": {
+    "defaultMessage": "Contact",
+    "description": "Heading of admin-only contact information."
+  },
+  "people.count": {
+    "defaultMessage": "{count, plural, one {# person} other {# people}}",
+    "description": "Number of people matching directory filters."
+  },
+  "people.current": {
+    "defaultMessage": "People in a section now",
+    "description": "Directory default excluding people without a current assignment."
+  },
+  "people.email": {
+    "defaultMessage": "Email · {value}",
+    "description": "Email address of the person."
+  },
+  "people.empty": {
+    "defaultMessage": "No people match these filters.",
+    "description": "No results in the directory."
+  },
+  "people.everyone": {
+    "defaultMessage": "Everyone",
+    "description": "Include people without a current section."
+  },
+  "people.groups": {
+    "defaultMessage": "Groups",
+    "description": "Current groups heading."
+  },
+  "people.history": {
+    "defaultMessage": "Sections over time",
+    "description": "Section history heading."
+  },
+  "people.loading": {
+    "defaultMessage": "Loading people… {loaded, number}",
+    "description": "Number of people loaded so far."
+  },
+  "people.loading-profile": {
+    "defaultMessage": "Loading profile…",
+    "description": "Waiting for a person."
+  },
+  "people.no-contact": {
+    "defaultMessage": "No contact details",
+    "description": "No contact information recorded."
+  },
+  "people.no-groups": {
+    "defaultMessage": "No groups",
+    "description": "No current group memberships."
+  },
+  "people.no-history": {
+    "defaultMessage": "No section history",
+    "description": "Person has no past or present sections."
+  },
+  "people.no-positions": {
+    "defaultMessage": "No positions",
+    "description": "No current positions."
+  },
+  "people.no-section": {
+    "defaultMessage": "No current section",
+    "description": "No active section assignment."
+  },
+  "people.open": {
+    "defaultMessage": "{from} – now",
+    "description": "Section continuing at the displayed instant."
+  },
+  "people.period": {
+    "defaultMessage": "From {from} to {to}",
+    "description": "Closed section history range."
+  },
+  "people.phone": {
+    "defaultMessage": "Phone · {value}",
+    "description": "Phone number of the person."
+  },
+  "people.positions": {
+    "defaultMessage": "Positions",
+    "description": "Current positions heading."
+  },
+  "people.profile": {
+    "defaultMessage": "Profile",
+    "description": "Person page title before loading."
+  },
+  "people.search": {
+    "defaultMessage": "Search by name",
+    "description": "Name search label."
+  },
+  "people.section": {
+    "defaultMessage": "Section",
+    "description": "Directory section filter label."
+  },
+  "people.show": {
+    "defaultMessage": "Show",
+    "description": "Scope of the directory."
+  },
+  "people.since": {
+    "defaultMessage": "Since {date}",
+    "description": "Start date of a current position or membership."
+  },
+  "people.title": {
+    "defaultMessage": "People",
+    "description": "Directory heading and navigation label."
+  },
   "problem.command-rejected": {
     "defaultMessage": "That change isn’t allowed right now.",
     "description": "API problem: a rule refused the change."

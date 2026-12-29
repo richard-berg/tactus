@@ -55,6 +55,14 @@ Only replay is exempt because it carries its own instant in the command body. Ad
 
 Import the hooks and controls from `src/time-travel/index.ts`. Use `useAsOfClock()` to render data relative to now. Keep session expiry, timers and picker limits on the wall clock from `useClock()`. Every command control must use `useReadOnly()` and every command button must use `CommandButton`, which disables the action and explains why. The API still checks permissions at wall time and rejects writes during time travel.
 
+## People
+
+The [directory](../../docs/screenshots/people/people-1280-light.png) at `/o/$orgSlug/people` and [profile](../../docs/screenshots/people/person-1280-light.png) at `/o/$orgSlug/people/$orgPersonId` require `people:read`. See the [mobile directory](../../docs/screenshots/people/people-390-dark.png) and [mobile profile](../../docs/screenshots/people/person-390-dark.png) in dark mode.
+
+The directory loads all cursor pages in sequence under one organization query key. A live region reports progress and the final filtered count. The first page supplies section definitions, including parents without direct assignments. The browser orders the options by parent and filters with the server’s `matchingSectionIds`. Choose Everyone to include people without a current section. Admins can browse everyone. Other viewers see only people listed by the organization’s `directory_listing` audience. Search ignores case and accents. Family name and given name determine the local sort order. Each card is a single keyboard-accessible link with initials, a display name, optional pronouns and text labels beside section colors.
+
+The profile uses the display name as the focused page heading. History shows the months covered by each half-open assignment in the organization’s zone. Groups and positions show their current start dates. Contact appears only for an admin who received personal data. The email and phone links require validated values, and birthdays omit the year. The profile query key includes the viewer’s admin capability and the query is discarded when the profile closes.
+
 ## Adding a screen
 
 1. Write the page in `src/routes/`. Use `<PageHeading org={useOrg().name} />` to focus the heading and set the localized browser title. Define request options with `queryOptions()` like `src/org/queries.ts`.
@@ -88,7 +96,7 @@ A build with `VITE_TACTUS_PSEUDO_LOCALE=true` also supports `en-XA`, an accented
 
 `e2e/stack.ts` starts the real API (`apps/api/src/main.ts`), with its log in `test-results/api.log`, and `vite preview` in front of it. Chromium runs at 1280×800 and 390×844, each light and dark.
 
-The stack uses a fresh migrated Postgres database and Mailpit. The API gets only the app URL, and `e2e/seed.ts` uses `seed(migratorUrl)` to create two synthetic evaluation organizations, an administrator of both, a member of one and a person with no organization. Workers do not run. Use `messagesTo(address)` before sending and pass its count as `latestCode(address, {after})` to wait for the next captured code. The projects run one at a time because only the newest code for an account works.
+The stack uses a fresh migrated Postgres database and Mailpit. The API gets only the app URL, and `e2e/seed.ts` uses `seed(migratorUrl, appUrl)` to create Synthetic Alpha, Beta and Chorale. The operator administers all three. Alpha and Chorale each have a member login. A separate account has no organization. Chorale uses the tiny synthetic generator with an accented name and a previous section for testing. Workers do not run. Use `messagesTo(address)` before sending and pass its count as `latestCode(address, {after})` to wait for the next captured code. The projects run one at a time because only the newest code for an account works.
 
 Import `test` from `e2e/fixtures.ts`:
 

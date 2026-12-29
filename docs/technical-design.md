@@ -290,6 +290,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Adapter:** `MailProvider`, implemented by SES and by SMTP (the self-host default).
   - **SES adapter (interview, 2026-11-01, #66):** it signs requests with `aws4fetch` and builds raw MIME itself. It authenticates with a static IAM key limited to `ses:SendEmail`, read from Secret Manager. SES tenants and configuration sets are named by convention and created by OpenTofu (ADR-019). Revisit both before self-serve signup.
   - **SES infrastructure (interview, 2026-11-01):** OpenTofu manages the domain identity, DKIM, SPF, and DMARC on the mail subdomain, the per-org tenants and configuration sets, and the event destinations. Real sending in staging and production depends on it; the adapter's code doesn't.
+  - **SES identity layout (2026-11, #155).** Each org listed in `environments.json` gets its own `<slug>.<mailDomain>` identity for strict DKIM alignment, a tenant and a transactional configuration set. Platform mail uses the environment identity and its own set without a tenant. The design routes failures to an unsubscribed SNS topic until #89 and metrics to CloudWatch. Account-level bounce and complaint suppression and an environment-specific send-only IAM user are prerequisites for rollout. The [offline proposal](../infra/README.md#ses) leaves sending disabled.
   - **Mail package (2026-11, #66):** see [`packages/mail/README.md`](../packages/mail/README.md).
     - **2026-11, #60.** `MailProvider` is a plain transport. The composition root wraps it in the evaluation gate for org mail and `platformOnly()` for platform mail.
     - One raw MIME builder (nodemailer's `MailComposer`) serves both transports.
@@ -352,6 +353,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 
 ## ADR-014 Hosting: Cloud Run + Neon Postgres
 - **Operator decision (2026-12-24, #123).** Neon Postgres 17 is the default for every hosted environment, including production. Reconsider the plan or provider if measured capacity, availability, recovery, privacy or cost requirements exceed what Neon offers. There is no scheduled migration at cutover.
+  - The [offline runtime proposal](../infra/README.md#runtime) keeps both environments disabled. Review each activation and its projected costs separately. #43 and #44 provision no database. #45 must execute bootstrap, gated migrations and posture checks inside Cloud Run. Keep hosted database connections and credentials off the CI runner.
   - Start locally with Compose. When a shared database is needed, provision Neon Free near Cloud Run (`us-east1`), using a dedicated project per environment. Keep previews separate (#152).
   - Deploy the API on Cloud Run. Start with zero minimum instances and a worker pool scaled to zero. Before relying on background jobs, arrange worker capacity and verify retry and scheduling behavior. A stopped worker cannot process jobs.
   - Verify TLS and isolate role credentials in Secret Manager. Use direct connections for bootstrap and migrations. Test autosuspend with the actual worker, listeners and health checks.
@@ -518,14 +520,13 @@ Likely attack vectors for this project, most likely first:
   - Every "view as" / impersonation session is audited.
 - **Isolate parsers of untrusted files:** transcoding, PDF processing, and attachment handling run as a separate job. It has its own service account, R2 access limited to specific paths, and **no database credentials**.
 - **Operator access:**
-  - For MFA on Google, GitHub, AWS, and Cloudflare, use a platform passkey or a hardware security key. Prefer passkeys over push notifications and authenticator codes.
+  - Require MFA on every Tactus operator account (#2), including Neon, Google, GitHub, AWS and Cloudflare. Use a hardware security key or passkey where supported. Prefer passkeys over push notifications and authenticator codes. Synced passkeys are acceptable when the provider supports them and the password manager is strongly secured.
   - No standing human access to the production database. Record approval, identity, time and revocation for temporary emergency access. Test that the operator receives an alert (#125).
 - **Detection and recovery:**
   - Alerts on IAM changes and unusual database access.
   - Sentry for errors.
-  - Point-in-time recovery, plus nightly backups that the app's service accounts can't delete.
-    - **Recovery (#48, 2026-12-24).** Use logical Postgres dumps to a separate bucket in the same environment with a 35-day retention lock. Prove completeness under forced row-level security with per-tenant counts. Drill both dump restoration and point-in-time recovery before real imports. Verify seven days of point-in-time recovery and daily recovery points for seven days in staging and fourteen in production. Check plan support explicitly.
-    - **Detection (#125).** Verify database login, failed authentication, privileged change and emergency access alerts using provider evidence. Secret reads alone cannot establish who connected. Keep credentials, statements and row values out of logs.
+  - **Recovery (#48, operator decision 2026-12-25).** Take nightly logical Postgres dumps into a separate bucket in the same environment with a 35-day retention lock. Application accounts cannot delete them. Before real imports, prove completeness under forced RLS with per-tenant counts and drill a full dump restore. Record available point-in-time recovery and test within its window when supported. PITR stays supplemental throughout production with no duration target or required upgrade.
+    - **Detection (#125).** Verify database login, failed authentication, privileged change and emergency access alerts using provider evidence. Secret reads alone cannot establish who connected. Test provider logs for credentials, statements, parameters and failed row values using synthetic canaries. Resolve any privacy, audit or recovery gaps with the operator before #83.
   - The breach runbook from ADR-017.
 - **Timing:** supply-chain, pipeline, least-privilege, and cross-tenant-test controls must be in place **before Phase 0 imports real Cantori data**.
 
@@ -577,6 +578,7 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
 - **Infrastructure layout (2026-11, #43).** Keep reusable components under `infra/modules` and independent configurations under `infra/roots`. The operator bootstraps each project's GCS state bucket and GitHub trust, then migrates local bootstrap state. Staging and production use separate buckets, with Cloudflare in its own prefix in production. Plan can read deployment state and lock the matching default workspaces. It cannot write state or read bootstrap state. Bucket-wide listing exposes object metadata.
 - **GitHub trust and testing (#43).** WIF checks the numeric repository and owner IDs and `refs/heads/main`. Mapping the required environment claim scopes impersonation to the intended GitHub environment. PR checks use no cloud credentials. They check source policy, validate with the backend disabled and exercise plans with mocked providers.
 - **OpenTofu** manages GCP, Cloudflare (zone, R2, tunnels), and AWS SES (tenants and the DNS records they need).
+- **SES rollout (2026-11, #155).** The planned one-time operator apply of `bootstrap-aws` establishes GitHub OIDC for separate Plan and Apply roles after trust review. No AWS deployment is currently wired. Review changes to each environment’s `sesOrgs` in PRs and revisit provisioning before self-serve signup (W1).
 - **GitHub Actions** deploys using **Workload Identity Federation**, so there are no long-lived GCP keys.
 - All environments are created and deployed through automation; nothing is configured by hand, with two documented exceptions (interview, 2026-11-01):
   - The bootstrap roots are applied once by hand, following a runbook.

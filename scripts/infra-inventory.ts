@@ -1,5 +1,35 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
+// This CLI runs directly under Node before any package build.
+import { OrgSlug } from '../packages/domain/src/people/org-slug.ts';
+
+const sesOrgs = z
+  .array(
+    z.strictObject({
+      id: z.uuid(),
+      // bounce.<mailDomain> already receives the platform's MAIL FROM traffic.
+      slug: OrgSlug.refine((slug) => slug !== 'bounce'),
+    }),
+  )
+  .refine(
+    (orgs) =>
+      new Set(orgs.map(({ id }) => id.toLowerCase())).size === orgs.length &&
+      new Set(orgs.map(({ slug }) => slug)).size === orgs.length,
+  );
+
+// Leave room for a 32-character Easy DKIM token and "._domainkey.".
+const testbedDomain = z
+  .hostname()
+  .max(209)
+  .refine(
+    (name) =>
+      name === name.toLowerCase() &&
+      name.includes('.') &&
+      !name.endsWith('.') &&
+      !z.ipv4().safeParse(name).success &&
+      name !== 'jointactus.com' &&
+      !name.endsWith('.jointactus.com'),
+  );
 
 const decimal = z.string().regex(/^[1-9][0-9]*$/);
 const cloudflareId = z
@@ -17,6 +47,13 @@ function project(projectId: string) {
   const base = z.strictObject({
     projectId: z.literal(projectId),
     region: z.literal('us-east1'),
+    mailDomain: z.literal(
+      projectId === 'tactus-518404'
+        ? 'mail.jointactus.com'
+        : 'mail.staging.jointactus.com',
+    ),
+    sesOrgs,
+    sesTestbedDomains: z.array(testbedDomain).optional(),
     artifactRepository: z.literal(
       'us-east1-docker.pkg.dev/' + projectId + '/tactus',
     ),
@@ -55,6 +92,10 @@ export const inventory = z
       repositoryId: decimal.pipe(z.literal('1413816771')),
       ownerId: decimal.pipe(z.literal('374112408')),
     }),
+    aws: z.strictObject({
+      accountId: z.literal('148452406534'),
+      region: z.literal('us-east-1'),
+    }),
     cloudflare: z.union([
       zone,
       zone
@@ -66,6 +107,20 @@ export const inventory = z
     ]),
     staging: project('tactus-staging-518404'),
     production: project('tactus-518404'),
+  })
+  .refine(({ staging, production }) => {
+    // SES domain identities cover subdomains in the shared account.
+    const domains = [
+      ...(staging.sesTestbedDomains ?? []),
+      ...(production.sesTestbedDomains ?? []),
+    ];
+    return domains.every((domain, index) =>
+      domains.every(
+        (parent, other) =>
+          index === other ||
+          (domain !== parent && !domain.endsWith('.' + parent)),
+      ),
+    );
   })
   .refine(
     (i) =>
