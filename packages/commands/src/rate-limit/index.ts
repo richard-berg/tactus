@@ -43,7 +43,7 @@ export async function consumeRateLimit(
   const { rows } = await tx.execute<{
     allowed: boolean;
     remaining: number;
-    retry: string;
+    next_charge: string;
   }>(sql`
     with charged as (
       insert into rate_limit_bucket as bucket (id, key, tokens, updated_at)
@@ -60,24 +60,29 @@ export async function consumeRateLimit(
         least(${full}, bucket.tokens * 3600000000 + ${refillPerHour}::numeric * ${elapsed}),
         ${refillPerHour}::numeric * greatest(0, -${delta})
       ]::text, true)::numeric[])[1] >= ${charge}
-      returning tokens * 3600000000 + ${perSecond} *
-        greatest(0, extract(epoch from ${now}::timestamptz - updated_at)) as available
+      returning tokens * 3600000000 as stored,
+        ${perSecond} * extract(epoch from ${now}::timestamptz - updated_at) as refill
     ), decision as (
-      select count(*) = 1 as allowed, coalesce(max(available), ${balance}) as available
+      select count(*) = 1 as allowed,
+        coalesce(max(stored + greatest(0, refill)), ${balance}) as available,
+        coalesce(max(greatest(0, -refill)), ${delay}) as delay
       from charged
     )
     select allowed, div(greatest(0, available), 3600000000)::int as remaining,
-      case when allowed then 0
-        else div(${delay} + ${charge} - available + ${perSecond} - 1, ${perSecond}) end::text as retry
+      case when available >= ${charge} then 0
+        else div(delay + ${charge} - available + ${perSecond} - 1, ${perSecond}) end::text as next_charge
     from decision
   `);
   const row = rows[0];
   if (!row) throw new Error('Missing rate limit decision');
+  // Another limit can still refuse a request after it spends the last token.
+  const nextChargeSeconds = Number(row.next_charge);
   return {
     allowed: row.allowed,
     limit: capacity,
     remaining: row.remaining,
-    retryAfterSeconds: Number(row.retry),
+    retryAfterSeconds: row.allowed ? 0 : nextChargeSeconds,
+    nextChargeSeconds,
   };
 }
 
