@@ -1,4 +1,4 @@
-import { ExternalKey, IsoDate } from '@tactus/domain';
+import { ExternalKey, IsoDate, ProfileFields } from '@tactus/domain';
 import { z } from 'zod';
 import { subjectKey } from '../framework/canonical.ts';
 import { ImportError } from '../framework/import-error.ts';
@@ -27,6 +27,7 @@ export interface IdentityCluster {
   displayName: string;
   /** Name on the preferred contact row when it differs from the identity. */
   contactName?: string;
+  /** Profile-valid addresses in contact order, deduplicated after validation. */
   emails: string[];
   /** Some addresses are absent from all identity proposals. */
   needsEmailPreview?: true;
@@ -46,6 +47,12 @@ export function identityKey(key: ExternalKey): string {
 export function normalizeEmail(raw: string): string | null {
   const address = raw.normalize('NFKC').trim().toLowerCase();
   return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u.test(address) ? address : null;
+}
+
+/** Match keys may fold Unicode into ASCII. Only the source spelling can
+ * establish that an address is usable as a profile contact. */
+export function profileEmail(raw: string) {
+  return ProfileFields.shape.email.safeParse(raw).data;
 }
 
 export function normalizeName(
@@ -98,6 +105,13 @@ export const link = {
     ]),
   }),
   value: choice,
+  valueFor(_fallback: unknown, proposal: unknown) {
+    return z
+      .object({ reason: z.literal('existing_entities') })
+      .safeParse(proposal).success
+      ? z.literal('different')
+      : choice;
+  },
 };
 const partitionValue = z.array(z.array(ExternalKey).min(1)).min(1);
 

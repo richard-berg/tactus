@@ -18,8 +18,8 @@ import {
 import {
   defineCandidateProvider,
   identityKey,
-  normalizeEmail,
   PersonCandidate,
+  profileEmail,
   type IdentityCluster,
   type IdentityResult,
 } from '../identity/index.ts';
@@ -185,17 +185,14 @@ function reviewedContact({
   const rosterEnds = new Map<string, string>();
   for (const [season, rows] of bySeason) {
     for (const row of rows) {
-      const email = row.email && normalizeEmail(row.email);
+      const email = row.email && profileEmail(row.email);
       if (email) rosterEnds.set(email, season.endsOn);
     }
   }
   const byDate = (address: string) => rosterEnds.get(address) ?? '';
-  // Identity matching accepts plausible addresses. Skip any that the
-  // profile cannot store so the next valid address can take precedence.
-  const emails = cluster.emails.filter(
-    (email) => ProfileFields.shape.email.safeParse(email).success,
+  const emails = cluster.emails.toSorted((a, b) =>
+    byDate(b).localeCompare(byDate(a)),
   );
-  emails.sort((a, b) => byDate(b).localeCompare(byDate(a)));
   const contact = { ...cluster, emails };
   if (latest.name === cluster.displayName) delete contact.contactName;
   else contact.contactName = latest.name;
