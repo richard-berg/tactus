@@ -425,6 +425,9 @@ test('the package jobs use the tested merge, complete history, and keep the root
   expect(ci.getIn(['jobs', 'test-shard', 'steps', 2, 'env', 'FILTERS'])).toBe(
     '${{ matrix.filters }}',
   );
+  expect(
+    ci.getIn(['jobs', 'test-shard', 'steps', 2, 'env', 'TURBO_CONCURRENCY']),
+  ).toBe("${{ matrix.shard == 'rest' && '1' || '' }}");
   expect(runStep('test-shard', 3)).toContain(
     'packages/commands/src/structure.test.ts packages/commands/src/people/go-live-structure.test.ts',
   );
