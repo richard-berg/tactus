@@ -52,6 +52,7 @@ function fixture() {
     'modules/gcp-env',
     'modules/gcp-runtime',
     'modules/cloudflare-zone',
+    'modules/r2',
     'roots/bootstrap-staging',
     'roots/bootstrap-production',
     'roots/cloudflare',
@@ -69,7 +70,9 @@ function fixture() {
       writeFileSync(
         join(dir, 'tests/check.tftest.hcl'),
         'mock_provider "' +
-          (key.includes('cloudflare') || key === 'modules/ses'
+          (key.includes('cloudflare') ||
+          key === 'modules/ses' ||
+          key === 'modules/r2'
             ? 'cloudflare'
             : 'google') +
           '" {}\n' +
@@ -106,6 +109,7 @@ test('initializes without a backend, validates and runs every mock suite', () =>
   const result = run();
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim().split('\n')).toEqual([
+    'mock',
     'mock',
     'mock',
     'mock',
@@ -388,5 +392,18 @@ test('the SES names fixture cannot replace its mock suite', () => {
   const result = run();
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('Empty mock test directory');
+  expect(result.stderr).not.toContain('invoked');
+});
+
+test('R2 plans require the Cloudflare mock even before rollout', () => {
+  const { infra, install, run } = fixture();
+  install();
+  writeFileSync(
+    join(infra, 'modules/r2/tests/check.tftest.hcl'),
+    'mock_provider "google" {}\nrun "check" {\n  command = plan\n}\n',
+  );
+  const result = run();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('plan-only runs');
   expect(result.stderr).not.toContain('invoked');
 });

@@ -7,6 +7,9 @@ import { SHARED_DATABASE, type Credentials } from './config.ts';
 import { asTenant, withNow } from './fixtures/index.ts';
 import { startCluster } from './global-setup.ts';
 
+// Role posture tests need their own disposable cluster because roles span databases.
+export { startCluster };
+
 export async function startTestStack() {
   const { config, stop } = await startCluster();
   const url = ({ user, password }: Credentials) =>
