@@ -1,6 +1,6 @@
 import { ExternalKey, IsoDate } from '@tactus/domain';
 import { z } from 'zod';
-import { subjectKey } from '../framework/canonical.ts';
+import { importIdentityKey } from '@tactus/domain/import-wizard';
 import { ImportError } from '../framework/import-error.ts';
 
 export const PersonCandidate = z.strictObject({
@@ -40,7 +40,11 @@ export interface IdentityResult {
 }
 
 export function identityKey(key: ExternalKey): string {
-  return subjectKey(key.sourceId.toLowerCase(), key.type, key.id);
+  try {
+    return importIdentityKey(key);
+  } catch {
+    throw new ImportError('unexpected_response');
+  }
 }
 
 export function normalizeEmail(raw: string): string | null {

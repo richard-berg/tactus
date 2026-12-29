@@ -2,6 +2,7 @@ import type { components } from '@tactus/api-client';
 import { FormattedMessage, useIntl, type MessageDescriptor } from 'react-intl';
 import { formatNumber } from '../../format/index.ts';
 import { m } from './messages.ts';
+import { r } from './review/messages.ts';
 import type { Run } from './queries.ts';
 
 const entityNames = new Map([
@@ -33,8 +34,21 @@ const reviewNames: Record<
   'taxonomy.cg_label': m.labels,
   'taxonomy.cg_subgroup': m.subgroups,
   'taxonomy.monday_flag': m.flags,
+  'schedule.event_type': r.eventTypes,
+  'schedule.production': r.productions,
+  'schedule.weight_rules': r.rules,
+  'schedule.unplaced_events': r.unplaced,
+  'auditions.result_label': r.auditionLabel,
+  'auditions.group_season': r.groupSeason,
+  'auditions.custom_fields': r.customFields,
+  'rosters.status_label': r.statusLabel,
+  'rosters.partial_override': r.partialOverride,
+  'attendance.unresolved_row': r.grid,
+  'rsvp.values': r.rsvp,
+  'attendance.values': r.attendance,
+  'attendance.skipped': r.skipped,
 };
-const reviewLabels = new Map(Object.entries(reviewNames));
+export const reviewLabels = new Map(Object.entries(reviewNames));
 
 export function pendingCount(run: Run) {
   return Object.values(run.counts.reviews).reduce(

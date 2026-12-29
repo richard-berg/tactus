@@ -1,0 +1,431 @@
+import type { Locator, Page } from '@playwright/test';
+import {
+  appUrl,
+  expect,
+  expectAccessible,
+  expectNoHorizontalScroll,
+  expectNoUnlocalizedText,
+  pseudoUrl,
+  test,
+} from './fixtures.ts';
+import {
+  mockImports,
+  org,
+  preview,
+  problem,
+  runPath,
+} from './fixtures/imports.ts';
+import { future, hostileName, key, many, reviews } from './fixtures/review.ts';
+
+const review = runPath + '/review/';
+const button = (scope: Page | Locator, name: string) =>
+  scope.getByRole('button', { name, exact: true });
+const card = (page: Page, name: string) =>
+  page.getByRole('article', { name, exact: true });
+async function open(page: Page, screen: string, items = reviews()) {
+  const state = await mockImports(page);
+  state.reviews = items;
+  state.runs = [preview(items)];
+  await page.goto(appUrl(review + screen));
+  await expect(page.locator('main article').first()).toBeAttached();
+  return state;
+}
+async function inspect(page: Page, name: string) {
+  await expectNoHorizontalScroll(page);
+  await expectAccessible(page, 'review-' + name);
+}
+async function expand(page: Page) {
+  for (const entry of await page.locator('main details > summary').all())
+    await entry.click();
+}
+
+test('people compare both records, preserve focus while mapping and regroup interleaved members by keyboard', async ({
+  page,
+}) => {
+  const state = await open(page, 'people');
+  const link = card(page, 'Same name');
+  await expect(link.locator('mark')).toHaveText('Same name');
+  await expect(link.getByText('Sky Example')).toHaveCount(2);
+  await expect(link).toContainText('Changed since last import');
+  await expect(page.getByRole('link', { name: 'People 3' })).toBeVisible();
+  await inspect(page, 'people');
+  state.holdMapping = true;
+  const accept = button(link, 'Same person');
+  await accept.scrollIntoViewIfNeeded();
+  await accept.click();
+  await expect(link).toContainText('Updating…');
+  await expect.poll(() => state.readRun).toBeGreaterThan(1);
+  expect(state.batches[0]).toEqual([
+    {
+      reviewItemId: state.reviews[0]?.id,
+      value: { kind: 'identity.link', value: 'same' },
+    },
+  ]);
+  await inspect(page, 'updating');
+  state.holdMapping = false;
+  state.runs = [preview(state.reviews)];
+  await page.clock.fastForward(2100);
+  await expect(link).toContainText('Decided');
+  await expect(accept).toBeFocused();
+  await expect(accept).toBeInViewport();
+  await expect(page.getByRole('link', { name: 'People 2' })).toBeVisible();
+  const group = card(page, 'Combined records');
+  const member = group.getByRole('combobox', { name: 'Sky C. Example' });
+  await member.focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Tab');
+  await expect(button(group, 'Save decision')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(group).toContainText('Decided');
+  expect(state.batches[1]?.[0]?.value).toEqual({
+    kind: 'identity.partition',
+    value: [[key('A')], [key('B'), key('C')]],
+  });
+  await inspect(page, 'regrouped');
+  const disagreement = card(page, 'Section conflicts');
+  await button(disagreement, 'S2').click();
+  await expect(disagreement).toContainText('Decided');
+  expect(state.batches[2]?.[0]?.value).toEqual({
+    kind: 'structure.section_disagreement',
+    value: 'choirgenius',
+  });
+  await inspect(page, 'people-decided');
+});
+
+test('optional emails, unmatched source text and grid matches use only the allowed actions', async ({
+  page,
+}) => {
+  const state = await open(page, 'people');
+  const tab = (name: string) => page.getByRole('tab', { name }).click();
+  await tab('Matched by email');
+  await expand(page);
+  await expect(card(page, 'Shared email')).toContainText('Different people');
+  await expect(card(page, 'Email addresses')).toContainText('sky@example.test');
+  await expect(card(page, 'Email addresses').getByRole('button')).toHaveCount(
+    0,
+  );
+  await button(card(page, 'Matching email'), 'Different people').click();
+  await expect(card(page, 'Matching email')).toContainText('Decided');
+  expect(state.batches[0]?.[0]?.value).toEqual({
+    kind: 'identity.email_match',
+    value: 'different',
+  });
+  await inspect(page, 'email');
+  await tab('Not matched');
+  await expand(page);
+  await expect(page.getByText(hostileName)).toBeVisible();
+  await expect(page.locator('article img')).toHaveCount(0);
+  await button(page, 'Skip').click();
+  await expect(card(page, 'Unmatched people')).toContainText('Decided');
+  expect(state.batches[1]?.[0]?.value).toEqual({
+    kind: 'identity.unmatched',
+    value: 'skip',
+  });
+  await inspect(page, 'unmatched');
+  await tab('Grid rows');
+  await expand(page);
+  await page.getByRole('searchbox', { name: 'Assign to…' }).fill('Ash');
+  await expect(page.getByRole('button', { name: /Sky Example/ })).toHaveCount(
+    0,
+  );
+  await page.getByRole('button', { name: /Ash Example/ }).click();
+  await expect(card(page, 'Grid rows')).toContainText('Decided');
+  expect(state.batches[2]?.[0]?.value).toEqual({
+    kind: 'attendance.unresolved_row',
+    value: { action: 'assign', clusterKey: key('B') },
+  });
+  expect(page.url()).toBe(appUrl(review + 'people'));
+  const stored = await page.evaluate(() =>
+    JSON.stringify([localStorage, sessionStorage]),
+  );
+  expect(stored).not.toMatch(
+    /Example|Ash|onerror|synthetic\.account|@example\.test/,
+  );
+  await inspect(page, 'grid');
+});
+
+test('structure previews edits, shows season rejection inline and records a flag as a group', async ({
+  page,
+  problems,
+}) => {
+  const state = await open(page, 'structure');
+  const conductor = card(page, 'Voice parts').filter({ hasText: 'Conductor' });
+  await expect(conductor).toContainText('Needs a decision');
+  await inspect(page, 'structure');
+  await expand(page);
+  await page.getByLabel('Parent section').fill('High voices');
+  const tree = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Section preview' }) })
+    .last();
+  await expect(tree).toContainText('High voices');
+  await expect(tree).not.toContainText('SopranoSoprano');
+  await inspect(page, 'section-tree');
+  const season = card(page, 'Seasons').first();
+  await season.getByLabel('Ends on').fill('2026-02-01');
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 422 /,
+  );
+  state.refusal = problem(422, 'command-rejected', 'invalid_value');
+  await button(season, 'Save decision').click();
+  await expect(season.getByRole('alert')).toContainText('cannot overlap');
+  await expect(page.locator('main')).not.toContainText('Untrusted');
+  await inspect(page, 'season-invalid');
+  state.refusal = null;
+  const flag = card(page, 'Board flags');
+  await flag.getByRole('radio', { name: 'Group' }).check();
+  await button(flag, 'Save decision').click();
+  await expect(flag).toContainText('Decided');
+  expect(state.batches[0]?.[0]?.value).toEqual({
+    kind: 'taxonomy.monday_flag',
+    value: { action: 'group', name: 'Section leader' },
+  });
+  await inspect(page, 'flag');
+});
+
+test('schedule changes a production and shows remapped standalone totals and event roles', async ({
+  page,
+}) => {
+  const state = await open(page, 'schedule');
+  await expand(page);
+  await expect(page.getByRole('table')).toContainText('Needs a decision');
+  await button(page, 'Spring concert').click();
+  const production = card(page, 'Productions');
+  await expect(production).toContainText('Spring program');
+  await expect(page.locator('main')).toContainText('Winter 2025');
+  await inspect(page, 'production');
+  await production.getByRole('radio', { name: 'One-off' }).check();
+  await production.getByRole('switch').uncheck();
+  const unplaced = state.reviews.find(
+    (item) => item.kind === 'schedule.unplaced_events',
+  );
+  if (!unplaced) throw new Error('Missing review fixture');
+  unplaced.proposal = { kind: 'schedule.unplaced_events', value: { count: 5 } };
+  await button(production, 'Save decision').click();
+  await expect(production).toContainText('Decided');
+  await expect(card(page, 'Standalone events')).toContainText('5 events');
+  expect(state.batches[0]?.[0]?.value).toEqual({
+    kind: 'schedule.production',
+    value: { kind: 'one_off', include: false, name: 'Spring concert' },
+  });
+  await button(page, 'Event type 8').click();
+  const type = card(page, 'Event types');
+  await type.getByRole('radio', { name: 'Rehearsal' }).check();
+  await type.getByRole('switch').check();
+  await type.getByLabel('Default weight').fill('2.50');
+  await button(type, 'Save decision').click();
+  await expect(type).toContainText('Decided');
+  expect(state.batches[1]?.[0]?.value).toMatchObject({
+    kind: 'schedule.event_type',
+    value: {
+      productionRole: 'rehearsal',
+      tracksAttendance: true,
+      defaultWeight: '2.50',
+    },
+  });
+  await expect(page.getByRole('link', { name: 'Schedule 0' })).toBeVisible();
+  await inspect(page, 'event-types');
+  const rules = card(page, 'Weight rules');
+  await button(rules, 'Add row').click();
+  await rules.getByLabel('Title contains').last().fill('Final');
+  await rules.getByRole('spinbutton').last().fill('2');
+  await button(rules, 'Save decision').click();
+  await expect(rules).toContainText('Decided');
+  expect(state.batches[2]?.[0]?.value).toMatchObject({
+    kind: 'schedule.weight_rules',
+    value: {
+      rules: [
+        { titleContains: 'Dress', weight: 1.5 },
+        { titleContains: 'Final', weight: 2 },
+      ],
+    },
+  });
+  await inspect(page, 'weight-rules');
+});
+
+test('generic editors use schema widgets and replay shows stored choices and reset', async ({
+  page,
+}) => {
+  const state = await open(page, 'values');
+  await expand(page);
+  await expect(card(page, 'Audition results').getByRole('radio')).toHaveCount(
+    7,
+  );
+  const season = card(page, 'Audition seasons');
+  await season.getByRole('radio', { name: 'Assign season' }).check();
+  await season.getByRole('combobox').selectOption('Winter 2026');
+  await expect(card(page, 'Audition fields').getByRole('radio')).toHaveCount(4);
+  await expect(
+    card(page, 'Roster statuses').getByLabel('Hex code'),
+  ).toHaveValue('#227799');
+  await expect(card(page, 'RSVP values').getByRole('radio')).toHaveCount(20);
+  const attendance = card(page, 'Attendance values');
+  await expect(attendance.getByLabel('Flag in debrief')).toHaveCount(2);
+  await button(attendance, 'Add row').click();
+  await expect(attendance.getByLabel('Flag in debrief')).toHaveCount(3);
+  await attendance.getByRole('button', { name: 'Remove row' }).last().click();
+  await expect(card(page, 'Skipped entries').getByRole('button')).toHaveCount(
+    0,
+  );
+  const replay = card(page, 'Partial attendance override');
+  await expect(replay.getByRole('switch')).toBeChecked();
+  await expect(replay.getByLabel('Label')).toHaveValue('Part time');
+  await inspect(page, 'values');
+  await button(replay, 'Reset to suggestion').click();
+  await expect(replay).toContainText('Suggested');
+  await expect(replay.getByRole('switch')).not.toBeChecked();
+  expect(state.resets).toEqual([
+    [
+      state.reviews.find((item) => item.kind === 'rosters.partial_override')
+        ?.id,
+    ],
+  ]);
+  await inspect(page, 'reset');
+});
+
+test('unfamiliar kinds are read-only except for accepting the supplied default', async ({
+  page,
+}) => {
+  const state = await open(page, 'values', [future()]);
+  const unknown = card(page, 'Other mapping');
+  await expect(unknown).toContainText('New source');
+  await expect(unknown).toContainText('New mapping');
+  await expect(unknown.getByRole('textbox')).toHaveCount(0);
+  await inspect(page, 'unknown');
+  await button(unknown, 'Accept suggestion').click();
+  await expect(unknown).toContainText('Decided');
+  expect(state.batches[0]?.[0]?.value).toEqual({
+    kind: 'future.import',
+    value: 'New mapping',
+  });
+  await inspect(page, 'unknown-decided');
+});
+
+test('bulk confirms the original 1,200 suggestions in three batches and unlocks commit', async ({
+  page,
+}) => {
+  const state = await open(page, 'people', many(1200));
+  state.holdMapping = true;
+  await button(page, 'Accept suggestions for all 1,200').click();
+  await expect(page.locator('main')).toContainText(
+    '500 of 1,200 decisions saved',
+  );
+  await expect.poll(() => state.readRun).toBeGreaterThan(1);
+  expect(state.batches).toHaveLength(1);
+  await inspect(page, 'bulk');
+  state.holdMapping = false;
+  state.runs = [preview(state.reviews)];
+  await page.clock.fastForward(2100);
+  await expect(page.locator('main')).toContainText('All decisions complete', {
+    timeout: 15000,
+  });
+  expect(state.batches.map((batch) => batch.length)).toEqual([500, 500, 200]);
+  expect(state.batches.flat()).toEqual(
+    state.reviews.map((item) => ({
+      reviewItemId: item.id,
+      value: item.defaultValue,
+    })),
+  );
+  await inspect(page, 'bulk-complete');
+  await page.getByRole('link', { name: 'View import' }).click();
+  await expect(button(page, 'Commit')).toBeEnabled();
+  await inspect(page, 'commit');
+});
+
+test('a remap that replaces a pending item interrupts a bulk operation', async ({
+  page,
+}) => {
+  const state = await open(page, 'people', many(501));
+  state.holdMapping = true;
+  await button(page, 'Accept suggestions for all 501').click();
+  await expect.poll(() => state.readRun).toBeGreaterThan(1);
+  const changed = state.reviews.at(-1);
+  if (!changed) throw new Error('Missing review');
+  changed.id = '01920000-0000-7000-8000-000000009911';
+  state.runs = [preview(state.reviews)];
+  await page.clock.fastForward(2100);
+  await expect(page.locator('main')).toContainText('The suggestions changed');
+  expect(state.batches).toHaveLength(1);
+  await inspect(page, 'changed-batch');
+});
+
+test('the virtual people list scrolls through 2,000 reviews without a long task over 200 ms', async ({
+  page,
+}) => {
+  const state = await open(page, 'people', many(2000));
+  const list = page.getByRole('list', { name: 'People' });
+  expect(state.reads).toBe(10);
+  expect(await list.getByRole('article').count()).toBeLessThan(30);
+  const durations = await list.evaluate(async (node) => {
+    const elapsed: number[] = [];
+    const observer = new PerformanceObserver((entries) => {
+      for (const task of entries.getEntries()) elapsed.push(task.duration);
+    });
+    observer.observe({ type: 'longtask' });
+    for (let i = 1; i <= 16; ++i) {
+      node.scrollTop = (node.scrollHeight * i) / 16;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    for (const task of observer.takeRecords()) elapsed.push(task.duration);
+    observer.disconnect();
+    return elapsed;
+  });
+  expect(Math.max(0, ...durations)).toBeLessThanOrEqual(200);
+  await expect(
+    list.getByText('Singer Example 2000', { exact: true }).first(),
+  ).toBeAttached();
+  await inspect(page, 'people-large');
+});
+
+test('review links and decisions require an admin and time travel remains read-only', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  state.reviews = reviews();
+  state.runs = [preview(state.reviews)];
+  state.admin = false;
+  await page.goto(appUrl(review + 'people'));
+  await expect(page.locator('h1')).toContainText("You don't have access");
+  expect(state.reads).toBe(0);
+  await inspect(page, 'forbidden');
+  state.admin = true;
+  await page.addInitScript((orgId) => {
+    sessionStorage.setItem(
+      'tactus.asOf.' + orgId,
+      '2026-10-01 10:00:00.000000+00',
+    );
+  }, org.id);
+  await page.goto(appUrl(review + 'people'));
+  await expect(button(page, 'Same person')).toBeDisabled();
+  await expect(button(page, 'Accept suggestions for all 3')).toBeDisabled();
+  await expect(page.getByRole('combobox').first()).toBeDisabled();
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'readonly');
+});
+
+test('all four review screens and expanded editors reflow and localize', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  state.reviews = reviews();
+  state.runs = [preview(state.reviews)];
+  await page.goto(appUrl(runPath + '/review'));
+  await expect(
+    page.getByRole('navigation', { name: 'Review sections' }).getByRole('link'),
+  ).toHaveCount(4);
+  await page.getByRole('link', { name: 'Structure 1' }).click();
+  await expect(card(page, 'Voice parts')).toContainText('Conductor');
+  for (const screen of ['people', 'structure', 'schedule', 'values']) {
+    await page.goto(pseudoUrl(review + screen));
+    await expect(page.locator('main article').first()).toBeAttached();
+    await expand(page);
+    if (screen === 'schedule') {
+      await page.locator('main table button').click();
+      await page.locator('main ol button').first().click();
+    }
+    await expectNoUnlocalizedText(page);
+    await expectNoHorizontalScroll(page);
+    await inspect(page, 'pseudo-' + screen);
+  }
+});

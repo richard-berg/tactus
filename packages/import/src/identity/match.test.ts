@@ -403,3 +403,35 @@ test('a partition keeps both original board attachments when a fifth record brid
     ],
   });
 });
+
+test('review positions follow encoded member keys even when the suggested groups interleave', () => {
+  const a = candidate('/A', {
+    exclusiveGroup: 'accounts',
+    context: 'First',
+    emails: [email],
+    displayName: 'Other Example',
+  });
+  const b = candidate('B', { exclusiveGroup: 'accounts', context: 'Second' });
+  const c = candidate('C', {
+    exclusiveGroup: 'roster',
+    context: 'Third',
+    emails: [email],
+  });
+  const rows = [c, b, a];
+  const { items } = match(rows);
+  expect(items.find((i) => i.kind === 'identity.partition')).toMatchObject({
+    proposal: {
+      members: [
+        { context: 'First' },
+        { context: 'Second' },
+        { context: 'Third' },
+      ],
+    },
+    defaultValue: [[a.key, c.key], [b.key]],
+  });
+  const regrouped = match(rows, [
+    answer(items, 'identity.partition', [[a.key], [b.key, c.key]]),
+  ]);
+  expect(regrouped.clusterOf(a.key)).not.toBe(regrouped.clusterOf(c.key));
+  expect(regrouped.clusterOf(b.key)).toBe(regrouped.clusterOf(c.key));
+});

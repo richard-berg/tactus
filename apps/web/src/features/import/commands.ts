@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MessageDescriptor } from 'react-intl';
 import { problemMessage } from '../../problems.ts';
 import { m } from './messages.ts';
+import { r } from './review/messages.ts';
 import { useApi } from '../../app/context.ts';
 import { isProblem } from '../../app/health.ts';
 import { useOrg } from '../../org/index.ts';
@@ -11,6 +12,8 @@ import { useReadOnly } from '../../time-travel/index.ts';
 import type { StartInput } from './queries.ts';
 
 const rejections = new Map([
+  ['invalid_value', r.invalid],
+  ['run_not_reviewable', r.notReady],
   ['confirm_mismatch', m.confirmMismatch],
   ['nothing_to_replay', m.nothingToReplay],
   ['org_not_in_evaluation', m.live],

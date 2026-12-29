@@ -14,6 +14,7 @@ import { useImportCommand } from './commands.ts';
 import { CommandError, dialogClass, Frame, Loading } from './Frame.tsx';
 import { m } from './messages.ts';
 import { isActive, runQuery, type Run } from './queries.ts';
+import { ReviewNav } from './review/ReviewNav.tsx';
 import { connectorNames } from './SourceForms.tsx';
 import { Entities, pendingCount, ReviewCounts } from './Summary.tsx';
 
@@ -234,8 +235,6 @@ function Actions({
   );
 }
 
-// The review landing page shares the live run query. The individual editors
-// under /review/… can invalidate this same query after saving decisions.
 export function RunPage({ review = false }: { review?: boolean }) {
   const { runId } = useParams({ strict: false });
   const org = useOrg();
@@ -250,6 +249,7 @@ export function RunPage({ review = false }: { review?: boolean }) {
       <Progress run={run} />
       {review ? (
         <>
+          {run.status === 'awaiting_review' && <ReviewNav run={run} />}
           <ReviewCounts run={run} details />
           <Button asChild variant="outline">
             <Link

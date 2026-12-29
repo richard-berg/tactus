@@ -1,3 +1,4 @@
+import { encodeImportKey } from '@tactus/domain/import-wizard';
 import { createHash } from 'node:crypto';
 import { Temporal } from '@tactus/clock';
 import { ImportError } from './import-error.ts';
@@ -113,14 +114,7 @@ export function fingerprint(value: unknown): string {
 
 export function subjectKey(...parts: string[]): string {
   try {
-    if (parts.length === 0) invalid();
-
-    return parts
-      .map((part) => {
-        if (typeof part !== 'string') invalid();
-        return encodeURIComponent(part);
-      })
-      .join('/');
+    return encodeImportKey(parts);
   } catch {
     throw new ImportError('unexpected_response');
   }

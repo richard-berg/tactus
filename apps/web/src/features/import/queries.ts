@@ -122,3 +122,31 @@ export function runQuery(api: ApiClient, orgId: string, runId: string) {
     refetchIntervalInBackground: false,
   });
 }
+
+export type ReviewItem = components['schemas']['ReviewItem'];
+export type Decision = components['schemas']['ImportDecisionValue'];
+
+export function reviewQuery(api: ApiClient, orgId: string, runId: string) {
+  return queryOptions({
+    ...options,
+    queryKey: orgQueryKey(orgId, 'import', 'runs', runId, 'review'),
+    queryFn: async ({ signal }) => {
+      const items: ReviewItem[] = [];
+      let cursor: string | null = null;
+      do {
+        const query: { limit: number; cursor?: string } = {
+          limit: 200,
+          ...(cursor && { cursor }),
+        };
+        const result = await api.GET(
+          '/api/v1/orgs/{orgId}/imports/runs/{runId}/review-items',
+          { params: { path: { orgId, runId }, query }, signal },
+        );
+        if (!result.data) failed(result.response);
+        items.push(...result.data.items);
+        cursor = result.data.nextCursor;
+      } while (cursor);
+      return items;
+    },
+  });
+}

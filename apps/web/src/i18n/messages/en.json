@@ -575,6 +575,594 @@
     "defaultMessage": "Review import",
     "description": "Review overview heading."
   },
+  "import.review.0": {
+    "defaultMessage": "Grid value 0",
+    "description": "Import review field for 0."
+  },
+  "import.review.0-5": {
+    "defaultMessage": "Grid value 0.5",
+    "description": "Import review field for 0.5."
+  },
+  "import.review.1": {
+    "defaultMessage": "Grid value 1",
+    "description": "Import review field for 1."
+  },
+  "import.review.abbreviation": {
+    "defaultMessage": "Abbreviation",
+    "description": "Import review field for abbreviation."
+  },
+  "import.review.absent": {
+    "defaultMessage": "Absent",
+    "description": "Review option for absent."
+  },
+  "import.review.accept": {
+    "defaultMessage": "Accept suggestion",
+    "description": "Record an unfamiliar proposal as supplied."
+  },
+  "import.review.accept-all": {
+    "defaultMessage": "Accept suggestions for all {count, number}",
+    "description": "Accept defaults for pending items on this screen."
+  },
+  "import.review.accepted": {
+    "defaultMessage": "Accepted",
+    "description": "Review option for accepted."
+  },
+  "import.review.action": {
+    "defaultMessage": "Map to",
+    "description": "Import review field for action."
+  },
+  "import.review.add": {
+    "defaultMessage": "Add row",
+    "description": "Import review field for add."
+  },
+  "import.review.also": {
+    "defaultMessage": "Also applied ({count, number})",
+    "description": "Disclosure for optional review items."
+  },
+  "import.review.ambiguous": {
+    "defaultMessage": "More than one possible match",
+    "description": "Reason for an ambiguous grid row."
+  },
+  "import.review.assign": {
+    "defaultMessage": "Assign to…",
+    "description": "Search for a cluster to assign a row to."
+  },
+  "import.review.assign-season": {
+    "defaultMessage": "Assign season",
+    "description": "Review option for assignSeason."
+  },
+  "import.review.attendance": {
+    "defaultMessage": "Attendance values",
+    "description": "Attendance grid value mapping."
+  },
+  "import.review.audition-label": {
+    "defaultMessage": "Audition results",
+    "description": "Mapping result labels."
+  },
+  "import.review.auditioned": {
+    "defaultMessage": "Auditioned",
+    "description": "Review option for auditioned."
+  },
+  "import.review.bad-label": {
+    "defaultMessage": "Rename this label or drop it.",
+    "description": "Invalid source name."
+  },
+  "import.review.candidate": {
+    "defaultMessage": "Candidate",
+    "description": "Review option for candidate."
+  },
+  "import.review.category": {
+    "defaultMessage": "Category",
+    "description": "Import review field for category."
+  },
+  "import.review.changed": {
+    "defaultMessage": "Changed since last import",
+    "description": "A previous answer can no longer be used."
+  },
+  "import.review.chorus-emails": {
+    "defaultMessage": "Chorus emails",
+    "description": "Board flag."
+  },
+  "import.review.color": {
+    "defaultMessage": "Color",
+    "description": "Import review field for color."
+  },
+  "import.review.conflict": {
+    "defaultMessage": "Check this mapping against the other labels.",
+    "description": "Conflicting mapping."
+  },
+  "import.review.create": {
+    "defaultMessage": "Import",
+    "description": "Import a new person."
+  },
+  "import.review.credit": {
+    "defaultMessage": "Credit (leave blank to exclude)",
+    "description": "Import review field for credit."
+  },
+  "import.review.custom-fields": {
+    "defaultMessage": "Audition fields",
+    "description": "Custom field mappings."
+  },
+  "import.review.cycle": {
+    "defaultMessage": "Cycle",
+    "description": "Review option for cycle."
+  },
+  "import.review.cycle-help": {
+    "defaultMessage": "A one-off takes priority on its dates. Excluding a production lets the importer reassign its events.",
+    "description": "Production controls."
+  },
+  "import.review.declined": {
+    "defaultMessage": "Declined",
+    "description": "Review option for declined."
+  },
+  "import.review.default-weight": {
+    "defaultMessage": "Default weight",
+    "description": "Import review field for defaultWeight."
+  },
+  "import.review.defs": {
+    "defaultMessage": "Attendance options",
+    "description": "Import review field for defs."
+  },
+  "import.review.different": {
+    "defaultMessage": "Different people",
+    "description": "Keep two identities separate."
+  },
+  "import.review.drop": {
+    "defaultMessage": "Drop",
+    "description": "Do not import a value or row."
+  },
+  "import.review.email": {
+    "defaultMessage": "Matched by email",
+    "description": "People tab with email links."
+  },
+  "import.review.empty": {
+    "defaultMessage": "Nothing to review here.",
+    "description": "No items in this section or tab."
+  },
+  "import.review.enabled": {
+    "defaultMessage": "Enabled",
+    "description": "Import review field for enabled."
+  },
+  "import.review.ends-on": {
+    "defaultMessage": "Ends on",
+    "description": "Import review field for endsOn."
+  },
+  "import.review.event-types": {
+    "defaultMessage": "Event types",
+    "description": "Mapping event types."
+  },
+  "import.review.excluded": {
+    "defaultMessage": "Excluded",
+    "description": "An excluded production."
+  },
+  "import.review.excused": {
+    "defaultMessage": "Excused",
+    "description": "Review option for excused."
+  },
+  "import.review.existing-entities": {
+    "defaultMessage": "Two existing people",
+    "description": "Warning before linking existing records."
+  },
+  "import.review.field": {
+    "defaultMessage": "Custom field",
+    "description": "Review option for field."
+  },
+  "import.review.first": {
+    "defaultMessage": "The first address is primary.",
+    "description": "Read-only email preview."
+  },
+  "import.review.flag-in-debrief": {
+    "defaultMessage": "Flag in debrief",
+    "description": "Import review field for flagInDebrief."
+  },
+  "import.review.grid": {
+    "defaultMessage": "Grid rows",
+    "description": "People tab for assigning attendance rows."
+  },
+  "import.review.grid-conflict": {
+    "defaultMessage": "This row conflicts with another entry.",
+    "description": "Conflicting grid assignment."
+  },
+  "import.review.grid-size": {
+    "defaultMessage": "{count, plural, one {# entry} other {# entries}}",
+    "description": "Cell count in an attendance row."
+  },
+  "import.review.group": {
+    "defaultMessage": "Group",
+    "description": "Review option for group."
+  },
+  "import.review.group-help": {
+    "defaultMessage": "Choose the same group for records that belong to one person. Already linked records move together.",
+    "description": "How to partition records."
+  },
+  "import.review.group-number": {
+    "defaultMessage": "Group {number, number}",
+    "description": "Numbered partition option."
+  },
+  "import.review.group-season": {
+    "defaultMessage": "Audition seasons",
+    "description": "Choose which season an audition group belongs to."
+  },
+  "import.review.heard-about": {
+    "defaultMessage": "How they heard about us",
+    "description": "Import review field for heard about."
+  },
+  "import.review.hex": {
+    "defaultMessage": "Hex code",
+    "description": "Import review field for hex."
+  },
+  "import.review.include": {
+    "defaultMessage": "Include in import",
+    "description": "Import review field for include."
+  },
+  "import.review.inquiry": {
+    "defaultMessage": "Inquiry",
+    "description": "Review option for inquiry."
+  },
+  "import.review.invalid": {
+    "defaultMessage": "Check this choice for conflicts with other decisions and try again.",
+    "description": "Rejected item with code invalid_value."
+  },
+  "import.review.invalid-season": {
+    "defaultMessage": "Check the season name and dates. Seasons must have unique names and cannot overlap.",
+    "description": "Invalid season."
+  },
+  "import.review.kind": {
+    "defaultMessage": "Production type",
+    "description": "Import review field for kind."
+  },
+  "import.review.label": {
+    "defaultMessage": "Label",
+    "description": "Import review field for label."
+  },
+  "import.review.linked": {
+    "defaultMessage": "Already linked",
+    "description": "An inseparable set of existing records."
+  },
+  "import.review.map": {
+    "defaultMessage": "Grid entries",
+    "description": "Import review field for map."
+  },
+  "import.review.mapped-to": {
+    "defaultMessage": "Source label",
+    "description": "Label for an original source value."
+  },
+  "import.review.matching-email": {
+    "defaultMessage": "Matching email",
+    "description": "Identity evidence for an email match."
+  },
+  "import.review.maybe": {
+    "defaultMessage": "Maybe",
+    "description": "Review option for maybe."
+  },
+  "import.review.month-day": {
+    "defaultMessage": "Month and day (MM-DD)",
+    "description": "Import review field for monthDay."
+  },
+  "import.review.name": {
+    "defaultMessage": "Name",
+    "description": "Import review field for name."
+  },
+  "import.review.name-email-mismatch": {
+    "defaultMessage": "Same name, different emails",
+    "description": "Identity evidence for conflicting addresses."
+  },
+  "import.review.needs": {
+    "defaultMessage": "Needs a decision",
+    "description": "Pending status and first People tab."
+  },
+  "import.review.no": {
+    "defaultMessage": "No",
+    "description": "Review option for no."
+  },
+  "import.review.no-account": {
+    "defaultMessage": "No account",
+    "description": "Reason for an unmatched grid row."
+  },
+  "import.review.no-email": {
+    "defaultMessage": "No email",
+    "description": "A record without any address."
+  },
+  "import.review.no-events": {
+    "defaultMessage": "This preview includes the date range only. Individual events aren’t available here.",
+    "description": "The production proposal does not expose source events."
+  },
+  "import.review.no-matches": {
+    "defaultMessage": "No matching people.",
+    "description": "No grid candidates."
+  },
+  "import.review.none": {
+    "defaultMessage": "Leave out",
+    "description": "Review option for none."
+  },
+  "import.review.normal": {
+    "defaultMessage": "Normal weight",
+    "description": "Import review field for normal."
+  },
+  "import.review.not-ready": {
+    "defaultMessage": "Review is unavailable while this import is in its current state.",
+    "description": "Run not awaiting review."
+  },
+  "import.review.off-roster": {
+    "defaultMessage": "Off roster",
+    "description": "Review option for off roster."
+  },
+  "import.review.on-roster": {
+    "defaultMessage": "On roster",
+    "description": "Review option for on roster."
+  },
+  "import.review.one-off": {
+    "defaultMessage": "One-off",
+    "description": "Review option for one off."
+  },
+  "import.review.others": {
+    "defaultMessage": "Ensembles, labels and flags",
+    "description": "Additional mappings in the structure review."
+  },
+  "import.review.parent": {
+    "defaultMessage": "Parent section (optional)",
+    "description": "Import review field for parent."
+  },
+  "import.review.partial": {
+    "defaultMessage": "Partial",
+    "description": "Review option for partial."
+  },
+  "import.review.partial-name": {
+    "defaultMessage": "Middle names differ",
+    "description": "Identity evidence for a partial match."
+  },
+  "import.review.partial-override": {
+    "defaultMessage": "Partial attendance override",
+    "description": "Roster override option."
+  },
+  "import.review.people": {
+    "defaultMessage": "People",
+    "description": "Review tab for identity and grid decisions."
+  },
+  "import.review.people-help": {
+    "defaultMessage": "Check the evidence before combining records. You can change a decision until you commit.",
+    "description": "Identity review introduction."
+  },
+  "import.review.performance": {
+    "defaultMessage": "Performance",
+    "description": "Review option for performance."
+  },
+  "import.review.position": {
+    "defaultMessage": "Position",
+    "description": "Review option for position."
+  },
+  "import.review.present": {
+    "defaultMessage": "Present",
+    "description": "Review option for present."
+  },
+  "import.review.production-role": {
+    "defaultMessage": "Role",
+    "description": "Import review field for productionRole."
+  },
+  "import.review.productions": {
+    "defaultMessage": "Productions",
+    "description": "Timeline of proposed productions."
+  },
+  "import.review.progress": {
+    "defaultMessage": "{done, number} of {total, number} decisions saved",
+    "description": "Progress of a batch save."
+  },
+  "import.review.readonly": {
+    "defaultMessage": "For information only",
+    "description": "Review kind with no writable action."
+  },
+  "import.review.ready": {
+    "defaultMessage": "All decisions complete. Return to the import to commit.",
+    "description": "Zero pending across all sections."
+  },
+  "import.review.rehearsal": {
+    "defaultMessage": "Rehearsal",
+    "description": "Review option for rehearsal."
+  },
+  "import.review.remove": {
+    "defaultMessage": "Remove row",
+    "description": "Import review field for remove."
+  },
+  "import.review.reset": {
+    "defaultMessage": "Reset to suggestion",
+    "description": "Delete a stored decision."
+  },
+  "import.review.resolved": {
+    "defaultMessage": "Account found",
+    "description": "A resolved row with conflicts."
+  },
+  "import.review.rsvp": {
+    "defaultMessage": "RSVP values",
+    "description": "RSVP grid value mapping."
+  },
+  "import.review.rules": {
+    "defaultMessage": "Weight rules",
+    "description": "Title-based event weights."
+  },
+  "import.review.same": {
+    "defaultMessage": "Same person",
+    "description": "Record a link."
+  },
+  "import.review.same-name": {
+    "defaultMessage": "Same name",
+    "description": "Identity evidence."
+  },
+  "import.review.save": {
+    "defaultMessage": "Save decision",
+    "description": "Submit this card."
+  },
+  "import.review.schedule": {
+    "defaultMessage": "Schedule",
+    "description": "Review tab for productions and event settings."
+  },
+  "import.review.schedule-help": {
+    "defaultMessage": "Review productions by date, then set event roles and attendance weights.",
+    "description": "Schedule review introduction."
+  },
+  "import.review.scheduled": {
+    "defaultMessage": "Scheduled",
+    "description": "Review option for scheduled."
+  },
+  "import.review.season-name": {
+    "defaultMessage": "Season",
+    "description": "Import review field for seasonName."
+  },
+  "import.review.season-timeline": {
+    "defaultMessage": "Season timeline",
+    "description": "Ordered seasons."
+  },
+  "import.review.section": {
+    "defaultMessage": "Section",
+    "description": "Review option for section."
+  },
+  "import.review.section-coordinator": {
+    "defaultMessage": "Section coordinator",
+    "description": "Board flag."
+  },
+  "import.review.section-leader": {
+    "defaultMessage": "Section leader",
+    "description": "Board flag."
+  },
+  "import.review.sections": {
+    "defaultMessage": "Review sections",
+    "description": "Navigation with counts of pending decisions by screen."
+  },
+  "import.review.shared": {
+    "defaultMessage": "Shared email",
+    "description": "Identity evidence for an address shared on one source."
+  },
+  "import.review.skip": {
+    "defaultMessage": "Skip",
+    "description": "Omit a record."
+  },
+  "import.review.skipped": {
+    "defaultMessage": "Skipped entries",
+    "description": "Read-only attendance counts."
+  },
+  "import.review.skipped-count": {
+    "defaultMessage": "{untracked, number} untracked · {cancelled, number} cancelled",
+    "description": "Counts of skipped attendance entries."
+  },
+  "import.review.social-emails": {
+    "defaultMessage": "Social emails",
+    "description": "Board flag."
+  },
+  "import.review.sort-order": {
+    "defaultMessage": "Display order",
+    "description": "Import review field for sortOrder."
+  },
+  "import.review.stale": {
+    "defaultMessage": "The suggestions changed. Check the remaining decisions before accepting them.",
+    "description": "An earlier batch changed the proposals."
+  },
+  "import.review.standalone": {
+    "defaultMessage": "Standalone",
+    "description": "Review option for standalone."
+  },
+  "import.review.starts-on": {
+    "defaultMessage": "Starts on",
+    "description": "Import review field for startsOn."
+  },
+  "import.review.state": {
+    "defaultMessage": "Roster state",
+    "description": "Review option for state."
+  },
+  "import.review.status-label": {
+    "defaultMessage": "Roster statuses",
+    "description": "Mapping roster labels."
+  },
+  "import.review.structure": {
+    "defaultMessage": "Structure",
+    "description": "Review tab for sections, seasons and labels."
+  },
+  "import.review.structure-help": {
+    "defaultMessage": "Check the section tree, season dates and how labels carry over.",
+    "description": "Structure review introduction."
+  },
+  "import.review.swatch": {
+    "defaultMessage": "Pick a color",
+    "description": "Import review field for swatch."
+  },
+  "import.review.title-contains": {
+    "defaultMessage": "Title contains",
+    "description": "Import review field for titleContains."
+  },
+  "import.review.tracks-attendance": {
+    "defaultMessage": "Track attendance",
+    "description": "Import review field for tracksAttendance."
+  },
+  "import.review.tree": {
+    "defaultMessage": "Section preview",
+    "description": "Live voice part tree."
+  },
+  "import.review.unknown": {
+    "defaultMessage": "Other mapping",
+    "description": "Heading for a new review kind."
+  },
+  "import.review.unknown-type": {
+    "defaultMessage": "Unknown event type",
+    "description": "An event type missing a name."
+  },
+  "import.review.unmatched": {
+    "defaultMessage": "Not matched",
+    "description": "People tab for creating or skipping a person."
+  },
+  "import.review.unparsed": {
+    "defaultMessage": "Choose a section for this label or leave it out.",
+    "description": "Unrecognized voice part."
+  },
+  "import.review.unplaced": {
+    "defaultMessage": "Standalone events",
+    "description": "Events without a production."
+  },
+  "import.review.unplaced-count": {
+    "defaultMessage": "{count, plural, one {# event has no production} other {# events have no production}}.",
+    "description": "Read-only unplaced events notice."
+  },
+  "import.review.updating": {
+    "defaultMessage": "Updating…",
+    "description": "Mapping after a review decision."
+  },
+  "import.review.v": {
+    "defaultMessage": "Grid value v",
+    "description": "Import review field for v."
+  },
+  "import.review.values": {
+    "defaultMessage": "Values",
+    "description": "Review tab for roster, audition and attendance values."
+  },
+  "import.review.values-help": {
+    "defaultMessage": "Choose how source values appear on rosters, in attendance and at auditions.",
+    "description": "Value review introduction."
+  },
+  "import.review.virtual": {
+    "defaultMessage": "Virtual",
+    "description": "Review option for virtual."
+  },
+  "import.review.waitlisted": {
+    "defaultMessage": "Waitlisted",
+    "description": "Review option for waitlisted."
+  },
+  "import.review.website": {
+    "defaultMessage": "Website",
+    "description": "Import review field for website."
+  },
+  "import.review.weight": {
+    "defaultMessage": "Weight",
+    "description": "Import review field for weight."
+  },
+  "import.review.weighted": {
+    "defaultMessage": "Higher weight",
+    "description": "Import review field for weighted."
+  },
+  "import.review.withdrawn": {
+    "defaultMessage": "Withdrawn",
+    "description": "Review option for withdrawn."
+  },
+  "import.review.yes": {
+    "defaultMessage": "Yes",
+    "description": "Review option for yes."
+  },
   "import.run": {
     "defaultMessage": "Import progress",
     "description": "Run page title."
