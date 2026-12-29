@@ -263,6 +263,44 @@ test('escape state and zones are isolated between concurrent recipients and part
   });
 });
 
+test.each([
+  "map:'title' | join:', '",
+  "sort:'title' | size",
+  "where:'title' | size",
+])(
+  'requires an own projected field on every list item for %s',
+  async (filter) => {
+    const t = compile('{{ production.events | ' + filter + ' }}');
+    const inherited: unknown = Object.create({ title: 'Inherited' });
+    for (const events of [
+      [{ title: 'Winter' }, {}],
+      [{}],
+      [{ title: 123 }],
+      [inherited],
+    ]) {
+      await expect(
+        renderTemplate(t, { production: { events } }, opts),
+      ).rejects.toMatchObject({
+        code: 'unknown_field',
+        message: 'Template rendering failed',
+      });
+    }
+  },
+);
+
+test('sorting and mapping retain typed instants without changing the source order', async () => {
+  const t = compile(
+    "{{ production.events | sort:'starts_at' | map:'starts_at' | first | date_local:'time', 'UTC' }} {{ production.events[0].title }}",
+  );
+  const events = [
+    { title: 'Later', starts_at: '2026-03-08T07:30:00Z' },
+    { title: 'Earlier', starts_at: '2026-03-08T06:30:00Z' },
+  ];
+  expect((await renderTemplate(t, { production: { events } }, opts)).text).toBe(
+    '6:30 AM Later',
+  );
+});
+
 test('literal list lookups, property filters, aliases and the event zone compose safely', async () => {
   const t = compile(
     "{% assign events = production.events | where:'title','Show' %}{% for e in events %}{{ forloop.index }}. {{ e.starts_at | date_local:'time', e.time_zone }}{% endfor %}",
