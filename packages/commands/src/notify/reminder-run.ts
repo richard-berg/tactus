@@ -20,6 +20,7 @@ import {
   lockEventProduction,
   lockReminderSchedule,
 } from '../schedule/shared.ts';
+import { lockDefaultEnsemble } from '../structure/ensembles.ts';
 import { reminderEmail } from './planned-email.ts';
 import { lockReminderRule } from './reminder-rule.ts';
 
@@ -114,6 +115,21 @@ export async function pendingOccurrences(
   return pending.filter((o) => !skipped.has(skipKey(o)));
 }
 
+// Both runs and stale skips recheck eligibility. Take the default-ensemble
+// lock before event and schedule locks, in the same order as org setup.
+async function lockActiveRule(
+  tx: CommandTx,
+  orgId: string,
+  { ruleId, revision }: z.infer<typeof target>,
+) {
+  const { rule, where } = await lockReminderRule(tx, orgId, ruleId);
+  if (!rule?.active || rule.revision !== revision) return;
+  const { trigger } = rule;
+  if (trigger.kind === 'production_start_relative' && !trigger.ensembleId)
+    await lockDefaultEnsemble(tx, orgId, 'shared');
+  return { rule, where };
+}
+
 async function record(
   tx: CommandTx,
   ctx: HandlerContext,
@@ -124,11 +140,11 @@ async function record(
   const orgId = tenantOf(ctx);
   const {
     ruleId,
-    revision,
     occurrence: { key, subject, subjectEvent },
   } = input;
-  const { rule } = await lockReminderRule(tx, orgId, ruleId);
-  if (!rule?.active || rule.revision !== revision) return false;
+  const locked = await lockActiveRule(tx, orgId, input);
+  if (!locked) return false;
+  const { rule } = locked;
   // Wait for moves first, then all edits to this schedule. READ COMMITTED
   // gives the subsequent occurrence check a fresh snapshot after both waits.
   if (subjectEvent) {
@@ -232,9 +248,11 @@ export const skipReminderOccurrencesCommand = defineCommand({
   ...worker,
   type: 'reminder_rule.skip',
   input: target.extend({ through: z.iso.datetime() }),
-  async handler(tx, ctx, { ruleId, revision, through }) {
-    const { rule, where } = await lockReminderRule(tx, tenantOf(ctx), ruleId);
-    if (!rule?.active || rule.revision !== revision) return 0;
+  async handler(tx, ctx, input) {
+    const locked = await lockActiveRule(tx, tenantOf(ctx), input);
+    if (!locked) return 0;
+    const { rule, where } = locked;
+    const { ruleId, through } = input;
     const stale = await pendingOccurrences(tx, rule, {
       after: rule.updatedAt.subtract({ microseconds: 1 }),
       upTo: Temporal.Instant.from(through),

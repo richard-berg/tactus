@@ -6,7 +6,7 @@ import {
   UpdateEnsembleInput,
   type EnsembleField,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
@@ -16,7 +16,22 @@ import { rejectTakenName } from './shared.ts';
 
 const { ensemble } = schema;
 
-/** Clears the org's default, if it's not `except`, and returns the cleared ensemble's ID. */
+// Lock the org's choice, which can move between rows. Readers may discover
+// a stale occurrence and do nothing, so they cannot lock rows (invariant 41).
+export async function lockDefaultEnsemble(
+  tx: CommandTx,
+  orgId: string,
+  mode: 'shared' | 'exclusive',
+) {
+  const key = 'tactus.ensemble.default:' + orgId.toLowerCase();
+  await tx.execute(
+    mode === 'shared'
+      ? sql`select pg_advisory_xact_lock_shared(hashtextextended(${key}::text, 0))`
+      : sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
+  );
+}
+
+/** The caller holds the default lock from before its first read through both writes. */
 async function clearDefault(
   tx: CommandTx,
   orgId: string,
@@ -47,6 +62,8 @@ export async function createEnsemble(
 ): Promise<{ ensembleId: string }> {
   const orgId = tenantOf(ctx);
   const ensembleId = uuidv7(ctx.clock);
+  // Even a non-default request must first determine whether it is the org's first ensemble.
+  await lockDefaultEnsemble(tx, orgId, 'exclusive');
   const [existing] = await tx
     .select({ id: ensemble.id })
     .from(ensemble)
@@ -90,6 +107,9 @@ export async function updateEnsemble(
   input: UpdateEnsembleInput,
 ): Promise<{ changed: EnsembleField[] }> {
   const orgId = tenantOf(ctx);
+  // Wait before deciding whether a switch to this ensemble is still needed.
+  if (input.isDefault === true)
+    await lockDefaultEnsemble(tx, orgId, 'exclusive');
   const where = and(
     eq(ensemble.orgId, orgId),
     eq(ensemble.id, input.ensembleId),
