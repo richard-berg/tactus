@@ -86,7 +86,7 @@ describe('attendanceScore and the attendance policy', () => {
             const policy = PolicyEvaluation.parse(
               await evaluateAttendancePolicy(
                 tx,
-                { clock, orgId: ORG_A },
+                { clock, timeTravel: null, orgId: ORG_A },
                 {
                   anchorEventId: POLICY_EVENTS.marked.r2,
                   override: { atRiskCountsProjected: false },

@@ -65,7 +65,7 @@ Only `problemDetails` is sent to clients as `details`. It may hold only JSON-val
 
 ## Read paths: `withReadTransaction(pool, ctx, fn)`
 
-It runs `fn` with a Drizzle database in a `REPEATABLE READ` transaction with the session context set. All reads share one snapshot, so a concurrent cancellation can't leave a rehearsal in the attendance policy's event list while removing its absence points. Under time travel the transaction is also `READ ONLY`.
+It runs `fn` with a Drizzle database in a `REPEATABLE READ` transaction with the session context set. All reads share one snapshot, so a concurrent cancellation can't leave a rehearsal in the attendance policy's event list while removing its absence points. Pass the full `TimeContext` from the request, or build it with `timeContext(wallClock, null)` for a live command or job. The transaction sets `tactus.now` from `ctx.wallClock`. Under time travel it is also `READ ONLY`.
 
 ## Adding an event type
 
@@ -335,7 +335,7 @@ The RSVP and attendance commands (#34) are in [`src/attendance/`](src/attendance
 
 It requires a platform operator or org-wide `admin:write` and lists no `system` purpose. #132 calls the operation inside the import commit.
 
-`evaluateAttendancePolicy(tx, { clock, orgId }, { anchorEventId, override? })` is read-only: run it inside `withReadTransaction()`. It returns a `PolicyEvaluation` (`@tactus/domain`) for the anchor event's scope, as of `ctx.clock.now()`: each person's points so far, projected points, absences (AWOL or marked, with running totals), step reached, and at-risk status. The rules are in [domain model §9](../../docs/domain-model.md#escalation). A cancelled, standalone, or non-tracking anchor is `event_not_counted`. It never reads a note or a leave reason.
+`evaluateAttendancePolicy(tx, { clock, timeTravel, orgId }, { anchorEventId, override? })` is read-only: run it inside `withReadTransaction()`. It returns a `PolicyEvaluation` (`@tactus/domain`) for the anchor event's scope, as of `ctx.clock.now()`: each person's points so far, projected points, absences (AWOL or marked, with running totals), step reached, and at-risk status. The rules are in [domain model §9](../../docs/domain-model.md#escalation). A cancelled, standalone, or non-tracking anchor is `event_not_counted`. It never reads a note or a leave reason.
 
 ## Leave
 

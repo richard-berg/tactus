@@ -25,3 +25,26 @@ export class FixedClock implements Clock {
     return this.#instant;
   }
 }
+
+export interface TimeTravel {
+  readonly instant: Temporal.Instant;
+}
+
+export interface TimeContext {
+  /** Domain reads, reports and rendering use this clock. */
+  readonly clock: Clock;
+  /** Authorization, expiry, rate limits, IDs, logs and audit always use real time. */
+  readonly wallClock: Clock;
+  readonly timeTravel: TimeTravel | null;
+}
+
+export function timeContext(
+  wallClock: Clock,
+  timeTravel: TimeTravel | null,
+): TimeContext {
+  return {
+    clock: timeTravel === null ? wallClock : new FixedClock(timeTravel.instant),
+    wallClock,
+    timeTravel,
+  };
+}

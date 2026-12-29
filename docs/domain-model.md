@@ -226,7 +226,7 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 - **Marked vs. AWOL.** The 2026-11-01 interview described the cutoff as "before the event started." The [attendance policy](#escalation) counts an absence as **marked** if the person has a visible `no` RSVP recorded at or before the event's start (`recorded_at <= starts_at`). An imported `no` counts regardless of when it was recorded. Otherwise the absence is **AWOL**.
 - **Projected absences (interview, 2026-11-01):** a `partial` RSVP projects a credit of 0.5.
 - **How these are computed (2026-12, #62):** what's AWOL, unmarked, and projected, and every total, is defined once, by the attendance policy evaluator; see the "Built (2026-12, #62)" note under [Escalation](#escalation).
-- **`recorded_at`** is when the RSVP or mark was recorded. It defaults to now; imports set a best guess (ADR-024). Time travel hides rows recorded after the pretend instant.
+- **`recorded_at`** is when the RSVP or mark was recorded. It defaults to now; imports set a best guess (ADR-024). `timeTravelFilter()` hides rows recorded after the pretend instant except imported RSVPs. Imported attendance becomes visible at the event's end.
   - **Imported RSVPs (interview, 2026-11-01)** have `source = import` and are exempt from that hiding, so they show at every instant. They keep a real `recorded_at`, so last-writer-wins still applies (§13).
 - **When a leave is approved:**
   - For each covered event that tracks attendance and has no non-leave attendance mark, write the org's leave attendance value (an `excused`-category value) with `source = leave`. **A real mark always wins** over a leave mark.
@@ -548,8 +548,8 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 - Wipe-and-reimport is a wipe followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.
   - **The wipe (interview, 2026-11-01)** keeps the import settings and the org admins linked to accounts, with their role assignments and external refs. Every other tenant table is purged unless it opts in to `keep` in the wipe policy. The org's audit rows are deleted too: a purge (ADR-022).
 - While an org is in `evaluation`, mail to any address not on its allowlist becomes a CapturedMail row instead of being sent.
-- **Time travel** is a pretend instant that every domain read sees through the injected `Clock`. Commands are rejected while it's set.
-  - **Interview (2026-11-01):** it's set per request, by the `Tactus-As-Of` header, and the web app keeps it per tab. Permission checks and role-assignment activity always use the wall clock (§5). A replay of a scheduled run is a command that takes its instant in the body, so it's never sent under time travel.
+- **Time travel** is set per request (`Tactus-As-Of`), kept per tab. A current org admin can pin the domain clock to a past instant. Commands are rejected while it's set.
+  - **Interview (2026-11-01).** Permission checks and role-assignment activity always use the wall clock (§5). A replay of a scheduled run is a command that takes its instant in the body, so it's never sent under time travel.
 
 ## 11. Notifications (ADR-026)
 
@@ -668,7 +668,8 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 14. While an org is in `evaluation`, no mail leaves for an address that isn't on its allowlist.
 15. Wipe-and-reimport is rejected for a `live` org. Both `requireEvaluation()` (#58) and the database function `tactus_purge_org_history()` check and lock the evaluation org (#128).
 16. Every command fails while a time-travel instant is set.
-    - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock. The end-to-end tests are #59's.
+    - The hook and its test over every registered command (2026-11, #28) are in [`packages/commands/src/hooks.test.ts`](../packages/commands/src/hooks.test.ts): `runCommand()` refuses before parsing, connecting, or reading the clock.
+    - [API tests](../apps/api/src/time-travel.test.ts) exercise every documented write, command refusal and attempted inserts on read paths (2026-11, #59). [Transaction tests](../packages/commands/src/run.test.ts) check read-only enforcement, RLS and the wall clock. [Attendance tests](../packages/commands/src/attendance/attendance.test.ts) cover visibility at microsecond boundaries.
 17. No code reads the system clock directly; the time always comes from the injected `Clock` (lint rule). Better Auth's internal reads are a documented library exception (ADR-009).
 18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
 19. Attendance can't be recorded for a cancelled event. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).

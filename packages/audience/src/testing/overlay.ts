@@ -1,4 +1,4 @@
-import { FixedClock } from '@tactus/clock';
+import { timeContext, FixedClock } from '@tactus/clock';
 import {
   createEventCommand,
   createGroupCommand,
@@ -42,8 +42,7 @@ export async function addOverlay(
   const { orgId, anchor, rows, handles } = org;
   const ctx: CommandContext = {
     orgId,
-    clock: new FixedClock(anchor),
-    timeTravel: null,
+    ...timeContext(new FixedClock(anchor), null),
     requestId: '01920000-0000-7000-8000-000000003901',
     actor: systemActor('seed.synthetic'),
     source: 'system',

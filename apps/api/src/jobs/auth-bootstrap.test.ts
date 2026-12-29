@@ -1,4 +1,4 @@
-import { FixedClock } from '@tactus/clock';
+import { timeContext, FixedClock } from '@tactus/clock';
 import {
   createPersonCommand,
   runCommand,
@@ -61,8 +61,7 @@ dbTest(
             actor,
             requestId: SYNTHETIC_REQUEST_ID,
             source: 'system',
-            clock,
-            timeTravel: null,
+            ...timeContext(clock, null),
           },
           command,
           input,

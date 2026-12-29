@@ -1,3 +1,4 @@
+import { timeContext } from '@tactus/clock';
 import { authStore, uuidv7 } from '@tactus/db';
 import { createRecordingMailProvider, decodeMime } from '@tactus/mail/testing';
 import { createAuth } from '../auth/auth.ts';
@@ -21,7 +22,7 @@ export async function sessionCookieFor(
   if (!deps) throw new Error('Expected an app from setupWithDb');
   const { clock } = deps;
   const ctx = {
-    clock,
+    ...timeContext(clock, null),
     requestId: uuidv7(clock),
     actor: { kind: 'anonymous' as const },
     log: deps.logger,

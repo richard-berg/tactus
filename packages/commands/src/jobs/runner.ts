@@ -1,6 +1,6 @@
 // `@tactus/commands/jobs`: turns handlers and crons into graphile-worker's task list (#156,
 // ADR-005). In apps/api, only the worker may import it: what it runs, it runs as a system actor.
-import { Temporal, type Clock } from '@tactus/clock';
+import { timeContext, Temporal, type Clock } from '@tactus/clock';
 import { SYSTEM_PURPOSE_PATTERN, uuidv7, WORKER_SCHEMA } from '@tactus/db';
 import { EVENT_SOURCES } from '@tactus/domain';
 import { graphileLogFactory, type Logger } from '@tactus/observability';
@@ -119,8 +119,7 @@ export function createJobRunner(options: JobRunnerOptions) {
         return runCommand(
           pool,
           {
-            clock,
-            timeTravel: null,
+            ...timeContext(clock, null),
             requestId,
             actor: systemActor(`job.${task}`),
             orgId: command.scope === 'platform' ? null : target,

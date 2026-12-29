@@ -1,3 +1,4 @@
+import { timeContext } from '@tactus/clock';
 import {
   grantRoleCommand,
   runCommand,
@@ -58,8 +59,7 @@ async function setup(freshDb: FreshDb) {
     orgId: ORG_A,
     actor: { kind: 'person', id: SYNTHETIC_OPERATOR },
     source: 'admin',
-    clock: f.clock,
-    timeTravel: null,
+    ...timeContext(f.clock, null),
     requestId: uuidv7(f.clock),
   });
   return { ...f, db, operator };

@@ -32,7 +32,7 @@ export function requestPermissions(
       fn(
         createPermissions(db, {
           orgPersonId: ctx.orgPersonId,
-          at: live.clock.now(),
+          at: live.wallClock.now(),
           resolver: defaultResolver,
           logger: ctx.log,
         }),

@@ -42,7 +42,7 @@ export async function accessibleOrg(
         !(await hasLoginAccess(db, {
           orgId: id,
           orgPersonId,
-          at: live.clock.now(),
+          at: live.wallClock.now(),
         }))
       )
         return null;

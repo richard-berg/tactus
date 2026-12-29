@@ -5,6 +5,7 @@
 //
 // Both builders read the current tenant only, and their aliases carry the `ps_` and `pf_` prefixes, so
 // a caller's column expression passed as `at` can't be captured by an inner alias.
+import type { TimeTravel } from '@tactus/clock';
 import {
   addDecimals,
   type AbsenceRounding,
@@ -24,6 +25,7 @@ import {
   absencePointsSql,
   countedAttendance,
   recordedAsOf,
+  timeTravelFilter,
 } from './attendance.ts';
 import { effectiveRosterStatuses, type At, type Ref } from './rosters.ts';
 import { effectiveWeight } from './schedule.ts';
@@ -140,7 +142,8 @@ export function policyScopeEvents(opts: {
  * `rsvp_prior`, and `rsvp_source`. The `mark_*` columns are NULL with no visible mark, and `rsvp_value`
  * and `rsvp_source` with no visible RSVP.
  *
- * Marks and RSVPs are visible by `recordedAsOf()` at `at`, so imported RSVPs always are. `rsvp_prior`
+ * Reports pass the request's `timeTravel` (null for live reads). Explicit as-of queries such as
+ * audience scores omit it to filter at `at`. Imported RSVPs are always visible. `rsvp_prior`
  * (decision 6) is true for a visible `no` that was recorded by the event's start, or imported.
  * `at` may be a column expression (join this `LATERAL` then). `orgPersonId` keeps one person's rows,
  * and `orgId` filters every table by tenant explicitly.
@@ -148,6 +151,7 @@ export function policyScopeEvents(opts: {
 export function policyFacts(opts: {
   scopeEvents: SQL;
   at: At;
+  timeTravel?: TimeTravel | null;
   rounding: AbsenceRounding | SQL;
   orgPersonId?: string | SQL;
   orgId?: SQL;
@@ -163,21 +167,19 @@ export function policyFacts(opts: {
     eventId: sql`pf_event.event_id`,
     ...filters,
   });
-  const markAsOf = recordedAsOf(
-    {
-      recordedAt: sql`pf_counted.recorded_at`,
-      attendanceValueDefId: sql`pf_counted.attendance_value_def_id`,
-    },
-    instantOf(opts.at),
-  );
-  const rsvpAsOf = recordedAsOf(
-    {
-      recordedAt: sql`pf_rsvp.recorded_at`,
-      value: sql`pf_rsvp.value`,
-      source: sql`pf_rsvp.source`,
-    },
-    instantOf(opts.at),
-  );
+  const visible = (table: Parameters<typeof recordedAsOf>[0]) =>
+    opts.timeTravel === undefined
+      ? recordedAsOf(table, instantOf(opts.at))
+      : (timeTravelFilter(table, opts.timeTravel) ?? sql`true`);
+  const markAsOf = visible({
+    recordedAt: sql`pf_counted.recorded_at`,
+    attendanceValueDefId: sql`pf_counted.attendance_value_def_id`,
+  });
+  const rsvpAsOf = visible({
+    recordedAt: sql`pf_rsvp.recorded_at`,
+    value: sql`pf_rsvp.value`,
+    source: sql`pf_rsvp.source`,
+  });
   return sql`(select pf_row.org_person_id, pf_event.event_id, pf_row.expected,
       ${policyPhaseSql(sql`pf_event.starts_at`, sql`pf_event.ends_at`, opts.at)} as phase,
       pf_event.weight, pf_row.mark_value_def_id, pf_row.mark_category, pf_row.mark_credit,

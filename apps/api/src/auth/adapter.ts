@@ -577,6 +577,9 @@ function storage(
       case 'session': {
         check(!flows.getStore());
         const actor = authActor();
+        // Better Auth requests expired-session cleanup even when refresh is disabled.
+        // An as-of lookup must still return anonymous, leaving cleanup to a live request.
+        if (actor.kind === 'anonymous' && authClient().readOnly) return;
         await db().deleteSession(
           clause(input.where, 'token'),
           actor.kind === 'person' ? actor.personId : undefined,

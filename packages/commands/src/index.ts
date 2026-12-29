@@ -1,4 +1,6 @@
-export type { CommandContext, HandlerContext, TimeTravel } from './context.ts';
+export type { TimeTravel } from '@tactus/clock';
+export { postgresError } from './pg-error.ts';
+export type { CommandContext, HandlerContext } from './context.ts';
 export * from './attendance/index.ts';
 export * from './audience/index.ts';
 export * from './auditions/index.ts';

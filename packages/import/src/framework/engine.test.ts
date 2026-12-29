@@ -3,7 +3,7 @@ import {
   identityStage,
   type IdentityResult,
 } from '../identity/index.ts';
-import { FixedClock } from '@tactus/clock';
+import { timeContext, FixedClock } from '@tactus/clock';
 import {
   CommandForbidden,
   TimeTravelActiveError,
@@ -219,8 +219,7 @@ async function fixture(
   const deps: MappingDeps = {
     pool: freshDb.appPool(),
     store: createMemoryObjectStore(),
-    clock,
-    timeTravel: null,
+    ...timeContext(clock, null),
   };
 
   const logs = captureLogs();
@@ -401,8 +400,7 @@ async function fixture(
   const ctx: CommandContext = {
     orgId,
     requestId,
-    clock,
-    timeTravel: null,
+    ...timeContext(clock, null),
     actor: systemActor('import.commit'),
     source: 'import',
   };

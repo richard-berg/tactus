@@ -13,7 +13,9 @@ import { type Clock, FixedClock, SystemClock, Temporal } from '@tactus/clock';
 
 ## Inject the clock
 
-Pass a `Clock` through the request or job context, and have code take it as a dependency:
+Build a `TimeContext` with `timeContext(wallClock, timeTravel)`. When `timeTravel` is null, `clock` and `wallClock` are the same object. Passing `{ instant }` pins `clock` to a `FixedClock` while `wallClock` keeps advancing.
+
+Code that decides **whether something is allowed or still valid** reads `wallClock`. This covers authentication, permissions, expiry and rate limits. Use it for IDs, logging and audit timestamps too. Code that decides **what the data looked like** reads `clock`, including reports and rendering.
 
 ```ts
 function recordAttendance(ctx: { clock: Clock }, input: AttendanceInput) {
@@ -23,5 +25,4 @@ function recordAttendance(ctx: { clock: Clock }, input: AttendanceInput) {
 ```
 
 - The composition root (API server, worker, app shell) creates the `SystemClock` and puts it in each request or job context.
-- A time-travel session or a replayed job puts a `FixedClock` there instead, so everything downstream sees the pretend instant.
 - **Never keep a clock in a module-level singleton** (`export const clock = new SystemClock()`). Code that reaches for one ignores time travel and makes tests depend on the real time.

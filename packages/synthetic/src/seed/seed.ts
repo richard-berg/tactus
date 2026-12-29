@@ -1,4 +1,4 @@
-import { FixedClock } from '@tactus/clock';
+import { timeContext, FixedClock } from '@tactus/clock';
 import {
   runCommand,
   withReadTransaction,
@@ -197,8 +197,7 @@ export async function seedOne(
   >,
 ): Promise<SeededOrg> {
   const ctx: CommandContext = {
-    clock: new FixedClock(plan.anchor),
-    timeTravel: null,
+    ...timeContext(new FixedClock(plan.anchor), null),
     requestId: seededUuidv7(
       createRng(plan.seed).fork('request'),
       plan.anchor.epochMilliseconds,

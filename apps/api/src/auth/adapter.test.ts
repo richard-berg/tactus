@@ -59,7 +59,7 @@ async function fixture(freshDb: FreshDb) {
   });
 
   function context() {
-    return { clock: f.clock, requestId: uuidv7(f.clock) };
+    return { wallClock: f.clock, requestId: uuidv7(f.clock) };
   }
 
   // Each rejected operation marks its transaction as failed.

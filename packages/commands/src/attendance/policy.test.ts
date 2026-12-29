@@ -1,6 +1,6 @@
 // The attendance policy engine (#62): parity with cantori-attendance on synthetic scenarios,
 // projections, scopes, time travel, exactness, `attendance_policy.configure`, and no leaks.
-import { FixedClock, Temporal } from '@tactus/clock';
+import { FixedClock, Temporal, timeContext } from '@tactus/clock';
 import {
   getAttendancePolicy,
   schema,
@@ -112,11 +112,14 @@ async function evaluate(
     };
   } = {},
 ) {
-  const clock = new FixedClock(opts.now ?? SYNTHETIC_NOW);
-  const result = await withReadTransaction(pool, inOrg({ clock }), (tx) =>
+  const time = timeContext(
+    new FixedClock(SYNTHETIC_NOW),
+    opts.now ? { instant: opts.now } : null,
+  );
+  const result = await withReadTransaction(pool, inOrg(time), (tx) =>
     evaluateAttendancePolicy(
       tx,
-      { clock, orgId: ORG_A },
+      { ...time, orgId: ORG_A },
       {
         anchorEventId,
         ...(opts.override ? { override: opts.override } : {}),
@@ -366,39 +369,35 @@ describe('parity with cantori-attendance', () => {
         const { r1, r2, now, f1 } = E.marked;
         const eventIds = [r1, r2, now, f1];
         const instant = timeTravel?.instant ?? SYNTHETIC_NOW;
-        const clock = new FixedClock(instant);
+        const time = timeContext(new FixedClock(SYNTHETIC_NOW), timeTravel);
         const before = await evaluate(pool, r2, { now: instant });
-        const during = await withReadTransaction(
-          pool,
-          inOrg({ clock, timeTravel }),
-          (tx) => {
-            // Drizzle executes lazily. Once either events or facts return r1,
-            // commit its cancellation on a second connection before continuing.
-            const execute = tx.execute.bind(tx);
-            const spy = vi.spyOn(tx, 'execute');
-            spy.mockImplementation((query) => {
-              const statement = execute(query);
-              const read = statement.execute;
-              statement.execute = async () => {
-                const result = await read();
-                if (result.rows.some((row) => row.event_id === r1)) {
-                  spy.mockRestore();
-                  await runCommand(pool, inOrg(), setEventStatusCommand, {
-                    eventId: r1,
-                    status: 'cancelled',
-                  });
-                }
-                return result;
-              };
-              return statement;
-            });
-            return evaluateAttendancePolicy(
-              tx,
-              { clock, orgId: ORG_A },
-              { anchorEventId: r2 },
-            );
-          },
-        );
+        const during = await withReadTransaction(pool, inOrg(time), (tx) => {
+          // Drizzle executes lazily. Once either events or facts return r1,
+          // commit its cancellation on a second connection before continuing.
+          const execute = tx.execute.bind(tx);
+          const spy = vi.spyOn(tx, 'execute');
+          spy.mockImplementation((query) => {
+            const statement = execute(query);
+            const read = statement.execute;
+            statement.execute = async () => {
+              const result = await read();
+              if (result.rows.some((row) => row.event_id === r1)) {
+                spy.mockRestore();
+                await runCommand(pool, inOrg(), setEventStatusCommand, {
+                  eventId: r1,
+                  status: 'cancelled',
+                });
+              }
+              return result;
+            };
+            return statement;
+          });
+          return evaluateAttendancePolicy(
+            tx,
+            { ...time, orgId: ORG_A },
+            { anchorEventId: r2 },
+          );
+        });
 
         const id = H.soprano5;
         expect(during.events.map((event) => event.eventId)).toEqual(eventIds);

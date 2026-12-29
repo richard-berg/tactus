@@ -1,5 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../context.ts';
+import { AS_OF_HEADER } from '../openapi.ts';
 import { problem } from '../problems.ts';
 import type { Auth } from './auth.ts';
 
@@ -19,7 +20,11 @@ export function sessionMiddleware(auth: Auth): MiddlewareHandler<AppEnv> {
     const headers = sessionHeaders(c, auth);
     if (!headers.has('cookie')) return next();
 
-    const { info, cookie } = await auth.lookup(c.var.ctx, headers);
+    const { info, cookie } = await auth.lookup(
+      c.var.ctx,
+      headers,
+      c.req.header(AS_OF_HEADER) !== undefined,
+    );
 
     if (info) {
       c.set('sessionInfo', info);

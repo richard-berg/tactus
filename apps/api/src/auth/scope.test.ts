@@ -46,7 +46,7 @@ function fixture(requestId = SYNTHETIC_REQUEST_ID) {
     );
   return {
     deps: { pool: { connect } },
-    ctx: { clock, requestId },
+    ctx: { wallClock: clock, requestId },
     client,
     query,
     release,
@@ -63,7 +63,7 @@ test.each([anonymous, person])(
   'sets the global $kind audit context before access and commits on the same client',
   async (actor) => {
     const { deps, ctx, connect, query, release, statements } = fixture();
-    const now = vi.spyOn(ctx.clock, 'now');
+    const now = vi.spyOn(ctx.wallClock, 'now');
     const value = await withAuthScope(deps, ctx, actor, async () => {
       expect(statements()).toEqual(['begin', 'context']);
       expect(release).not.toHaveBeenCalled();

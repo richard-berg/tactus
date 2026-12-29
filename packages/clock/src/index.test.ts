@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, test } from 'vitest';
-import { FixedClock, SystemClock, Temporal } from './index.js';
+import { FixedClock, SystemClock, Temporal, timeContext } from './index.js';
 
 const NEW_YORK = 'America/New_York';
 
@@ -95,4 +95,19 @@ describe('a weekly 7 PM event in America/New_York', () => {
       '19:00:00',
     );
   });
+});
+
+test('timeContext only pins domain time while traveling', () => {
+  const instant = Temporal.Instant.from('2026-03-03T23:30:00.000001Z');
+  let seconds = 0;
+  const wall = { now: () => instant.add({ seconds: ++seconds }) };
+  const live = timeContext(wall, null);
+  expect(live.timeTravel).toBeNull();
+  expect(live.clock).toBe(wall);
+  const past = timeContext(wall, { instant });
+  expect(past.wallClock).toBe(wall);
+  for (const elapsed of [1, 2]) {
+    expect(past.wallClock.now().since(instant).seconds).toBe(elapsed);
+    expect(past.clock.now()).toBe(instant);
+  }
 });

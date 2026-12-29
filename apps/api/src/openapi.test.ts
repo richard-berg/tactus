@@ -22,13 +22,27 @@ describe('GET /api/v1/openapi.json', () => {
     expect(res.status).toBe(200);
     const doc = (await res.json()) as {
       openapi: string;
-      info: unknown;
+      info: { description: string };
       servers?: unknown;
       paths: Record<string, Record<string, { operationId?: string }>>;
       components: { schemas: Record<string, unknown> };
     };
     expect(doc.openapi).toBe('3.1.0');
-    expect(doc.info).toEqual({ title: 'Tactus API', version: '1.0.0' });
+    expect(doc.info.description).toContain('Tactus-As-Of');
+    expect(doc.info).toMatchObject({
+      title: 'Tactus API',
+      version: '1.0.0',
+    });
+    expect(doc.components).toMatchObject({
+      parameters: {
+        TactusAsOf: {
+          name: 'Tactus-As-Of',
+          in: 'header',
+          required: false,
+          schema: { type: 'string', format: 'date-time', maxLength: 64 },
+        },
+      },
+    });
     expect(doc.servers).toBeUndefined();
     expect(doc.paths['/api/v1/health']?.['get']?.operationId).toBe('getHealth');
     expect(doc.components.schemas).toHaveProperty('Problem');
@@ -52,6 +66,7 @@ describe('spec conventions', () => {
       operationId: 'getMyOrgMembership',
       'x-tactus-org-scoped': true,
       parameters: [
+        { $ref: '#/components/parameters/TactusAsOf' },
         {
           in: 'path',
           name: 'orgId',
@@ -78,6 +93,16 @@ describe('spec conventions', () => {
   };
 
   test.each([
+    [
+      'an org operation missing the header',
+      { path: `${ORG_PATH_PREFIX}other`, 'x-tactus-org-scoped': true },
+      'must reference TactusAsOf',
+    ],
+    [
+      'a read opt-in outside POST',
+      { 'x-tactus-time-travel-read': true },
+      'is only valid on POST',
+    ],
     [
       'an unmarked org operation',
       { path: `${ORG_PATH_PREFIX}other` },

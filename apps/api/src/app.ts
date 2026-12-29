@@ -1,5 +1,7 @@
+import { timeContext } from '@tactus/clock';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import {
+  postgresError,
   CommandConflictError,
   CommandForbidden,
   CommandInputError,
@@ -32,7 +34,8 @@ import {
 } from './routes/auth.ts';
 import type { AppDeps, AppEnv, RequestContext } from './context.ts';
 import { registerDocs } from './docs.ts';
-import { openApiDocument } from './openapi.ts';
+import { timeTravel, timeTravelHeaders } from './time-travel.ts';
+import { openApiDocument, AS_OF_HEADER, AS_OF_LIMIT } from './openapi.ts';
 import {
   issueCodeMessage,
   pointerFor,
@@ -81,7 +84,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   app.use(async (c, next) => {
     const requestId = uuidv7(deps.clock);
     const ctx: RequestContext = {
-      clock: deps.clock,
+      ...timeContext(deps.clock, null),
       requestId,
       actor: { kind: 'anonymous' },
       log: deps.logger.child({ requestId }),
@@ -93,6 +96,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   });
 
   app.use(securityHeaders);
+  app.use('/api/v1/*', timeTravelHeaders);
   app.use(csrf(deps.appOrigin));
   app.use(async (c, next) => {
     try {
@@ -117,6 +121,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
     return session(c, next);
   });
   app.use('/api/v1/orgs/:orgId/*', orgContext(deps));
+  app.use('/api/v1/*', timeTravel);
 
   app.use(
     bodyLimit({
@@ -138,6 +143,14 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   });
 
   app.openAPIRegistry.register('Problem', ProblemSchema);
+  app.openAPIRegistry.registerComponent('parameters', 'TactusAsOf', {
+    name: AS_OF_HEADER,
+    in: 'header',
+    required: false,
+    description:
+      'Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision.',
+    schema: { type: 'string', format: 'date-time', maxLength: AS_OF_LIMIT },
+  });
   registerHealth(app);
   const secret = rateLimitSecret(deps.auth.secret);
   registerAuth(app, auth, (c, policy, email) =>
@@ -191,7 +204,15 @@ const details: Partial<Record<ProblemSlug, { detail: string }>> = {
  * `CommandWithoutEventError` and `CommandMisuseError` are bugs, so they fall through to a 500.
  */
 function commandProblem(c: Context<AppEnv>, err: Error): Response | undefined {
-  if (err instanceof TimeTravelActiveError) {
+  const attemptedWrite =
+    c.var.ctx.timeTravel !== null && postgresError(err)?.code === '25006';
+  if (attemptedWrite) {
+    c.var.ctx.log.warn(
+      { method: c.req.method, route: matchedRoute(c) },
+      'write attempted during time travel',
+    );
+  }
+  if (attemptedWrite || err instanceof TimeTravelActiveError) {
     return problem(c, 'time-travel-read-only', {
       detail: 'Changes are refused while viewing the org as of another time.',
     });

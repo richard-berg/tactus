@@ -152,10 +152,11 @@ export function createAuth(deps: AppDeps) {
     ctx: RequestContext,
     actor: Actor,
     work: (operation: Operation) => Promise<T>,
+    readOnly = false,
   ): Promise<T> {
     const operation: Operation = { failed: false };
 
-    return withAuthScope(deps, ctx, actor, () =>
+    return withAuthScope(deps, { ...ctx, readOnly }, actor, () =>
       operations.run(operation, async () => {
         const result = await work(operation);
         if (operation.failed) throw new Error('auth operation failed');
@@ -170,9 +171,10 @@ export function createAuth(deps: AppDeps) {
       .find((value) => value.startsWith(`${cookieName}=`));
   }
 
-  async function readSession(headers: Headers) {
+  async function readSession(headers: Headers, readOnly = false) {
     const result = await auth.api.getSession({
       headers,
+      query: { disableRefresh: readOnly },
       returnHeaders: true,
     });
 
@@ -226,8 +228,13 @@ export function createAuth(deps: AppDeps) {
     );
   }
 
-  function lookup(ctx: RequestContext, headers: Headers) {
-    return scoped(ctx, anonymous, () => readSession(headers));
+  function lookup(ctx: RequestContext, headers: Headers, readOnly = false) {
+    return scoped(
+      ctx,
+      anonymous,
+      () => readSession(headers, readOnly),
+      readOnly,
+    );
   }
 
   async function signOut(ctx: RequestContext, headers: Headers) {

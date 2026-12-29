@@ -276,7 +276,7 @@ export async function withReadTransaction<T>(
   pool: { connect(): Promise<PoolClient> },
   ctx: Pick<
     CommandContext,
-    'clock' | 'timeTravel' | 'requestId' | 'actor' | 'orgId'
+    'clock' | 'wallClock' | 'timeTravel' | 'requestId' | 'actor' | 'orgId'
   >,
   fn: (db: NodePgDatabase<Schema>) => Promise<T>,
 ): Promise<T> {
@@ -289,7 +289,7 @@ export async function withReadTransaction<T>(
         : 'begin isolation level repeatable read, read only',
     );
     try {
-      await setSessionContext(client, sessionContext(ctx, ctx.clock.now()));
+      await setSessionContext(client, sessionContext(ctx, ctx.wallClock.now()));
       const result = await fn(drizzle({ client, schema }));
       await client.query('commit');
       return result;

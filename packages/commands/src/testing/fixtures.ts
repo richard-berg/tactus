@@ -1,5 +1,10 @@
 // Test-only fixtures for @tactus/commands: synthetic events and helpers. Never built or exported.
-import { FixedClock, type Clock, type Temporal } from '@tactus/clock';
+import {
+  FixedClock,
+  timeContext,
+  type Clock,
+  type Temporal,
+} from '@tactus/clock';
 import {
   defineEvent,
   directoryText,
@@ -63,9 +68,12 @@ export function poolDouble(): Pool & { connects: number } {
 export function context(
   overrides: Partial<CommandContext> = {},
 ): CommandContext {
+  const wall =
+    overrides.wallClock ??
+    (overrides.timeTravel ? undefined : overrides.clock) ??
+    new FixedClock(SYNTHETIC_NOW);
   return {
-    clock: new FixedClock(SYNTHETIC_NOW),
-    timeTravel: null,
+    ...timeContext(wall, overrides.timeTravel ?? null),
     requestId: SYNTHETIC_REQUEST_ID,
     actor: { kind: 'person', id: SYNTHETIC_ACTOR },
     orgId: null,

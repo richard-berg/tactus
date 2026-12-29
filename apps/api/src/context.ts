@@ -1,6 +1,6 @@
 import type { Permissions, CommandContext } from '@tactus/commands';
 import type { OrgStatus } from '@tactus/domain';
-import type { Clock } from '@tactus/clock';
+import type { Clock, TimeContext } from '@tactus/clock';
 import type { Logger } from '@tactus/observability';
 import type { ErrorReporter } from '@tactus/observability/sentry';
 
@@ -30,9 +30,7 @@ export interface OrgContext {
  * Everything a handler needs about the current request, built fresh for each one before any other
  * middleware runs. It doesn't depend on Hono.
  */
-export interface RequestContext {
-  /** The injected clock. Read time only through it. */
-  readonly clock: Clock;
+export interface RequestContext extends TimeContext {
   /** A lowercase UUIDv7, also sent as `X-Request-Id` and in every problem's `instance`. */
   readonly requestId: string;
   readonly actor: Actor;
@@ -43,7 +41,7 @@ export interface RequestContext {
   readonly log: Logger;
 }
 
-/** Translate a session actor to the database's person actor. #59 adds time travel. */
+/** Translate a session actor to the database's person actor. */
 export function commandContext(
   ctx: RequestContext,
   orgId: string | null,
@@ -53,7 +51,8 @@ export function commandContext(
     actor: { kind: 'person', id: ctx.actor.personId },
     requestId: ctx.requestId,
     clock: ctx.clock,
-    timeTravel: null,
+    wallClock: ctx.wallClock,
+    timeTravel: ctx.timeTravel,
     orgId,
   };
 }

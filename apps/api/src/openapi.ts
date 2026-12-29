@@ -4,10 +4,22 @@ import {
   type OpenAPIHono,
   type RouteConfig,
 } from '@hono/zod-openapi';
+import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from './context.ts';
 import { PROBLEM_CONTENT_TYPE } from './problems.ts';
 
-export const OPENAPI_INFO = { title: 'Tactus API', version: '1.0.0' } as const;
+export const AS_OF_HEADER = 'Tactus-As-Of';
+export const AS_OF_LIMIT = 64;
+export const OPENAPI_INFO = {
+  title: 'Tactus API',
+  version: '1.0.0',
+  description:
+    'Current org admins can send Tactus-As-Of on org operations to read at a past instant. Changes return 409. Authentication and permissions always use real time.',
+} as const;
+const AS_OF_REF = '#/components/parameters/TactusAsOf';
+
+/** Hono includes this marker in the matched handlers before running any validators. */
+export const postRead: MiddlewareHandler = (_c, next) => next();
 export const API_PREFIX = '/api/v1/';
 
 export const ORG_PATH_PREFIX = '/api/v1/orgs/{orgId}/';
@@ -15,9 +27,27 @@ export const OrgParams = z.object({ orgId: z.uuid() });
 
 /** Keep the full path and response types while marking the operation for cross-tenant tests. */
 export function createOrgRoute<
-  R extends RouteConfig & { path: `${typeof ORG_PATH_PREFIX}${string}` },
+  R extends RouteConfig & {
+    'x-tactus-time-travel-read'?: true;
+    path: `${typeof ORG_PATH_PREFIX}${string}`;
+  },
 >(route: R) {
-  return createRoute({ ...route, 'x-tactus-org-scoped': true as const });
+  const middleware = route.middleware ?? [];
+  const parameters = route.parameters?.slice() ?? [];
+  parameters.push({ $ref: AS_OF_REF });
+  return createRoute({
+    ...route,
+    'x-tactus-org-scoped': true as const,
+    parameters,
+    ...(route.method === 'post' && route['x-tactus-time-travel-read'] === true
+      ? {
+          middleware: [
+            postRead,
+            ...(Array.isArray(middleware) ? middleware : [middleware]),
+          ],
+        }
+      : {}),
+  });
 }
 
 type Document = ReturnType<OpenAPIHono['getOpenAPI31Document']>;
@@ -45,7 +75,9 @@ const PROBLEM_REF = '#/components/schemas/Problem';
 
 interface OperationLike {
   'x-tactus-org-scoped'?: unknown;
+  'x-tactus-time-travel-read'?: unknown;
   parameters?: {
+    $ref?: string;
     name?: string;
     in?: string;
     required?: boolean;
@@ -74,6 +106,14 @@ export function checkSpecConventions(doc: Document): string[] {
         problems.push(`${where}: path must start with ${API_PREFIX}`);
       }
       const scoped = op['x-tactus-org-scoped'] === true;
+      if (scoped && !op.parameters?.some((param) => param.$ref === AS_OF_REF)) {
+        problems.push(`${where}: org operations must reference TactusAsOf`);
+      }
+      if ('x-tactus-time-travel-read' in op && method !== 'post') {
+        problems.push(
+          `${where}: x-tactus-time-travel-read is only valid on POST`,
+        );
+      }
       if (scoped || path.startsWith('/api/v1/orgs/')) {
         if (!scoped || !path.startsWith(ORG_PATH_PREFIX)) {
           problems.push(

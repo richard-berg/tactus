@@ -1,5 +1,5 @@
 import { createHmac, hkdfSync } from 'node:crypto';
-import type { Clock } from '@tactus/clock';
+import { timeContext, type Clock } from '@tactus/clock';
 import { consumeRateLimitCommand, runCommand } from '@tactus/commands';
 import { uuidv7 } from '@tactus/db';
 import type { PoolClient } from 'pg';
@@ -51,8 +51,7 @@ export function createPostgresRateLimiter({
           orgId: null,
           actor: { kind: 'anonymous' },
           source: 'self',
-          clock: wallClock,
-          timeTravel: null,
+          ...timeContext(wallClock, null),
           requestId: requestId ?? uuidv7(wallClock),
         },
         consumeRateLimitCommand,

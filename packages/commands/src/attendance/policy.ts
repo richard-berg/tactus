@@ -2,7 +2,7 @@
 // ladder, and `evaluateAttendancePolicy()`, the one definition of every attendance-policy number. The
 // debrief (#63) and the reports only present it. The evaluator reads as of `ctx.clock`, never writes,
 // and never selects a note or a leave reason.
-import type { Clock } from '@tactus/clock';
+import type { Clock, TimeTravel } from '@tactus/clock';
 import {
   decodeInstant,
   encodeInstant,
@@ -335,7 +335,7 @@ function tally(
  */
 export async function evaluateAttendancePolicy(
   tx: ReadTx,
-  ctx: { clock: Clock; orgId: string },
+  ctx: { clock: Clock; timeTravel: TimeTravel | null; orgId: string },
   input: {
     anchorEventId: string;
     override?: {
@@ -386,7 +386,7 @@ export async function evaluateAttendancePolicy(
   const { rows: facts } = await tx.execute<FactLine>(
     sql`select f.org_person_id, f.event_id, f.expected, f.mark_value_def_id, f.mark_category,
         f.mark_credit, f.mark_flag_in_debrief, f.rsvp_value, f.rsvp_prior
-      from ${policyFacts({ scopeEvents, at: now, rounding })} f`,
+      from ${policyFacts({ scopeEvents, at: now, rounding, timeTravel: ctx.timeTravel })} f`,
   );
 
   const byPerson = new Map<string, Map<string, FactLine>>();

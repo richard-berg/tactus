@@ -1,5 +1,5 @@
-import { Temporal } from '@tactus/clock';
-import { schema, uuidv7 } from '@tactus/db';
+import { Temporal, timeContext, FixedClock } from '@tactus/clock';
+import { schema, uuidv7, encodeInstant } from '@tactus/db';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { dbTest } from '@tactus/test-db';
 import {
@@ -597,10 +597,11 @@ describe('withReadTransaction()', () => {
     'sets the tenant and tactus.now, and is read-only under time travel',
     async ({ freshDb }) => {
       const { pool } = await seeded(freshDb);
+      const wall = new FixedClock(SYNTHETIC_NOW);
       const settings = (timeTravel: { instant: Temporal.Instant } | null) =>
         withReadTransaction(
           pool,
-          context({ orgId: ORG_A, timeTravel }),
+          context({ orgId: ORG_A, ...timeContext(wall, timeTravel) }),
           async (db) => {
             const result = await db.execute<{
               read_only: string;
@@ -618,10 +619,26 @@ describe('withReadTransaction()', () => {
         org_id: ORG_A,
         now: '2026-10-31 12:34:56.123456+00',
       });
-      expect(await settings({ instant: SYNTHETIC_NOW })).toMatchObject({
+      const past = { instant: SYNTHETIC_NOW.subtract({ hours: 24 }) };
+      expect(await settings(past)).toEqual({
         read_only: 'on',
         org_id: ORG_A,
+        now: encodeInstant(SYNTHETIC_NOW),
       });
+      const historical = context({ orgId: ORG_A, ...timeContext(wall, past) });
+      await expect(
+        withReadTransaction(pool, historical, (db) =>
+          db.execute("select set_config('transaction_read_only','off',true)"),
+        ),
+      ).rejects.toMatchObject({ cause: { code: '25001' } });
+      await expect(
+        withReadTransaction(pool, historical, (db) =>
+          db
+            .select()
+            .from(syntheticParent)
+            .where(eq(syntheticParent.orgId, ORG_B)),
+        ),
+      ).resolves.toEqual([]);
       await expect(
         withReadTransaction(
           pool,

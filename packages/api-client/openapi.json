@@ -2,9 +2,23 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Tactus API",
-    "version": "1.0.0"
+    "version": "1.0.0",
+    "description": "Current org admins can send Tactus-As-Of on org operations to read at a past instant. Changes return 409. Authentication and permissions always use real time."
   },
   "components": {
+    "parameters": {
+      "TactusAsOf": {
+        "name": "Tactus-As-Of",
+        "in": "header",
+        "required": false,
+        "description": "Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision.",
+        "schema": {
+          "type": "string",
+          "format": "date-time",
+          "maxLength": 64
+        }
+      }
+    },
     "schemas": {
       "Problem": {
         "type": "object",
@@ -199,8 +213,7 @@
           "admin:read_sensitive"
         ]
       }
-    },
-    "parameters": {}
+    }
   },
   "paths": {
     "/api/v1/health": {
@@ -544,6 +557,9 @@
         "summary": "Get my membership and organization-wide capabilities",
         "x-tactus-org-scoped": true,
         "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
           {
             "schema": {
               "type": "string",

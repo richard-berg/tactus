@@ -1,6 +1,12 @@
 // RSVP and attendance commands (#34), run through runCommand() as tactus_app after seedAttendance().
-import { Temporal } from '@tactus/clock';
-import { countedAttendance, type Actor } from '@tactus/db';
+import { Temporal, timeContext } from '@tactus/clock';
+import {
+  countedAttendance,
+  schema,
+  encodeInstant,
+  timeTravelFilter,
+  type Actor,
+} from '@tactus/db';
 import {
   ATTENDANCE_POLICY_PRESETS,
   type RecordRsvpInput,
@@ -25,7 +31,7 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test } from 'vitest';
@@ -39,7 +45,7 @@ import {
 } from '../errors.ts';
 import { updateOrgSettingsCommand } from '../people/index.ts';
 import { commands } from '../registry.ts';
-import { runCommand } from '../run.ts';
+import { runCommand, withReadTransaction } from '../run.ts';
 import { setEventStatusCommand } from '../schedule/index.ts';
 import { systemActor } from '../system.ts';
 import { context } from '../testing/fixtures.ts';
@@ -995,3 +1001,95 @@ describe('leaks', () => {
     },
   );
 });
+
+dbTest(
+  'timeTravelFilter binds a microsecond cutoff and exempts only imported RSVPs',
+  async ({ freshDb }) => {
+    const { pool } = await seeded(freshDb);
+    const instant = Temporal.Instant.from('2026-10-28T11:00:00.000001Z');
+    const eventId = WINTER.rehearsal2;
+    const people = [A_LIN, A_ALTO, A_BASS];
+    for (const [idx, orgPersonId] of people.entries()) {
+      const key = {
+        eventId,
+        orgPersonId,
+        recordedAt: instant.add({ microseconds: idx - 1 }).toString(),
+      };
+      expect(
+        await outcome(pool, recordRsvpCommand, {
+          ...key,
+          value: 'yes',
+          source: 'self',
+        }),
+      ).toBe('applied');
+      expect(
+        await outcome(pool, recordAttendanceCommand, {
+          ...key,
+          attendanceValueDefId: V.present,
+          source: 'admin',
+        }),
+      ).toBe('applied');
+    }
+    const imported = { eventId: SPRING.rehearsal4, orgPersonId: A_BASS };
+    expect(
+      await outcome(pool, importRsvpCommand, { ...imported, value: 'no' }),
+    ).toBe('applied');
+    expect(
+      await outcome(pool, importAttendanceCommand, {
+        ...imported,
+        attendanceValueDefId: V.present,
+      }),
+    ).toBe('applied');
+
+    const visible = (
+      table: typeof schema.rsvp | typeof schema.attendance,
+      at: Temporal.Instant | null,
+      importedOnly = false,
+    ) => {
+      const ctx = inOrg();
+      const time = timeContext(ctx.wallClock, at ? { instant: at } : null);
+      return withReadTransaction(pool, { ...ctx, ...time }, async (db) => {
+        const filter = timeTravelFilter(table, time.timeTravel);
+        const query = db
+          .select({ id: table.orgPersonId })
+          .from(table)
+          .where(
+            and(
+              eq(table.orgId, ORG_A),
+              eq(table.eventId, importedOnly ? imported.eventId : eventId),
+              importedOnly
+                ? eq(table.orgPersonId, imported.orgPersonId)
+                : undefined,
+              filter,
+            ),
+          )
+          .orderBy(table.recordedAt);
+        if (at) {
+          const statement = query.toSQL();
+          expect(statement.sql).toMatch(/recorded_at" <= \$\d+/);
+          expect(statement.sql).not.toContain(encodeInstant(at));
+          expect(statement.params).toContain(encodeInstant(at));
+        } else expect(filter).toBeUndefined();
+        return (await query).map((row) => row.id);
+      });
+    };
+    for (const table of [schema.rsvp, schema.attendance]) {
+      const ids = await visible(table, instant);
+      expect(ids.filter((id) => people.includes(id))).toEqual(
+        people.slice(0, 2),
+      );
+      expect(
+        (await visible(table, null)).filter((id) => people.includes(id)),
+      ).toEqual(people);
+    }
+    const early = Temporal.Instant.from('1970-01-01T00:00:00Z');
+    expect(await visible(schema.rsvp, instant, true)).toEqual([A_BASS]);
+    expect(await visible(schema.rsvp, early, true)).toEqual([A_BASS]);
+    const end = SYNTHETIC_EVENTS.find((e) => e.id === imported.eventId)?.endsAt;
+    if (!end) throw new Error('missing fixture event');
+    expect(
+      await visible(schema.attendance, end.subtract({ microseconds: 1 }), true),
+    ).toEqual([]);
+    expect(await visible(schema.attendance, end, true)).toEqual([A_BASS]);
+  },
+);

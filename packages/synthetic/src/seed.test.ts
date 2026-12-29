@@ -1,5 +1,5 @@
 import { isAudienceMember } from '@tactus/audience';
-import { FixedClock, Temporal } from '@tactus/clock';
+import { timeContext, FixedClock, Temporal } from '@tactus/clock';
 import * as commandsModule from '@tactus/commands';
 import {
   CommandForbidden,
@@ -59,8 +59,7 @@ vi.mock('@tactus/commands', async (importOriginal) => {
 });
 
 const context = (overrides: Partial<CommandContext> = {}): CommandContext => ({
-  clock: new FixedClock(SYNTHETIC_ANCHOR),
-  timeTravel: null,
+  ...timeContext(new FixedClock(SYNTHETIC_ANCHOR), null),
   requestId: '01920000-0000-7000-8000-0000000000f1',
   actor: systemActor('seed.synthetic'),
   orgId: null,

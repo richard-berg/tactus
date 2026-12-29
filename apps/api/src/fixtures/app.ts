@@ -30,6 +30,7 @@ import { SYNTHETIC_NOW } from '@tactus/test-db/fixtures';
 import type { Pool } from 'pg';
 import type { AppDeps } from '../context.ts';
 import { registerAuthFixture } from './auth.ts';
+import { mountTimeTravelFixtures } from './time-travel.ts';
 
 function buildFixture(
   pool: AppDeps['pool'],
@@ -177,6 +178,7 @@ export function mountFixtures(
   app: OpenAPIHono<AppEnv>,
   hooks: { onContext?: (ctx: RequestContext) => void } = {},
 ): void {
+  mountTimeTravelFixtures(app, hooks.onContext);
   app.get('/api/v1/fixtures/cache', (c) =>
     c.text('fixture', 200, {
       'Content-Security-Policy': "default-src 'self'",

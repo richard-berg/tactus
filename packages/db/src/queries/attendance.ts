@@ -2,7 +2,7 @@
 // twins of `absencePoints()` and `weightedCredit()` in @tactus/domain), the counted-marks subquery #62
 // and #119 sum, and `recordedAsOf()`, the one definition of "recorded by this instant" (K6). Built
 // only with the `sql` template; every value is a bound parameter.
-import type { Temporal } from '@tactus/clock';
+import type { Temporal, TimeTravel } from '@tactus/clock';
 import type { AbsenceRounding } from '@tactus/domain';
 import { is, SQL, sql, type SQLWrapper } from 'drizzle-orm';
 import { attendance, attendanceValueDef } from '../schema/attendance.ts';
@@ -98,4 +98,14 @@ export function recordedAsOf(
   return 'value' in table
     ? sql`(${recorded} or ${table.source} = 'import')`
     : sql`(${recorded})`;
+}
+
+/** Live reads omit the cutoff so clock skew cannot hide a just-committed write. */
+export function timeTravelFilter(
+  table: Parameters<typeof recordedAsOf>[0],
+  timeTravel: TimeTravel | null,
+): SQL | undefined {
+  return timeTravel === null
+    ? undefined
+    : recordedAsOf(table, timeTravel.instant);
 }

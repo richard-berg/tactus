@@ -9,11 +9,13 @@ type AuthActor =
   | { readonly kind: 'anonymous' }
   | { readonly kind: 'person'; readonly personId: string };
 
-type AuthContext = Pick<RequestContext, 'clock' | 'requestId'> & {
+type AuthContext = Pick<RequestContext, 'wallClock' | 'requestId'> & {
   readonly signal?: AbortSignal;
+  readonly readOnly?: boolean;
 };
 
 interface AuthClient {
+  readonly readOnly: boolean;
   readonly query: <Row extends QueryResultRow = Record<string, unknown>>(
     text: string,
     values?: unknown[],
@@ -84,6 +86,7 @@ async function runScoped<T>(
   signal: AbortSignal | undefined,
   fn: () => Promise<T>,
   actor: AuthActor,
+  readOnly: boolean,
 ): Promise<T> {
   const pending = new Set<Promise<unknown>>();
 
@@ -106,6 +109,7 @@ async function runScoped<T>(
     actor,
     failed: false,
     adapter: {
+      readOnly,
       query<Row extends QueryResultRow>(text: string, values?: unknown[]) {
         return track(current().query<Row>(text, values));
       },
@@ -165,7 +169,7 @@ export async function withAuthScope<T>(
   actor: AuthActor,
   fn: () => Promise<T>,
 ): Promise<T> {
-  const { signal, requestId } = ctx;
+  const { signal, requestId, readOnly = false } = ctx;
   signal?.throwIfAborted();
   const client = await waitFor(deps.pool.connect(), signal, (late) => {
     late.release(false);
@@ -173,10 +177,10 @@ export async function withAuthScope<T>(
   let destroy = false;
   try {
     signal?.throwIfAborted();
-    await client.query('begin');
+    await client.query(readOnly ? 'begin read only' : 'begin');
     try {
       signal?.throwIfAborted();
-      const audit = { orgId: null, requestId, now: ctx.clock.now() };
+      const audit = { orgId: null, requestId, now: ctx.wallClock.now() };
       await setSessionContext(
         client,
         actor.kind === 'person'
@@ -184,7 +188,7 @@ export async function withAuthScope<T>(
           : { ...audit, actor: { kind: 'anonymous' } },
       );
       signal?.throwIfAborted();
-      const result = await runScoped(client, signal, fn, actor);
+      const result = await runScoped(client, signal, fn, actor, readOnly);
       signal?.throwIfAborted();
       // PostgreSQL reports ROLLBACK on COMMIT if a query error was swallowed.
       const committed = await client.query('commit');

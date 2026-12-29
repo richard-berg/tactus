@@ -1,3 +1,4 @@
+import { timeContext } from '@tactus/clock';
 import {
   CommandConflictError,
   CommandForbidden,
@@ -40,8 +41,7 @@ export function importContext(
   return {
     orgId,
     requestId,
-    clock: deps.clock,
-    timeTravel: deps.timeTravel,
+    ...timeContext(deps.clock, deps.timeTravel),
     actor: systemActor(purpose),
     source: 'import',
   };

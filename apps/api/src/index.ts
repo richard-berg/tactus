@@ -23,3 +23,4 @@ export {
   type ProblemSlug,
 } from './problems.ts';
 export { parsePort, startServer, type RunningServer } from './server.ts';
+export { parseAsOf } from './time-travel.ts';

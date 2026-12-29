@@ -87,8 +87,11 @@ All responses, including problems, carry the [security headers](src/security-hea
 The first middleware builds one per request, so every response has a request ID, including 404s and 413s. Handlers read it as `c.var.ctx`:
 
 ```ts
-interface RequestContext {
-  readonly clock: Clock; // the injected clock; read time only through it
+interface RequestContext extends TimeContext {
+  // Inherited from TimeContext
+  readonly clock: Clock;
+  readonly wallClock: Clock;
+  readonly timeTravel: TimeTravel | null;
   readonly requestId: string; // lowercase UUIDv7
   readonly actor:
     | { readonly kind: 'anonymous' }
@@ -96,9 +99,19 @@ interface RequestContext {
   readonly org?: OrgContext;
   readonly orgPersonId?: string;
   readonly permissions?: Permissions;
-  readonly log: Logger; // the app's logger, bound to requestId
+  readonly log: Logger; // bound to requestId and, when authorized, asOf
 }
 ```
+
+## Time travel
+
+A signed-in person with current org-wide `admin:read` can send `Tactus-As-Of: 2026-03-03T19:00:00-05:00` on an org operation. The client keeps the instant per tab. [`parseAsOf()`](src/time-travel.ts) accepts RFC 3339 with seconds and a UTC designator or numeric offset, up to 64 characters, from 1970 through now. It truncates to microseconds. The authorized response echoes `encodeInstant()` UTC text such as `2026-03-04 00:00:00.000000+00` and sets `Cache-Control: private, no-store`. Keep sending the RFC 3339 value on subsequent requests. The response uses PostgreSQL timestamp syntax and cannot be sent back verbatim. Every API response varies on this header.
+
+Session and org checks still run first. A header on a non-org operation or a bad instant yields 422 at `/headers/tactus-as-of`. A member lacking the grant gets 403. Session lookup skips refresh and expired-session cleanup while the header is present. Sign-in routes reject the header before consuming rate limits or sending email.
+
+Read and render with `ctx.clock`. Every request or report reading RSVPs or attendance applies `timeTravelFilter(table, ctx.timeTravel)` from `@tactus/db`. Imported RSVPs remain visible. Use `ctx.wallClock` for authorization, expiry, rate limits, IDs, log time and `tactus.now`.
+
+GET and HEAD proceed to validation. POST reads must explicitly opt in with `'x-tactus-time-travel-read': true` in `createOrgRoute()`. HTTP write attempts, commands and writes inside read-only transactions return 409 `time-travel-read-only`. Pass the complete request time context through `commandContext()` and use `orgRead()` for tenant reads.
 
 ## Org routes
 
@@ -182,6 +195,7 @@ Every error is an RFC 9457 `application/problem+json` body matching the `Problem
 | `malformed-request` | 400 | The body can't be parsed as JSON |
 | `not-found` | 404 | No matching route, inaccessible org or missing or foreign resource |
 | `forbidden` | 403 | Insufficient permission for a visible resource |
+| `time-travel-read-only` | 409 | A write was attempted during time travel |
 | `payload-too-large` | 413 | The body is over 1 MiB (1,048,576 bytes), checked before parsing |
 | `unsupported-media-type` | 415 | A JSON operation's `Content-Type` is missing or isn't `application/json` |
 | `validation-failed` | 422 | A Zod schema failed on the body, query, path, or headers |

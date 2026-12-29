@@ -209,7 +209,10 @@ export interface components {
       | 'admin:read_sensitive';
   };
   responses: never;
-  parameters: never;
+  parameters: {
+    /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+    TactusAsOf: string;
+  };
   requestBodies: never;
   headers: never;
   pathItems: never;
@@ -488,7 +491,10 @@ export interface operations {
   getMyOrgMembership: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
       path: {
         orgId: string;
       };
