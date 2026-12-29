@@ -10,6 +10,9 @@ import {
   type RedactionPolicy,
 } from './redact.ts';
 
+// Browser callers can construct the policy without loading the Node logger.
+export { redactionPolicy, type RedactionPolicy } from './redact.ts';
+
 type Bag = Record<string, unknown>;
 type Exception = NonNullable<NonNullable<Event['exception']>['values']>[number];
 type Frame = NonNullable<
