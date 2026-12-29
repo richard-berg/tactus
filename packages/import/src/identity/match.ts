@@ -347,8 +347,11 @@ function makeCluster(
     return (rank || a.person.precedence - b.person.precedence) >= 0 ? a : b;
   });
   const contacts = [primary, ...ordered.filter((m) => m !== primary)].sort(
-    (a, b) => (b.person.emailPrecedence ?? 0) - (a.person.emailPrecedence ?? 0),
+    (a, b) =>
+      (b.person.emailPrecedence ?? 0) - (a.person.emailPrecedence ?? 0) ||
+      (b.person.contactDate ?? '').localeCompare(a.person.contactDate ?? ''),
   );
+  const contactName = contacts[0]?.person.displayName;
   const keys = ordered.map((m) => m.person.key);
   const skipped =
     ordered.length === 1 &&
@@ -368,6 +371,8 @@ function makeCluster(
     primaryKey: primary.person.key,
     keys,
     displayName: primary.person.displayName,
+    ...(contactName &&
+      contactName !== primary.person.displayName && { contactName }),
     emails,
     ...(emails.some((email) => !shown.has(email)) && {
       needsEmailPreview: true,

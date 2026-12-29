@@ -20,6 +20,7 @@ import {
   type IdentityCluster,
   type IdentityResult,
 } from '../identity/index.ts';
+import { countryCode } from './country.ts';
 import { emailPreview, peopleKinds } from './reviews.ts';
 import {
   mapSeasons,
@@ -135,6 +136,7 @@ export async function peopleProviders(input: StageInput) {
         const row = MondayAuditionItem.parse(record);
         return {
           ...mondayCandidate(row, source.id, 100),
+          contactDate: row.auditionDate ?? row.inquiryDate,
           context: 'Monday auditions',
         };
       },
@@ -171,9 +173,16 @@ function profile({ accounts, roster, cluster }: MappedPerson): ProfileFields {
         ...(account.pronouns && { pronouns: account.pronouns }),
         ...(account.phones[0] && { phone: account.phones[0] }),
         ...(account.birthday && { birthday: account.birthday }),
-        ...(account.address && { address: account.address }),
+        ...(account.address && {
+          address: {
+            ...account.address,
+            country: countryCode(account.address.country),
+          },
+        }),
       }
-    : splitName(roster.at(-1)?.name ?? cluster.displayName);
+    : splitName(
+        roster.at(-1)?.name ?? cluster.contactName ?? cluster.displayName,
+      );
   const parsed = ProfileFields.safeParse({
     ...fields,
     ...(email && { email }),
