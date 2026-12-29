@@ -186,10 +186,10 @@ dbTest(
           [ORG_A, runId, id, 'event:' + runId, SYNTHETIC_NOW.toString()],
         );
     });
+    let cursor = '';
     for (const [index, runId] of runIds.entries()) {
-      const response = await admin(
-        path + '/runs?limit=1' + (index ? '&cursor=' + runIds[0] : ''),
-      );
+      const response = await admin(path + '/runs?limit=1' + cursor);
+      cursor = '&cursor=' + runId;
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({
         items: [
