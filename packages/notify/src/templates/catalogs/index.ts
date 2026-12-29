@@ -71,7 +71,13 @@ function productionFields(root: string): MergeField[] {
       ...field(
         root + '.events',
         'Non-cancelled events in order',
-        [event.status, event.startsAt, event.id],
+        [
+          event.status,
+          event.startsAt,
+          event.id,
+          schema.attendance.source,
+          schema.attendance.recordedAt,
+        ],
         'list',
       ),
       item: [...eventSummary(), field('url', 'Event page')],
