@@ -32,6 +32,7 @@ const deployment =
 const locks = new Map([
   ['modules/gcp-bootstrap', google],
   ['modules/gcp-env', google],
+  ['modules/gcp-runtime', google],
   ['modules/cloudflare-zone', cloudflare],
   ['roots/bootstrap-production', google],
   ['roots/bootstrap-staging', google],
@@ -198,10 +199,7 @@ function check() {
       );
       if (tests && !tests.isDirectory())
         throw new Error('Expected a test directory.');
-      if (
-        !tests &&
-        (key.startsWith('modules/') || key.startsWith('roots/bootstrap-'))
-      ) {
+      if (!tests && key !== 'roots/cloudflare') {
         throw new Error('Missing required mock tests.');
       }
       if (tests) {
@@ -217,14 +215,19 @@ function check() {
           // Require a plan before any block comment or heredoc could supply a
           // run-shaped line. Later runs can include literal HCL fixture text.
           const prefix = test.split(/\/\*|<</, 1)[0] ?? '';
-          // These suites use a single default mock, never provider aliases,
+          // Mock each locked provider exactly once. No aliases,
           // real provider blocks, alternate modules or per-run overrides.
           const provider =
             locks.get(key) === cloudflare ? 'cloudflare' : 'google';
+          const dual = locks.get(key) === deployment;
           if (
-            locks.get(key) === deployment ||
             !test.startsWith('mock_provider "' + provider + '" {') ||
-            (test.match(/\bmock_provider\b/g) ?? []).length !== 1 ||
+            (test.match(/\bmock_provider\b/g) ?? []).length !==
+              (dual ? 2 : 1) ||
+            (dual &&
+              !test.startsWith(
+                'mock_provider "google" {}\nmock_provider "random" {}\n',
+              )) ||
             /\b(?:alias|providers?)\b|(?<!\.)\bmodule\b(?![\\.])/.test(test) ||
             /[\r\u2028\u2029]/.test(test) ||
             !plan.test(prefix) ||
