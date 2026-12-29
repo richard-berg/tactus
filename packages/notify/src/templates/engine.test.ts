@@ -193,6 +193,38 @@ test('plain subject is flattened, trimmed and capped, and system HTML always esc
   ).toHaveLength(200);
 });
 
+test.each(['\\u0000', '\\ud800', '\\udfff'])(
+  'rejects a Liquid literal that renders %s in any output part',
+  async (escape) => {
+    const invalid = '{{ "' + escape + '" }}';
+    for (const [template, part] of [
+      [compile('Body', invalid), 'subject'],
+      [compile(invalid), 'body'],
+      [
+        compileSystemTemplate(
+          { subject: 'Subject', text: 'Body', html: invalid },
+          catalog,
+        ),
+        'body',
+      ],
+    ] as const) {
+      await expect(renderTemplate(template, {}, opts)).rejects.toMatchObject({
+        message: 'Template rendering failed',
+        issue: { code: 'syntax', part, line: 1, column: 1 },
+      });
+    }
+  },
+);
+
+test('preserves a valid surrogate pair rendered by Liquid', async () => {
+  const literal = '{{ "\\ud834\\udd1e" }}';
+  expect(await renderTemplate(compile(literal, literal), {}, opts)).toEqual({
+    subject: '𝄞',
+    text: '𝄞',
+    html: '<p>𝄞</p>\n',
+  });
+});
+
 test('nested loops are bounded', async () => {
   const data = {
     production: {

@@ -42,7 +42,10 @@ export async function clientFiles(spec: object): Promise<{
     ...(await resolveConfig(OPENAPI_JSON_PATH)),
     filepath: OPENAPI_JSON_PATH,
   });
-  const types = astToString(await openapiTS(spec as never));
+  // A documented default does not require callers to send a value.
+  const types = astToString(
+    await openapiTS(spec as never, { defaultNonNullable: false }),
+  );
   const schemaTs = await format(BANNER + types, {
     ...(await resolveConfig(SCHEMA_TS_PATH)),
     filepath: SCHEMA_TS_PATH,

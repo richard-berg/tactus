@@ -234,7 +234,12 @@ class Redactor {
 
   #object(value: object, depth: number): unknown {
     if (ArrayBuffer.isView(value)) return binary(value.byteLength);
-    if (value instanceof ArrayBuffer || value instanceof SharedArrayBuffer) {
+    // Browsers can hide SharedArrayBuffer outside cross-origin isolation.
+    if (
+      value instanceof ArrayBuffer ||
+      (typeof SharedArrayBuffer === 'function' &&
+        value instanceof SharedArrayBuffer)
+    ) {
       return binary(value.byteLength);
     }
     if (isError(value)) return this.#error(value, depth);

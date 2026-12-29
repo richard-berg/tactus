@@ -30,11 +30,16 @@ const cloudflare =
 const deployment =
   '4f217ae91d48c265b3aff24a6287be40cc85ae05d3aee6b3a4f17b6e78a9a607';
 const ses = '249ad3361dffeca3968127ac497c279cbe959a9b2baa52993f431578615afd97';
+const importIam = 'modules/import-iam';
 const locks = new Map([
+  ['modules/alerts', google],
+  ['modules/backups', google],
   ['modules/ses', ses],
   ['modules/gcp-bootstrap', google],
   ['modules/gcp-env', google],
   ['modules/gcp-runtime', google],
+  [importIam, google],
+  ['modules/preview', google],
   ['modules/cloudflare-zone', cloudflare],
   ['modules/r2', cloudflare],
   ['roots/bootstrap-production', google],
@@ -91,7 +96,7 @@ function components() {
 // name and expected Apply principal in step with each recorded project
 // number in a private test copy. Never rewrite the checked-in inventory,
 // change live input precedence or pass arbitrary JSON strings into HCL.
-function prepareBootstrapMocks(home: string) {
+function prepareMocks(home: string) {
   const inventory: unknown = JSON.parse(readRegular('infra/environments.json'));
   if (
     !inventory ||
@@ -103,10 +108,15 @@ function prepareBootstrapMocks(home: string) {
   }
   const root = join(home, 'infra');
   cpSync('infra', root, { recursive: true });
+  const importProjects: Record<string, object> = {};
   for (const name of ['staging', 'production'] as const) {
     const project = inventory[name];
     if (!project || typeof project !== 'object')
       throw new Error('Expected a project inventory.');
+    importProjects[name] = {
+      ...project,
+      projectNumber: name === 'staging' ? '111111111111' : '222222222222',
+    };
     if (!('projectNumber' in project)) continue;
     const number = project.projectNumber;
     if (typeof number !== 'string' || !/^[1-9][0-9]*$/.test(number)) {
@@ -122,7 +132,18 @@ function prepareBootstrapMocks(home: string) {
     const suite = readRegular(path);
     writeFileSync(path, suite.replaceAll('123456789012', number));
   }
-  return root;
+  // Import IAM requires a recorded number and a matching project lookup.
+  // Only its isolated plan fixtures get synthetic numbers. Keep the original
+  // inventory for all other checks, including the bootstrap comparison.
+  const importRoot = join(home, 'imports');
+  cpSync(join(root, importIam), join(importRoot, importIam), {
+    recursive: true,
+  });
+  writeFileSync(
+    join(importRoot, 'environments.json'),
+    JSON.stringify(importProjects),
+  );
+  return { root, importRoot };
 }
 
 function check() {
@@ -249,9 +270,9 @@ function check() {
       }
     }
     tofu('infra', 'fmt', '-check', '-recursive');
-    const testRoot = prepareBootstrapMocks(home);
+    const { root, importRoot } = prepareMocks(home);
     for (const key of keys) {
-      const dir = join(testRoot, key);
+      const dir = join(key === importIam ? importRoot : root, key);
       env.TF_DATA_DIR = join(home, key);
       tofu(dir, 'init', '-backend=false', '-lockfile=readonly', '-input=false');
       tofu(dir, 'validate');
