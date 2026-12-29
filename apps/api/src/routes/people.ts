@@ -4,6 +4,7 @@ import {
   CommandForbidden,
   CommandNotFound,
   directoryListing,
+  type Permissions,
 } from '@tactus/commands';
 import {
   rosterEntriesAt,
@@ -22,6 +23,7 @@ import type { AppEnv } from '../context.ts';
 import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
 import { PageQuery, page, pageSchema } from '../pagination.ts';
+import { livePermissions } from '../permissions.ts';
 import { problemResponses } from '../problems.ts';
 
 const {
@@ -289,16 +291,18 @@ async function detail(
   orgId: string,
   id: string,
   at: Temporal.Instant,
-  admin: boolean,
-  canRead: boolean,
-  canReadRosters: boolean,
+  permissions: Permissions,
 ) {
+  // A group can depend on the very roster entries this profile returns.
+  // Resolve its scope at the wall clock in the same snapshot as those entries.
+  const target = { kind: 'person', orgPersonId: id } as const;
+  const admin = await permissions.can('admin:read');
   const where = and(
     eq(person.orgId, orgId),
     eq(person.id, id),
     admin ? undefined : await directoryListing(db, orgId, at),
   );
-  if (!canRead) {
+  if (!(await permissions.can('people:read', target))) {
     // A scoped denial must not distinguish an unlisted person from a missing
     // one. Check only visibility, without selecting any profile fields.
     const [listed] = await db
@@ -324,7 +328,7 @@ async function detail(
         .from(person)
         .where(where)
     : [];
-  const productions = canReadRosters
+  const productions = (await permissions.can('rosters:read', target))
     ? await db
         .select({
           productionId: production.id,
@@ -430,31 +434,29 @@ async function detail(
 
 export function registerPeople(app: OpenAPIHono<AppEnv>) {
   app.openapi(listPeople, async (c) => {
-    const { org, clock, permissions } = requireOrg(c);
-    const admin = await permissions.can('admin:read');
-    const result = await orgRead(c, 'people:read', (db) =>
-      directory(db, org.id, clock.now(), admin, c.req.valid('query')),
-    );
+    const ctx = requireOrg(c);
+    const result = await orgRead(c, 'people:read', async (db) => {
+      const admin = await livePermissions(db, ctx).can('admin:read');
+      return directory(
+        db,
+        ctx.org.id,
+        ctx.clock.now(),
+        admin,
+        c.req.valid('query'),
+      );
+    });
     return c.json(PeoplePage.parse(result), 200);
   });
   app.openapi(getPerson, async (c) => {
-    const { org, clock, permissions } = requireOrg(c);
+    const ctx = requireOrg(c);
     const { orgPersonId } = c.req.valid('param');
-    // A group-scoped grant covers the directory and the individual profiles
-    // of current members of that group (invariant 52).
-    const target = { kind: 'person', orgPersonId } as const;
-    const canRead = await permissions.can('people:read', target);
-    const admin = await permissions.can('admin:read');
-    const canReadRosters = await permissions.can('rosters:read', target);
     const result = await orgRead(c, 'people:read', (db) =>
       detail(
         db,
-        org.id,
+        ctx.org.id,
         orgPersonId,
-        clock.now(),
-        admin,
-        canRead,
-        canReadRosters,
+        ctx.clock.now(),
+        livePermissions(db, ctx),
       ),
     );
     return c.json(PersonDetail.parse(result), 200);

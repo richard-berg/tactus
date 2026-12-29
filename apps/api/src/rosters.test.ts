@@ -1,5 +1,7 @@
 import { Temporal, timeContext } from '@tactus/clock';
+import * as commands from '@tactus/commands';
 import {
+  createGroupCommand,
   evaluateAttendancePolicy,
   grantRoleCommand,
   runCommand,
@@ -427,6 +429,95 @@ dbTest(
         person === scope.inside ? adminProfile.productions : [],
       );
     }
+  },
+);
+
+dbTest(
+  'invariant 52: a profile and its roster-based scope share a snapshot across a concurrent roster change',
+  async ({ freshDb }) => {
+    const { a, app, former, pool, context, productionId, read } =
+      await setup(freshDb);
+    const orgPersonId = a.handles.member;
+    const off = a.rows.rosterStateDef.find((s) => s.category === 'off_roster');
+    if (!off || !former.personId) throw new Error('Missing roster fixtures');
+    const { groupId } = await runCommand(pool, context, createGroupCommand, {
+      name: 'Current cast',
+      kind: 'expression',
+      expression: {
+        version: 1,
+        root: {
+          kind: 'roster',
+          production: { kind: 'id', id: productionId },
+          state: { category: 'on_roster' },
+        },
+      },
+    });
+    // Membership keeps the profile readable after the leader loses roster scope.
+    await runCommand(pool, context, grantRoleCommand, {
+      orgPersonId: former.id,
+      role: 'member',
+    });
+    await runCommand(pool, context, grantRoleCommand, {
+      orgPersonId: former.id,
+      role: 'section_leader',
+      scopeGroupId: groupId,
+    });
+    const request = await orgRequest(app, {
+      orgId: ORG_A,
+      personId: former.personId,
+    });
+    const path = 'people/' + orgPersonId;
+    const profile = async () => {
+      const response = await request(path);
+      expect(response.status).toBe(200);
+      return PersonDetail.parse(await response.json());
+    };
+    const before = await profile();
+    expect(before.productions).toContainEqual(
+      expect.objectContaining({ productionId, category: 'on_roster' }),
+    );
+
+    // Commit on a second connection after the real permission check, before
+    // the profile reads the entries. The roster command doesn't edit the group.
+    const move = async (capability: string, target?: commands.Target) => {
+      if (
+        capability === 'rosters:read' &&
+        target?.kind === 'person' &&
+        target.orgPersonId === orgPersonId
+      )
+        await runCommand(pool, context, setRosterStateCommand, {
+          orgPersonId,
+          productionId,
+          rosterStateDefId: off.id,
+        });
+    };
+    const create = commands.createPermissions;
+    const hook = vi
+      .spyOn(commands, 'createPermissions')
+      .mockImplementation((db, options) => {
+        const permissions = create(db, options);
+        return {
+          ...permissions,
+          async can(capability, target) {
+            const allowed = await permissions.can(capability, target);
+            if (allowed) await move(capability, target);
+            return allowed;
+          },
+          async assert(capability, target) {
+            await permissions.assert(capability, target);
+            await move(capability, target);
+          },
+        };
+      });
+    try {
+      expect(await profile()).toEqual(before);
+    } finally {
+      hook.mockRestore();
+    }
+    expect(PersonDetail.parse(await read(path)).productions).toContainEqual(
+      expect.objectContaining({ productionId, category: 'off_roster' }),
+    );
+    expect((await profile()).productions).toEqual([]);
   },
 );
 
