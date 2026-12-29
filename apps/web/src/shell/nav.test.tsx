@@ -64,5 +64,6 @@ test('report navigation keeps event, combined pipeline and org administration gr
   expect(links(['admin:write', 'rosters:read', 'auditions:read'])).toEqual([
     'pipeline',
     'attendance-policy',
+    'import',
   ]);
 });

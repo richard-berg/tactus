@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import { Temporal, timeContext, FixedClock } from '@tactus/clock';
 import { schema, uuidv7, encodeInstant } from '@tactus/db';
 import { canary, expectNoCanaries } from '@tactus/observability/testing';
@@ -92,6 +93,68 @@ async function parents(pool: Pool, orgId: string) {
   return withReadTransaction(pool, context({ orgId }), (db) =>
     db.select({ id: syntheticParent.id }).from(syntheticParent),
   );
+}
+
+for (const kind of ['command', 'read']) {
+  for (const statement of ['begin', 'commit', 'rollback']) {
+    dbTest(
+      `abort discards a ${kind} connection waiting for ${statement}`,
+      async ({ freshDb }) => {
+        const { pool } = await seeded(freshDb, 1);
+        const controller = new AbortController();
+        const waiting = Promise.withResolvers<undefined>();
+        const resume = Promise.withResolvers<undefined>();
+        // Hold only the acknowledgement. In particular, Postgres may have
+        // committed the command by the time the worker loses its connection.
+        const delayed = {
+          async connect() {
+            const client = await pool.connect();
+            const query = client.query.bind(client);
+            return Object.create(client, {
+              query: {
+                value: (...args: unknown[]) => {
+                  const [text] = args;
+                  if (typeof text !== 'string' || !text.startsWith(statement))
+                    return Reflect.apply(query, client, args) as unknown;
+                  return query(text).then(async (result) => {
+                    waiting.resolve(undefined);
+                    await resume.promise;
+                    return result;
+                  });
+                },
+              },
+            }) as typeof client;
+          },
+        };
+        const failure = new Error('Synthetic failure');
+        const check =
+          statement === 'rollback' ? () => Promise.reject(failure) : allow;
+        const running =
+          kind === 'command'
+            ? runCommand(
+                delayed,
+                orgA,
+                { ...addParent, authorize: check },
+                { id: NEW_PARENT, label: 'delayed' },
+                { ...events, signal: controller.signal },
+              )
+            : withReadTransaction(delayed, orgA, check, controller.signal);
+        try {
+          await Promise.race([waiting.promise, running]);
+          controller.abort();
+          await expect(Promise.race([running, setImmediate()])).rejects.toBe(
+            statement === 'rollback' ? failure : controller.signal.reason,
+          );
+          expect(pool.totalCount).toBe(0);
+          const committed = kind === 'command' && statement === 'commit';
+          expect(await eventRows(pool, ORG_A)).toHaveLength(committed ? 1 : 0);
+        } finally {
+          resume.resolve(undefined);
+          await Promise.allSettled([running]);
+        }
+      },
+    );
+  }
 }
 
 describe('running a command', () => {
