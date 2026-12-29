@@ -79,17 +79,28 @@ locals {
     ses-access-key-id     = ["api", "worker"]
     ses-secret-access-key = ["api", "worker"]
   }
+
+  # Empty containers only. R2 access requires a separate IAM review.
+  secret_purposes = merge(
+    { for id in keys(local.readers) : id => id },
+    var.r2_secret_containers ? {
+      r2-api-access-key-id        = "r2"
+      r2-api-secret-access-key    = "r2"
+      r2-worker-access-key-id     = "r2"
+      r2-worker-secret-access-key = "r2"
+    } : {}
+  )
 }
 
 resource "google_secret_manager_secret" "app" {
   depends_on = [google_project_service.env["secretmanager.googleapis.com"]]
-  for_each   = local.readers
+  for_each   = local.secret_purposes
 
   project   = var.project_id
   secret_id = each.key
   labels = {
     tactus-env     = var.env
-    tactus-purpose = each.key
+    tactus-purpose = each.value
   }
 
   replication {

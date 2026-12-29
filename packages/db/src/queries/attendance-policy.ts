@@ -94,9 +94,9 @@ export function attendanceScoreEvents(opts: {
 
 /**
  * A parenthesized subquery of `(event_id, production_id, starts_at, ends_at, weight)`: the counted
- * events of a ladder's scope around the anchor event (decisions 2 and 10). Counted events are
- * non-cancelled events of productions in the anchor's ensemble whose type tracks attendance, so never
- * standalone ones.
+ * events of a ladder's scope around the anchor event (decisions 2 and 10). Counted events belong
+ * to productions in the anchor's ensemble and pass `countsForAttendance()`, including its
+ * production cancellation cutoff.
  * - `production`: the anchor's production's.
  * - `season`: those of every production in the anchor's production's season.
  * - `rolling_window`: those starting in `[at − windowDays days, at]`; a day is 24 hours.

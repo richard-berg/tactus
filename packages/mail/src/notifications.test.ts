@@ -8,7 +8,8 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_REQUEST_ID,
 } from '@tactus/test-db/fixtures';
-import { expect } from 'vitest';
+import { sql } from 'drizzle-orm';
+import { expect, vi } from 'vitest';
 import { setupNotifications } from './fixtures/notifications.ts';
 import { MailGateError, MailSendError } from './index.ts';
 import { createRecordingMailProvider } from './testing.ts';
@@ -257,7 +258,17 @@ dbTest(
     const { deliveryId } = job.payload.payload;
     for (let i = 1; i < 5; i++)
       await expect(attempt(job, i, throttled)).rejects.toThrow('job failed');
-    await attempt(job, 5, throttled);
+    await attempt(job, 5, {
+      async send(tx, ctx, mail) {
+        await mailer().send(
+          tx,
+          { ...ctx, replay: { asOf: SYNTHETIC_NOW } },
+          mail,
+        );
+        return throttled.send(tx, ctx, mail);
+      },
+    });
+    expect(await captured()).toEqual([]);
     expect(
       (await read()).deliveries.find((d) => d.id === deliveryId),
     ).toMatchObject({
@@ -272,6 +283,12 @@ dbTest(
         .filter((r) => JSON.stringify(r).includes(deliveryId)),
     ).toHaveLength(5);
     await asTenant(client, ORG_A, async () => {
+      const events = await client.query(
+        `select command from domain_event where org_id = $1
+           and type = 'notification_delivery.finished' and payload->>'deliveryId' = $2`,
+        [ORG_A, deliveryId],
+      );
+      expect(events.rows).toEqual([{ command: 'notification_delivery.fail' }]);
       const { rows } = await client.query(
         "select actor_kind,actor_purpose from audit_log where org_id=$1 and table_name='notification_delivery' and row_id=$2 and op='update'",
         [ORG_A, deliveryId],
@@ -282,6 +299,91 @@ dbTest(
     });
   },
 );
+
+for (const [errorKind, errorCode] of [
+  ['provider_rejected', 'rejected'],
+  ['gate_error', null],
+] as const)
+  dbTest(
+    `a duplicate waiting on ${errorKind} sees failure without sending or leaking the capture`,
+    async ({ freshDb }) => {
+      const {
+        enqueue,
+        attempt,
+        provider,
+        mailer,
+        allow,
+        client,
+        read,
+        captured,
+      } = await setupNotifications(freshDb);
+      await allow('member0@example.org');
+      const { job } = await enqueue();
+      const { deliveryId } = job.payload.payload;
+      const entered = Promise.withResolvers<undefined>();
+      const release = Promise.withResolvers<undefined>();
+      const send = vi.spyOn(provider, 'send');
+      if (errorCode) send.mockRejectedValueOnce(new MailSendError(errorCode));
+      let staged = false;
+      const first = attempt(job, 1, {
+        async send(tx, ctx, mail) {
+          // Stage a real capture in this transaction before failing the send.
+          const gate = mailer();
+          const replay = await gate.send(
+            tx,
+            { ...ctx, replay: { asOf: SYNTHETIC_NOW } },
+            mail,
+          );
+          staged = replay.capturedMailId !== null;
+          entered.resolve(undefined);
+          await release.promise;
+          if (errorKind === 'gate_error') {
+            // A database error translated by the gate leaves the transaction aborted.
+            await tx.execute(sql`select 1 / 0`).catch(() => {
+              throw new MailGateError();
+            });
+          }
+          return gate.send(tx, ctx, mail);
+        },
+      });
+      await Promise.race([entered.promise, first]);
+      const duplicate = attempt(job);
+      try {
+        await expect
+          .poll(
+            async () =>
+              (
+                await client.query(`
+                select 1 from pg_locks
+                where database = (select oid from pg_database where datname = current_database())
+                  and locktype = 'advisory' and not granted
+              `)
+              ).rowCount,
+            { timeout: 5000 },
+          )
+          .toBe(1);
+      } finally {
+        release.resolve(undefined);
+        await Promise.all([first, duplicate]);
+      }
+      expect(staged).toBe(true);
+      expect(send).toHaveBeenCalledTimes(errorCode ? 1 : 0);
+      expect(provider.sent).toEqual([]);
+      expect(await captured()).toEqual([]);
+      const { deliveries, events } = await read();
+      expect(deliveries).toMatchObject([
+        { id: deliveryId, status: 'failed', attempts: 1, errorKind, errorCode },
+      ]);
+      expect(
+        events.filter((e) => e.type === 'notification_delivery.finished'),
+      ).toEqual([
+        {
+          type: 'notification_delivery.finished',
+          payload: { deliveryId, status: 'failed' },
+        },
+      ]);
+    },
+  );
 
 dbTest(
   'provider rejection, unexpected exceptions and gate errors fail immediately with safe codes only',
