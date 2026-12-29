@@ -1,8 +1,8 @@
 import { schema, uuidv7 } from '@tactus/db';
 import {
-  ImportJson,
   RecordImportDecisionsInput,
   ResetImportDecisionsInput,
+  StorableImportJson,
 } from '@tactus/domain';
 import { and, eq, inArray, or } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
@@ -73,8 +73,9 @@ export const recordImportDecisionsCommand = defineCommand({
           ? registered(defaultValue)
           : registered;
       const parsed = schema?.safeParse(decisions[index]?.value);
-      const value = ImportJson.safeParse(parsed?.data);
-      if (!parsed?.success || !value.success)
+      const value = StorableImportJson.safeParse(parsed?.data);
+      // Drizzle binds a top-level null as SQL NULL in this NOT NULL column.
+      if (!parsed?.success || !value.success || value.data === null)
         throw new CommandRejected('invalid_value', {
           status: 422,
           problemDetails: { index },

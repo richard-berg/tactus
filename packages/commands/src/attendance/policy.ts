@@ -23,6 +23,7 @@ import {
   AttendancePolicyOverride,
   compareDecimals,
   isAtRisk,
+  isUnmarked,
   MAX_ESCALATION_STEPS,
   projectedCredit,
   stepFor,
@@ -277,7 +278,11 @@ function tally(
       projected = addDecimals(projected, points(credit));
       continue;
     }
-    const unmarked = !marked && line.phase === 'past' && fact.expected;
+    const unmarked = isUnmarked({
+      expected: fact.expected,
+      past: line.phase === 'past',
+      marked,
+    });
     if (!marked && !unmarked) continue;
     const cost = points(marked ? fact.mark_credit : '0');
     soFar = addDecimals(soFar, cost);

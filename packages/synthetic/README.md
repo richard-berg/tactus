@@ -30,9 +30,9 @@ await seedSyntheticOrgs(freshDb.appPool(), [
 | `seed`   | required                      | Any string.                                                            |
 | `shape`  | `'tiny'`                      | A preset's name, or an `OrgShape` (checked by `orgShapeSchema`).       |
 | `anchor` | `SYNTHETIC_ANCHOR`            | "Now" in the generated world (2027-01-20T00:00:00Z).                   |
-| `orgId`  | a seeded UUIDv7               | Passed to `org.create`, so it's the seeded org's ID.                   |
+| `orgId`  | a seeded UUIDv7               | Must be a UUIDv7. The plan and seeded org use its lowercase form.      |
 | `slug`   | `synthetic-<8 hex>`           | Must be a valid org slug. Emails use it.                               |
-| `name`   | `Synthetic Chorale <4 hex>`   |                                                                        |
+| `name`   | `Synthetic Chorale <4 hex>`   | Trimmed and validated as in `org.create`.                              |
 | `status` | `'evaluation'`                | `'live'` is for tests only: seeding it goes live with no gates (#58). |
 
 ## Fictional organizations
@@ -81,7 +81,7 @@ The two baseline shapes below supply defaults for tests and larger runs.
 | `pastSeasons` | Complete seasons before the current one (at least 1). The next is always planned | 3 | 1 |
 | `sections` | Parents, each with leaf sections `{ name, abbreviation, share }`; shares sum to 1 | S/A/T/B × 2 | same |
 | `activeMembers` | Singers per season, exactly | 60 | 12 |
-| `returnRate`, `sectionChangeRate` | Singers kept from the season before (at least one always leaves); returners who move section | .75, .05 | .75, 0 |
+| `returnRate`, `sectionChangeRate` | Singers kept from the season before (rounded to a whole person) and returners who move section | .75, .05 | .75, 0 |
 | `nonSingers`, `linkedRate` | Staff and board; the share of OrgPersons with an account | 6, .85 | 2, .75 |
 | `concertCycles`, `gigs` | Per season | 4, 2 | 1, 1 |
 | `rehearsalsPerCycle`, `concertsPerCycle` | `[min, max]`; at least 3 rehearsals, at most 3 concerts | [6, 10], [1, 2] | [3, 3], [1, 1] |
@@ -102,6 +102,8 @@ The two baseline shapes below supply defaults for tests and larger runs.
 
 The shares of each mix, and of the tiers, sum to 1.
 
+If every singer returns, the alum's section assignment and member role end at the start of the first generated season. This keeps the alum handle available without changing any season's singer count.
+
 ## Stages
 
 `org`, `structure`, `people`, `history`, `schedule`, and `access` make the skeleton. The rest add participation, and change none of the skeleton's rows:
@@ -119,6 +121,12 @@ The shares of each mix, and of the tiers, sum to 1.
 The next season has no singers, so its productions have no rosters.
 
 `concertCycles × (most rehearsals + 1)` must be at most 52.
+
+The schedule keeps the season dates fixed. A production belongs to the season containing all its performances. If performances span seasons, the production has no season. Rehearsals, retreats and other events in that production inherit its season, if any, regardless of their own dates.
+
+The current database schema requires a season for each production, so the generator only creates productions whose performances fit in one season. It treats concerts (including chapel services) and gigs as performances.
+
+Concerts normally follow the last rehearsal. The generator skips nonexistent local dates and reduces the drawn concert count to the available evenings, down to the configured minimum. To fit that minimum, it can use earlier evenings and keep a post-concert rehearsal, including one after the season ends. The current production retains a past and a future rehearsal at every anchor. The chapel profile uses in-season Sundays following Thursday rehearsals and keeps the next rehearsal first among upcoming tracked events.
 
 ## Handles
 
@@ -150,6 +158,8 @@ Every plan and seeded org has these IDs; the `handles` validation rule checks ea
 
 | Rule | Reports |
 | --- | --- |
+| `eventSeason` | A concert or gig starts before its production's season or ends after it in the org's time zone |
+| `productionCollision` | Events from different productions start at the same instant |
 | `oneRsvpOneMark` | A second RSVP or mark for a person and event (invariant 4) |
 | `attendanceEligible` | A mark at an untracked or cancelled event, or a non-leave mark at one not yet ended (invariants 5 and 19) |
 | `leaveCovered` | A non-leave mark where an approved leave covers an on-roster person (invariant 6) |
