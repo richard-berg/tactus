@@ -207,13 +207,13 @@ export type EnsureImportProfileInput = z.infer<typeof EnsureImportProfileInput>;
 export const CreateImportSourceInput = z.strictObject({
   connector: z.enum(CONNECTOR_KINDS),
   label,
-  config: ImportJson,
+  config: StorableImportJson,
 });
 export type CreateImportSourceInput = z.infer<typeof CreateImportSourceInput>;
 export const UpdateImportSourceInput = z.strictObject({
   sourceId,
   label: label.optional(),
-  config: ImportJson.optional(),
+  config: StorableImportJson.optional(),
 });
 export type UpdateImportSourceInput = z.infer<typeof UpdateImportSourceInput>;
 export const ImportSourceInput = z.strictObject({ sourceId });

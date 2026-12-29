@@ -680,6 +680,33 @@ dbTest(
 );
 
 dbTest(
+  'a connector cannot add invalid PostgreSQL text to a source configuration',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const { sourceId } = await f.createSource();
+    const marker = canary('config');
+    const config = f.connector.configSchema.transform(() => ({
+      pageSize: 2,
+      override: { [marker + '\0']: true },
+    }));
+    const imports = {
+      ...f.ctx.imports,
+      configurations: new Map([['choirgenius', config] as const]),
+    };
+    const error = await f
+      .execute(
+        commands.updateImportSourceCommand,
+        { sourceId, config: { pageSize: 2 } },
+        { imports },
+      )
+      .catch((error: unknown) => error);
+    expect(error).toMatchObject({ code: 'invalid_config', status: 422 });
+    expectNoCanaries([error, f.logs.text()], [marker]);
+    expect((await f.row('import_source'))?.config).toEqual(create.config);
+  },
+);
+
+dbTest(
   'profile, config, credentials, check, replacement and delete enforce source contracts',
   async ({ freshDb }) => {
     const f = await fixture(freshDb);

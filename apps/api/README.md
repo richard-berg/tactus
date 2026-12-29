@@ -122,6 +122,8 @@ For local storage configure `TACTUS_SECRET_STORE=file`, `TACTUS_SECRETS_DIR` and
 
 Set `TACTUS_MONDAY_IMPORT_ORGS` to the same comma-separated org UUIDs in the API and worker. Monday is disabled by default. A [Monday configuration](../../packages/import-monday/README.md) needs only a `workspaceId` string of 1–20 digits. Board patterns and column titles have defaults. Removing an org from the list blocks new credentials and runs with Monday sources. Admins can still list and delete those sources.
 
+Source labels and configuration text must use well-formed Unicode and exclude NUL. Invalid text returns 422 with a pointer under `/body/label` or `/body/config`. The command checks configuration text again after applying connector defaults and transformations.
+
 Use `limit` and the previous page's `nextCursor` UUID as `cursor`. A null cursor ends the list. A proposal, default or answer is tagged with its kind, for example `{ "kind": "identity.unmatched", "value": "skip" }` for a decision value. Send that value alongside `reviewItemId` in the `decisions` array. A changed fingerprint sets `changedSinceDecision` without applying the old answer. An invalid answer rejects the whole batch with `command-rejected`, code `invalid_value` and a zero-based `details.index`.
 
 The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, contact addresses, structure, taxonomy, schedule, auditions, rosters, RSVPs and attendance. In `identity.partition`, each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. Each external key in a partition or `attendance.unresolved_row` assignment must reference a source in the run’s org.
