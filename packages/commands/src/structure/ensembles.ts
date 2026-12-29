@@ -6,7 +6,7 @@ import {
   UpdateEnsembleInput,
   type EnsembleField,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
@@ -16,12 +16,28 @@ import { rejectTakenName } from './shared.ts';
 
 const { ensemble } = schema;
 
+// Lock the org's choice, which can move between rows. Readers may discover
+// a stale occurrence and do nothing, so they cannot lock rows (invariant 41).
+export async function lockDefaultEnsemble(
+  tx: CommandTx,
+  orgId: string,
+  mode: 'shared' | 'exclusive',
+) {
+  const key = 'tactus.ensemble.default:' + orgId.toLowerCase();
+  await tx.execute(
+    mode === 'shared'
+      ? sql`select pg_advisory_xact_lock_shared(hashtextextended(${key}::text, 0))`
+      : sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
+  );
+}
+
 /** Clears the org's default, if it's not `except`, and returns the cleared ensemble's ID. */
 async function clearDefault(
   tx: CommandTx,
   orgId: string,
   except?: string,
 ): Promise<string | null> {
+  await lockDefaultEnsemble(tx, orgId, 'exclusive');
   const [current] = await tx
     .select({ id: ensemble.id })
     .from(ensemble)
