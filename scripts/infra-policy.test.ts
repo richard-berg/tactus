@@ -25,6 +25,22 @@ const publicInvoker = `resource "google_cloud_run_v2_service_iam_member" "invoke
 const bootstrap = new Set(['bootstrap-staging', 'bootstrap-production']);
 const r2Module = 'infra/modules/r2/main.tf';
 
+// This resource is authoritative for the service's audit settings. Pin the
+// entire file so no second resource, dynamic block or exemption can ride along.
+const auditPath = 'infra/modules/alerts/audit.tf';
+const secretAudit = `resource "google_project_iam_audit_config" "secret_manager" {
+  project = local.project.projectId
+  service = "secretmanager.googleapis.com"
+
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+
+  audit_log_config {
+    log_type = "ADMIN_READ"
+  }
+}`;
+
 // Avoid joining tokens across comments. Keep strings intact (including URLs).
 function source(hcl: string, blocks?: string[]) {
   // A heredoc can contain comment delimiters and backend-shaped text. Until
@@ -262,11 +278,30 @@ function unsafeDumpGrant(block: string) {
   );
 }
 
+// Even with disabled notifications a module call could change audit settings.
+// Require a literal source to rule out indirect calls through another module.
+function unsafeModuleSource(block: string) {
+  if (!/^\s*module\b/.test(block)) return false;
+  const sources = [
+    ...block.matchAll(/(?:^|\{)\s*source\s*=\s*(?:"([\w./-]+)"[ \t]*$)?/gm),
+  ];
+  const target = sources[0]?.[1];
+  return (
+    sources.length !== 1 || !target || /(?:^|\/)alerts(?:\/|$)/i.test(target)
+  );
+}
+
 function violations(path: string, hcl: string) {
   const blocks: string[] = [];
   const text = decodeEscapes(source(hcl, blocks));
   const findings: string[] = [];
   for (const [rule, pattern] of forbidden) {
+    if (
+      rule === 'authoritative IAM' &&
+      path === auditPath &&
+      hcl.trim() === secretAudit
+    )
+      continue;
     if (pattern.test(text)) findings.push(rule);
   }
   if (
@@ -288,6 +323,8 @@ function violations(path: string, hcl: string) {
   if (unsafeProjectRole(path, text))
     findings.push('project Secret Manager access or unreviewed project role');
   if (blocks.some(unsafeDumpGrant)) findings.push('dump bucket administration');
+  if (blocks.some(unsafeModuleSource))
+    findings.push('alerts or unresolved module source');
   if (!reviewedR2(path, text)) findings.push('unreviewed R2 resource');
   return findings;
 }
@@ -405,6 +442,7 @@ test('each forbidden declaration trips its own control', () => {
       ...forbidden.map(([rule]) => rule),
       'public principal',
       'AWS user path',
+      'alerts or unresolved module source',
       'unreviewed R2 resource',
     ]),
   );
@@ -412,6 +450,102 @@ test('each forbidden declaration trips its own control', () => {
 
 test('comments, URLs and narrowly scoped access are permitted', () => {
   expect(violations('infra/example.tf', fixture('allowed'))).toEqual([]);
+});
+
+test('only the exact Secret Manager audit declaration in the alerts proposal is permitted', () => {
+  const proposal = readSource(auditPath);
+  const rule = ['authoritative IAM'];
+  expect(proposal.trim()).toBe(secretAudit);
+  expect(violations(auditPath, proposal)).toEqual([]);
+  for (const path of [
+    'infra/modules/alerts/override.tf',
+    'infra/modules/gcp-env/main.tf',
+    'infra/roots/staging/main.tf',
+    'infra/roots/production/main.tf',
+  ]) {
+    expect(violations(path, proposal), path).toEqual(rule);
+  }
+  for (const shadow of [
+    proposal,
+    proposal.replace('"secret_manager"', '"other"'),
+    'resource"google_project_iam_audit_config""extra"{}',
+    'resource "google_project_iam_\\u0061udit_config" "extra" {}',
+    'resource "google_organization_iam_audit_config" "org" {}',
+    'resource "google_folder_iam_audit_config" "folder" {}',
+    'resource "google_project_iam_binding" "extra" {}',
+    'resource "google_project_iam_policy" "extra" {}',
+  ]) {
+    expect(violations(auditPath, proposal + shadow), shadow).toEqual(rule);
+    expect(violations('infra/modules/alerts/main.tf', shadow), shadow).toEqual(
+      rule,
+    );
+  }
+});
+
+test('audit settings reject other targets, log levels, exemptions and computed configuration', () => {
+  const service = '"secretmanager.googleapis.com"';
+  for (const candidate of [
+    secretAudit.replace('"secret_manager"', '"other"'),
+    secretAudit.replace('local.project.projectId', '"another-project"'),
+    secretAudit.replace('local.project.projectId', 'var.project_id'),
+    secretAudit.replace(service, '"allServices"'),
+    secretAudit.replace(service, '"storage.googleapis.com"'),
+    secretAudit.replace(service, 'var.service'),
+    secretAudit.replace(
+      /audit_log_config \{[\s\S]*$/,
+      'dynamic "audit_log_config" {\n    for_each = var.logs\n    content { log_type = audit_log_config.value }\n  }\n}',
+    ),
+    secretAudit.replace(
+      '  project',
+      '  count = var.enabled ? 1 : 0\n  project',
+    ),
+    secretAudit.replace('  project', '  for_each = var.projects\n  project'),
+    secretAudit.replace(
+      /\n}$/,
+      '\n  audit_log_config { log_type = "DATA_WRITE" }\n}',
+    ),
+    ...['DATA_READ', 'ADMIN_READ'].flatMap((level) => {
+      const field = 'log_type = "' + level + '"';
+      return [
+        secretAudit.replace(field, 'log_type = "DATA_WRITE"'),
+        secretAudit.replace(field, 'log_type = local.log_type'),
+        secretAudit.replace(
+          field,
+          field + '\n    exempted_members = ["user:reader@example.invalid"]',
+        ),
+        secretAudit.replace(
+          field,
+          field + '\n    exempted_members = var.exemptions',
+        ),
+        secretAudit.replace('  audit_log_config {\n    ' + field + '\n  }', ''),
+      ];
+    }),
+  ]) {
+    expect(violations(auditPath, candidate), candidate).toEqual([
+      'authoritative IAM',
+    ]);
+  }
+});
+
+test('no root or intermediate module can call the alerts proposal', () => {
+  for (const target of [
+    '"../../modules/alerts"',
+    '"../alerts/."',
+    '"../\\u0061lerts"',
+    '"../${var.component}"',
+    'local.target',
+    '"local" == var.mode ? "../alerts" : "../gcp-env"',
+  ]) {
+    const call = 'module"other"{source=' + target + '}';
+    for (const path of [
+      'infra/roots/production/main.tf',
+      'infra/modules/gcp-env/main.tf',
+    ]) {
+      expect(violations(path, call), call).toEqual([
+        'alerts or unresolved module source',
+      ]);
+    }
+  }
 });
 
 test.each(['objectAdmin', 'admin', 'legacyBucketOwner'])(

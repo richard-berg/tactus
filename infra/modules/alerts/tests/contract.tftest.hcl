@@ -14,6 +14,16 @@ run "staging_matches_the_reviewed_filters_and_channel" {
   }
 
   assert {
+    condition = (
+      google_project_iam_audit_config.secret_manager.project == "tactus-staging-518404" &&
+      google_project_iam_audit_config.secret_manager.service == "secretmanager.googleapis.com" &&
+      sort([for log in google_project_iam_audit_config.secret_manager.audit_log_config : log.log_type]) == tolist(["ADMIN_READ", "DATA_READ"]) &&
+      alltrue([for log in google_project_iam_audit_config.secret_manager.audit_log_config : log.exempted_members == null || length(log.exempted_members) == 0])
+    )
+    error_message = "Audit exactly Secret Manager data and admin reads in staging, with no exempt principals."
+  }
+
+  assert {
     condition = {
       for name, policy in google_monitoring_alert_policy.security :
       name => one(one(policy.conditions).condition_matched_log).filter
@@ -77,6 +87,16 @@ run "production_matches_the_reviewed_filters_and_channel" {
   override_data {
     target = data.google_project.env
     values = { number = "222222222222" }
+  }
+
+  assert {
+    condition = (
+      google_project_iam_audit_config.secret_manager.project == "tactus-518404" &&
+      google_project_iam_audit_config.secret_manager.service == "secretmanager.googleapis.com" &&
+      sort([for log in google_project_iam_audit_config.secret_manager.audit_log_config : log.log_type]) == tolist(["ADMIN_READ", "DATA_READ"]) &&
+      alltrue([for log in google_project_iam_audit_config.secret_manager.audit_log_config : log.exempted_members == null || length(log.exempted_members) == 0])
+    )
+    error_message = "Audit exactly Secret Manager data and admin reads in production, with no exempt principals."
   }
 
   assert {
