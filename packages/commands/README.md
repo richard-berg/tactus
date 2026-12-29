@@ -477,4 +477,6 @@ For a [wipe and re-import](../import/README.md#wipe-and-re-import), `import.star
 
 An import review kind may register a Zod `valueSet` for rules involving several items. Recording or resetting decisions checks the whole affected set under the run lock, including default values and earlier accepted decisions. Conflicting season edits return `invalid_value` with the request index and roll back together.
 
+`import.record_mapping` refreshes the personal identity picker in the same transaction as review items, leaving unchanged projections alone. `import.record_decisions` checks manual identity links against the locked run’s current cluster keys and revisions. A batch can link several unmatched records to one cluster. Duplicate answers, cycles, chains and links to a skipped target fail atomically. Events and jobs carry only the original IDs and counts.
+
 For an existing external fact binding, the [people mapping](../import/README.md#people-structure-and-taxonomy) passes its `existingId` to `recordSectionHistory`, `recordGroupMembershipHistory` or `recordPositionHolderHistory`. Only `import.commit` may correct that row. The operation checks the tenant, person and target, skips an identical range and replaces a changed range by deleting and calling `openFact` with the same ID. New records still generate their own IDs.

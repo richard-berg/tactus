@@ -853,6 +853,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/imports/runs/{runId}/review-clusters': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Page through available identity clusters for this import */
+    get: operations['listImportReviewClusters'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/imports/runs/{runId}/review-items': {
     parameters: {
       query?: never;
@@ -1055,8 +1072,19 @@ export interface components {
        * @enum {string}
        */
       kind: 'identity.unmatched';
-      /** @enum {string} */
-      value: 'create' | 'skip';
+      value:
+        | ('create' | 'skip')
+        | {
+            clusterKey: {
+              /** Format: uuid */
+              sourceId: string;
+              type: string;
+              id: string;
+            };
+            clusterRevision: string;
+            /** @enum {string} */
+            action: 'link';
+          };
     };
     'ImportDecisionValue.structure.season_start': {
       /**
@@ -2565,6 +2593,20 @@ export interface components {
         };
       };
     };
+    ImportReviewCluster: {
+      displayName: string;
+      emails: string[];
+      context: string;
+      clusterKey: {
+        /** Format: uuid */
+        sourceId: string;
+        type: string;
+        id: string;
+      };
+      clusterRevision: string;
+      /** Format: uuid */
+      id: string;
+    };
     ReviewItem: {
       /** Format: uuid */
       id: string;
@@ -2732,6 +2774,12 @@ export interface components {
           emails: string[];
           context: string;
         }[];
+        memberKeys?: {
+          /** Format: uuid */
+          sourceId: string;
+          type: string;
+          id: string;
+        }[];
         linked?: number[][];
       };
     };
@@ -2745,6 +2793,13 @@ export interface components {
         displayName: string;
         emails: string[];
         context: string;
+        clusterKey?: {
+          /** Format: uuid */
+          sourceId: string;
+          type: string;
+          id: string;
+        };
+        conflict?: boolean;
       };
     };
     'ImportReviewProposal.structure.season_start': {
@@ -2929,6 +2984,16 @@ export interface components {
         startsOn: string;
         /** Format: date */
         endsOn: string;
+        season?: string;
+        /** @enum {string} */
+        source?: 'monday' | 'choirgenius';
+        events?: {
+          /** Format: date */
+          date: string;
+          title: string;
+          type: string;
+          weight: string;
+        }[];
       };
     };
     'ImportReviewProposal.schedule.weight_rules': {
@@ -6258,6 +6323,57 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ImportRun'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listImportReviewClusters: {
+    parameters: {
+      query?: {
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Identity targets for local search by an administrator. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['ImportReviewCluster'][];
+            /** Format: uuid */
+            nextCursor: string | null;
+          };
         };
       };
       /** @description Client error */

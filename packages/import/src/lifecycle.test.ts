@@ -1370,6 +1370,7 @@ dbTest(
       'import_source',
       'import_run',
       'import_review_item',
+      'import_review_cluster',
       'import_decision',
       'audit_log',
       'domain_event',

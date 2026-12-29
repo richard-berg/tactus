@@ -38,6 +38,7 @@ const {
   importSource,
   importRun,
   importDecision,
+  importReviewCluster,
   importReviewItem,
   externalRef,
 } = schema;
@@ -46,6 +47,7 @@ const IMPORT_TABLES = [
   externalRef,
   importDecision,
   importProfile,
+  importReviewCluster,
   importReviewItem,
   importRun,
   importSource,
@@ -119,6 +121,19 @@ function fixture(orgId: string) {
     sortKey: '0001',
   } as const;
 
+  const cluster = {
+    orgId,
+    id: nextId(),
+    runId: run.id,
+    clusterRevision: FINGERPRINT,
+    preview: {
+      clusterKey: { sourceId: source.id, type: 'cg.account', id: '1' },
+      displayName: 'Synthetic Example',
+      context: 'Synthetic',
+      emails: ['synthetic@example.test'],
+    },
+  };
+
   const ref = {
     orgId,
     id: nextId(),
@@ -129,7 +144,17 @@ function fixture(orgId: string) {
     entityId: nextId(),
   };
 
-  return { profile, source, run, decision, review, ref, nextId, clock };
+  return {
+    profile,
+    source,
+    run,
+    decision,
+    review,
+    cluster,
+    ref,
+    nextId,
+    clock,
+  };
 }
 
 type ImportFixture = ReturnType<typeof fixture>;
@@ -150,6 +175,7 @@ async function insertRows(db: Db, rows: ImportFixture) {
   await db.insert(importRun).values(rows.run);
   await db.insert(importDecision).values(rows.decision);
   await db.insert(importReviewItem).values(rows.review);
+  await db.insert(importReviewCluster).values(rows.cluster);
   await db.insert(externalRef).values(rows.ref);
 }
 
@@ -280,7 +306,7 @@ describe('the import tables', () => {
     },
   );
 
-  test('none of the six import tables contains a sensitive column', () => {
+  test('none of the import tables contains a sensitive column', () => {
     expect(
       sensitiveColumns(schema).filter((column) =>
         TABLE_NAMES.some((name) => name === column.table),
@@ -490,6 +516,17 @@ describe('the import tables', () => {
               .where(eq(importReviewItem.orgId, ORG_A)),
           'import_review_item.fingerprint',
         );
+        await expectViolation(
+          app,
+          ORG_A,
+          CHECK_VIOLATION,
+          (db) =>
+            db
+              .update(importReviewCluster)
+              .set({ clusterRevision: fingerprint })
+              .where(eq(importReviewCluster.orgId, ORG_A)),
+          'import_review_cluster.cluster_revision',
+        );
       }
 
       await tenant(app, ORG_A, async (db) => {
@@ -586,6 +623,33 @@ describe('the import tables', () => {
 });
 
 describe('import uniqueness', () => {
+  dbTest(
+    'a target revision identifies just one picker row within a run and can recur in later runs',
+    async ({ freshDb }) => {
+      const { app, a } = await seeded(freshDb);
+      await expectViolation(
+        app,
+        ORG_A,
+        UNIQUE_VIOLATION,
+        (db) =>
+          db
+            .insert(importReviewCluster)
+            .values({ ...a.cluster, id: a.nextId() }),
+        'one revision per run',
+        'import_review_cluster_revision_idx',
+      );
+      const runId = a.nextId();
+      await tenant(app, ORG_A, async (db) => {
+        await db
+          .insert(importRun)
+          .values({ ...a.run, id: runId, status: 'cancelled' });
+        await db
+          .insert(importReviewCluster)
+          .values({ ...a.cluster, id: a.nextId(), runId });
+      });
+    },
+  );
+
   dbTest(
     'a second profile for the same org fails with 23505 even with a different preset',
     async ({ freshDb }) => {
@@ -842,7 +906,7 @@ describe('import uniqueness', () => {
 
 describe('import tenant isolation', () => {
   dbTest(
-    "invariant 38: org B cannot read org A's rows in any of the six tables",
+    "invariant 38: org B cannot read org A's rows in any import table",
     async ({ freshDb }) => {
       const { app } = await seeded(freshDb);
 
@@ -935,6 +999,14 @@ describe('import tenant isolation', () => {
             }),
         ],
         [
+          'import_review_cluster.run_id',
+          (db) =>
+            db.insert(importReviewCluster).values({
+              ...b.cluster,
+              runId: a.run.id,
+            }),
+        ],
+        [
           'external_ref.source_id',
           (db) =>
             db.insert(externalRef).values({
@@ -988,6 +1060,10 @@ describe('import tenant isolation', () => {
         [
           'import_review_item',
           (db) => db.insert(importReviewItem).values(b.review),
+        ],
+        [
+          'import_review_cluster',
+          (db) => db.insert(importReviewCluster).values(b.cluster),
         ],
         ['external_ref', (db) => db.insert(externalRef).values(b.ref)],
       ];

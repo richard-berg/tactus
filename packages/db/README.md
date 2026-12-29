@@ -722,6 +722,8 @@ The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign k
 
 The directory fields `import_run.wipe` (default false) and `wiped_at` (nullable instant) distinguish a requested [wipe and re-import](../import/README.md#wipe-and-re-import) from a completed purge. The commit job writes the timestamp in the purge transaction so retries can safely resume.
 
+`import_review_cluster` holds one personal identity projection per available target in a run. Its tenant foreign key references `import_run`. A revision identifies the current target within that run. Mapping refreshes the picker with the review items, and evaluation wipes purge both tables.
+
 `import_decision` keeps saved choices by profile, kind and subject. The command layer replaces `import_review_item` rows and run counts together. A unique `external_ref` maps a source, external type and external ID to an entity within the org. The writer checks that polymorphic target. The nullable tenant foreign key `external_ref.created_in_run_id` records the first run to bind the key. Older references have no run ID. A new alias has `created_as_alias` set to true. A partial unique index allows at most one `person_primary` key for each OrgPerson within the org. Commit updates that preference when the reviewed key changes, leaving its original alias status intact. Earlier rows keep both defaults false until a commit selects a primary. Run history survives wipes, including the runs that created retained admin bindings. Subject keys, proposals and external IDs are personal data. Store only an opaque credential reference and keep source snapshots outside Postgres. See the [import engine](../import/README.md) for replay and batch semantics.
 
 ## Notifications

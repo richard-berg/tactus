@@ -1,17 +1,19 @@
-import { ExternalKey, IsoDate } from '@tactus/domain';
+import {
+  ExternalKey,
+  ImportIdentityPreview,
+  ImportUnmatched,
+  IsoDate,
+} from '@tactus/domain';
 import { z } from 'zod';
 import { subjectKey } from '../framework/canonical.ts';
 import { ImportError } from '../framework/import-error.ts';
 
-export const PersonCandidate = z.strictObject({
+export const PersonCandidate = ImportIdentityPreview.extend({
   key: ExternalKey,
   exclusiveGroup: z.string().optional(),
   continuityGroup: z.string().optional(),
-  displayName: z.string().min(1),
   givenName: z.string().optional(),
   familyName: z.string().optional(),
-  emails: z.array(z.string()),
-  context: z.string().max(200),
   precedence: z.number().int(),
   /** Contact precedence can differ from the preferred source for names. */
   emailPrecedence: z.int().optional(),
@@ -75,11 +77,7 @@ export function normalizeName(
 
 // Keep connector records, names used only for sorting, and other fields
 // out of the preview. Context is the provider's short source label.
-const side = PersonCandidate.pick({
-  displayName: true,
-  emails: true,
-  context: true,
-});
+const side = ImportIdentityPreview;
 const pair = z.strictObject({ left: side, right: side });
 const choice = z.enum(['same', 'different']);
 
@@ -104,6 +102,13 @@ export const link = {
     ]),
   }),
   value: choice,
+  valueFor(_fallback: unknown, proposal: unknown) {
+    return z
+      .object({ reason: z.literal('existing_entities') })
+      .safeParse(proposal).success
+      ? z.literal('different')
+      : choice;
+  },
 };
 const partitionValue = z.array(z.array(ExternalKey).min(1)).min(1);
 
@@ -135,6 +140,8 @@ export const partition = {
   kind: 'identity.partition',
   proposal: z.strictObject({
     members: z.array(side),
+    // Defaults group keys by proposed person and may change the order.
+    memberKeys: z.array(ExternalKey).optional(),
     /** Zero-based member positions, without exposing internal entity IDs. */
     linked: z.array(z.array(z.int().nonnegative()).min(2)).optional(),
   }),
@@ -156,8 +163,12 @@ export const partition = {
   },
 };
 export const unmatched = {
-  kind: 'identity.unmatched',
-  proposal: side,
-  value: z.enum(['create', 'skip']),
+  ...ImportUnmatched,
+  sourceIds(value: z.output<typeof ImportUnmatched.value>) {
+    return typeof value === 'string' ? [] : [value.clusterKey.sourceId];
+  },
+  reopenOnChange(value: unknown) {
+    return value !== 'create' && value !== 'skip';
+  },
 };
 export const kinds = [emailMatch, sharedEmail, link, partition, unmatched];

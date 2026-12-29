@@ -87,6 +87,118 @@ async function item(f: Fixture, kind: string, suffix = '') {
 }
 
 dbTest(
+  'manual identity links preserve the elected key through reset, retry, commit and a clean re-import',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1');
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const cluster = schema.importReviewCluster;
+    const directory = () =>
+      asTenant(client, ORG_A, () =>
+        db.select().from(cluster).where(eq(cluster.orgId, ORG_A)),
+      );
+    const snapshot = async () => {
+      await accounts(f, [
+        {
+          ...account,
+          displayName: 'Synthetic Alias',
+          emails: ['alias@example.test'],
+        },
+      ]);
+      await monday(f, [roster]);
+    };
+    await snapshot();
+    const initial = await f.map();
+    const key = {
+      sourceId: f.mondayId,
+      type: 'monday.item',
+      id: roster.itemId,
+    };
+    const alias = {
+      sourceId: f.cgId,
+      type: 'cg.account',
+      id: account.accountId,
+    };
+    const targets = await directory();
+    expect(targets).toHaveLength(2);
+    const target = required(
+      targets.find((c) => c.preview.clusterKey.id === roster.itemId),
+    );
+    const reviewItemId = (await item(f, 'identity.unmatched', '/20')).id;
+    const choice = {
+      reviewItemId,
+      value: {
+        action: 'link',
+        clusterKey: key,
+        clusterRevision: target.clusterRevision,
+      },
+    };
+    await f.review();
+    await f.save([choice]);
+    const person = { key, aliases: [alias] };
+    const linked = await f.map();
+    expect(
+      linked.writes.filter((w) => w.op === 'org_person.upsert'),
+    ).toMatchObject([person]);
+    expect(await directory()).toEqual([target]);
+    await f.review();
+    await f.reset([reviewItemId]);
+    expect((await f.map()).writes).toEqual(initial.writes);
+    expect(await directory()).toHaveLength(2);
+    await f.review();
+    await f.save([choice]);
+    const approved = await f.map();
+    expect(approved.writes).toEqual(linked.writes);
+    await f.review();
+    await f.beginCommit();
+    const counts = await f.commit(approved);
+    expect(counts.entities.org_person?.created).toBe(1);
+    const retry = await f.map('job.import.commit');
+    expect(retry.reviewRevision).toBe(approved.reviewRevision);
+    expect(retry.writes).toEqual(approved.writes);
+    expect((await f.commit(retry)).entities.org_person?.unchanged).toBe(1);
+    const ref = schema.externalRef;
+    const refs = await asTenant(client, ORG_A, () =>
+      db
+        .select()
+        .from(ref)
+        .where(and(eq(ref.orgId, ORG_A), eq(ref.entityType, 'org_person')))
+        .orderBy(ref.externalType),
+    );
+    expect(refs).toMatchObject([
+      {
+        sourceId: f.cgId,
+        externalId: alias.id,
+        createdAsAlias: true,
+        personPrimary: false,
+        createdInRunId: approved.runId,
+      },
+      {
+        sourceId: f.mondayId,
+        externalId: key.id,
+        createdAsAlias: false,
+        personPrimary: true,
+        createdInRunId: approved.runId,
+      },
+    ]);
+    expect(refs[0]?.entityId).toBe(refs[1]?.entityId);
+    await f.nextRun(counts);
+    await snapshot();
+    const retained = await f.map();
+    expect(
+      retained.writes.filter((w) => w.op === 'org_person.upsert'),
+    ).toMatchObject([person]);
+    expect(retained.counts.reviews['identity.unmatched']).toBeUndefined();
+    await f.wipe();
+    expect(await directory()).toEqual([]);
+    const replay = await f.map();
+    expect(replay.writes).toEqual(approved.writes);
+    expect(replay.counts.reviews['identity.unmatched']?.decided).toBe(1);
+    expect(await directory()).toHaveLength(1);
+  },
+);
+
+dbTest(
   'a partial commit preserves the retained Monday anchor, section choice, fact keys and same-board email split on retry',
   async ({ freshDb }) => {
     const f = await peopleFixture(freshDb, '1');

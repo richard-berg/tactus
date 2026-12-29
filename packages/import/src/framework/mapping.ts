@@ -8,12 +8,13 @@ import {
 import { getOrg, schema, uuidv7, type DbExecutor } from '@tactus/db';
 import {
   ExternalKey,
+  externalKeyId,
   ImportRunUploads,
+  type ImportClusterPreview,
   type ProfilePreset,
 } from '@tactus/domain';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { z } from 'zod';
-import { canonicalJson } from './canonical.ts';
 import type { RecordSchemas } from './connector.ts';
 import {
   createDecisionCollector,
@@ -50,10 +51,6 @@ interface MappingState extends Pick<StageInput, 'org' | 'importedAt'> {
   sources: readonly ImportSourceRow[];
   decisions: readonly StoredDecision[];
   refs: ExternalRefLookup;
-}
-
-function refKey(key: ExternalKey): string {
-  return canonicalJson([key.sourceId.toLowerCase(), key.type, key.id]);
 }
 
 async function readMappingState(
@@ -152,7 +149,7 @@ async function readMappingState(
         );
 
       for (const ref of refs) {
-        const key = refKey(ref);
+        const key = externalKeyId(ref);
 
         if (targets.has(key)) {
           throw new ImportError('internal');
@@ -186,7 +183,7 @@ async function readMappingState(
           return undefined;
         }
 
-        return targets.get(refKey(parsed.data));
+        return targets.get(externalKeyId(parsed.data));
       },
     };
 
@@ -291,6 +288,7 @@ export async function runMapping(
     const decisions = createDecisionCollector(state.decisions);
     const completed = new Map<string, unknown>();
     const writes: StagedWrite[] = [];
+    const reviewClusters: ImportClusterPreview[] = [];
     const planned = new Map<string, number>();
     const dropped = new Map<string, number>();
 
@@ -339,6 +337,9 @@ export async function runMapping(
             planned.set(type, (planned.get(type) ?? 0) + 1);
           }
         }
+        for (const cluster of result.reviewClusters ?? []) {
+          reviewClusters.push(cluster);
+        }
 
         for (const [kind, count] of Object.entries(result.dropped ?? {})) {
           dropped.set(kind, (dropped.get(kind) ?? 0) + count);
@@ -361,6 +362,7 @@ export async function runMapping(
         mappingId: args.mappingId,
         org: state.org,
         items,
+        reviewClusters,
         ...(entityTypes && { planned: Object.fromEntries(planned) }),
         ...(dropped.size && { dropped: Object.fromEntries(dropped) }),
       },

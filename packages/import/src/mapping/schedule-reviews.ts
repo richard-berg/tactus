@@ -2,9 +2,12 @@
 import {
   ChoirGeniusEventType,
   CreateEventTypeInput,
+  EventTitle,
+  EventTypeName,
   IsoDate,
   ProductionName,
   PROFILE_PRESETS,
+  SeasonName,
   Weight,
 } from '@tactus/domain';
 import { z } from 'zod';
@@ -51,6 +54,19 @@ export const productionReview = {
     title: z.string().min(1),
     startsOn: IsoDate,
     endsOn: IsoDate,
+    // Older stored previews contain just the source title and dates.
+    season: SeasonName.optional(),
+    source: z.enum(['monday', 'choirgenius']).optional(),
+    events: z
+      .array(
+        z.strictObject({
+          date: IsoDate,
+          title: EventTitle,
+          type: EventTypeName,
+          weight: z.string().refine((value) => Weight.safeParse(value).success),
+        }),
+      )
+      .optional(),
   }),
   value: z.strictObject({
     name: ProductionName,

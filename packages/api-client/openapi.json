@@ -304,8 +304,44 @@
             "enum": ["identity.unmatched"]
           },
           "value": {
-            "type": "string",
-            "enum": ["create", "skip"]
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["create", "skip"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "clusterKey": {
+                    "type": "object",
+                    "properties": {
+                      "sourceId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "type": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["sourceId", "type", "id"],
+                    "additionalProperties": false
+                  },
+                  "clusterRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": ["link"]
+                  }
+                },
+                "required": ["clusterKey", "clusterRevision", "action"],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "required": ["kind", "value"],
@@ -4588,6 +4624,59 @@
         ],
         "additionalProperties": false
       },
+      "ImportReviewCluster": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "context": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "clusterKey": {
+            "type": "object",
+            "properties": {
+              "sourceId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": ["sourceId", "type", "id"],
+            "additionalProperties": false
+          },
+          "clusterRevision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "displayName",
+          "emails",
+          "context",
+          "clusterKey",
+          "clusterRevision",
+          "id"
+        ],
+        "additionalProperties": false
+      },
       "ReviewItem": {
         "type": "object",
         "properties": {
@@ -5080,6 +5169,26 @@
                   "additionalProperties": false
                 }
               },
+              "memberKeys": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "sourceId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["sourceId", "type", "id"],
+                  "additionalProperties": false
+                }
+              },
               "linked": {
                 "type": "array",
                 "items": {
@@ -5122,6 +5231,26 @@
               "context": {
                 "type": "string",
                 "maxLength": 200
+              },
+              "clusterKey": {
+                "type": "object",
+                "properties": {
+                  "sourceId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": ["sourceId", "type", "id"],
+                "additionalProperties": false
+              },
+              "conflict": {
+                "type": "boolean"
               }
             },
             "required": ["displayName", "emails", "context"],
@@ -5606,6 +5735,42 @@
               "endsOn": {
                 "type": "string",
                 "format": "date"
+              },
+              "season": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "source": {
+                "type": "string",
+                "enum": ["monday", "choirgenius"]
+              },
+              "events": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "type": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "weight": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["date", "title", "type", "weight"],
+                  "additionalProperties": false
+                }
               }
             },
             "required": ["title", "startsOn", "endsOn"],
@@ -10837,6 +11002,103 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ImportRun"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/imports/runs/{runId}/review-clusters": {
+      "get": {
+        "operationId": "listImportReviewClusters",
+        "tags": ["imports"],
+        "summary": "Page through available identity clusters for this import",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "runId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Identity targets for local search by an administrator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ImportReviewCluster"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["items", "nextCursor"],
+                  "additionalProperties": false
                 }
               }
             }

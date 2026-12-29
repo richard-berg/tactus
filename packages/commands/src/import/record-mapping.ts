@@ -1,20 +1,23 @@
 import { getOrg, schema, uuidv7 } from '@tactus/db';
 import {
+  externalKeyId,
+  ImportClusterPreview,
   ImportFingerprint,
   ImportJson,
   REVIEW_ITEM_STATUSES,
   type ImportReviewCounts,
   ImportRunCounts,
 } from '@tactus/domain';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
-import { CommandRejected } from '../errors.ts';
+import { CommandNotFound, CommandRejected } from '../errors.ts';
 import { CreateOrgInput } from '../people/orgs.ts';
 import { lockImportRun, refuseImportActor } from './shared.ts';
 
-const { importReviewItem, importRun } = schema;
+const { importReviewItem, importReviewCluster, importRun } = schema;
+const insertSize = 500;
 
 export const MappingReviewItem = z.strictObject({
   kind: z.string().min(1),
@@ -70,6 +73,7 @@ export const RecordMappingInput = z.strictObject({
   mappingId: z.uuid().optional(),
   org: CreateOrgInput.pick({ name: true, timeZone: true }).strict().optional(),
   items: z.array(MappingReviewItem),
+  reviewClusters: z.array(ImportClusterPreview).optional(),
   planned: ImportRunCounts.shape.planned,
   dropped: ImportRunCounts.shape.dropped,
 });
@@ -84,13 +88,69 @@ function emptyReviewCounts(): ImportReviewCounts {
   };
 }
 
+/** Avoid copying every personal preview into the audit trail on each edit.
+ * An unchanged revision includes the base member keys and displayed fields. */
+async function replaceClusters(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  orgId: string,
+  profileId: string,
+  runId: string,
+  rows: readonly ImportClusterPreview[],
+) {
+  const table = importReviewCluster;
+  const scope = and(eq(table.orgId, orgId), eq(table.runId, runId));
+  const previous = await tx
+    .select({
+      id: table.id,
+      revision: table.clusterRevision,
+    })
+    .from(table)
+    .where(scope);
+  const revisions = new Set(previous.map((row) => row.revision));
+  const current = new Set(rows.map((row) => row.clusterRevision));
+  const keys = new Set(rows.map((row) => externalKeyId(row.clusterKey)));
+  if (current.size !== rows.length || keys.size !== rows.length)
+    throw new CommandRejected('duplicate_review_item', { status: 409 });
+  if (rows.length) {
+    const source = schema.importSource;
+    const sources = await tx
+      .select({ id: source.id })
+      .from(source)
+      .where(and(eq(source.orgId, orgId), eq(source.profileId, profileId)));
+    const allowed = new Set(sources.map((row) => row.id));
+    if (rows.some((row) => !allowed.has(row.clusterKey.sourceId.toLowerCase())))
+      throw new CommandNotFound();
+  }
+  const obsolete = previous
+    .filter((row) => !current.has(row.revision))
+    .map((row) => row.id);
+  for (let i = 0; i < obsolete.length; i += insertSize) {
+    await tx
+      .delete(table)
+      .where(and(scope, inArray(table.id, obsolete.slice(i, i + insertSize))));
+  }
+  const added = rows.filter((row) => !revisions.has(row.clusterRevision));
+  for (let i = 0; i < added.length; i += insertSize) {
+    await tx.insert(table).values(
+      added.slice(i, i + insertSize).map(({ clusterRevision, ...preview }) => ({
+        orgId,
+        runId,
+        id: uuidv7(ctx.clock),
+        clusterRevision,
+        preview,
+      })),
+    );
+  }
+}
+
 export async function recordMapping(
   tx: CommandTx,
   ctx: HandlerContext,
   input: RecordMappingInput,
 ): Promise<ImportRunCounts> {
   const { runId, items } = input;
-  const { orgId, orgName, timeZone } = await lockImportRun(
+  const { orgId, profileId, orgName, timeZone } = await lockImportRun(
     tx,
     ctx,
     runId,
@@ -151,9 +211,14 @@ export async function recordMapping(
     JSON.stringify([kind, subjectKey, fingerprint]);
   const previousIds = new Map(previous.map((row) => [identity(row), row.id]));
 
-  // Bound the number of parameters in each INSERT while retaining
-  // one transaction for the complete replacement.
-  const insertSize = 500;
+  await replaceClusters(
+    tx,
+    ctx,
+    orgId,
+    profileId,
+    runId,
+    input.reviewClusters ?? [],
+  );
 
   for (let offset = 0; offset < items.length; offset += insertSize) {
     const rows = items.slice(offset, offset + insertSize).map((item) => ({

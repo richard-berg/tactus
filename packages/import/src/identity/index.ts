@@ -78,9 +78,11 @@ export function identityStage(
           }
         }
       }
+      const data = resolvePeople(candidates, existing, input);
       return {
         writes: [],
-        data: resolvePeople(candidates, existing, input),
+        reviewClusters: data.reviewClusters,
+        data,
       };
     },
   });

@@ -49,6 +49,7 @@ function mapTypes(
     string,
     {
       key: ExternalKey;
+      name: string;
       productionRole: ProductionRole;
       tracksAttendance: boolean;
       defaultWeight: string;
@@ -116,6 +117,7 @@ function mapTypes(
     });
     types.set(typeId, {
       key,
+      name: fields.name,
       productionRole,
       tracksAttendance: fields.tracksAttendance,
       defaultWeight: fields.defaultWeight,
@@ -152,6 +154,7 @@ function eventTiming(event: ChoirGeniusEvent, timeZone: string): EventTiming {
 export interface MappedEvent extends ChoirGeniusEvent {
   key: ExternalKey;
   eventTypeKey: ExternalKey;
+  eventTypeName: string;
   productionRole: ProductionRole;
   timing: EventTiming;
   weightOverride: string | null;
@@ -231,6 +234,7 @@ async function mapEvents(
       isCancelled:
         event.cancelled ?? input.refs.get(key)?.eventCancelled ?? false,
       eventTypeKey: type.key,
+      eventTypeName: type.name,
       productionRole: type.productionRole,
       tracksAttendance: type.tracksAttendance,
       timing: eventTiming(event, input.org.timeZone),

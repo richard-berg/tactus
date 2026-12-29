@@ -8,7 +8,10 @@ import { productionReview } from './schedule-reviews.ts';
 import type { MappedEvent } from './schedule.ts';
 import type { StructureResult } from './structure.ts';
 
-interface Candidate extends z.infer<typeof productionReview.proposal> {
+interface Candidate extends Pick<
+  z.infer<typeof productionReview.proposal>,
+  'title' | 'startsOn' | 'endsOn'
+> {
   key: ExternalKey;
 }
 
@@ -160,28 +163,62 @@ export function mapProductions(
       (a, b) =>
         a.endsOn.localeCompare(b.endsOn) || a.key.id.localeCompare(b.key.id),
     );
-    const productions: ReviewedProduction[] = [];
-    for (const candidate of candidates) {
+    // Apply the current choices before projecting events. Only the source
+    // dates and title identify the question, so a new rehearsal doesn't
+    // discard a saved production choice on replay.
+    const reviews = candidates.map((candidate) => {
       const { key, ...subject } = candidate;
-      const { name, kind, include } = input.decide(productionReview, {
-        subjectKey: identityKey(key),
+      const subjectKey = identityKey(key);
+      const defaultValue = {
+        name: defaultName(candidate),
+        kind: 'cycle' as const,
+        include: true,
+      };
+      const { name, kind, include } =
+        input.savedDecision?.(productionReview, subjectKey, subject) ??
+        defaultValue;
+      const production: ReviewedProduction = {
+        ...candidate,
+        name,
+        kind,
+        events: [],
+      };
+      return { subject, subjectKey, defaultValue, production, include };
+    });
+    assignWindows(
+      seasonEvents,
+      reviews.filter((r) => r.include).map((r) => r.production),
+    );
+    for (const {
+      subject,
+      subjectKey,
+      defaultValue,
+      production,
+      include,
+    } of reviews) {
+      const { key, name } = production;
+      input.decide(productionReview, {
+        subjectKey,
         subject,
-        proposal: subject,
-        defaultValue: {
-          name: defaultName(candidate),
-          kind: 'cycle' as const,
-          include: true,
+        proposal: {
+          ...subject,
+          season: season.name,
+          source: key.type === 'monday.cycle' ? 'monday' : 'choirgenius',
+          events: production.events.map(
+            ({ date, title, eventTypeName, weight }) => ({
+              date,
+              title,
+              type: eventTypeName,
+              weight,
+            }),
+          ),
         },
+        defaultValue,
         blocking: false,
         sortKey: subject.endsOn,
       });
       if (!include) continue;
       if (key.type === 'monday.cycle') includedCycles.set(key.id, key);
-      productions.push({ ...candidate, name, kind, events: [] });
-    }
-    assignWindows(seasonEvents, productions);
-    for (const production of productions) {
-      const { key, name } = production;
       for (const event of production.events)
         assignments.set(event.eventKey, key);
       writes.push({
