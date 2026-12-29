@@ -13,7 +13,7 @@ export {
   type MergeFieldCatalog,
 } from './define.ts';
 
-function field(
+export function field(
   path: string,
   description: string,
   columns: AnyPgColumn[] = [],

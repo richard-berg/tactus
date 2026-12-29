@@ -661,7 +661,7 @@ In [`src/queries/rosters.ts`](src/queries/rosters.ts), built with the `sql` temp
 - `effectiveRosterCategory(orgPersonId, eventId, at?)` is its scalar form: the category, or NULL.
 - `effectiveSections({ productionId?, orgPersonId? })` is a subquery of `(org_person_id, production_id, section_id, source)` (decision 2, X5): the override (`'override'`); else the person's assignment in the production's ensemble active at its anchor's `starts_at` (`'anchor'`, the instant #37 and #119 use for `AtFact`); else, when they left before the anchor or every event is cancelled, the assignment overlapping the production's span that started last (`'span'`). A production with no events has no span or anchor, so it has no rows, overrides included.
 - `effectiveSection(orgPersonId, productionId)` is its scalar form: the section ID, or NULL.
-- `eventSections({ eventId?, at? })` is a subquery of `(org_person_id, event_id, section_id)`: for a production event, `effectiveSections()` of its production (`at` doesn't apply); for a standalone event, the person's assignment in the org's default ensemble active at `at`, which defaults to the event's `starts_at`. The debrief's section subtotals use it.
+- `eventSections({ eventId?, at?, orgId? })` is a subquery of `(org_person_id, event_id, section_id)`: for a production event, `effectiveSections()` of its production (`at` doesn't apply); for a standalone event, the person's assignment in the org's default ensemble active at `at`, which defaults to the event's `starts_at`. Pass `orgId` to scope every table explicitly. The pre-rehearsal dashboard uses it for section subtotals.
 
 ## Auditions
 

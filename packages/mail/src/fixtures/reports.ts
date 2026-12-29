@@ -14,6 +14,7 @@ import {
   createReportKindRegistry,
   inertTokenMinter,
   planReportRun,
+  preRehearsalReportKind,
   type ReportScheduleRow,
 } from '@tactus/notify';
 import { rsvpListReportKind } from '@tactus/notify/testing';
@@ -55,6 +56,7 @@ export async function setupReports(
   const reports = createReportKindRegistry(
     [
       kind,
+      preRehearsalReportKind,
       {
         ...kind,
         kind: 'silent',

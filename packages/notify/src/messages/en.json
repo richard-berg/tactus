@@ -1,4 +1,17 @@
 {
   "notify.fromName": "{org} via Tactus",
-  "event_count": "{name}, you have {count, plural, one {# event} other {# events}}."
+  "event_count": "{name}, you have {count, plural, one {# event} other {# events}}.",
+  "report.noSection": "No section",
+  "pre.title": "Pre-rehearsal",
+  "pre.summary": "{confirmed, number} confirmed, {notMarked, number} not marked",
+  "pre.subject": "Expected at {title}, {date}",
+  "pre.section": "Section",
+  "pre.confirmed": "Confirmed",
+  "pre.maybe": "Maybe",
+  "pre.absent": "Absent",
+  "pre.excused": "Excused",
+  "pre.not_marked": "Not marked",
+  "pre.partial": "Partial",
+  "pre.virtual": "Virtual",
+  "pre.total": "Total"
 }

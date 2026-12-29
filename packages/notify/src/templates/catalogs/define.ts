@@ -14,7 +14,7 @@ export interface MergeField {
 }
 
 export interface MergeFieldCatalog {
-  kind: TemplateKind;
+  kind: TemplateKind | `report:${string}`;
   version: number;
   fields: readonly MergeField[];
 }
@@ -69,7 +69,7 @@ function checkFields(fields: readonly MergeField[], prefix = ''): void {
 }
 
 export function defineCatalog(
-  kind: TemplateKind,
+  kind: MergeFieldCatalog['kind'],
   version: number,
   fields: readonly MergeField[],
 ): MergeFieldCatalog {

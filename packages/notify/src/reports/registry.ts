@@ -48,7 +48,7 @@ export interface ReportKind<P> {
     params: P,
   ): Promise<boolean>;
   plan(
-    ctx: PlanContext,
+    ctx: PlanContext & { locale: string; appUrl: string },
     tx: DbExecutor,
     params: P,
     firesAt: Temporal.Instant,

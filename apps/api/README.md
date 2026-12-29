@@ -119,6 +119,12 @@ interface RequestContext extends TimeContext {
 }
 ```
 
+## Pre-rehearsal dashboard
+
+`GET /api/v1/orgs/{orgId}/reports/pre-rehearsal` (`getPreRehearsalDashboard`) returns expected attendance by section and named response lists. Pass an optional `eventId` UUID to select an event. By default it shows the earliest eligible event that has not ended. It honors `Tactus-As-Of` for event selection, RSVPs and marks, with current `attendance:read` access checked on that event. Group-scoped section leaders see all sections. No notes, leave reasons or addresses are returned.
+
+A missing or foreign event, or no default event, returns 404. A cancelled, standalone or non-tracking event returns 422 at `/query/eventId`.
+
 ## Time travel
 
 A signed-in person with current org-wide `admin:read` can send `Tactus-As-Of: 2026-03-03T19:00:00-05:00` on an org operation. The client keeps the instant per tab. [`parseAsOf()`](src/time-travel.ts) accepts RFC 3339 with seconds and a UTC designator or numeric offset, up to 64 characters, from 1970 through now. It truncates to microseconds. The authorized response echoes `encodeInstant()` UTC text such as `2026-03-04 00:00:00.000000+00` and sets `Cache-Control: private, no-store`. Keep sending the RFC 3339 value on subsequent requests. The response uses PostgreSQL timestamp syntax and cannot be sent back verbatim. Every API response varies on this header.

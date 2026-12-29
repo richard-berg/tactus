@@ -205,3 +205,26 @@ records a fixed code and completes the occurrence.
 5. Add the kind in `apps/api/src/reports.ts` for both entrypoints. Test
    conditions, time travel, access revocation, delivery and sensitive-data
    canaries. The synthetic RSVP kind lives only in `@tactus/notify/testing`.
+
+### Pre-rehearsal dashboard (#64)
+
+`pre_rehearsal` replaces the same-day projected report. It picks the first
+non-cancelled, attendance-tracking production event that has not ended at the
+scheduled instant. The optional `eventTypeIds` array limits that search to
+those types. The default `null` allows all types, and an empty array allows
+none. The schedule sends only on the event's start date in its own time zone.
+
+The table counts expected singers by their effective section, in tree order,
+with unassigned singers last. A visible excused mark overrides any RSVP.
+Yes, Partial and Virtual count as Confirmed. Maybe, No and missing answers
+count as Maybe, Absent and Not marked. The email lists everyone except
+unexcused Yes respondents by name, with links to their pages in this org.
+It omits addresses, RSVP notes, attendance notes and leave reasons.
+
+For Cantori, set the org zone to `America/New_York`, choose all seven
+weekdays at `14:00` and put only the Rehearsal type ID in `eventTypeIds`.
+Use the debrief's attendance and section leader positions as recipients
+and the attendance position for Reply-To. Each recipient needs current
+`attendance:read` access to the event. A group-scoped section leader can
+read this whole-choir report. This does not expand editing or sensitive
+access. The live delivery gate still applies.

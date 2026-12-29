@@ -551,6 +551,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 | **MailAllowlistEntry** | `org_id`, `id`, normalized `address`, optional `note`, `created_at`. **Interview (2026-11-01):** a tenant table managed by org admins, at most 50 per org (revisit before public signup). It replaces the allowlist on Org. |
 | **PipelineSection** | a saved audience shown in the next-production pipeline view, and its order (interview, 2026-11-01) |
 
+**Pre-rehearsal dashboard (#64).** The `pre_rehearsal` ReportSchedule kind uses the next or in-progress attendance-tracking production event of an allowed type. It sends on the event’s local start date. Among expected singers, an excused mark takes precedence over intent. Yes, Partial and Virtual are confirmed. Other columns count Maybe, Absent and Not marked. Event attendance readers, including group-scoped section leaders, see all sections without notes or leave reasons.
+
 What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category. Report emails carry no member email addresses; names link to the app (interview, 2026-11-01).
 
 **Rules:**

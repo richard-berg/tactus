@@ -1068,6 +1068,290 @@
           "errorKind",
           "excludedCount"
         ]
+      },
+      "PreRehearsalDashboard": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "event": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string"
+              },
+              "startsAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "endsAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "timeZone": {
+                "type": "string"
+              },
+              "productionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "productionName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "startsAt",
+              "endsAt",
+              "timeZone",
+              "productionId",
+              "productionName"
+            ]
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "abbreviation": {
+                  "type": ["string", "null"]
+                },
+                "color": {
+                  "type": ["string", "null"],
+                  "pattern": "^#[0-9a-f]{6}$"
+                }
+              },
+              "required": ["sectionId", "name", "abbreviation", "color"]
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sectionId": {
+                  "type": ["string", "null"],
+                  "format": "uuid"
+                },
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "confirmed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "maybe": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "absent": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "excused": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "not_marked": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "confirmed",
+                    "maybe",
+                    "absent",
+                    "excused",
+                    "not_marked"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["sectionId", "counts"]
+            }
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "confirmed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "maybe": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "absent": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "excused": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "not_marked": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "confirmed",
+              "maybe",
+              "absent",
+              "excused",
+              "not_marked"
+            ],
+            "additionalProperties": false
+          },
+          "lists": {
+            "type": "object",
+            "properties": {
+              "absent": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "partial": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "virtual": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "maybe": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "excused": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              },
+              "notMarked": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "orgPersonId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "sectionId": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
+                    }
+                  },
+                  "required": ["orgPersonId", "displayName", "sectionId"]
+                }
+              }
+            },
+            "required": [
+              "absent",
+              "partial",
+              "virtual",
+              "maybe",
+              "excused",
+              "notMarked"
+            ]
+          }
+        },
+        "required": ["asOf", "event", "sections", "rows", "totals", "lists"]
       }
     }
   },
@@ -2949,6 +3233,69 @@
                     }
                   },
                   "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/pre-rehearsal": {
+      "get": {
+        "tags": ["reports"],
+        "operationId": "getPreRehearsalDashboard",
+        "summary": "Read expected attendance by section for a selected or upcoming event",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "eventId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Expected attendance and response lists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreRehearsalDashboard"
                 }
               }
             }

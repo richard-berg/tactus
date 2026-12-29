@@ -6,3 +6,4 @@ export * from './notifications/commit.ts';
 export * from './reports/registry.ts';
 export * from './reports/plan.ts';
 export * from './scheduling/cadence.ts';
+export * from './reports/kinds/pre-rehearsal/index.ts';

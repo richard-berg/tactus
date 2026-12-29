@@ -367,6 +367,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/reports/pre-rehearsal': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read expected attendance by section for a selected or upcoming event */
+    get: operations['getPreRehearsalDashboard'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -732,6 +749,92 @@ export interface components {
       errorKind: 'plan_error' | 'invalid_parameters' | 'unknown_kind' | null;
       /** @description Warning when positive. Recipients excluded at planning or delivery because access could not be verified. */
       excludedCount: number;
+    };
+    PreRehearsalDashboard: {
+      /** Format: date-time */
+      asOf: string;
+      event: {
+        /** Format: uuid */
+        id: string;
+        title: string;
+        /** Format: date-time */
+        startsAt: string;
+        /** Format: date-time */
+        endsAt: string;
+        timeZone: string;
+        /** Format: uuid */
+        productionId: string;
+        productionName: string;
+      };
+      sections: {
+        /** Format: uuid */
+        sectionId: string | null;
+        name: string;
+        abbreviation: string | null;
+        color: string | null;
+      }[];
+      rows: {
+        /** Format: uuid */
+        sectionId: string | null;
+        counts: {
+          confirmed: number;
+          maybe: number;
+          absent: number;
+          excused: number;
+          not_marked: number;
+        };
+      }[];
+      totals: {
+        confirmed: number;
+        maybe: number;
+        absent: number;
+        excused: number;
+        not_marked: number;
+      };
+      lists: {
+        absent: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        partial: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        virtual: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        maybe: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        excused: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+        notMarked: {
+          /** Format: uuid */
+          orgPersonId: string;
+          displayName: string;
+          /** Format: uuid */
+          sectionId: string | null;
+        }[];
+      };
     };
   };
   responses: never;
@@ -2020,6 +2123,51 @@ export interface operations {
             /** Format: uuid */
             nextCursor: string | null;
           };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getPreRehearsalDashboard: {
+    parameters: {
+      query?: {
+        eventId?: string;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Expected attendance and response lists. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PreRehearsalDashboard'];
         };
       };
       /** @description Client error */
