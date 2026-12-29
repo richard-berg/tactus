@@ -4,6 +4,7 @@ import * as commands from '@tactus/commands';
 import { createJobRunner } from '@tactus/commands/jobs';
 import { systemActor } from '@tactus/commands/system';
 import { schema, sensitiveColumns, uuidv7 } from '@tactus/db';
+import { ImportJson } from '@tactus/domain';
 import { GuardError, type GuardErrorCode } from '@tactus/http-guard';
 import { createMemoryObjectStore } from '@tactus/object-store/testing';
 import { createLogger, redactionPolicy } from '@tactus/observability';
@@ -448,6 +449,96 @@ dbTest(
 );
 
 dbTest(
+  'decision batches reject top-level null and invalid PostgreSQL text after kind validation',
+  async ({ freshDb }) => {
+    const marker = canary('decision');
+    const kind = {
+      ...fakeClassification,
+      value: ImportJson.transform((value) => {
+        if (value === 'empty') return null;
+        return value === marker ? marker + '\0' : value;
+      }),
+    };
+    const stage = defineStage({
+      name: 'fake.labels',
+      after: [],
+      kinds: [kind],
+      run(input) {
+        for (const key of ['a', 'b']) {
+          input.decide(kind, {
+            subjectKey: key,
+            subject: key,
+            proposal: { label: key },
+            defaultValue: key,
+            blocking: true,
+            sortKey: key,
+          });
+        }
+        return Promise.resolve({ writes: [] });
+      },
+    });
+    const f = await fixture(freshDb, { stages: [stage] });
+    await f.ready();
+    const { runId } = await f.start();
+    await f.drain();
+    const [first, second] = await f.query(
+      'select id from import_review_item order by subject_key',
+    );
+    const record = (value: unknown) =>
+      f.execute(commands.recordImportDecisionsCommand, {
+        runId,
+        decisions: [
+          { reviewItemId: first?.id, value: '𝄞' },
+          { reviewItemId: second?.id, value },
+        ],
+      });
+    for (const invalid of [
+      null,
+      'empty', // The kind turns this into a top-level null.
+      marker, // The kind adds a NUL to this otherwise valid input.
+      marker + '\0',
+      { labels: [marker + '\ud800'] },
+      [{ label: marker + '\udc00' }],
+      { labels: [{ [marker + '\0']: true }] },
+      [{ [marker + '\ud800']: false }],
+    ]) {
+      const error = await record(invalid).catch((error: unknown) => error);
+      expectNoCanaries([error, f.logs.text()], [marker]);
+      expect(error).toBeInstanceOf(commands.CommandRejected);
+      expect(error).toMatchObject({
+        code: 'invalid_value',
+        status: 422,
+        problemDetails: { index: 1 },
+      });
+    }
+    expect(await f.query('select id from import_decision')).toEqual([]);
+    expect(await f.query('select status from import_review_item')).toEqual([
+      { status: 'pending' },
+      { status: 'pending' },
+    ]);
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'awaiting_review',
+    });
+    expect(
+      await f.query(
+        "select id from domain_event where type='import.decisions_recorded'",
+      ),
+    ).toEqual([]);
+    expect(
+      await f.query(
+        "select id from graphile_worker.jobs where task_identifier='import.map'",
+      ),
+    ).toEqual([]);
+
+    const value = { labels: [{ '🎵': '𝄢', note: null }, null, '123'] };
+    await record(value);
+    expect(
+      await f.query('select value from import_decision order by subject_key'),
+    ).toEqual([{ value: '𝄞' }, { value }]);
+  },
+);
+
+dbTest(
   'a second admin cannot record or reset a stale dependent proposal after remapping',
   async ({ freshDb }) => {
     const kind = { ...fakeClassification, kind: 'fake.dependent' };
@@ -775,6 +866,43 @@ for (const binding of ['credentials', 'imported references']) {
     },
   );
 }
+
+dbTest(
+  'source labels reject NUL and unpaired surrogates on creation and update',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    await f.execute(commands.ensureImportProfileCommand, { preset: 'generic' });
+    const marker = canary('source-label');
+    const rejectInvalid = async (save: (label: string) => Promise<unknown>) => {
+      for (const invalid of ['\0', '\ud800', '\udc00']) {
+        const error = await save(marker + invalid).catch(
+          (error: unknown) => error,
+        );
+        expectNoCanaries([error, f.logs.text()], [marker]);
+        expect(error).toBeInstanceOf(commands.CommandInputError);
+        expect(error).toMatchObject({
+          issues: [{ path: ['label'], code: 'custom' }],
+        });
+      }
+    };
+    const add = (label: string) =>
+      f.execute(commands.createImportSourceCommand, { ...create, label });
+    await rejectInvalid(add);
+    expect(await f.query('select id from import_source')).toEqual([]);
+    const { sourceId } = await add('  𝄞  ');
+    const rename = (label: string) =>
+      f.execute(commands.updateImportSourceCommand, { sourceId, label });
+    await rejectInvalid(rename);
+    expect(await f.row('import_source')).toMatchObject({ label: '𝄞' });
+    expect(
+      await f.query(
+        "select id from domain_event where type='import.source_updated'",
+      ),
+    ).toEqual([]);
+    await rename('  𝄢  ');
+    expect(await f.row('import_source')).toMatchObject({ label: '𝄢' });
+  },
+);
 
 dbTest(
   'profile, config, credentials, check, replacement and delete enforce source contracts',

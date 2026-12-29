@@ -4,7 +4,12 @@ import type {
   InvitationMode,
   ProductionState,
 } from '@tactus/domain';
-import { firstWeekday, isAfter, wallClock } from '../calendar.ts';
+import {
+  firstWeekday,
+  isAfter,
+  rehearsalWindow,
+  wallClock,
+} from '../calendar.ts';
 import {
   localToday,
   required,
@@ -32,9 +37,6 @@ const EVENT_TYPES = [
 ])[];
 type EventTypeName = (typeof EVENT_TYPES)[number][0];
 
-/** Days after the last rehearsal, in the order concerts are added. */
-const CONCERT_DAYS = [5, 6, 4];
-
 /** A concert cycle's weekly rehearsals. */
 interface Cycle {
   first: Temporal.PlainDate;
@@ -43,10 +45,8 @@ interface Cycle {
 }
 
 const week = (date: Temporal.PlainDate, n: number) => date.add({ days: 7 * n });
-const earliest = (a: Temporal.PlainDate, b: Temporal.PlainDate) =>
-  Temporal.PlainDate.compare(a, b) <= 0 ? a : b;
-const latest = (a: Temporal.PlainDate, b: Temporal.PlainDate) =>
-  Temporal.PlainDate.compare(a, b) >= 0 ? a : b;
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, value));
 
 function builder(ctx: StageContext) {
   const { orgId, shape, rows } = ctx;
@@ -134,9 +134,9 @@ function builder(ctx: StageContext) {
 }
 
 /**
- * Each season's concert cycles. A season is divided into equal slots, one per cycle. In the current
- * season, the cycle of the anchor's slot is moved so that the anchor falls inside it, and the others
- * are kept clear of it, so the next tracked event is always one of its rehearsals.
+ * Prefer the anchor's slot, but leave enough room to finish all the cycles
+ * in their season. At an annual boundary the rehearsal handles can require
+ * crossing it: keep those rehearsals and make space in the adjacent season.
  */
 function placeCycles(
   ctx: StageContext,
@@ -144,83 +144,126 @@ function placeCycles(
   current: number,
 ) {
   const { shape, anchor, rng } = ctx;
-  const { weekday, start, minutes } = shape.rehearsal;
-  const startOf = (date: Temporal.PlainDate) =>
-    wallClock(date, start, shape.timeZone);
+  const { weekday } = shape.rehearsal;
   const slot = Math.floor(52 / shape.concertCycles);
-
-  // The first rehearsal day that starts after the anchor.
-  let nextDay = firstWeekday(localToday(ctx), weekday);
-  if (!isAfter(startOf(nextDay), anchor)) nextDay = week(nextDay, 1);
-  const ongoing = isAfter(startOf(week(nextDay, -1)).add({ minutes }), anchor);
+  const { nextDay, ongoing } = rehearsalWindow(
+    anchor,
+    shape.timeZone,
+    shape.rehearsal,
+  );
 
   let currentCycle = 0;
-  /** The end of the current season's last cycle, which the next season's cycles come after. */
-  let lastRunning = nextDay;
   const cycles = seasons.map((season, s) => {
-    const list: Cycle[] = Array.from(
-      { length: shape.concertCycles },
-      (_, k) => {
-        const rehearsals = rng.int(...shape.rehearsalsPerCycle);
-        const offset = k * slot + rng.int(0, slot - rehearsals - 1);
-        return {
-          first: week(firstWeekday(season.startsOn, weekday), offset),
-          rehearsals,
-          concerts: rng.int(...shape.concertsPerCycle),
-        };
-      },
-    );
+    const first = firstWeekday(season.startsOn, weekday);
+    const list = Array.from({ length: shape.concertCycles }, (_, k) => {
+      const rehearsals = rng.int(...shape.rehearsalsPerCycle);
+      return {
+        offset: k * slot + rng.int(0, slot - rehearsals - 1),
+        rehearsals,
+        concerts: rng.int(...shape.concertsPerCycle),
+      };
+    });
     if (s === current) {
-      const days = season.startsOn.until(localToday(ctx), {
-        largestUnit: 'days',
-      }).days;
-      currentCycle = Math.min(
-        Math.floor(days / 7 / slot),
-        shape.concertCycles - 1,
-      );
+      // One week includes a rehearsal and up to six days for the concerts.
+      // Packing the other cycles back to back gives each cycle its legal window.
+      const weeks = Math.floor((first.until(season.endsOn).days + 1) / 7);
+      const spare = weeks - list.reduce((n, c) => n + c.rehearsals, 0);
+      let used = 0;
+      const windows = list.map((cycle) => {
+        const min = used;
+        used += cycle.rehearsals;
+        return { min, max: min + spare };
+      });
+      const days = season.startsOn.until(localToday(ctx)).days;
+      const preferred = Math.min(Math.floor(days / 7 / slot), list.length - 1);
+      const next = first.until(nextDay).days / 7;
+      const needed = ongoing ? 2 : 1;
+      // Prefer the anchor's usual slot. In a packed season the neighbouring
+      // cycle may be the only one with room for both rehearsal handles.
+      const fits = (cycle: (typeof list)[number], k: number) => {
+        const { min, max } = required(windows[k]);
+        return min + needed <= next && next <= max + cycle.rehearsals - 1;
+      };
+      currentCycle = fits(required(list[preferred]), preferred)
+        ? preferred
+        : list.findIndex(fits);
+      if (currentCycle < 0) {
+        // An overnight rehearsal can fall between two fully packed cycles.
+        // Keep the earlier rehearsals in season and use the partial final
+        // week for concerts. Only an opening anchor needs an earlier start.
+        currentCycle = Math.max(
+          0,
+          windows.findLastIndex(({ min }) => min + needed <= next),
+        );
+      }
       const running = required(list[currentCycle]);
-      // At least one rehearsal already over, and at least one to come.
-      const before = rng.int(ongoing ? 2 : 1, running.rehearsals - 1);
-      running.first = week(nextDay, -before);
+      const before = rng.int(needed, running.rehearsals - 1);
+      const { min, max } = required(windows[currentCycle]);
+      running.offset = clamp(
+        clamp(next - before, min, max),
+        next - running.rehearsals + 1,
+        next - needed,
+      );
+      // Keep a free week between cycles wherever the season allows it.
       for (let k = currentCycle - 1; k >= 0; k--) {
         const cycle = required(list[k]);
-        cycle.first = earliest(
-          cycle.first,
-          week(required(list[k + 1]).first, -(cycle.rehearsals + 1)),
+        const latest = required(list[k + 1]).offset - cycle.rehearsals - 1;
+        cycle.offset = Math.max(
+          required(windows[k]).min,
+          Math.min(cycle.offset, latest),
         );
       }
       for (let k = currentCycle + 1; k < list.length; k++) {
         const cycle = required(list[k]);
         const previous = required(list[k - 1]);
-        cycle.first = latest(
-          cycle.first,
-          week(previous.first, previous.rehearsals + 1),
+        const earliest = previous.offset + previous.rehearsals + 1;
+        cycle.offset = Math.min(
+          required(windows[k]).max,
+          Math.max(cycle.offset, earliest),
         );
       }
-      const final = required(list.at(-1));
-      lastRunning = week(final.first, final.rehearsals - 1);
-    } else if (s > current) {
-      // So its concerts follow theirs, and there's always a `nextProduction`.
-      for (const cycle of list) {
-        cycle.first = latest(cycle.first, week(lastRunning, 2));
-      }
     }
-    return list;
+    return list.map(({ offset, rehearsals, concerts }) => ({
+      first: week(first, offset),
+      rehearsals,
+      concerts,
+    }));
   });
+  // Even at a season boundary, the next production can start only once
+  // the previous one's rehearsal weeks (including concerts) are over.
+  const ordered = cycles.flat();
+  const running = current * shape.concertCycles + currentCycle;
+  for (let i = running - 1; i >= 0; i--) {
+    const cycle = required(ordered[i]);
+    const limit = week(required(ordered[i + 1]).first, -cycle.rehearsals);
+    if (Temporal.PlainDate.compare(cycle.first, limit) > 0) cycle.first = limit;
+  }
+  for (let i = running + 1; i < ordered.length; i++) {
+    const cycle = required(ordered[i]);
+    const previous = required(ordered[i - 1]);
+    const limit = week(previous.first, previous.rehearsals);
+    if (Temporal.PlainDate.compare(cycle.first, limit) < 0) cycle.first = limit;
+  }
   return { cycles, currentCycle, nextDay };
 }
 
-/** The first week of `cycle` whose retreat Saturday doesn't fall between the anchor and `next`. */
+/** Pick a Saturday in this cycle's rehearsal weeks, outside the gap before `next`. */
 function retreatDay(
   ctx: StageContext,
   cycle: Cycle,
   next: Temporal.Instant,
 ): Temporal.PlainDate {
-  const { weekday } = ctx.shape.rehearsal;
-  const offset = (6 - weekday + 7) % 7 || 7;
+  const saturday = firstWeekday(cycle.first, 6);
+  // Prefer the first Saturday after opening day. If the cycle starts on
+  // Saturday, try opening day last instead of entering the next cycle.
+  const preferred = saturday.equals(cycle.first) ? 1 : 0;
   for (let i = 0; i < cycle.rehearsals; i++) {
-    const day = week(cycle.first, i).add({ days: offset });
+    const day = week(saturday, (preferred + i) % cycle.rehearsals);
     const starts = wallClock(day, '10:00', ctx.shape.timeZone);
+    if (
+      !starts.toZonedDateTimeISO(ctx.shape.timeZone).toPlainDate().equals(day)
+    )
+      continue;
     if (!isAfter(starts, ctx.anchor) || isAfter(starts, next)) return day;
   }
   throw new Error('no week of the cycle can hold the retreat');
@@ -242,15 +285,94 @@ export const scheduleStage: GenerationStage = {
     );
     const next = wallClock(nextDay, start, shape.timeZone);
     const ended = (row: EventRow) => !isAfter(row.endsAt, anchor);
-    /** Moves a tracked event that would come before the next rehearsal to after it. */
-    const clearOfNext = (date: Temporal.PlainDate, time: string) => {
-      let day = date;
-      const at = () => wallClock(day, time, shape.timeZone);
-      while (isAfter(at(), anchor) && !isAfter(at(), next)) day = week(day, 1);
-      return day;
-    };
-
+    const beforeNext = (at: Temporal.Instant) =>
+      isAfter(at, anchor) && !isAfter(at, next);
     const gigs = rng.fork('gigs');
+    // A skipped local date can resolve to the same instant as the following day.
+    const occupied = new Set<bigint>();
+    if (start === '18:00' || start === '19:30') {
+      for (const cycle of cycles.flat()) {
+        for (let i = 0; i < cycle.rehearsals; i++) {
+          const at = wallClock(week(cycle.first, i), start, shape.timeZone);
+          occupied.add(at.epochNanoseconds);
+        }
+      }
+    }
+    // Preserve each draw and its preferred weekday when possible. A collision
+    // moves just that gig, without changing the stream for later productions.
+    const gigDay = (season: SeasonRow) => {
+      let day = season.startsOn.add({ days: gigs.int(0, 357) });
+      for (let i = 0; i < 366; i++) {
+        if (Temporal.PlainDate.compare(day, season.endsOn) > 0)
+          day = season.startsOn;
+        const at = wallClock(day, '18:00', shape.timeZone);
+        if (beforeNext(at)) day = week(day, 1);
+        else if (
+          occupied.has(at.epochNanoseconds) ||
+          !at.toZonedDateTimeISO(shape.timeZone).toPlainDate().equals(day)
+        )
+          day = day.add({ days: 1 });
+        else {
+          occupied.add(at.epochNanoseconds);
+          return day;
+        }
+      }
+      throw new Error('no free gig date in the season');
+    };
+    // Concerts normally follow the last rehearsal. At the end of a season
+    // the cycle can have a post-concert rehearsal, even in the next season.
+    const concertDates = (
+      season: SeasonRow,
+      cycle: Cycle,
+      rehearsals: readonly EventRow[],
+    ) => {
+      const last = week(cycle.first, cycle.rehearsals - 1);
+      const finalDay = required(rehearsals.at(-1))
+        .startsAt.toZonedDateTimeISO(shape.timeZone)
+        .toPlainDate();
+      const dates: Temporal.PlainDate[] = [];
+      const tryDate = (day: Temporal.PlainDate) => {
+        const at = wallClock(day, '19:30', shape.timeZone);
+        if (
+          beforeNext(at) ||
+          occupied.has(at.epochNanoseconds) ||
+          !at.toZonedDateTimeISO(shape.timeZone).toPlainDate().equals(day)
+        )
+          return;
+        occupied.add(at.epochNanoseconds);
+        dates.push(day);
+      };
+      for (const days of [5, 6, 4, 3, 2, 1]) {
+        const day = last.add({ days });
+        if (
+          Temporal.PlainDate.compare(day, season.endsOn) <= 0 &&
+          Temporal.PlainDate.compare(day, finalDay) > 0
+        )
+          tryDate(day);
+        if (dates.length === cycle.concerts) break;
+      }
+      const [minimum] = shape.concertsPerCycle;
+      if (dates.length < minimum) {
+        const booked = new Set(
+          rehearsals.map((e) =>
+            e.startsAt
+              .toZonedDateTimeISO(shape.timeZone)
+              .toPlainDate()
+              .toString(),
+          ),
+        );
+        for (
+          let day = season.endsOn;
+          dates.length < minimum;
+          day = day.subtract({ days: 1 })
+        ) {
+          if (Temporal.PlainDate.compare(day, season.startsOn) < 0)
+            throw new Error('no concert date in the season');
+          if (!booked.has(day.toString())) tryDate(day);
+        }
+      }
+      return dates;
+    };
     const standalone = rng.fork('standalone');
     const running: EventRow[] = [];
     for (const [s, season] of seasons.entries()) {
@@ -285,15 +407,24 @@ export const scheduleStage: GenerationStage = {
             }),
           );
         }
+        const dates = concertDates(season, cycle, events);
         if (ctx.profile === 'chapel') {
-          // This profile rehearses on Thursday for the following Sunday.
+          // Use in-season Sundays after Thursday rehearsals, keeping the
+          // next rehearsal first among tracked events after the anchor.
           for (let i = 0; i < cycle.rehearsals; i++) {
+            const date = week(cycle.first, i).add({ days: 3 });
+            if (
+              Temporal.PlainDate.compare(date, season.startsOn) < 0 ||
+              Temporal.PlainDate.compare(date, season.endsOn) > 0 ||
+              beforeNext(wallClock(date, '10:00', shape.timeZone))
+            )
+              continue;
             events.push(
               build.event({
                 productionId: production.id,
                 type: 'Concert',
                 title: 'Sunday service',
-                date: week(cycle.first, i).add({ days: 3 }),
+                date,
                 start: '10:00',
                 minutes: 75,
                 location: 'Chapel',
@@ -301,13 +432,12 @@ export const scheduleStage: GenerationStage = {
             );
           }
         }
-        const last = week(cycle.first, cycle.rehearsals - 1);
-        for (const days of CONCERT_DAYS.slice(0, cycle.concerts)) {
+        for (const date of dates) {
           events.push(
             build.event({
               productionId: production.id,
               type: 'Concert',
-              date: last.add({ days }),
+              date,
               start: '19:30',
               minutes: 120,
               callMinutes: 60,
@@ -337,10 +467,7 @@ export const scheduleStage: GenerationStage = {
       }
 
       for (let j = 0; j < shape.gigs; j++) {
-        const date = clearOfNext(
-          season.startsOn.add({ days: gigs.int(0, 357) }),
-          '18:00',
-        );
+        const date = gigDay(season);
         const cancelled = gigs.chance(0.05);
         const production = build.production(
           season,

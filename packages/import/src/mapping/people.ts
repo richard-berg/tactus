@@ -18,6 +18,7 @@ import {
 import {
   defineCandidateProvider,
   identityKey,
+  normalizeEmail,
   PersonCandidate,
   type IdentityCluster,
   type IdentityResult,
@@ -151,8 +152,9 @@ export interface MappedPerson {
   cluster: IdentityCluster;
   /** Primary CG account first, then the cluster's stable external-key order. */
   accounts: ChoirGeniusAccount[];
+  /** Oldest approved season first, then stable board and item order. */
   roster: MondayRosterItem[];
-  /** A reviewed identity can contain multiple rows for one season. */
+  /** Same chronological order as roster, including merged rows per season. */
   bySeason: Map<MappedSeason, MondayRosterItem[]>;
 }
 
@@ -163,7 +165,42 @@ export interface PeopleResult {
   auditions: MondayBoard[];
 }
 
-function profile({ accounts, roster, cluster }: MappedPerson): ProfileFields {
+/** The only dated contacts from these providers are auditions. Compare them
+ * with this person's approved roster seasons after resolving season edits.
+ * Keep the elected identity and its source order intact for all other uses. */
+function reviewedContact({
+  cluster,
+  roster,
+  bySeason,
+}: MappedPerson): IdentityCluster {
+  const latest = roster.at(-1);
+  if (!latest) return cluster;
+  // A repeated address takes its most recent roster date. Keep identity's
+  // stable order for tied dates and the remaining audition and CG addresses.
+  const rosterEnds = new Map<string, string>();
+  let end = '';
+  for (const [season, rows] of bySeason) {
+    end = season.endsOn;
+    for (const row of rows) {
+      const email = row.email && normalizeEmail(row.email);
+      if (email) rosterEnds.set(email, end);
+    }
+  }
+  const later = cluster.datedContacts?.filter(({ date }) => date > end) ?? [];
+  const contactName = later[0]?.displayName ?? latest.name;
+  const byDate = (address: string) => rosterEnds.get(address) ?? '';
+  const emails = new Set(later.flatMap((contact) => contact.emails));
+  for (const email of cluster.emails.toSorted((a, b) =>
+    byDate(b).localeCompare(byDate(a)),
+  ))
+    emails.add(email);
+  const contact = { ...cluster, emails: [...emails] };
+  if (contactName === cluster.displayName) delete contact.contactName;
+  else contact.contactName = contactName;
+  return contact;
+}
+
+function profile({ accounts, cluster }: MappedPerson): ProfileFields {
   const [account] = accounts;
   const email = cluster.emails[0];
   const fields = account
@@ -183,9 +220,7 @@ function profile({ accounts, roster, cluster }: MappedPerson): ProfileFields {
           },
         }),
       }
-    : splitName(
-        roster.at(-1)?.name ?? cluster.contactName ?? cluster.displayName,
-      );
+    : splitName(cluster.contactName ?? cluster.displayName);
   const parsed = ProfileFields.safeParse({
     ...fields,
     ...(email && { email }),
@@ -254,14 +289,18 @@ export const peopleStage = defineStage({
       boards,
       required(input.sources[0]).id,
     );
+    const season = (row: MondayRosterItem) =>
+      required(calendar.boardSeasons.get(row.boardId));
     const writes: PlannedWrite[] = [];
     for (const mapped of people.values()) {
       mapped.roster.sort(
-        (a, b) => ordinal(a) - ordinal(b) || a.itemId.localeCompare(b.itemId),
+        (a, b) =>
+          season(a).startsOn.localeCompare(season(b).startsOn) ||
+          ordinal(a) - ordinal(b) ||
+          a.itemId.localeCompare(b.itemId),
       );
-      mapped.bySeason = Map.groupBy(mapped.roster, (row) =>
-        required(calendar.boardSeasons.get(row.boardId)),
-      );
+      mapped.bySeason = Map.groupBy(mapped.roster, season);
+      mapped.cluster = reviewedContact(mapped);
       const {
         primaryKey,
         keys,
