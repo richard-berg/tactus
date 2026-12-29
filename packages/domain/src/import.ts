@@ -192,6 +192,22 @@ const label = z
   .trim()
   .min(1)
   .refine(hasStorableText, { error: 'Invalid import label' });
+const sourceConfig = z.transform((input: ImportJson, ctx) => {
+  const result = StorableImportJson.safeParse(input);
+  if (!result.success) {
+    for (const issue of result.error.issues) ctx.addIssue({ ...issue });
+    return z.NEVER;
+  }
+  // z.json() omits own __proto__ keys. The connector's strict schema must
+  // see all submitted keys, including those nested inside column settings.
+  try {
+    return structuredClone(input);
+  } catch {
+    // A non-JSON command caller can supply an uncloneable value at a skipped key.
+    ctx.addIssue({ code: 'custom', message: 'Invalid import configuration' });
+    return z.NEVER;
+  }
+});
 const sourceId = z.uuid().toLowerCase();
 const runId = z.uuid().toLowerCase();
 const reviewItemId = z.uuid().toLowerCase();
@@ -203,13 +219,13 @@ export type EnsureImportProfileInput = z.infer<typeof EnsureImportProfileInput>;
 export const CreateImportSourceInput = z.strictObject({
   connector: z.enum(CONNECTOR_KINDS),
   label,
-  config: StorableImportJson,
+  config: sourceConfig,
 });
 export type CreateImportSourceInput = z.infer<typeof CreateImportSourceInput>;
 export const UpdateImportSourceInput = z.strictObject({
   sourceId,
   label: label.optional(),
-  config: StorableImportJson.optional(),
+  config: sourceConfig.optional(),
 });
 export type UpdateImportSourceInput = z.infer<typeof UpdateImportSourceInput>;
 export const ImportSourceInput = z.strictObject({ sourceId });

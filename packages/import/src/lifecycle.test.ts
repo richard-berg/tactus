@@ -4,7 +4,7 @@ import * as commands from '@tactus/commands';
 import { createJobRunner } from '@tactus/commands/jobs';
 import { systemActor } from '@tactus/commands/system';
 import { schema, sensitiveColumns, uuidv7 } from '@tactus/db';
-import { ImportJson } from '@tactus/domain';
+import { ImportJson, MondayConfig } from '@tactus/domain';
 import { GuardError, type GuardErrorCode } from '@tactus/http-guard';
 import { createMemoryObjectStore } from '@tactus/object-store/testing';
 import { createLogger, redactionPolicy } from '@tactus/observability';
@@ -34,6 +34,7 @@ import {
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { runOnce } from 'graphile-worker';
 import { expect, test, vi } from 'vitest';
+import type { z } from 'zod';
 import { defaultImportRegistration, importSchemaRegistry } from './api.ts';
 import {
   fakeClassification,
@@ -903,6 +904,78 @@ dbTest(
     ).toEqual([]);
     await rename('  𝄢  ');
     expect(await f.row('import_source')).toMatchObject({ label: '𝄢' });
+  },
+);
+
+dbTest(
+  'source commands reject unknown keys and invalid text added by a Monday config transform',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    f.flags(true);
+    await f.execute(commands.ensureImportProfileCommand, { preset: 'generic' });
+    const context = (schema: z.ZodType) => ({
+      imports: {
+        ...f.ctx.imports,
+        configurations: new Map([['monday', schema] as const]),
+      },
+    });
+    const source = { label: 'Synthetic', connector: 'monday' };
+    const valid = { workspaceId: '1', columns: { voicePart: '__proto__' } };
+    await expect(
+      f.execute(
+        commands.createImportSourceCommand,
+        { ...source, config: { ...valid, ['__proto__']: () => password } },
+        context(MondayConfig),
+      ),
+    ).rejects.toMatchObject({
+      code: 'invalid_input',
+      issues: [{ path: ['config'], code: 'custom' }],
+    });
+    const attempts = [
+      {
+        config: { workspaceId: '2', ['__proto__']: password },
+        schema: MondayConfig,
+      },
+      {
+        config: { workspaceId: '2', columns: { ['__proto__']: password } },
+        schema: MondayConfig,
+      },
+      ...['\0', '\ud800', '\udc00'].map((suffix) => ({
+        config: valid,
+        schema: MondayConfig.transform((parsed) => ({
+          ...parsed,
+          columns: { voicePart: password + suffix },
+        })),
+      })),
+    ];
+    async function reject(sourceId?: string) {
+      for (const { config, schema } of attempts) {
+        const result = sourceId
+          ? f.execute(
+              commands.updateImportSourceCommand,
+              { sourceId, config },
+              context(schema),
+            )
+          : f.execute(
+              commands.createImportSourceCommand,
+              { ...source, config },
+              context(schema),
+            );
+        const error = await result.catch((error: unknown) => error);
+        expect(error).toMatchObject({ code: 'invalid_config', status: 422 });
+        expectNoCanaries([error, f.logs.text()], [password]);
+      }
+    }
+    await reject();
+    const { sourceId } = await f.execute(
+      commands.createImportSourceCommand,
+      { ...source, config: valid },
+      context(MondayConfig),
+    );
+    await reject(sourceId);
+    expect((await f.row('import_source'))?.config).toEqual(
+      MondayConfig.parse(valid),
+    );
   },
 );
 

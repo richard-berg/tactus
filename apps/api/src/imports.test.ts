@@ -958,7 +958,7 @@ dbTest(
 );
 
 dbTest(
-  'source labels and nested configuration reject invalid PostgreSQL text before storage',
+  'source writes reject invalid PostgreSQL text and unknown config keys before storage',
   async ({ freshDb }) => {
     const registration = defaultImportRegistration(
       importFlagsFromEnv({ TACTUS_MONDAY_IMPORT_ORGS: ORG_A }),
@@ -971,6 +971,17 @@ dbTest(
       config: { workspaceId: '1', columns: { voicePart: '𝄢' } },
     };
     async function reject(path: string, method: 'POST' | 'PATCH') {
+      for (const config of [
+        { ...source.config, ['__proto__']: token },
+        { ...source.config, columns: { ['__proto__']: token } },
+      ]) {
+        const body = method === 'POST' ? { ...source, config } : { config };
+        const problem = ProblemSchema.parse(
+          await send(path, method, body, 422),
+        );
+        expect(problem.type).toBe(problemTypeUri('validation-failed'));
+        expect(problem.errors?.[0]?.pointer).toMatch(/^\/body\/config(?:\/|$)/);
+      }
       for (const suffix of ['\0', '\ud800', '\udc00']) {
         const invalid = token + suffix;
         for (const [field, patch] of [
