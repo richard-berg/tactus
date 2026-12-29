@@ -391,12 +391,11 @@ export default createRule({
       checkOptions(options, name === 'AppError');
     }
 
-    /** An argument at the message position: absent, allowed, or an object literal whose `message` is. */
+    /** Check the message itself or the `message` property of an options object. */
     function checkMessage(
-      arg: TSESTree.CallExpressionArgument | undefined,
+      arg: TSESTree.CallExpressionArgument,
       objectMessage: boolean,
     ): void {
-      if (!arg) return;
       if (objectMessage && arg.type === AST_NODE_TYPES.ObjectExpression) {
         for (const prop of arg.properties) {
           if (prop.type === AST_NODE_TYPES.SpreadElement) {
@@ -410,7 +409,7 @@ export default createRule({
         }
         return;
       }
-      if (arg.type === AST_NODE_TYPES.SpreadElement || !isAllowed(arg)) {
+      if (!isAllowed(arg)) {
         context.report({ node: arg, messageId: 'dynamic' });
       }
     }
@@ -424,7 +423,15 @@ export default createRule({
           checkInheritedOptions(node);
         return;
       }
-      // Any spread before the message position hides where the message is.
+      checkArguments(name, node);
+    }
+
+    /** A spread up to and including the message slot can hide both message and options. */
+    function checkArguments(
+      name: string,
+      node: TSESTree.NewExpression | TSESTree.CallExpression,
+      subclass?: ClassNode,
+    ): void {
       const index = messageIndex(name);
       const spread = node.arguments
         .slice(0, index + 1)
@@ -433,8 +440,16 @@ export default createRule({
         context.report({ node: spread, messageId: 'dynamic' });
         return;
       }
-      checkMessage(node.arguments[index], true);
+      const arg = node.arguments[index];
+      if (!arg) return;
       checkErrorOptions(name, node.arguments);
+      if (
+        subclass &&
+        (name === 'AppError' || subclass.id?.name === 'AppError') &&
+        isPassThrough(arg, node)
+      )
+        return;
+      checkMessage(arg, !subclass || name === 'AssertionError');
     }
 
     /** `super(param)` passing a constructor parameter that is never reassigned. */
@@ -457,12 +472,13 @@ export default createRule({
     return {
       NewExpression: checkConstructorCall,
       AssignmentExpression(node) {
+        if (node.operator !== '=') return;
+        const target = unwrap(node.left);
         if (
-          node.operator === '=' &&
-          node.left.type === AST_NODE_TYPES.MemberExpression &&
+          target.type === AST_NODE_TYPES.MemberExpression &&
           !isSentryWrite(node)
         ) {
-          checkWrite(keyOf(node.left), node.right);
+          checkWrite(keyOf(target), node.right);
         }
       },
       CallExpression(node) {
@@ -476,20 +492,7 @@ export default createRule({
         if (base === null || !CHECKED_CONSTRUCTORS.has(base))
           checkInheritedOptions(node);
         if (!cls || base === null || !ERROR_LIKE.test(base)) return;
-        const index = messageIndex(base);
-        const arg = node.arguments[index];
-        if (!arg) return;
-        checkErrorOptions(base, node.arguments);
-        const passThroughAllowed =
-          base === 'AppError' || cls.id?.name === 'AppError';
-        if (
-          arg.type !== AST_NODE_TYPES.SpreadElement &&
-          passThroughAllowed &&
-          isPassThrough(arg, node)
-        ) {
-          return;
-        }
-        checkMessage(arg, base === 'AssertionError');
+        checkArguments(base, node, cls);
       },
       'ClassDeclaration, ClassExpression'(node: ClassNode) {
         const base = node.superClass ? calleeName(node.superClass) : null;

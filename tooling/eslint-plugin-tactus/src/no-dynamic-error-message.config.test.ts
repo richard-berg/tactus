@@ -111,6 +111,36 @@ describe('the hard-rules pass', () => {
     expect(await ruleIds(code, file)).toEqual([RULE]);
   });
 
+  test.each([
+    ["super(...[[], 'batch failed', { cause: email }] as const);", [RULE]],
+    ["super(...[[]] as const, 'batch failed');", [RULE]],
+    ["super([], ...['batch failed', { cause: email }] as const);", [RULE]],
+    ["super([], 'batch failed', { cause: new Error('inner') });", []],
+    ['super([]);', []],
+  ] as const)(
+    'checks spreads through the AggregateError message in %s',
+    async (call, expected) => {
+      const code = `class BatchError extends AggregateError { constructor(email: string) { ${call} } }`;
+      expect(await ruleIds(code, file)).toEqual(expected);
+    },
+  );
+
+  test.each([
+    ['(e.stack as string) = email;', [RULE]],
+    ['(e.message satisfies string) = email;', [RULE]],
+    ['(<string>e.message) = email;', [RULE]],
+    ['e.stack! = email;', [RULE]],
+    ['((e.stack! as string) satisfies string) = email;', [RULE]],
+    ["((e.stack! as string) satisfies string) = 'fixed';", []],
+    ["(e.message as string) = 'fixed';", []],
+  ] as const)(
+    'checks the property beneath a TypeScript assignment target in %s',
+    async (write, expected) => {
+      const code = `function update(e: Error, email: string) { ${write} }`;
+      expect(await ruleIds(code, file)).toEqual(expected);
+    },
+  );
+
   const subclass = `
     import { AppError } from './app-error.ts';
     class ImportRowError extends AppError<'x'> {}
