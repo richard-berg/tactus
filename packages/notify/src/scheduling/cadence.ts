@@ -13,9 +13,14 @@ export function cadenceOccurrences(
 ): Temporal.Instant[] {
   const result: Temporal.Instant[] = [];
   const plainTime = Temporal.PlainTime.from(c.time);
+  // A gap can move the previous date's scheduled time past local midnight.
+  const first = after
+    .toZonedDateTimeISO(timeZone)
+    .toPlainDate()
+    .subtract({ days: 1 });
   const last = upTo.toZonedDateTimeISO(timeZone).toPlainDate();
   for (
-    let day = after.toZonedDateTimeISO(timeZone).toPlainDate();
+    let day = first;
     Temporal.PlainDate.compare(day, last) <= 0;
     day = day.add({ days: 1 })
   ) {
@@ -24,7 +29,9 @@ export function cadenceOccurrences(
     const at = day.toZonedDateTime({ timeZone, plainTime }).toInstant();
     if (
       Temporal.Instant.compare(at, after) > 0 &&
-      Temporal.Instant.compare(at, upTo) <= 0
+      Temporal.Instant.compare(at, upTo) <= 0 &&
+      // A skipped date and the following date can resolve to the same instant.
+      !result.at(-1)?.equals(at)
     )
       result.push(at);
   }
