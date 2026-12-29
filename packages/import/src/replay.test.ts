@@ -1,6 +1,6 @@
 import * as commands from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
-import { schema, WIPE_HISTORY_TABLES, WIPE_POLICY } from '@tactus/db';
+import { schema, uuidv7, WIPE_HISTORY_TABLES, WIPE_POLICY } from '@tactus/db';
 import { importOrgWiped } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
@@ -457,6 +457,123 @@ dbTest(
     expect(f.objects.keys()).toEqual([other.key]);
   },
 );
+
+dbTest(
+  'each wipe keeps just its original start event and the run audit, even when all timestamps tie',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    let previous = (await f.initial()).runId;
+    await f.initial(ORG_B);
+    const other = await f.state(ORG_B);
+    // JSON preserves the original microseconds as well as every event field.
+    const events = () =>
+      f.query(`select id, type, to_jsonb(e) as event from public.domain_event e
+        where org_id = public.tactus_org_id() order by xact_id, seq`);
+    for (let pass = 0; pass < 2; pass++) {
+      const runId = await f.queueCommit();
+      const before = await events();
+      const starts = before.filter((e) => e.type === 'import.run_started');
+      expect(starts).toMatchObject([
+        { event: { payload: { runId: previous } } },
+        {
+          event: {
+            command: 'import.start_run',
+            source: 'admin',
+            actor_kind: 'person',
+            actor_id: PERSON_LINKED,
+            request_id: f.ctx.requestId,
+            payload: { runId, mode: 'replay', wipe: true },
+          },
+        },
+      ]);
+      // Inspect the transaction before the queued worker remaps or commits.
+      await f.execute(commands.wipeForRunCommand, { runId }, commitJob);
+      const after = await events();
+      expect(after).toHaveLength(2);
+      expect(after[0]).toEqual(starts[1]);
+      expect(after[1]).toMatchObject({
+        type: 'import.org_wiped',
+        event: { payload: { runId, eventsDeleted: before.length - 1 } },
+      });
+      expect(
+        await f.query(`select row_id, op from public.audit_log
+          where org_id = public.tactus_org_id() and table_name = 'domain_event'`),
+      ).toEqual([{ row_id: after[1]?.id, op: 'insert' }]);
+      expect(
+        await f.query(`select a.row_id from public.audit_log a
+          join public.domain_event e on e.org_id = a.org_id and e.xact_id = a.xact_id
+          where a.org_id = public.tactus_org_id() and a.table_name = 'import_run'
+            and a.op = 'insert' and e.type = 'import.run_started'`),
+      ).toEqual([{ row_id: runId }]);
+      await f.drain();
+      expect(await f.run(runId)).toMatchObject({ status: 'committed' });
+      expect(
+        (await events()).filter((e) => e.type === 'import.run_started'),
+      ).toEqual([starts[1]]);
+      expect(await f.state(ORG_B)).toEqual(other);
+      previous = runId;
+    }
+  },
+);
+
+for (const fault of ['missing', 'duplicate', 'replaced']) {
+  dbTest(
+    'a ' + fault + ' start event rolls the wipe back before replay',
+    async ({ freshDb }) => {
+      const f = await setup(freshDb);
+      const earlier = await f.initial();
+      const runId = await f.queueCommit();
+      if (fault === 'missing') {
+        // An ordinary #128 purge still removes every event, even while a
+        // confirmed wipe awaits its job. Leave the import_run audit intact.
+        const app = await freshDb.app();
+        await asTenant(app, ORG_A, () =>
+          app.query('select * from public.tactus_purge_org_history($1, $2)', [
+            ORG_A,
+            ['import_run'],
+          ]),
+        );
+        expect(await f.query('select id from domain_event')).toEqual([]);
+      } else {
+        // A replacement even copies the original transaction ID. Its insert
+        // audit still belongs to a different transaction.
+        const e = schema.domainEvent;
+        const db = drizzle({ client: f.migrator });
+        await asTenant(f.migrator, ORG_A, async () => {
+          const where = and(
+            eq(e.orgId, ORG_A),
+            eq(e.type, 'import.run_started'),
+            sql`${e.payload}->>'runId' = ${runId}`,
+          );
+          const [start] = await db.select().from(e).where(where);
+          if (!start) throw new Error('Missing synthetic start event');
+          if (fault === 'replaced') await db.delete(e).where(where);
+          await db.insert(e).values({
+            ...start,
+            id: uuidv7(f.ctx.clock),
+            xactId:
+              fault === 'replaced'
+                ? start.xactId
+                : sql`pg_current_xact_id()::text::bigint`,
+          });
+        });
+      }
+      const before = await f.state();
+      await expect(
+        f.execute(commands.wipeForRunCommand, { runId }, commitJob),
+      ).rejects.toMatchObject({ code: 'commit_conflict' });
+      expect(await f.state()).toEqual(before);
+      await f.drain();
+      expect(await f.run(runId)).toMatchObject({
+        status: 'failed',
+        errorCode: 'commit_conflict',
+        wipedAt: null,
+      });
+      await f.expectPreserved(before);
+      expect(f.objects.keys()).toContain(earlier.key);
+    },
+  );
+}
 
 dbTest(
   'an administrator keeps both keys when absent from a snapshot and is updated in place on return',
