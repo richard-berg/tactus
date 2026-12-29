@@ -6,6 +6,7 @@ import {
   mutationOptions,
   queryOptions,
   type QueryClient,
+  type QueryFilters,
 } from '@tanstack/react-query';
 import { z } from 'zod';
 import { isProblem, type ApiClient } from '../app/health.ts';
@@ -56,7 +57,10 @@ const options = { gcTime: 0, retry: false } as const;
 
 export class EvaluationError extends Error {
   readonly problem;
-  constructor(error: unknown) {
+  constructor(
+    readonly status: number,
+    error: unknown,
+  ) {
     super('Evaluation request failed');
     this.problem = isProblem(error) ? error : undefined;
   }
@@ -64,7 +68,13 @@ export class EvaluationError extends Error {
 
 function failed(status: number, error: unknown): never {
   if (status === 403) throw new AccessDenied();
-  throw new EvaluationError(error);
+  throw new EvaluationError(status, error);
+}
+
+function refresh(client: QueryClient, filters: QueryFilters) {
+  // Invalidation alone can join an initial read started before the write.
+  void client.cancelQueries(filters, { silent: true });
+  return client.invalidateQueries(filters);
 }
 
 function writeOptions(api: ApiClient, orgId: string, client: QueryClient) {
@@ -72,12 +82,25 @@ function writeOptions(api: ApiClient, orgId: string, client: QueryClient) {
     ...options,
     // Never queue a write for a later session or time selection.
     networkMode: 'always',
-    onError(error: Error) {
-      if (!isForbidden(error)) return;
-      // Reset removes the old capabilities while the shell rechecks access,
-      // even if the replay dialog closed before the refusal arrived.
-      client.removeQueries({ queryKey: orgQueryKey(orgId, 'evaluation') });
-      return client.resetQueries(membershipQuery(api, orgId));
+    async onError(error: Error) {
+      const mail = { queryKey: orgQueryKey(orgId, 'evaluation') };
+      const membership = membershipQuery(api, orgId);
+      if (isForbidden(error)) {
+        client.removeQueries(mail);
+        return client.resetQueries(membership);
+      }
+      if (error instanceof EvaluationError && error.status === 404) {
+        // Revoked login access and a missing target both return 404. Keep
+        // the form mounted to show the target error if access is confirmed.
+        await refresh(client, membership);
+        const access = client.getQueryState(membership.queryKey);
+        if (
+          access?.status !== 'success' ||
+          access.isInvalidated ||
+          !access.data?.capabilities.includes('admin:read')
+        )
+          client.removeQueries(mail);
+      }
     },
   } as const;
 }
@@ -124,7 +147,7 @@ export function replayMutation(
       return data ?? failed(response.status, error);
     },
     onSuccess: () =>
-      client.invalidateQueries({ queryKey: orgQueryKey(orgId, 'evaluation') }),
+      refresh(client, { queryKey: orgQueryKey(orgId, 'evaluation') }),
   });
 }
 

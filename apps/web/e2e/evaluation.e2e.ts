@@ -10,6 +10,7 @@ import {
   expectNoUnlocalizedText,
   pseudoUrl,
   setCapabilities,
+  setLoginRole,
   test,
 } from './fixtures.ts';
 import { messagesTo } from './mail.ts';
@@ -55,6 +56,18 @@ async function travel(page: Page) {
   await past(page);
   await button(page, 'View').click();
   await expect(page.getByRole('region')).toContainText('Read-only');
+}
+
+async function chooseWeeklyReplay(page: Page) {
+  await button(page, 'Replay a run').click();
+  const dialog = page.getByRole('dialog');
+  await dialog
+    .getByRole('combobox', { name: 'Kind' })
+    .selectOption('reminder_rule');
+  await dialog
+    .getByRole('combobox', { name: 'Target' })
+    .selectOption({ label: 'Weekly update (inactive)' });
+  await past(page);
 }
 
 test.use({ timezoneId: 'UTC' });
@@ -555,6 +568,76 @@ test('time-travel replay requires the right subject and only the command omits t
   expect(others.every((req) => req.header === asOf)).toBe(true);
 });
 
+test('revoking login access hides the allowlist after a removal returns 404', async ({
+  page,
+  problems,
+}) => {
+  await signIn(page);
+  const path = appUrl('/api/v1/orgs/' + ORG_A + '/mail-allowlist');
+  const entry = row.parse(await post(page, path, { address }));
+  const removal = path + '/' + entry.id;
+  try {
+    await page.goto(appUrl('/o/synthetic-alpha/admin/evaluation/allowlist'));
+    await expect(page.locator('main')).toContainText(address);
+    await button(page, 'Remove').click();
+    await setLoginRole('alpha', 'member');
+    problems.expected.push(
+      /^Failed to load resource: the server responded with a status of 404 /,
+    );
+    const refused = page.waitForResponse(removal);
+    const recheck = page.waitForResponse('**/api/v1/orgs/*/me');
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Remove' })
+      .click();
+    expect((await refused).status()).toBe(404);
+    expect((await recheck).status()).toBe(404);
+    await expect(page.locator('h1')).toHaveText(
+      "We couldn't find that organization",
+    );
+    await expect(page.locator('body')).not.toContainText(address);
+    await expect(
+      page.locator('main button, main input, dialog, nav'),
+    ).toHaveCount(0);
+  } finally {
+    await setLoginRole('alpha', null);
+    const removed = await page.request.delete(removal, {
+      headers: { Origin: new URL(appUrl()).origin },
+    });
+    expect(removed.status()).toBe(204);
+  }
+});
+
+test('a missing replay target still shows its error in the dialog after membership is confirmed', async ({
+  page,
+  problems,
+}) => {
+  await signIn(page);
+  await page.goto(appUrl(outbox));
+  await chooseWeeklyReplay(page);
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 404 /,
+  );
+  await page.route('**/replays', (route) =>
+    route.continue({
+      postData: JSON.stringify({
+        target: {
+          kind: 'reminder_rule',
+          id: '01920000-0000-7000-8000-000000000136',
+        },
+        asOf,
+      }),
+    }),
+  );
+  const recheck = page.waitForResponse('**/api/v1/orgs/*/me');
+  await button(page, 'Replay').click();
+  expect((await recheck).status()).toBe(200);
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText(
+    'We couldn’t find that.',
+  );
+  await expect(button(page, 'Replay')).toBeEnabled();
+});
+
 for (const action of ['add address', 'replay']) {
   test(
     'revoking admin access during submission hides data and controls for ' +
@@ -566,19 +649,8 @@ for (const action of ['add address', 'replay']) {
       const main = page.locator('main');
       const personal = replay ? 'Synthetic report' : 'op@example.test';
       await expect(main).toContainText(personal);
-      if (replay) {
-        await button(page, 'Replay a run').click();
-        const dialog = page.getByRole('dialog');
-        await dialog
-          .getByRole('combobox', { name: 'Kind' })
-          .selectOption('reminder_rule');
-        await dialog
-          .getByRole('combobox', { name: 'Target' })
-          .selectOption({ label: 'Weekly update (inactive)' });
-        await past(page);
-      } else {
-        await page.getByLabel('Email address').fill(address);
-      }
+      if (replay) await chooseWeeklyReplay(page);
+      else await page.getByLabel('Email address').fill(address);
       await setCapabilities(page, []);
       await denyAccess(
         page,

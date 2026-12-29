@@ -2,6 +2,7 @@ import { createApiClient } from '@tactus/api-client';
 import { Temporal } from '@tactus/clock';
 import { ORG_A, ORG_B } from '@tactus/test-db/fixtures';
 import {
+  InfiniteQueryObserver,
   MutationObserver,
   onlineManager,
   QueryClient,
@@ -190,6 +191,103 @@ test('a forbidden removal drops only that org’s mail and capabilities before r
     expect(client.getQueryData(other)).toEqual([id]);
   } finally {
     unsubscribe();
+  }
+});
+
+test.each([404, 503, 200])(
+  'a replay 404 keeps mail only if membership confirms access (membership returned %i)',
+  async (status) => {
+    const client = new QueryClient();
+    const membership = {
+      org: { id: ORG_A },
+      capabilities: ['admin:read', 'admin:write'],
+    };
+    const missing = {
+      type: 'https://jointactus.com/problems/not-found',
+      instance: 'urn:uuid:' + id,
+      status: 404,
+    };
+    const checks: string[] = [];
+    const api = createApiClient({
+      baseUrl,
+      fetch: (request) => {
+        if (request.method === 'POST')
+          return Promise.resolve(Response.json(missing, { status: 404 }));
+        checks.push(request.url);
+        return Promise.resolve(
+          Response.json(status === 200 ? membership : {}, { status }),
+        );
+      },
+    });
+    const mail = orgQueryKey(ORG_A, 'evaluation', 'message', id);
+    client.setQueryData(mail, { id });
+    client.setQueryData(orgQueryKey(ORG_A, 'membership'), membership);
+    const observer = new QueryObserver(client, membershipQuery(api, ORG_A));
+    const unsubscribe = observer.subscribe(() => undefined);
+    try {
+      const run = new MutationObserver(
+        client,
+        replayMutation(api, ORG_A, client),
+      );
+      await expect(
+        run.mutate({
+          target: { kind: 'reminder_rule', id },
+          asOf: at.toString(),
+        }),
+      ).rejects.toMatchObject({ problem: missing });
+      expect(checks).toEqual([baseUrl + '/api/v1/orgs/' + ORG_A + '/me']);
+      expect(client.getQueryData(mail)).toEqual(
+        status === 200 ? { id } : undefined,
+      );
+      if (status === 404) expect(observer.getCurrentResult().data).toBeNull();
+      if (status === 503)
+        expect(observer.getCurrentResult().isError).toBe(true);
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  },
+);
+
+test('a successful replay replaces a pending initial read of the same filtered outbox', async () => {
+  const client = new QueryClient();
+  const held = Promise.withResolvers<Response>();
+  const reads: Request[] = [];
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      if (request.method === 'POST')
+        return Promise.resolve(Response.json({ capturedMailIds: [id] }));
+      reads.push(request);
+      if (reads.length === 1) return held.promise;
+      return Promise.resolve(
+        Response.json({ items: [{ id }], nextCursor: null }),
+      );
+    },
+  });
+  const list = new InfiniteQueryObserver(
+    client,
+    outboxQuery(api, ORG_A, { reason: 'replay', originId: id }),
+  );
+  const unsubscribe = list.subscribe(() => undefined);
+  try {
+    expect(reads).toHaveLength(1);
+    const run = new MutationObserver(
+      client,
+      replayMutation(api, ORG_A, client),
+    );
+    await run.mutate({
+      target: { kind: 'reminder_rule', id },
+      asOf: at.toString(),
+    });
+    expect(reads[0]?.signal.aborted).toBe(true);
+    expect(reads).toHaveLength(2);
+    expect(reads[1]?.url).toBe(reads[0]?.url);
+    expect(list.getCurrentResult().data?.pages[0]?.items).toEqual([{ id }]);
+  } finally {
+    held.resolve(Response.json({ items: [], nextCursor: null }));
+    unsubscribe();
+    client.clear();
   }
 });
 
