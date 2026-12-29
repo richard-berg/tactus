@@ -107,7 +107,7 @@ build-script permissions.
 Plan in a tenant read transaction. A source resolves recipients and builds
 one `PlannedEmail` per person. Each item has a source kind and ID, category,
 urgency, optional event or production reference, a plain inbox title (up to
-200 characters) and summary (up to 500), and a rendered message. Set
+200 Unicode code points) and summary (up to 500), and a rendered message. Set
 `mail: null` for recipients with no address. They still get the inbox item.
 
 Pass a `NotifyConfig` with the application origin and an allowed sender
@@ -115,7 +115,8 @@ domain from `TACTUS_MAIL_FROM_DOMAINS` to `senderIdentity`. Use a personal
 project domain for testbeds. A position supplies up to five normalized,
 distinct addresses active at the planning instant. Null means no Reply-To.
 Use `buildOutboundMail({ orgId, category, sender, to, rendered })` to create
-a transactional message for one recipient. The transport assigns Message-ID.
+a transactional message for one recipient. Pass only `address` and optional
+`name` for each address. Extra fields are rejected. The transport assigns Message-ID.
 
 Production uses `noTokenMinter`. Replays use `inertTokenMinter` and capture
 the plan directly, without committing it. Phase 0 requests no tokens.
@@ -126,8 +127,10 @@ except `account_security`.
 
 In the source's authorized command, call
 `commitPlannedEmails(tx, ctx, { origin, originId, runId }, planned)`.
-It processes recipients in ID order. Each new inbox row stores the rendered
-message unchanged. Each addressed recipient also gets a queued delivery
+It validates the entire batch before writing, using the same strict
+`OutboundMailSchema` as the transport. It processes recipients in ID order.
+Each new inbox row stores a snapshot of the validated message.
+Each addressed recipient also gets a queued delivery
 and a job. Reusing a run ID skips existing recipients. The rows, job and
 `notifications.committed` counts share the caller's transaction.
 

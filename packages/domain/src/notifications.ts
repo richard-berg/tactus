@@ -47,9 +47,13 @@ export const DELIVERY_ERROR_KINDS = [
 ] as const;
 export type DeliveryErrorKind = (typeof DELIVERY_ERROR_KINDS)[number];
 
+// PostgreSQL char_length counts Unicode code points, including supplementary characters.
+const inboxText = (limit: number) =>
+  z.string().refine((value) => Array.from(value).length <= limit);
+
 export const NotificationInbox = z.strictObject({
-  title: z.string().max(200),
-  summary: z.string().max(500),
+  title: inboxText(200),
+  summary: inboxText(500),
 });
 export type NotificationInbox = z.infer<typeof NotificationInbox>;
 export const deliverEmailTask = defineTask('notify.deliver_email', {

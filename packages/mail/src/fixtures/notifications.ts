@@ -139,7 +139,7 @@ export async function setupNotifications(freshDb: FreshDb, orgId = ORG_A) {
         subjectRef,
         inbox: {
           title: rendered.subject,
-          summary: rendered.text.slice(0, 500),
+          summary: Array.from(rendered.text).slice(0, 500).join(''),
         },
         mail: buildOutboundMail({
           orgId,
