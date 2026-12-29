@@ -5,6 +5,7 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
+import { isProblem } from '../app/health.ts';
 import { ProblemNotice } from '../components/ProblemNotice.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { formatInstant } from '../format/index.ts';
@@ -15,6 +16,10 @@ import { useSession } from './session.ts';
 import { SignOut } from './SignOut.tsx';
 
 type Key = components['schemas']['PasskeySummary'];
+
+function requestFailure(error: unknown): Problem | 'offline' {
+  return isProblem(error) ? error : 'offline';
+}
 
 function KeyLabel({ item }: { item: Key }) {
   const { locale } = useIntl();
@@ -61,7 +66,7 @@ export function Passkeys() {
       .then(({ data, error }) => {
         if (signal.aborted) return;
         if (data) setKeys(data.items);
-        else setError(error);
+        else setError(requestFailure(error));
       })
       .catch(() => {
         if (!signal.aborted) setError('offline');
@@ -78,7 +83,7 @@ export function Passkeys() {
     try {
       const options = await api.POST('/api/v1/passkeys/registration-options');
       if (!options.data) {
-        setError(options.error);
+        setError(requestFailure(options.error));
         return;
       }
       const response = await startRegistration({
@@ -92,7 +97,7 @@ export function Passkeys() {
         body: { response, ...(name.trim() ? { name: name.trim() } : {}) },
       });
       if (!saved.data) {
-        setError(saved.error);
+        setError(requestFailure(saved.error));
         return;
       }
       setName('');
@@ -112,12 +117,24 @@ export function Passkeys() {
     setError(undefined);
     dialog.current?.close();
     try {
-      const { error } = await api.DELETE('/api/v1/passkeys/{passkeyId}', {
-        params: { path: { passkeyId: selected.id } },
-      });
-      if (error) setError(error);
-      if (!error || error.status === 404)
-        setKeys((current) => current?.filter((key) => key.id !== selected.id));
+      const { response, error } = await api.DELETE(
+        '/api/v1/passkeys/{passkeyId}',
+        {
+          params: { path: { passkeyId: selected.id } },
+        },
+      );
+      if (response.status !== 204) {
+        const failure = requestFailure(error);
+        setError(failure);
+        if (
+          response.status !== 404 ||
+          failure === 'offline' ||
+          failure.status !== 404 ||
+          failure.type !== 'https://jointactus.com/problems/not-found'
+        )
+          return;
+      }
+      setKeys((current) => current?.filter((key) => key.id !== selected.id));
     } catch {
       setError('offline');
     } finally {
