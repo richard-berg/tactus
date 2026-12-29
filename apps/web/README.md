@@ -111,6 +111,8 @@ Source settings and credentials are submitted separately. The credential form sh
 
 The run and review pages share `runQuery()` in [features/import](src/features/import/queries.ts). It polls active runs every two seconds while visible. The preview shows planned counts and outstanding decisions. The review landing page lists pending, decided and suggested counts by kind. Review editors can refresh the same query after decisions trigger another mapping pass. Committed runs show final outcomes. Only an evaluation organization with a committed run offers a wipe from history. The server checks the exact typed slug and eligibility again before starting a replay.
 
+Keep the wipe notice visible on both the run and review pages. An admin returning to a replay needs to know when **Commit** or saving the last answer can delete evaluation data. The [wipe transaction](../../packages/import/README.md#wipe-and-re-import) can succeed before the run returns to review or fails. Both pages use `wipedAt` to show when the deletion happened in the organization’s time zone.
+
 ## Adding a screen
 
 1. Write the page in `src/routes/`. Use `<PageHeading org={useOrg().name} />` to focus the heading and set the localized browser title. Define request options with `queryOptions()` like `src/org/queries.ts`.

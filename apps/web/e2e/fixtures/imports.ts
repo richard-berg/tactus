@@ -14,6 +14,8 @@ type UpdateSource =
   paths['/api/v1/orgs/{orgId}/imports/sources/{sourceId}']['patch']['requestBody']['content']['application/json'];
 type Runs =
   paths['/api/v1/orgs/{orgId}/imports/runs']['get']['responses'][200]['content']['application/json'];
+type StartRun =
+  paths['/api/v1/orgs/{orgId}/imports/runs']['post']['requestBody']['content']['application/json'];
 
 export const org: Schemas['OrgSummary'] = {
   id: ORG_A,
@@ -342,8 +344,10 @@ export async function mockImports(page: Page) {
       }
     }
     if (action === 'POST runs') {
-      state.startBody = request.postDataJSON() as unknown;
-      const started = run('queued');
+      const body = request.postDataJSON() as StartRun;
+      state.startBody = body;
+      const { mode, autoCommit, wipe = false } = body;
+      const started = { ...run('queued'), mode, autoCommit, wipe };
       state.runs = [started];
       return reply(started, 201);
     }
@@ -351,8 +355,16 @@ export async function mockImports(page: Page) {
       action === 'POST runs/' + runId + '/commit' ||
       action === 'POST runs/' + runId + '/cancel'
     ) {
+      const current = state.runs.find((item) => item.id === runId);
+      if (!current) throw new Error('Missing synthetic import run');
+      const next = run(action.endsWith('/commit') ? 'committing' : 'cancelled');
       state.runs = [
-        run(action.endsWith('/commit') ? 'committing' : 'cancelled'),
+        {
+          ...current,
+          status: next.status,
+          progress: next.progress,
+          finishedAt: next.finishedAt,
+        },
       ];
       return route.fulfill({ status: 202 });
     }

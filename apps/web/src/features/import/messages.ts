@@ -410,7 +410,7 @@ const messages = defineMessages({
   wipe: {
     id: 'import.wipe',
     defaultMessage: 'Wipe and re-import',
-    description: 'Open or confirm the destructive replay.',
+    description: 'Action and heading for a destructive replay.',
   },
   deleted: {
     id: 'import.deleted',
@@ -543,10 +543,47 @@ const messages = defineMessages({
     defaultMessage: 'Cancel import',
     description: 'Confirm cancellation.',
   },
+  wipeManual: {
+    id: 'import.wipe-manual',
+    defaultMessage:
+      'Choosing Commit permanently deletes this organization’s evaluation data, including manual changes.',
+    description:
+      'Warning before an admin manually commits a wipe and re-import.',
+  },
+  wipeAutomatic: {
+    id: 'import.wipe-automatic',
+    defaultMessage:
+      'When no decisions remain, this import commits automatically and permanently deletes the organization’s evaluation data, including manual changes. Saving the last answer can trigger the wipe.',
+    description: 'Warning when the final review decision can trigger a wipe.',
+  },
+  wipeInProgress: {
+    id: 'import.wipe-in-progress',
+    defaultMessage:
+      'Committing this import permanently deletes this organization’s evaluation data, including manual changes.',
+    description: 'Commit has begun but the wipe has not been confirmed yet.',
+  },
+  wipeSkipped: {
+    id: 'import.wipe-skipped',
+    defaultMessage:
+      'This import ended before the wipe. It didn’t delete any evaluation data.',
+    description: 'A replay failed or was cancelled before the wipe.',
+  },
+  wipeFinished: {
+    id: 'import.wipe-finished',
+    defaultMessage:
+      'Tactus deleted this organization’s evaluation data on {time}.',
+    description: 'Time of the completed wipe in the organization’s time zone.',
+  },
+  wipeFailed: {
+    id: 'import.wipe-failed',
+    defaultMessage:
+      'The import failed after Tactus permanently deleted this organization’s evaluation data on {time}.',
+    description: 'A later import failure cannot undo the completed wipe.',
+  },
   alreadyWiped: {
     id: 'import.already-wiped',
     defaultMessage:
-      'The wipe has finished. Review new decisions before completing this import.',
+      'The wipe has finished. Tactus deleted the evaluation data on {time}. Review new decisions to complete this import.',
     description: 'Additional review after a wipe.',
   },
   browse: {
