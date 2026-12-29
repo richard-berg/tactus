@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import type { components } from '@tactus/api-client';
 import type { ApiClient } from '../app/health.ts';
-import { AccessDenied, orgQueryKey } from '../org/queries.ts';
+import { AccessDenied, orgAccessOptions, orgQueryKey } from '../org/queries.ts';
 
 export type Person = components['schemas']['PersonListItem'];
 export type Profile = components['schemas']['PersonDetail'];
@@ -40,9 +40,14 @@ export function personQuery(
   orgId: string,
   orgPersonId: string,
   admin: boolean,
+  roster = false,
 ) {
   return queryOptions({
-    queryKey: orgQueryKey(orgId, 'person', orgPersonId, admin),
+    // A person can leave a leader's group without changing the leader's
+    // organization capabilities or this query key.
+    ...orgAccessOptions,
+    gcTime: 0,
+    queryKey: orgQueryKey(orgId, 'person', orgPersonId, admin, roster),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(orgPersonId).success) return null;
       const { data, response } = await api.GET(
@@ -56,7 +61,5 @@ export function personQuery(
       if (!data) failed(response.status);
       return data;
     },
-    gcTime: 0,
-    retry: false,
   });
 }

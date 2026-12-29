@@ -142,7 +142,7 @@ After session lookup, [`orgContext`](src/org.ts) requires a signed-in person (40
 
 Use `requireOrg(c)` for a context with `org`, `orgPersonId` and `permissions` present. [`ctx.permissions`](src/permissions.ts) implements `can`, `assert`, `orgCapabilities` and `isSelf`. Each uncached check uses a short tenant transaction, the wall clock and the live scope resolver. Only this request shares answers. A missing or foreign target raises 404 on assertion. A visible target without the grant raises 403.
 
-For a read, `orgRead(c, capability, fn)` checks the org-wide capability and runs the callback in a tenant read transaction using the request's domain clock. Pass `null` for a read open to anyone with login access. Include explicit org filters in queries. For a write, call `runCommand` with the session actor and org from the request. The command's `authorize` step checks permissions independently inside its own transaction.
+For a read, `orgRead(c, capability, fn)` checks the org-wide capability and runs the callback in a tenant read transaction using the request's domain clock. For a scoped read, pass the target as the fourth argument. Its wall-clock permission check shares the callback's database snapshot so a concurrent event move cannot change the production between authorization and lookup. Pass `null` for a read open to anyone with login access. Include explicit org filters in queries. For a write, call `runCommand` with the session actor and org from the request. The command's `authorize` step checks permissions independently inside its own transaction.
 
 ```ts
 // Read handler

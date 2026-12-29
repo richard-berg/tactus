@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import type { components } from '@tactus/api-client';
 import { withTestMigrator } from '@tactus/test-db/stack';
 import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect, type Page } from '@playwright/test';
@@ -67,6 +68,10 @@ export const test = base.extend<{ problems: Problems }>({
 
       await use(problems);
 
+      // A second focus can abort a browser request while setCapabilities is
+      // still reading its route.fetch() response. Drain handlers before teardown.
+      await page.unrouteAll({ behavior: 'wait' });
+
       expect(
         problems.found.filter(
           (text) => !problems.expected.some((e) => e.test(text)),
@@ -85,6 +90,77 @@ async function resetTestBuckets() {
   await withTestMigrator(bucketDb, async (db, { rateLimitBucket }) => {
     await db.delete(rateLimitBucket);
   });
+}
+
+// Simulate the membership summary without changing resource responses.
+export async function setCapabilities(
+  page: Page,
+  capabilities: components['schemas']['Capability'][],
+) {
+  await page.route('**/api/v1/orgs/*/me', async (route) => {
+    const response = await route.fetch();
+    const membership =
+      (await response.json()) as components['schemas']['OrgMembership'];
+    await route.fulfill({
+      response,
+      json: { ...membership, capabilities },
+    });
+  });
+}
+
+export async function denyAccess(page: Page, problems: Problems, path: string) {
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 403 /,
+  );
+  await page.route(path, (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: 'application/problem+json',
+      json: {
+        type: 'https://jointactus.com/problems/forbidden',
+        title: 'Forbidden',
+        status: 403,
+        instance: 'urn:uuid:01920000-0000-7000-8000-000000000072',
+      },
+    }),
+  );
+}
+
+// A switch between two visible windows produces no visibilitychange.
+export async function refocusWindow(page: Page) {
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+}
+
+// Hold real, successful replies until the next focus check. A refetch that
+// merely joins these requests would accept the old cookie or access policy.
+export async function holdReplies(
+  page: Page,
+  paths: string[],
+  start: () => Promise<unknown> = () => refocusWindow(page),
+) {
+  const release = Promise.withResolvers<boolean>();
+  const replies = [];
+  for (const path of paths) {
+    const reply = Promise.withResolvers<number>();
+    replies.push(reply.promise);
+    await page.route(
+      path,
+      async (route) => {
+        const response = await route.fetch();
+        reply.resolve(response.status());
+        await release.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+  }
+  await start();
+  for (const reply of replies) expect(await reply).toBe(200);
+  return () => {
+    release.resolve(true);
+  };
 }
 
 /** Makes the health check fail on the network until the returned function is called. */
