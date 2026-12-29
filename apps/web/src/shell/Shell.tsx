@@ -32,7 +32,10 @@ import { SkipLink } from '../routes/RootLayout.tsx';
 import { useSelection } from '../time-travel/hooks.ts';
 import { messages as travel } from '../time-travel/messages.ts';
 import { UnconfirmedTimeTravel } from '../time-travel/middleware.ts';
-import { TimeTravelError } from '../time-travel/TimeTravelBanner.tsx';
+import {
+  TimeTravelAnnouncement,
+  TimeTravelError,
+} from '../time-travel/TimeTravelBanner.tsx';
 import { shellBanners } from './banners.ts';
 import { Header } from './Header.tsx';
 import { messages } from './messages.ts';
@@ -106,17 +109,16 @@ export function OrgLayout() {
 }
 
 function OrgView({ orgId }: { orgId: string }) {
-  const { version, asOf, notice } = useSelection(orgId);
-  const [initial] = useState(version);
+  const selection = useSelection(orgId);
+  const [initialVersion] = useState(selection.version);
   // Keep one live region mounted while replacing the org's query observers.
   return (
     <>
-      <div aria-live="polite" className="sr-only">
-        {initial !== version && !notice && (
-          <FormattedMessage {...(asOf ? travel.entered : travel.exited)} />
-        )}
-      </div>
-      <Membership key={version} orgId={orgId} />
+      <TimeTravelAnnouncement
+        initialVersion={initialVersion}
+        selection={selection}
+      />
+      <Membership key={selection.version} orgId={orgId} />
     </>
   );
 }
