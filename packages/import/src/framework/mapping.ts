@@ -178,6 +178,7 @@ async function readMappingState(
 function scopedReader(
   reader: SnapshotReader,
   sources: readonly ImportSourceRow[],
+  signal: AbortSignal | undefined,
 ): SnapshotReader {
   const allowed = new Set(sources.map((source) => source.id));
 
@@ -191,7 +192,19 @@ function scopedReader(
         throw new ImportError('unexpected_response');
       }
 
-      return reader.read(sourceId, schemas, kind);
+      async function* records() {
+        signal?.throwIfAborted();
+        for await (const record of reader.read(sourceId, schemas, kind)) {
+          // Storage can stall before delivery, and the stage can pause
+          // between records. Throw inside the loop to close the iterator.
+          signal?.throwIfAborted();
+          yield record;
+          signal?.throwIfAborted();
+        }
+        signal?.throwIfAborted();
+      }
+
+      return records();
     },
   };
 }
@@ -254,6 +267,7 @@ export async function runMapping(
     const snapshot = scopedReader(
       createSnapshotStore(deps.store, orgId, runId, state.uploads).reader,
       state.sources,
+      deps.signal,
     );
 
     const decisions = createDecisionCollector(state.decisions);
@@ -289,6 +303,7 @@ export async function runMapping(
 
       try {
         const result = await stage.run(input);
+        deps.signal?.throwIfAborted();
 
         if (!Array.isArray(result.writes)) {
           throw new ImportError('unexpected_response');
