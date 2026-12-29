@@ -7,13 +7,19 @@ import {
   PERSON_LINKED,
   PERSON_UNLINKED,
   seedTaxonomy,
+  SYNTHETIC_NOW,
   asTenant,
 } from '@tactus/test-db/fixtures';
 import { expect } from 'vitest';
 import { runCommand, withReadTransaction } from '../run.ts';
 import { systemActor } from '../system.ts';
 import { context } from '../testing/fixtures.ts';
-import { createMessageTemplateCommand } from './message-template.ts';
+import { commands } from '../registry.ts';
+import { installReminderPresetCommand } from './reminder-preset.ts';
+import {
+  createMessageTemplateCommand,
+  updateMessageTemplateCommand,
+} from './message-template.ts';
 import {
   createReminderRuleCommand,
   updateReminderRuleCommand,
@@ -160,6 +166,75 @@ dbTest(
           { type: 'reminder_rule.deleted', payload: { ruleId } },
         ]),
       );
+    });
+  },
+);
+
+dbTest(
+  'install emits both creation events and the preset IDs, rolls back either collision and refuses time travel',
+  async ({ freshDb }) => {
+    await seedTaxonomy(await freshDb.migrator());
+    const pool = freshDb.appPool();
+    const admin = context({
+      orgId: ORG_A,
+      actor: { kind: 'person', id: PERSON_LINKED },
+    });
+    const preset = 'unanswered_rsvp_nag';
+    const install = () =>
+      runCommand(pool, admin, installReminderPresetCommand, { preset });
+    expect(commands).toContain(installReminderPresetCommand);
+    await expect(
+      runCommand(
+        pool,
+        { ...admin, timeTravel: { instant: SYNTHETIC_NOW } },
+        installReminderPresetCommand,
+        { preset },
+      ),
+    ).rejects.toMatchObject({ code: 'time_travel_active' });
+    const { rule, template } = await install();
+    const ruleId = rule.id;
+    const templateId = template.id;
+    expect(rule).toMatchObject({
+      active: true,
+      capCount: 1,
+      capDays: 6,
+      replyToPositionId: null,
+      trigger: {
+        kind: 'recurring',
+        cadence: { weekdays: [2], time: '07:30' },
+        contextProduction: { kind: 'current' },
+        contextEventTypeIds: null,
+      },
+    });
+    await expect(install()).rejects.toMatchObject({ code: 'name_taken' });
+    await runCommand(pool, admin, updateMessageTemplateCommand, {
+      templateId,
+      name: 'Renamed',
+    });
+    await expect(install()).rejects.toMatchObject({ code: 'name_taken' });
+    await withReadTransaction(pool, admin, async (tx) => {
+      expect(await tx.select().from(schema.messageTemplate)).toMatchObject([
+        { id: templateId, name: 'Renamed' },
+      ]);
+      expect(await tx.select().from(schema.reminderRule)).toHaveLength(1);
+      const e = schema.domainEvent;
+      expect(
+        await tx
+          .select({ type: e.type, payload: e.payload })
+          .from(e)
+          .orderBy(e.xactId, e.seq),
+      ).toEqual([
+        {
+          type: 'message_template.created',
+          payload: { templateId, kind: 'recurring' },
+        },
+        { type: 'reminder_rule.created', payload: { ruleId } },
+        {
+          type: 'reminder_preset.installed',
+          payload: { preset, ruleId, templateId },
+        },
+        { type: 'message_template.changed', payload: { templateId } },
+      ]);
     });
   },
 );

@@ -23,6 +23,7 @@ import type { MergeField, MergeFieldCatalog } from './catalogs/index.ts';
 interface Shape {
   properties?: Map<string, Shape>;
   item?: Shape;
+  skipPath?: string;
   // Strict record lookups either succeed with a record or fail before
   // default runs. In contrast, first/last can return a missing item.
   presence?: 'present' | 'empty' | 'nil' | 'false' | 'maybe';
@@ -48,16 +49,23 @@ function shape(fields: readonly MergeField[]): Shape {
       node = child;
     }
     if (field.item) node.item = shape(field.item);
+    if (field.skipRecipientIfEmpty) node.skipPath = field.path;
   }
   return root;
 }
 
-function lookup(root: Shape, path: (string | number)[]): Shape | undefined {
+function lookup(
+  root: Shape,
+  path: (string | number)[],
+  requiredLists?: Set<string>,
+): Shape | undefined {
   let node: Shape | undefined = root;
   for (const key of path) {
     if (!node) return undefined;
+    if (node.skipPath) requiredLists?.add(node.skipPath);
     node = typeof key === 'number' ? node.item : node.properties?.get(key);
   }
+  if (node?.skipPath) requiredLists?.add(node.skipPath);
   return node;
 }
 
@@ -152,6 +160,7 @@ export function parsePart(
   catalog: MergeFieldCatalog,
   part: TemplateIssue['part'],
   issues: TemplateIssue[],
+  requiredLists?: Set<string>,
 ): Template[] {
   function issue(code: TemplateIssueCode, token?: Token, path?: string) {
     const [line = 1, column = 1] = token?.getPosition() ?? [];
@@ -193,7 +202,11 @@ export function parsePart(
     const root = path[0];
     const local =
       typeof root === 'string' && scope.locals.properties?.has(root);
-    const result = lookup(local ? scope.locals : scope.bottom, path);
+    const result = lookup(
+      local ? scope.locals : scope.bottom,
+      path,
+      requiredLists,
+    );
     if (!result) issue('unknown_field', token, path.join('.'));
     return result ?? {};
   }

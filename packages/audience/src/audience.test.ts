@@ -591,6 +591,9 @@ describe('subject references', () => {
         state: { category: 'on_roster' },
       };
       expect(json(root, ctx)).toMatchObject({ production: id(203) });
+      expect(json(root, ctx)).toEqual(
+        json({ ...root, production: { kind: 'id', id: id(203) } }, ctx),
+      );
       expect(
         json(
           {

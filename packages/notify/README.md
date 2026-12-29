@@ -202,6 +202,56 @@ Position holders supply Reply-To. There are no staff copies. Normal and low
 urgency are allowed, and account security is reserved for the system.
 The same evaluation and live delivery gates apply as for reports.
 
+### Reminder presets
+
+With org-wide `comms:write`, call `POST /api/v1/orgs/{orgId}/reminder-rules/presets`
+once per preset. The request takes a `preset` key and optional `overrides`.
+For example, this installs a paused rule for review.
+
+```json
+{ "preset": "unanswered_rsvp_nag", "overrides": { "active": false } }
+```
+
+The response is 201 with `rule` and `template`. Both are ordinary editable
+records. The template starts in the org locale with English fallback.
+Changing the locale later leaves its wording intact. Installations default
+to active, with no Reply-To. Set `replyToPositionId` for replies. Neither
+preset family copies staff. The live readiness check still applies.
+
+- `unanswered_rsvp_nag` runs Tuesdays at 07:30 local time, capped at one
+  reminder per person per six days. Override `cadence` to change the schedule.
+  The audience is the current production roster with an unanswered upcoming
+  RSVP. The recurring catalog's `recipient.unanswered_events` lists future
+  non-cancelled events in that production in start order, filtered by
+  `contextEventTypeIds` (all types by default). The recipient must be on the
+  effective roster at event start with neither a visible RSVP nor an
+  attendance mark at the fire instant. Leave marks count as answers.
+  The list supplies `title`, `starts_at`, `time_zone` and the event page `url`.
+  A template referencing this list skips recipients with an empty list
+  (`skipRecipientIfEmpty`). Runs expose the count as `suppressedEmpty`.
+- `welcome_new` and `welcome_returner` fire 14 days before a production's first
+  non-cancelled event in the default ensemble. Override `offsetMinutes` or
+  `ensembleId` to change these defaults. Both audiences require an on-roster
+  entry for the subject production and none for its eligible predecessor.
+  New members have an accepted audition in the subject season. Returners
+  do not. The comparisons hold even after the previous concert ends.
+
+For Cantori, use `America/New_York`, set the nag's `contextEventTypeIds` to
+an array containing just the Rehearsal type ID, and set `replyToPositionId`
+to the attendance position ID. For both welcomes, start with Python's target
+date, 14 calendar days before the current concert. Choose the desired local
+send time that day. Set `offsetMinutes` to the signed elapsed minutes from
+the **next** production's first event to that target, accounting for DST.
+For example, if that event is exactly seven 24-hour days after the concert
+and the target is exactly fourteen 24-hour days before it, use `-30240`.
+
+A fixed offset can drift from Python as the gap changes. For each pair of
+productions, replay a window covering both target dates with the read-only
+planner described above. Compare the production ID, local `firesAt`, recipient
+IDs and rendered dates with the intended schedule. Check season boundaries
+explicitly. Python skipped the last cycle, while Tactus evaluates each
+production with a first event, even at the start of a new season.
+
 ## Report schedules
 
 Inject a registry from the composition root with

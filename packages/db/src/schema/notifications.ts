@@ -402,6 +402,10 @@ export const reminderRun = tenantTable(
       integer('suppressed_leave').notNull(),
     ),
     suppressedCap: dataClass('directory', integer('suppressed_cap').notNull()),
+    suppressedEmpty: dataClass(
+      'directory',
+      integer('suppressed_empty').notNull().default(0),
+    ),
     noAddress: dataClass('directory', integer('no_address').notNull()),
     errorKind: dataClass('directory', text('error_kind').$type<'plan_error'>()),
     committedAt: dataClass('directory', instant('committed_at').notNull()),
@@ -429,7 +433,7 @@ export const reminderRun = tenantTable(
     ),
     check(
       'reminder_run_counts_check',
-      sql`${t.recipientCount} >= 0 and ${t.noAddress} between 0 and ${t.recipientCount} and ${t.suppressedLeave} >= 0 and ${t.suppressedCap} >= 0`,
+      sql`${t.recipientCount} >= 0 and ${t.noAddress} between 0 and ${t.recipientCount} and ${t.suppressedLeave} >= 0 and ${t.suppressedCap} >= 0 and ${t.suppressedEmpty} >= 0`,
     ),
   ],
 );

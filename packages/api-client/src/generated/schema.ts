@@ -435,6 +435,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/reminder-rules/presets': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Install a reminder preset as an editable rule and template */
+    post: operations['installReminderPreset'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/reminder-rules': {
     parameters: {
       query?: never;
@@ -1116,6 +1133,8 @@ export interface components {
               weekdays: number[];
               time: string;
             };
+            /** @default null */
+            contextEventTypeIds: string[] | null;
             contextProduction:
               | {
                   /** @enum {string} */
@@ -1174,6 +1193,18 @@ export interface components {
       /** Format: uuid */
       id: string;
     };
+    MessageTemplate: {
+      name: string;
+      /** @enum {string} */
+      kind: 'event_relative' | 'production_start_relative' | 'recurring';
+      subject: string;
+      body: string;
+      /** Format: uuid */
+      id: string;
+      catalogVersion: number;
+      /** Format: date-time */
+      updatedAt: string;
+    };
     ReminderRuleInput: {
       name: string;
       trigger:
@@ -1197,6 +1228,8 @@ export interface components {
               weekdays: number[];
               time: string;
             };
+            /** @default null */
+            contextEventTypeIds: string[] | null;
             contextProduction:
               | {
                   /** @enum {string} */
@@ -1268,19 +1301,8 @@ export interface components {
       recipientCount: number;
       suppressedLeave: number;
       suppressedCap: number;
+      suppressedEmpty: number;
       noAddress: number;
-    };
-    MessageTemplate: {
-      name: string;
-      /** @enum {string} */
-      kind: 'event_relative' | 'production_start_relative' | 'recurring';
-      subject: string;
-      body: string;
-      /** Format: uuid */
-      id: string;
-      catalogVersion: number;
-      /** Format: date-time */
-      updatedAt: string;
     };
     MessageTemplateInput: {
       name: string;
@@ -1304,6 +1326,7 @@ export interface components {
           type: 'string' | 'instant' | 'number' | 'boolean' | 'list';
           description: string;
         }[];
+        skipRecipientIfEmpty?: boolean;
       }[];
     };
     RenderedPreview: {
@@ -2820,6 +2843,82 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['PipelineView'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  installReminderPreset: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json':
+          | {
+              /** @enum {string} */
+              preset: 'unanswered_rsvp_nag';
+              overrides?: {
+                /** Format: uuid */
+                replyToPositionId?: string | null;
+                active?: boolean;
+                cadence?: {
+                  weekdays: number[];
+                  time: string;
+                };
+                contextEventTypeIds?: string[] | null;
+              };
+            }
+          | {
+              /** @enum {string} */
+              preset: 'welcome_new' | 'welcome_returner';
+              overrides?: {
+                /** Format: uuid */
+                replyToPositionId?: string | null;
+                active?: boolean;
+                offsetMinutes?: number;
+                /** Format: uuid */
+                ensembleId?: string | null;
+              };
+            };
+      };
+    };
+    responses: {
+      /** @description Installed preset. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            rule: components['schemas']['ReminderRule'];
+            template: components['schemas']['MessageTemplate'];
+          };
         };
       };
       /** @description Client error */

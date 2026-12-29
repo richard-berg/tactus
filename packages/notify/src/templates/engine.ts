@@ -457,6 +457,7 @@ const system = engine('system');
 const compiled = Symbol('compiled');
 export interface CompiledTemplate {
   readonly mode: TemplateMode;
+  readonly requiredLists?: ReadonlySet<string>;
   readonly catalog: MergeFieldCatalog;
   readonly [compiled]: {
     subject: Template[];
@@ -470,17 +471,31 @@ export function compileTemplate(
   catalog: MergeFieldCatalog,
 ): CompiledTemplate | { issues: TemplateIssue[] } {
   const issues: TemplateIssue[] = [];
+  const requiredLists = new Set<string>();
   const subject = parsePart(
     markdown,
     source.subject,
     catalog,
     'subject',
     issues,
+    requiredLists,
   );
-  const text = parsePart(markdown, source.body, catalog, 'body', issues);
+  const text = parsePart(
+    markdown,
+    source.body,
+    catalog,
+    'body',
+    issues,
+    requiredLists,
+  );
   return issues.length
     ? { issues }
-    : { mode: 'markdown', catalog, [compiled]: { subject, text } };
+    : {
+        mode: 'markdown',
+        catalog,
+        requiredLists,
+        [compiled]: { subject, text },
+      };
 }
 
 export function compileSystemTemplate(

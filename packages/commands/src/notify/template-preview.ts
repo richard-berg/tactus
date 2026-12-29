@@ -50,6 +50,7 @@ export function listMergeFieldCatalogs() {
     version: CATALOGS[kind].version,
     fields: sortedFields(CATALOGS[kind].fields).map((field) => ({
       ...fieldInfo(field),
+      ...(field.skipRecipientIfEmpty && { skipRecipientIfEmpty: true }),
       ...(field.item && { item: sortedFields(field.item).map(fieldInfo) }),
     })),
   }));

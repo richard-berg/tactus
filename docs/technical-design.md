@@ -860,6 +860,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
     | Tuesday nags | A reminder rule on unanswered RSVPs |
     | Consistency report | Dropped |
 
+  - **Welcome timing (2026-12-29, #140).** Tactus counts back from the next production's first event. Python counted back 14 days from the current concert. Compare both dates when [choosing the offset](../packages/notify/README.md#reminder-presets).
   - **Pipeline (interview, 2026-11-01):** the audiences keep the Python reports' definitions. Returners are people sitting out the current production and back for the next; auditionees are those accepted for the current season. Phase 0 has no API for editing groups: the presets are installed by a command, and editing them comes in Phase 1.
 
 - **Time travel ("pretend now"):**

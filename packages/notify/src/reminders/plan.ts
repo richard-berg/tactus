@@ -34,6 +34,7 @@ import {
   type TokenMinter,
 } from '../notifications/plan.ts';
 import { cadenceOccurrences, type TickWindow } from '../scheduling/cadence.ts';
+import { hasEmptyList } from '../templates/catalogs/define.ts';
 import { CATALOGS } from '../templates/catalogs/index.ts';
 import { compileTemplate } from '../templates/engine.ts';
 import { loadMergeData, renderForRecipient } from '../templates/loaders.ts';
@@ -47,7 +48,7 @@ export interface Occurrence {
 }
 export interface ReminderPlan {
   planned: PlannedEmail[];
-  suppressed: { leave: number; cap: number };
+  suppressed: { leave: number; cap: number; empty: number };
   noAddress: number;
 }
 
@@ -73,7 +74,12 @@ async function relativeSubjects(
   const tenant = sql`${orgId}::uuid`;
   const eventRule = trigger.kind === 'event_relative';
   const rows = await tx
-    .select({ id: eventRule ? e.id : p.id, from: e.startsAt, to: e.endsAt })
+    .select({
+      id: eventRule ? e.id : p.id,
+      productionId: e.productionId,
+      from: e.startsAt,
+      to: e.endsAt,
+    })
     .from(e)
     .leftJoin(p, and(eq(p.orgId, orgId), eq(p.id, e.productionId)))
     .leftJoin(
@@ -101,7 +107,7 @@ async function relativeSubjects(
     )
     .orderBy(e.startsAt, e.id);
   const type: NotificationSubject = eventRule ? 'event' : 'production';
-  return rows.map(({ id, from, to }) => {
+  return rows.map(({ id, from, to, productionId }) => {
     if (!id) throw new AppError('Missing reminder subject');
     return {
       occurrence: {
@@ -109,6 +115,7 @@ async function relativeSubjects(
         key: type + ':' + id,
         subject: { type, id },
       },
+      productionId,
       range: { from, to },
     };
   });
@@ -180,14 +187,14 @@ export async function planReminderRun(
     throw new AppError('Reminder context mismatch');
   const result: ReminderPlan = {
     planned: [],
-    suppressed: { leave: 0, cap: 0 },
+    suppressed: { leave: 0, cap: 0, empty: 0 },
     noAddress: 0,
   };
   const { timeZone } = org;
   const day = firesAt.toZonedDateTimeISO(timeZone).toPlainDate();
   const fireDay = dateRangeToInstants({ startsOn: day, endsOn: day }, timeZone);
   const { trigger } = rule;
-  const range = subject
+  const relative = subject
     ? (
         await relativeSubjects(tx, rule, {
           after: firesAt.subtract({ microseconds: 1 }),
@@ -196,11 +203,18 @@ export async function planReminderRun(
       ).find(
         ({ occurrence: o }) =>
           o.subject.type === subject.type && o.subject.id === subject.id,
-      )?.range
+      )
     : null;
+  const range = relative?.range;
   if (subject ? !range : trigger.kind !== 'recurring')
     throw new AppError('Invalid reminder subject');
-  const ids = await evaluateAudience(tx, rule.audience, { orgId, now });
+  const ids = await evaluateAudience(tx, rule.audience, {
+    orgId,
+    now,
+    ...(relative?.productionId && {
+      subject: { productionId: relative.productionId },
+    }),
+  });
   if (!ids.length) return result;
   const personId = sql`${orgPerson.id}`;
   const fireLeave = onApprovedLeave(personId, fireDay, timeZone, now);
@@ -257,12 +271,21 @@ export async function planReminderRun(
       orgPersonIds: eligible.map((person) => person.id),
       ...(subject && { subject }),
       contextProduction,
+      contextEventTypeIds:
+        trigger.kind === 'recurring' ? trigger.contextEventTypeIds : null,
+      loadUnanswered: !!compiled.requiredLists?.has(
+        'recipient.unanswered_events',
+      ),
     },
   );
   const sender = await senderIdentity(tx, ctx, deps.config, rule);
   for (const { id, email } of eligible) {
     const merge = data.get(id);
     if (!merge) throw new AppError('Missing reminder recipient');
+    if (compiled.requiredLists && hasEmptyList(compiled.requiredLists, merge)) {
+      result.suppressed.empty++;
+      continue;
+    }
     const rendered = await renderForRecipient(compiled, merge, org);
     if (!email) result.noAddress++;
     result.planned.push({

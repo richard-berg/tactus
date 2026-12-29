@@ -38,7 +38,11 @@ const count = z.int().nonnegative();
 export const RunReminderRuleInput = occurrence.extend({
   plan: z.strictObject({
     planned: z.array(reminderEmail),
-    suppressed: z.strictObject({ leave: count, cap: count }),
+    suppressed: z.strictObject({
+      leave: count,
+      cap: count,
+      empty: count.default(0),
+    }),
     noAddress: count,
   }),
 });
@@ -159,6 +163,7 @@ async function record(
       outcome,
       recipientCount,
       suppressedLeave: plan?.suppressed.leave ?? 0,
+      suppressedEmpty: plan?.suppressed.empty ?? 0,
       suppressedCap: (plan?.suppressed.cap ?? 0) + capped.size,
       noAddress: eligible.filter((i) => i.mail === null).length,
       errorKind: 'errorKind' in input ? input.errorKind : null,

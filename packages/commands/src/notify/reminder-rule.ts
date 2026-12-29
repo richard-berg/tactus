@@ -39,8 +39,14 @@ async function validate(
     .from(t)
     .where(await lockTemplate(tx, ctx, templateId));
   if (!template) throw new CommandNotFound();
-  if (trigger.kind === 'event_relative' && trigger.eventTypeIds) {
-    const ids = new Set(trigger.eventTypeIds.map((id) => id.toLowerCase()));
+  const types =
+    trigger.kind === 'event_relative'
+      ? trigger.eventTypeIds
+      : trigger.kind === 'recurring'
+        ? trigger.contextEventTypeIds
+        : null;
+  if (types) {
+    const ids = new Set(types.map((id) => id.toLowerCase()));
     const rows = await tx
       .select({ id: eventType.id })
       .from(eventType)
@@ -68,7 +74,11 @@ async function validate(
       throw new CommandNotFound();
     if (ref?.kind === 'id' && !catalog.productions.some((p) => p.id === ref.id))
       throw new CommandNotFound();
-    const issues = validateAudience(audience, catalog);
+    const issues = validateAudience(audience, catalog, {
+      subjectAllowed:
+        trigger.kind === 'event_relative' ||
+        trigger.kind === 'production_start_relative',
+    });
     if (issues.length)
       throw new CommandRejected('invalid_audience', {
         status: 422,
@@ -110,27 +120,33 @@ export async function lockReminderRule(
   return { rule, where };
 }
 
+export async function createReminderRule(
+  tx: CommandTx,
+  ctx: HandlerContext,
+  input: ReminderRuleInput,
+) {
+  const fields = await validate(tx, ctx, input);
+  const row = {
+    ...fields,
+    orgId: tenantOf(ctx),
+    id: uuidv7(ctx.clock),
+    revision: uuidv7(ctx.clock),
+    updatedAt: ctx.now,
+    skippedThrough: null,
+  };
+  await rejectTakenName('reminder_rule_name_uq', () =>
+    tx.insert(r).values(row),
+  );
+  await tx.emit({ type: 'reminder_rule.created', ruleId: row.id });
+  return row;
+}
+
 export const createReminderRuleCommand = defineCommand({
   type: 'reminder_rule.create',
   scope: 'org',
   input: ReminderRuleInput,
   authorize: manageTemplates,
-  async handler(tx, ctx, input) {
-    const fields = await validate(tx, ctx, input);
-    const row = {
-      ...fields,
-      orgId: tenantOf(ctx),
-      id: uuidv7(ctx.clock),
-      revision: uuidv7(ctx.clock),
-      updatedAt: ctx.now,
-      skippedThrough: null,
-    };
-    await rejectTakenName('reminder_rule_name_uq', () =>
-      tx.insert(r).values(row),
-    );
-    await tx.emit({ type: 'reminder_rule.created', ruleId: row.id });
-    return row;
-  },
+  handler: createReminderRule,
 });
 export const updateReminderRuleCommand = defineCommand({
   type: 'reminder_rule.update',

@@ -24,6 +24,12 @@ export const REQUEST_BUILDERS: Readonly<
   Record<string, RequestBuilder<keyof typeof schema>>
 > = {
   listPeople: () => ({ query: { limit: '5' } }),
+  installReminderPreset: (ids) => ({
+    body: {
+      preset: 'unanswered_rsvp_nag',
+      overrides: { replyToPositionId: ids('position') },
+    },
+  }),
   installPipelinePresets: () => ({ body: {} }),
   setPipelineSections: (ids) => ({
     body: { sections: [{ groupId: ids('personGroup'), emphasis: 'action' }] },

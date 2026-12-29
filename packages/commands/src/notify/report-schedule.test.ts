@@ -62,6 +62,33 @@ dbTest(
         options,
       ),
     ).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(
+      runCommand(
+        pool,
+        admin,
+        createReportScheduleCommand,
+        {
+          ...input,
+          recipients: [
+            {
+              kind: 'audience',
+              expression: {
+                version: 1,
+                root: {
+                  kind: 'auditionStage',
+                  category: 'accepted',
+                  season: { kind: 'subject' },
+                },
+              },
+            },
+          ],
+        },
+        options,
+      ),
+    ).rejects.toMatchObject({
+      code: 'invalid_audience',
+      problemDetails: { issues: [{ code: 'subjectRefOutsideRule' }] },
+    });
     const row = await runCommand(
       pool,
       admin,
