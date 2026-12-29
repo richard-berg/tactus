@@ -52,7 +52,7 @@ gcloud secrets versions add "$secret_id" --project="$project_id" --data-file=-
 
 The deployer can write only to this repository and act as the first four service accounts above. Treat that capability as database-equivalent. Its WIF principal uses the project's own numeric ID and the matching GitHub Environment on `main`. Production requires approval. Cloud Run resources and their deployment grants belong to #123.
 
-Every grant must appear in the [golden list](modules/gcp-env/tests/iam.tftest.hcl) and its declaration must appear in the [source check](modules/gcp-bootstrap/tests/contract.tftest.hcl). Keep both environments covered. The negative control adds an API project-wide accessor to the comparison only. The two bootstrap accounts retain #43's project roles for Secret Manager administration (Apply) and metadata viewing (Plan). All runtime access is per secret. The policy fixture for #47 reserves the exact worker import prefix without granting access.
+Every environment grant must appear in the [golden list](modules/gcp-env/tests/iam.tftest.hcl) and its declaration must appear in the [source check](modules/gcp-bootstrap/tests/contract.tftest.hcl). Keep both environments covered. The negative control adds an API project-wide accessor to the comparison only. The two bootstrap accounts retain #43's project roles for Secret Manager administration (Apply) and metadata viewing (Plan). All runtime access in the roots is per secret. The [offline import IAM proposal](#offline-import-iam) has its own golden comparison and no callers.
 
 After authorized rollout, link the successful staging and production deployment runs and a second no-change plan in the PR. Review effective IAM for basic roles and verify `gcloud iam service-accounts keys list --managed-by=user --iam-account="$email" --project="$project_id"` is empty for each Tactus identity. Use an operator-approved temporary manual job on `main` to confirm staging can impersonate only its own deployer, production impersonation returns `PERMISSION_DENIED`, and a job without an environment cannot exchange its token. Keep tokens and credentials out of the record.
 
@@ -150,7 +150,7 @@ The secret alert filter suppresses notifications only for the 15 [reviewed reade
 
 ## R2 and import credentials
 
-The [R2 module](modules/r2) is for offline review only (#47). No root calls it. Both `gcp-env.r2_secret_containers` and `gcp-runtime.r2_enabled` default to false. The [container tests](modules/gcp-env/tests/iam.tftest.hcl) plan four empty secrets with one `us-east1` replica and labels `tactus-env=<env>` and `tactus-purpose=r2`. All existing grants stay unchanged. No R2 token, secret version, new IAM role or deployment workflow is configured.
+The [R2 module](modules/r2) is for offline review only (#47). No root calls it. Both `gcp-env.r2_secret_containers` and `gcp-runtime.r2_enabled` default to false. The [container tests](modules/gcp-env/tests/iam.tftest.hcl) plan four empty secrets with one `us-east1` replica and labels `tactus-env=<env>` and `tactus-purpose=r2`. All existing grants stay unchanged. No root provisions R2 access, import roles or secret versions. Deployment remains disabled.
 
 For each of `staging` and `production`, the [mock plans](modules/r2/tests/contract.tftest.hcl) cover private `tactus-<env>-imports` (fetched sources and previews) and `tactus-<env>-media` (member files). Cloudflare 5.28.1 spells the ENAM location hint `enam`. It applies at first creation and does not guarantee placement. Verify the actual locations before use. Disable `r2.dev` on both. Keep custom domains and CORS absent. Abort incomplete multipart uploads after seven days. Tenant purge owns deletion of completed objects. Both production buckets have `prevent_destroy`.
 
@@ -165,9 +165,19 @@ After approval the operator mints two application tokens per environment by hand
 | `tactus-<env>-api` | `tactus-<env>-media` | `r2-api-access-key-id`, `r2-api-secret-access-key` | `tactus-api` |
 | `tactus-<env>-worker` | `tactus-<env>-media`, `tactus-<env>-imports` | `r2-worker-access-key-id`, `r2-worker-secret-access-key` | `tactus-worker` |
 
-Import credentials are separate from those R2 key pairs. The proposed worker `roles/secretmanager.secretAccessor` and API `tactusImportSecretWriter` grants both require the exact condition `resource.name.startsWith("projects/<projectNumber>/secrets/tactus-import-")` using that project's number. Limit the writer to `secretmanager.versions.add`, `secretmanager.secrets.get` and `secretmanager.secrets.delete`. The API must never read credential values. The worker must never create or delete them.
+### Offline import IAM
 
-**Decision outstanding.** Verify whether Google evaluates `secretmanager.secrets.create` against the new secret name. The proposed API `tactusSecretCreator` contains only this permission. Apply the same condition if supported. If creation requires project-wide access, stop for explicit operator review. No create grant or policy exception is included here.
+The [import IAM proposal](modules/import-iam/iam.tf) covers import credentials separately from R2 keys. No root or intermediate module calls it. The [source policy](../scripts/infra-policy.test.ts) pins the exact declarations and rejects calls. The [mock plans](modules/import-iam/tests/contract.tftest.hcl) compare both custom roles and every rendered grant for staging and production.
+
+| Principal | Role | Intended access |
+| --- | --- | --- |
+| `tactus-worker` | `roles/secretmanager.secretAccessor` | Read import credential versions |
+| `tactus-api` | `tactusImportSecretWriter` | `secretmanager.versions.add`, `secretmanager.secrets.get`, `secretmanager.secrets.delete` |
+| `tactus-api` | `tactusSecretCreator` | `secretmanager.secrets.create` |
+
+All three grants require `resource.name.startsWith("projects/<projectNumber>/secrets/tactus-import-")`. The selected project's verified number must be recorded in `environments.json` and match the lookup for its project ID. Neither number is recorded yet. The API can get metadata only through the writer's get permission. It must never read credential values. The worker must never create or delete credentials.
+
+**Creation remains unverified.** Mocks check the rendered condition only. Before any rollout, obtain operator approval for separate verification of how Google evaluates creation. Prove the API can create a synthetic secret under the prefix and cannot create one outside it. If the new name is unavailable during authorization or the check fails, keep the proposal disconnected and return to the operator. There is no unconditional create fallback.
 
 ### Future provisioning and rotation
 
@@ -211,7 +221,7 @@ Run `pnpm exec vitest run scripts/infra-` for the inventory, source policy, work
 
 The source policy checks each deployment root’s GCS bucket against its project ID in `environments.json` and requires the exact prefix in the layout table. The operator’s first initialization uses these settings directly. Keep `bucket` and `prefix` as the only backend arguments. Review new roots and any change to the state locations alongside the Plan grants and deployment checks.
 
-Use the repository checker for bootstrap mocks. It runs the plans in a temporary copy, substituting the recorded project number into each static root mock when available. The checked-in tests use a synthetic fallback before bootstrap. The source inventory and deployment inputs stay unchanged.
+Use the repository checker for bootstrap mocks. It runs the plans in a temporary copy, substituting the recorded project number into each static root mock when available. The checked-in tests use a synthetic fallback before bootstrap. For import IAM only, the checker supplies a separate temporary inventory with two distinct synthetic numbers and matching mock lookups. Each plan also rejects the other project's number. The source inventory and deployment inputs stay unchanged.
 
 Every root and module has a lock. For an approved update, follow the seven-day release delay, verify publisher signatures and regenerate each affected lock from the registry, for example
 

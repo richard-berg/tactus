@@ -296,6 +296,7 @@ run "only_reviewed_iam_and_api_resources_are_declared" {
         "",
         "resource \"google_project_iam_member\" \"unreviewed\" { role = \"roles/storage.admin\" }",
         "resource \"google_project_iam_audit_config\" \"unreviewed\" { service = \"allServices\" }",
+        "resource \"google_project_iam_custom_role\" \"unreviewed\" { permissions = [\"secretmanager.versions.access\"] }",
         "resource \"google_project_service\" \"unreviewed\" { service = \"sqladmin.googleapis.com\" }",
         ] : (sort(flatten([
           for name in fileset("${path.module}/../..", "{modules,roots}/*/*.{tf,tofu,tf.json,tofu.json}") : [
@@ -326,6 +327,8 @@ run "only_reviewed_iam_and_api_resources_are_declared" {
           "modules/gcp-env/main.tf google_artifact_registry_repository_iam_member",
           "modules/gcp-env/main.tf google_service_account_iam_member",
           "modules/gcp-env/main.tf google_service_account_iam_member",
+          "modules/import-iam/iam.tf google_project_iam_custom_role",
+          "modules/import-iam/iam.tf google_project_iam_member",
       ])) == (addition == "")
     ])
     error_message = "Keep the single reviewed audit config, every grant in both golden comparisons and every API in the corresponding allowlist."

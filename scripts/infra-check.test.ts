@@ -27,6 +27,7 @@ case "$*" in
     [ -f tests/check.tftest.hcl ]
     [ ! -f tests/failing.tftest.hcl ] || exit 1
     if [ -f tests/grants.tftest.hcl ]; then /bin/cat tests/grants.tftest.hcl; fi
+    if [ -f inspect.tf ]; then /bin/cat inspect.tf ../../environments.json; echo; fi
     echo mock
     ;;
   *) exit 64 ;;
@@ -53,6 +54,7 @@ function fixture() {
     'modules/gcp-bootstrap',
     'modules/gcp-env',
     'modules/gcp-runtime',
+    'modules/import-iam',
     'modules/preview',
     'modules/cloudflare-zone',
     'modules/r2',
@@ -112,6 +114,7 @@ test('initializes without a backend, validates and runs every mock suite', () =>
   const result = run();
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim().split('\n')).toEqual([
+    'mock',
     'mock',
     'mock',
     'mock',
@@ -412,4 +415,35 @@ test('R2 plans require the Cloudflare mock even before rollout', () => {
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('plan-only runs');
   expect(result.stderr).not.toContain('invoked');
+});
+
+test('only import IAM receives the fixture project numbers', () => {
+  const { infra, install, run } = fixture();
+  install();
+  const path = join(infra, 'environments.json');
+  const projects = {
+    staging: { projectId: 'example-staging' },
+    production: { projectId: 'example' },
+  };
+  const contents = JSON.stringify(projects);
+  writeFileSync(path, contents);
+  for (const key of [
+    'modules/import-iam',
+    'modules/gcp-env',
+    'modules/preview',
+  ]) {
+    writeFileSync(join(infra, key, 'inspect.tf'), '# ' + key + ' ');
+  }
+  const result = run();
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain('# modules/gcp-env ' + contents);
+  expect(result.stdout).toContain('# modules/preview ' + contents);
+  expect(result.stdout).toContain(
+    '# modules/import-iam ' +
+      JSON.stringify({
+        staging: { ...projects.staging, projectNumber: '111111111111' },
+        production: { ...projects.production, projectNumber: '222222222222' },
+      }),
+  );
+  expect(readFileSync(path, 'utf8')).toBe(contents);
 });

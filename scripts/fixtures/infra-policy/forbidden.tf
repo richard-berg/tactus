@@ -26,8 +26,9 @@ variable "neon_management_token" {} # Neon management secret
 variable "NEON_DATABASE_OWNER_URL" {} # Neon management secret
 variable "NEON_API_KEY" {} # Neon management secret
 resource "google_project_iam_audit_config" "example" {} # authoritative IAM
-module "logging" { source = "../../modules/alerts" } # alerts, preview or unresolved module source
-module "previews" { source = "../../modules/preview" } # alerts, preview or unresolved module source
+module "logging" { source = "../../modules/alerts" } # offline or unresolved module source
+module "imports" { source = "../../modules/import-iam" } # offline or unresolved module source
+module "previews" { source = "../../modules/preview" } # offline or unresolved module source
 invoker_iam_disabled = true # invoker IAM bypass
 invoker_iam_disabled = var.flag # invoker IAM bypass
 locals { annotation = "run.googleapis.com/invoker-iam-disabled" } # invoker IAM bypass
