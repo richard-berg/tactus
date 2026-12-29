@@ -50,6 +50,7 @@ function scenario(note: string) {
     monday.boards.find((b) => b.name === 'Roster 2023-24'),
   );
   const member = required(roster.items[0]);
+  member.name = 'Robin Roster';
   const shared = required(
     member.column_values.find((v) => v.id === 'email')?.email,
   );
@@ -136,13 +137,17 @@ async function setup(freshDb: FreshDb) {
           await client.query<{
             item: string;
             person: string;
+            given_name: string;
+            family_name: string | null;
+            email: string | null;
             stage: string;
             category: string;
             bio: string;
             custom: Record<string, string>;
             audition_notes: string;
           }>(
-            `select a.external_id as item, p.id as person, p.bio, p.custom,
+            `select a.external_id as item, p.id as person, p.given_name,
+              p.family_name, p.email, p.bio, p.custom,
               d.name as stage, d.category, x.audition_notes,
               s.name as season, v.abbreviation as voice,
               a.entity_id <> m.entity_id as distinct_ids,
@@ -393,15 +398,16 @@ dbTest(
       blocking: false,
       defaultValue: { seasonName: '2025-26' },
     });
-    // The 2025 audition supplies the newer contact. Its case-folded address
-    // joins the 2023-24 roster member without changing the elected identity.
+    // The 2025 audition matches by case-folded email. The 2023-24 roster
+    // still supplies the elected identity, name and email.
     expect(
       preview.writes.find(
         (w) => w.op === 'org_person.upsert' && w.key?.id === f.member.id,
       ),
     ).toMatchObject({
+      key: { type: 'monday.item', id: f.member.id },
       aliases: [{ type: 'monday.item', id: '10' }],
-      input: { givenName: 'Applicant', familyName: '10', email: f.shared },
+      input: { givenName: 'Robin', familyName: 'Roster', email: f.shared },
     });
     expect(audition(preview, '10')).toMatchObject({
       input: {
@@ -464,6 +470,9 @@ dbTest(
     ]);
     const member = required(rows[0]);
     expect(member).toMatchObject({
+      given_name: 'Robin',
+      family_name: 'Roster',
+      email: f.shared,
       bio: 'Synthetic applicant 0',
       audition_notes: f.note,
       custom: {
