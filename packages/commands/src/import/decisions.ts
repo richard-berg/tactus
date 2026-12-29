@@ -1,4 +1,4 @@
-import { schema, uuidv7 } from '@tactus/db';
+import { importReviewRevision, schema, uuidv7 } from '@tactus/db';
 import {
   availableImportCluster,
   ExternalKey,
@@ -30,6 +30,7 @@ async function review(
   ctx: HandlerContext,
   runId: string,
   ids: string[],
+  expectedReviewRevision: string | undefined,
 ) {
   const run = await reviewable(tx, ctx, runId);
   const { orgId, profileId } = run;
@@ -56,6 +57,13 @@ async function review(
       proposal: row.proposal,
     };
   });
+  // Preserve not-found for foreign IDs. The run lock spans this comparison,
+  // the whole batch and the transition out of review.
+  if (
+    expectedReviewRevision !== undefined &&
+    expectedReviewRevision !== (await importReviewRevision(tx, orgId, runId))
+  )
+    throw new CommandRejected('review_changed');
   return { run, subjects, target };
 }
 
@@ -216,12 +224,13 @@ export const recordImportDecisionsCommand = defineCommand({
   scope: 'org',
   authorize: administerOrg,
   input: RecordImportDecisionsInput,
-  async handler(tx, ctx, { runId, decisions }) {
+  async handler(tx, ctx, { runId, decisions, expectedReviewRevision }) {
     const { run, subjects, target } = await review(
       tx,
       ctx,
       runId,
       decisions.map((d) => d.reviewItemId),
+      expectedReviewRevision,
     );
     const values = subjects.map(
       ({ defaultValue, proposal, ...subject }, index) => {
@@ -263,8 +272,14 @@ export const resetImportDecisionsCommand = defineCommand({
   scope: 'org',
   authorize: administerOrg,
   input: ResetImportDecisionsInput,
-  async handler(tx, ctx, { runId, reviewItemIds }) {
-    const { run, subjects } = await review(tx, ctx, runId, reviewItemIds);
+  async handler(tx, ctx, { runId, reviewItemIds, expectedReviewRevision }) {
+    const { run, subjects } = await review(
+      tx,
+      ctx,
+      runId,
+      reviewItemIds,
+      expectedReviewRevision,
+    );
     await tx
       .delete(decision)
       .where(

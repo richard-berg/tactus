@@ -129,19 +129,30 @@ export type Decision = components['schemas']['ImportDecisionValue'];
 
 async function reviewPages<T>(
   read: (query: { limit: number; cursor?: string }) => Promise<{
-    data?: { items: T[]; nextCursor: string | null };
+    data?: { items: T[]; nextCursor: string | null; reviewRevision?: string | null };
     response: Response;
   }>,
 ) {
   const items: T[] = [];
   let cursor: string | null = null;
+  let reviewRevision: string | null | undefined;
   do {
     const result = await read({ limit: 200, ...(cursor && { cursor }) });
+    // A remap can replace the cursor or keep it while changing the answers.
+    // Discard partial results so the wizard never submits a mixed preview.
+    if (cursor && reviewRevision && result.response.status === 404)
+      return { items: [], reviewRevision: null };
     if (!result.data) failed(result.response);
+    if (
+      result.data.reviewRevision === null ||
+      (cursor && result.data.reviewRevision !== reviewRevision)
+    )
+      return { items: [], reviewRevision: null };
+    reviewRevision = result.data.reviewRevision;
     items.push(...result.data.items);
     cursor = result.data.nextCursor;
   } while (cursor);
-  return items;
+  return { items, reviewRevision };
 }
 
 export function reviewQuery(api: ApiClient, orgId: string, runId: string) {
@@ -179,14 +190,15 @@ export function reviewClustersQuery(
       'review-clusters',
       sessionId,
     ),
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }) => {
       if (!sessionId) throw new Error('Missing import viewer');
-      return reviewPages<ReviewCluster>((query) =>
+      const { items } = await reviewPages<ReviewCluster>((query) =>
         api.GET('/api/v1/orgs/{orgId}/imports/runs/{runId}/review-clusters', {
           params: { path: { orgId, runId }, query },
           signal,
         }),
       );
+      return items;
     },
   });
 }

@@ -28,6 +28,7 @@ export * from './people.ts';
 export * from './queries/attendance-policy.ts';
 export * from './queries/attendance.ts';
 export * from './queries/auditions.ts';
+export * from './queries/import.ts';
 export * from './queries/leave.ts';
 export * from './queries/rosters.ts';
 export * from './queries/schedule.ts';

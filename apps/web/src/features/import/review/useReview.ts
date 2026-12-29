@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useApi } from '../../../app/context.ts';
+import { isProblem } from '../../../app/health.ts';
 import { sessionQuery } from '../../../auth/session.ts';
 import { useOrg } from '../../../org/index.ts';
 import { useReadOnly } from '../../../time-travel/index.ts';
@@ -72,7 +73,7 @@ export function useReview(runId: string) {
   });
   const counts = status === 'awaiting_review' && run.data?.counts.reviews;
   const mismatch = Boolean(
-    counts && list.data && !countsMatch(counts, list.data),
+    counts && list.data && (!list.data.reviewRevision || !countsMatch(counts, list.data.items)),
   );
   const { refetch } = list;
   useEffect(() => {
@@ -84,7 +85,7 @@ export function useReview(runId: string) {
   const params = { path: { orgId, runId } };
 
   function submit(input: Answer[] | string, mode: SaveMode = 'decision') {
-    const before = list.data;
+    const before = list.data?.items;
     if (locked || !before) return;
     const total = typeof input === 'string' ? 1 : input.length;
     if (!total) return;
@@ -152,9 +153,11 @@ export function useReview(runId: string) {
         while (rows) {
           const intended = typeof input === 'string' ? input : remaining;
           await confirmViewer(true);
-          if (!stillCurrent(intended, before, rows, mode, targets)) {
+          const { items, reviewRevision: expectedReviewRevision } = rows;
+          if (!expectedReviewRevision || !stillCurrent(intended, before, items, mode, targets)) {
             setProgress({ done, total, stale: true });
-            await run.refetch({ throwOnError: true });
+            if (!expectedReviewRevision) await refresh();
+            else await run.refetch({ throwOnError: true });
             return;
           }
           const batch = remaining.slice(0, 500);
@@ -163,12 +166,21 @@ export function useReview(runId: string) {
               typeof input === 'string'
                 ? await api.POST(
                     '/api/v1/orgs/{orgId}/imports/runs/{runId}/decisions/reset',
-                    { params, signal, body: { reviewItemIds: [input] } },
+                    { params, signal, body: { reviewItemIds: [input], expectedReviewRevision } },
                   )
                 : await api.POST(
                     '/api/v1/orgs/{orgId}/imports/runs/{runId}/decisions',
-                    { params, signal, body: { decisions: batch } },
+                    { params, signal, body: { decisions: batch, expectedReviewRevision } },
                   );
+            if (
+              response.response.status === 409 &&
+              isProblem(response.error) &&
+              response.error.type.endsWith('/command-rejected') &&
+              response.error.code === 'review_changed'
+            ) {
+              setProgress({ done, total, stale: true });
+              return;
+            }
             if (!response.response.ok) return response;
             signal.throwIfAborted();
             done += typeof input === 'string' ? 1 : batch.length;
