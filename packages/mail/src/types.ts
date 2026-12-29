@@ -12,7 +12,7 @@ export type {
 } from '@tactus/domain';
 
 export interface MailProvider {
-  readonly kind: 'ses' | 'smtp' | 'recording';
+  readonly kind: 'ses' | 'smtp' | 'dev' | 'recording';
   send(mail: OutboundMail): Promise<SendResult>;
 }
 

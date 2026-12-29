@@ -110,7 +110,7 @@ Each send logs one record: `info` `mail sent` with `provider`, `origin`, `orgId`
 
 | Variable | Notes |
 | --- | --- |
-| `TACTUS_MAIL_PROVIDER` | `ses` or `smtp`; required |
+| `TACTUS_MAIL_PROVIDER` | Required. Use `ses` or `smtp` for delivery. Only the API accepts `dev` for [preview capture](../../apps/api/README.md#preview-mail-inactive) with explicit `TACTUS_ENV=preview`. |
 | `TACTUS_MAIL_FROM_DOMAINS` | Comma-separated domains; required |
 | `TACTUS_SES_REGION` | Such as `us-east-1`; required for `ses` |
 | `TACTUS_SES_ACCESS_KEY_ID`, `TACTUS_SES_SECRET_ACCESS_KEY` | Required for `ses` |
@@ -118,6 +118,8 @@ Each send logs one record: `info` `mail sent` with `provider`, `origin`, `orgId`
 | `TACTUS_SMTP_HOST`, `TACTUS_SMTP_PORT`, `TACTUS_SMTP_SECURITY` | Required for `smtp` |
 | `TACTUS_SMTP_USER`, `TACTUS_SMTP_PASSWORD` | Both or neither |
 | `TACTUS_SMTP_ALLOW_INSECURE` | `true` or `false`; `true` is required for `none` |
+
+The preview transport uses the same envelope validation, sender restrictions and MIME builder. It logs a fixed error on a synthetic-data refusal. The generic factory rejects `dev`, so neither the worker nor the delivery test CLI can create this transport or fall back to network delivery.
 
 ## Testing
 

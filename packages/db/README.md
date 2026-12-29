@@ -149,6 +149,8 @@ export const note = tenantTable(
 
 `dataClassOf(column)` and `tableKind(table)` read the declarations back, for code that needs a column's class. `sensitiveColumns(schema)` lists every `sensitive` column as `{ table, key, name }` (the TypeScript property and the SQL name) for the redacting logger in [`@tactus/observability`](../observability). It fails closed: a column without a valid class is listed too.
 
+When a change affects `sensitiveColumns(schema)`, run `pnpm generate:sensitive-keys` at the repository root and commit any changes to the [browser policy’s key list](../../apps/web/README.md#error-reporting).
+
 ## Row-level security
 
 Row-level security (RLS) is the second line of defense against cross-tenant access, behind app-level checks and the cross-tenant API tests ([ADR-021](../../docs/technical-design.md#adr-021-security-prevent-app-server-compromise), invariant 38).
