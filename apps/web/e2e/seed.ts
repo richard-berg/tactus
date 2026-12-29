@@ -188,6 +188,12 @@ async function seedChorale(migratorUrl: string, appUrl: string) {
       role: 'org_admin',
     });
 
+    await runCommand(pool, context, grantRoleCommand, {
+      orgPersonId: org.handles.member,
+      role: 'production_manager',
+      productionId: org.handles.currentProduction,
+    });
+
     // Tiny has adjacent seasons and its guaranteed cancellation can belong to the previous season.
     const previous = org.rows.production.find(
       (p) => p.id === org.handles.pastProduction,

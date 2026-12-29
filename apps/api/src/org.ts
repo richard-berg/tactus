@@ -3,6 +3,7 @@ import {
   hasLoginAccess,
   withReadTransaction,
   type Permissions,
+  type Target,
 } from '@tactus/commands';
 import { actorOrgPersonId, getOrg, NoCurrentOrgError } from '@tactus/db';
 import type { Capability } from '@tactus/domain';
@@ -88,8 +89,9 @@ export async function orgRead<T>(
   c: Context<AppEnv>,
   capability: Capability | null,
   fn: Parameters<typeof withReadTransaction<T>>[2],
+  target?: Target,
 ): Promise<T> {
   const ctx = requireOrg(c);
-  if (capability !== null) await ctx.permissions.assert(capability);
+  if (capability !== null) await ctx.permissions.assert(capability, target);
   return withReadTransaction(c.var.pool, commandContext(ctx, ctx.org.id), fn);
 }

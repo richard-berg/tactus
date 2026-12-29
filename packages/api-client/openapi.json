@@ -706,6 +706,12 @@
             "type": "integer",
             "minimum": 0
           },
+          "canReadRoster": {
+            "type": "boolean"
+          },
+          "canReadAttendance": {
+            "type": "boolean"
+          },
           "asOf": {
             "type": "string",
             "format": "date-time"
@@ -726,6 +732,8 @@
           "span",
           "anchorAt",
           "eventCount",
+          "canReadRoster",
+          "canReadAttendance",
           "asOf",
           "events"
         ]

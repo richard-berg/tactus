@@ -1,3 +1,4 @@
+import type { components } from '@tactus/api-client';
 import type { Page } from '@playwright/test';
 import {
   appUrl,
@@ -190,4 +191,83 @@ test('attendance has accessible scoped headers, a keyboard scroll region, and hi
   await expect(page.locator('table')).toBeVisible();
   await expectNoUnlocalizedText(page);
   await expectNoHorizontalScroll(page);
+});
+
+test('a member managing one production can open only its roster and attendance', async ({
+  page,
+}) => {
+  await signIn(page, 'judy.conley.15@synthetic-chorale.example.test');
+  await page.goto(appUrl('/o/synthetic-chorale/schedule'));
+  await page
+    .getByRole('combobox', { name: 'Season' })
+    .selectOption({ label: '2026-27' });
+  const other = await page
+    .getByRole('link', { name: /2026-27 Gig 1/ })
+    .getAttribute('href');
+  if (!other) throw new Error('Missing second production');
+  await page.getByRole('link', { name: new RegExp(concert) }).click();
+  await expect(page.locator('h1')).toHaveText(concert);
+  const assigned = page.url();
+  for (const name of ['Roster', 'Attendance']) {
+    await page.getByRole('link', { name, exact: true }).click();
+    await expect(page.locator('h1')).toHaveText(
+      concert + ' ' + name.toLowerCase(),
+    );
+    await page.goto(assigned);
+  }
+  await page.goto(appUrl(other));
+  await expect(page.locator('h1')).toHaveText('2026-27 Gig 1');
+  await expect(
+    page.getByRole('link', { name: /^(Roster|Attendance)$/ }),
+  ).toHaveCount(0);
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/') && /\/(roster|attendance)$/.test(path))
+      reads.push(path);
+  });
+  for (const child of ['roster', 'attendance']) {
+    await page.goto(appUrl(other + '/' + child));
+    await expect(page.locator('h1')).toHaveText(
+      "You don't have access to this page",
+    );
+  }
+  expect(reads).toEqual([]);
+
+  // Simulate the membership summary for a production-only manager.
+  // The scoped production, event and roster responses still come from the API.
+  await page.route('**/api/v1/orgs/*/me', async (route) => {
+    const response = await route.fetch();
+    const membership =
+      (await response.json()) as components['schemas']['OrgMembership'];
+    await route.fulfill({
+      response,
+      json: { ...membership, capabilities: [] },
+    });
+  });
+  await page.goto(assigned);
+  await expect(page.locator('h1')).toHaveText(concert);
+  await expect(page.getByRole('link', { name: /Season/ })).toHaveCount(0);
+  await page.getByRole('link', { name: /Overnight rehearsal/ }).click();
+  await expect(page.locator('h1')).toHaveText('Overnight rehearsal');
+  await page.goto(assigned + '/roster');
+  await expect(page.locator('h1')).toHaveText(concert + ' roster');
+});
+
+test('a production from another organization is not found on either direct route', async ({
+  page,
+  problems,
+}) => {
+  await production(page);
+  const foreign = new URL(page.url()).pathname.replace(
+    'synthetic-chorale',
+    'synthetic-alpha',
+  );
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 404 /,
+  );
+  for (const child of ['roster', 'attendance']) {
+    await page.goto(appUrl(foreign + '/' + child));
+    await expect(page.locator('h1')).toHaveText('Page not found');
+  }
 });

@@ -130,9 +130,15 @@ dbTest(
       a.handles.currentProduction,
     );
     const path = 'productions/' + summary.id;
-    expect(await get(path)).toEqual({ ...summary, events, asOf: now });
+    const detail = {
+      ...summary,
+      events,
+      canReadRoster: true,
+      canReadAttendance: true,
+    };
+    expect(await get(path)).toEqual({ ...detail, asOf: now });
     const asOf = '2026-10-20T23:00:00Z';
-    expect(await get(path, asOf)).toEqual({ ...summary, events, asOf });
+    expect(await get(path, asOf)).toEqual({ ...detail, asOf });
     const next = 'events/' + a.handles.nextRehearsal;
     expect(await get(next, asOf)).toEqual({
       ...z.looseObject({ asOf: z.string() }).parse(await get(next)),
@@ -319,6 +325,8 @@ dbTest(
       span: null,
       anchorAt: null,
       eventCount: 0,
+      canReadRoster: false,
+      canReadAttendance: false,
       events: [],
     });
     const startsAt = '2026-12-10T20:00:00Z';

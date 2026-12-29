@@ -584,6 +584,8 @@ export interface components {
       /** Format: date-time */
       anchorAt: string | null;
       eventCount: number;
+      canReadRoster: boolean;
+      canReadAttendance: boolean;
       /** Format: date-time */
       asOf: string;
       events: components['schemas']['EventSummary'][];

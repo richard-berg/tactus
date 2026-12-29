@@ -8,6 +8,7 @@ import { AccessDenied, orgQueryKey } from '../org/queries.ts';
 
 export type Season = components['schemas']['Season'];
 export type Production = components['schemas']['ProductionSummary'];
+export type ProductionDetail = components['schemas']['ProductionDetail'];
 export type EventSummary = components['schemas']['EventSummary'];
 
 function failed(status: number): never {

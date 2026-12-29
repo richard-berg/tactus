@@ -14,7 +14,7 @@ import { sql } from 'drizzle-orm';
 import { afterEach, expect, vi } from 'vitest';
 import { VALID_ID } from './fixtures/app.ts';
 import { orgRequest } from './fixtures/org.ts';
-import { setupReads } from '../test/reads.ts';
+import { setupReads, withFormerLogin } from '../test/reads.ts';
 import { PersonDetail } from './routes/people.ts';
 import { RosterView, AttendanceGrid } from './routes/rosters.ts';
 
@@ -274,6 +274,9 @@ dbTest(
         404,
       );
       expect((await memberRequest(path(productionId))).status).toBe(403);
+      expect(
+        (await memberRequest(path(b.handles.currentProduction))).status,
+      ).toBe(404);
       const response = await request(path(productionId));
       expect(response.status).toBe(422);
       expect(await response.json()).toMatchObject({
@@ -401,6 +404,16 @@ dbTest(
       scopeGroupId: scope.groupId,
     });
     const request = await orgRequest(app, { orgId: ORG_A, personId: member });
+    // Group-scoped ordinary reads still apply to the production as a whole.
+    for (const kind of ['roster', 'attendance']) {
+      const response = await request(
+        'productions/' + productionId + '/' + kind,
+      );
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body).toContain(scope.outside.orgPersonId);
+      expect(body).not.toContain(SYNTHETIC_SENSITIVE_PREFIX);
+    }
     for (const person of [scope.inside, scope.outside]) {
       const path = 'people/' + person.orgPersonId;
       const adminProfile = PersonDetail.parse(await read(path));
@@ -414,5 +427,68 @@ dbTest(
         person === scope.inside ? adminProfile.productions : [],
       );
     }
+  },
+);
+
+dbTest(
+  'production managers can open only their assigned schedule, roster and attendance, without collection access',
+  async ({ freshDb }) => {
+    const {
+      a,
+      b,
+      pool,
+      admin,
+      clock,
+      former,
+      formerRequest: manager,
+    } = await withFormerLogin(freshDb);
+    const productionId = a.handles.currentProduction;
+    await runCommand(
+      pool,
+      {
+        ...timeContext(clock, null),
+        actor: { kind: 'person', id: admin },
+        orgId: ORG_A,
+        requestId: VALID_ID,
+        source: 'admin',
+      },
+      grantRoleCommand,
+      { orgPersonId: former.id, role: 'production_manager', productionId },
+    );
+    const path = (id: string) => 'productions/' + id;
+    for (const suffix of ['', '/roster', '/attendance']) {
+      const assigned = await manager(path(productionId) + suffix);
+      expect(assigned.status).toBe(200);
+      const body = await assigned.text();
+      expect(body).not.toContain(SYNTHETIC_SENSITIVE_PREFIX);
+      if (!suffix)
+        expect(JSON.parse(body)).toMatchObject({
+          canReadRoster: true,
+          canReadAttendance: true,
+        });
+      expect(
+        (await manager(path(a.handles.pastProduction) + suffix)).status,
+      ).toBe(403);
+      expect(
+        (await manager(path(b.handles.currentProduction) + suffix)).status,
+      ).toBe(404);
+    }
+    expect((await manager('events/' + a.handles.pastRehearsal)).status).toBe(
+      200,
+    );
+    const other = a.rows.event.find(
+      (e) => e.productionId === a.handles.pastProduction,
+    );
+    if (!other) throw new Error('Missing unrelated event');
+    expect((await manager('events/' + other.id)).status).toBe(403);
+    expect((await manager('events/' + b.handles.pastRehearsal)).status).toBe(
+      404,
+    );
+    for (const collection of [
+      'seasons',
+      'productions',
+      'events?from=2026-10-01T00:00:00Z&to=2026-11-01T00:00:00Z',
+    ])
+      expect((await manager(collection)).status).toBe(403);
   },
 );

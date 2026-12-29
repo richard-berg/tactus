@@ -456,12 +456,16 @@ export function registerRosters(app: OpenAPIHono<AppEnv>) {
   app.openapi(getRoster, async (c) => {
     const { org, clock, timeTravel } = requireOrg(c);
     const { productionId } = c.req.valid('param');
-    const result = await orgRead(c, 'rosters:read', (db) =>
-      load(
-        db,
-        { orgId: org.id, productionId, at: clock.now(), timeTravel },
-        'roster',
-      ),
+    const result = await orgRead(
+      c,
+      'rosters:read',
+      (db) =>
+        load(
+          db,
+          { orgId: org.id, productionId, at: clock.now(), timeTravel },
+          'roster',
+        ),
+      { kind: 'production', productionId },
     );
     if (!result) return problem(c, 'validation-failed', tooBig);
     return c.json(RosterView.parse(result), 200);
@@ -469,12 +473,16 @@ export function registerRosters(app: OpenAPIHono<AppEnv>) {
   app.openapi(getAttendance, async (c) => {
     const { org, clock, timeTravel } = requireOrg(c);
     const { productionId } = c.req.valid('param');
-    const result = await orgRead(c, 'attendance:read', (db) =>
-      load(
-        db,
-        { orgId: org.id, productionId, at: clock.now(), timeTravel },
-        'attendance',
-      ),
+    const result = await orgRead(
+      c,
+      'attendance:read',
+      (db) =>
+        load(
+          db,
+          { orgId: org.id, productionId, at: clock.now(), timeTravel },
+          'attendance',
+        ),
+      { kind: 'production', productionId },
     );
     if (!result) return problem(c, 'validation-failed', tooBig);
     return c.json(AttendanceGrid.parse(result), 200);

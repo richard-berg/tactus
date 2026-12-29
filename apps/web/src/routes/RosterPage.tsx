@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Temporal } from '@tactus/clock';
 import { useQuery } from '@tanstack/react-query';
-import { useParams } from '@tanstack/react-router';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
 import { formatInstant } from '../format/index.ts';
@@ -10,7 +9,7 @@ import { sectionGroups, type Roster } from '../rosters/groups.ts';
 import { rosters } from '../rosters/messages.ts';
 import { Loading } from '../schedule/Events.tsx';
 import {
-  productionQuery,
+  type ProductionDetail,
   rosterQuery,
   type EventSummary,
 } from '../schedule/queries.ts';
@@ -138,19 +137,15 @@ function Groups({
   );
 }
 
-export function RosterPage() {
-  const { productionId } = useParams({
-    from: '/signedIn/o/$orgSlug/pages/productions/$productionId/roster',
-  });
+export function RosterPage({ production }: { production: ProductionDetail }) {
+  const productionId = production.id;
   const org = useOrg(),
     api = useApi(),
     intl = useIntl();
-  const production = useQuery(productionQuery(api, org.id, productionId));
   const { data, error } = useQuery(rosterQuery(api, org.id, productionId));
-  if (error || production.error)
-    return <PageError error={error ?? production.error} />;
-  if (data === null || production.data === null) return <NotFoundPage />;
-  if (!data || !production.data) return <Loading />;
+  if (error) return <PageError error={error} />;
+  if (data === null) return <NotFoundPage />;
+  if (!data) return <Loading />;
   const states = new Map(data.stateDefs.map((s) => [s.id, s.category]));
   const category = (row: Entry) => states.get(row.stateDefId ?? '');
   const off = data.entries.filter((e) => category(e) === 'off_roster');
@@ -165,18 +160,18 @@ export function RosterPage() {
       <PageHeading
         org={org.name}
         displayName={intl.formatMessage(rosters.rosterTitle, {
-          production: production.data.name,
+          production: production.name,
         })}
       />
       <p className="mt-2 mb-6 text-muted">
         <FormattedMessage {...rosters.summary} values={counts} />
       </p>
-      <Groups roster={data} rows={current} events={production.data.events} />
+      <Groups roster={data} rows={current} events={production.events} />
       <details className="mt-5 border-t border-line/30">
         <summary className="min-h-(--tactus-min-target) cursor-pointer py-4 font-semibold">
           <FormattedMessage {...rosters.off} values={{ count: off.length }} />
         </summary>
-        <Groups roster={data} rows={off} events={production.data.events} />
+        <Groups roster={data} rows={off} events={production.events} />
       </details>
     </>
   );

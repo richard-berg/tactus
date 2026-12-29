@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Temporal } from '@tactus/clock';
 import { useQuery } from '@tanstack/react-query';
-import { useParams } from '@tanstack/react-router';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
 import { formatInstant } from '../format/index.ts';
@@ -12,7 +11,7 @@ import { Loading } from '../schedule/Events.tsx';
 import { schedule } from '../schedule/messages.ts';
 import {
   attendanceQuery,
-  productionQuery,
+  type ProductionDetail,
   rosterQuery,
 } from '../schedule/queries.ts';
 import { PageHeading } from '../shell/PageHeading.tsx';
@@ -105,22 +104,22 @@ function Legend({ values }: { values: Value[] }) {
   );
 }
 
-export function AttendancePage() {
-  const { productionId } = useParams({
-    from: '/signedIn/o/$orgSlug/pages/productions/$productionId/attendance',
-  });
+export function AttendancePage({
+  production,
+}: {
+  production: ProductionDetail;
+}) {
+  const productionId = production.id;
   const org = useOrg(),
     api = useApi(),
     intl = useIntl();
-  const production = useQuery(productionQuery(api, org.id, productionId));
   const roster = useQuery(rosterQuery(api, org.id, productionId));
   const { data, error } = useQuery(attendanceQuery(api, org.id, productionId));
-  const failure = error ?? roster.error ?? production.error;
+  const failure = error ?? roster.error;
   if (failure) return <PageError error={failure} />;
-  if (data === null || roster.data === null || production.data === null)
-    return <NotFoundPage />;
-  if (!data || !roster.data || !production.data) return <Loading />;
-  const { name, span } = production.data;
+  if (data === null || roster.data === null) return <NotFoundPage />;
+  if (!data || !roster.data) return <Loading />;
+  const { name, span } = production;
   const { asOf, events, valueDefs } = data;
   const during =
     span &&
