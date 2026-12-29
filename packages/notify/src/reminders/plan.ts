@@ -26,6 +26,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
+import { isDeepStrictEqual } from 'node:util';
 import {
   buildOutboundMail,
   senderIdentity,
@@ -45,6 +46,8 @@ export interface Occurrence {
   firesAt: Temporal.Instant;
   key: string;
   subject: { type: NotificationSubject; id: string } | null;
+  // Relative rules carry the event used for leave and rendering through to commit.
+  subjectEvent?: { id: string; startsAt: string; endsAt: string };
 }
 export interface ReminderPlan {
   planned: PlannedEmail[];
@@ -75,7 +78,7 @@ async function relativeSubjects(
   const eventRule = trigger.kind === 'event_relative';
   const rows = await tx
     .select({
-      id: eventRule ? e.id : p.id,
+      eventId: e.id,
       productionId: e.productionId,
       from: e.startsAt,
       to: e.endsAt,
@@ -107,13 +110,19 @@ async function relativeSubjects(
     )
     .orderBy(e.startsAt, e.id);
   const type: NotificationSubject = eventRule ? 'event' : 'production';
-  return rows.map(({ id, from, to, productionId }) => {
+  return rows.map(({ eventId, productionId, from, to }) => {
+    const id = eventRule ? eventId : productionId;
     if (!id) throw new AppError('Missing reminder subject');
     return {
       occurrence: {
         firesAt: from.add(offset),
         key: type + ':' + id,
         subject: { type, id },
+        subjectEvent: {
+          id: eventId,
+          startsAt: from.toString(),
+          endsAt: to.toString(),
+        },
       },
       productionId,
       range: { from, to },
@@ -202,7 +211,10 @@ export async function planReminderRun(
         })
       ).find(
         ({ occurrence: o }) =>
-          o.subject.type === subject.type && o.subject.id === subject.id,
+          o.subject.type === subject.type &&
+          o.subject.id === subject.id &&
+          (!occurrence.subjectEvent ||
+            isDeepStrictEqual(o.subjectEvent, occurrence.subjectEvent)),
       )
     : null;
   const range = relative?.range;
@@ -297,7 +309,7 @@ export async function planReminderRun(
       subjectRef: subject,
       inbox: {
         title: rendered.subject,
-        summary: rendered.text.slice(0, 500).replace(/[\uD800-\uDBFF]$/u, ''),
+        summary: rendered.text.match(/^.{0,500}/su)?.[0] ?? '',
       },
       mail: email
         ? buildOutboundMail({
