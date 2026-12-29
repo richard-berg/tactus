@@ -2,7 +2,7 @@ import type { components } from '@tactus/api-client';
 import { Temporal } from '@tactus/clock';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi, useClock } from '../app/context.ts';
 import { Button } from '../components/ui/button.tsx';
@@ -15,6 +15,8 @@ import {
   subjectsQuery,
   targetsQuery,
   type Result,
+  type Subject,
+  type SubjectOption,
   type Target,
 } from './queries.ts';
 import { Dialog, Failure, fieldClass } from './shared.tsx';
@@ -51,11 +53,13 @@ export function Replay() {
 function ReplayForm({ close }: { close: () => void }) {
   const api = useApi();
   const clock = useClock();
-  const { asOf } = useTimeTravel();
+  const { asOf, exit } = useTimeTravel();
+  const historyId = useId();
   const { id: orgId, timeZone } = useOrg();
   const client = useQueryClient();
   const intl = useIntl();
   const [kind, setKind] = useState<Target['kind']>('report_schedule');
+  const historicalReports = asOf !== null && kind === 'report_schedule';
   const [id, setId] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [instant, setInstant] = useState(() => asOf ?? clock.now());
@@ -91,9 +95,11 @@ function ReplayForm({ close }: { close: () => void }) {
   if (run.data) return <ReplayResult result={run.data} close={close} />;
   return (
     <>
-      <p className="text-sm text-muted">
-        <FormattedMessage {...replay.hint} />
-      </p>
+      {!historicalReports && (
+        <p className="text-sm text-muted">
+          <FormattedMessage {...replay.hint} />
+        </p>
+      )}
       <fieldset
         className="min-w-0 space-y-3 text-sm sm:space-y-4 sm:text-base"
         disabled={run.isPending}
@@ -122,10 +128,21 @@ function ReplayForm({ close }: { close: () => void }) {
             </option>
           </select>
         </label>
+        {historicalReports && (
+          <div className="space-y-2 rounded-md bg-surface p-3 text-sm">
+            <p id={historyId}>
+              <FormattedMessage {...replay.history} />
+            </p>
+            <Button variant="outline" size="sm" onClick={exit}>
+              <FormattedMessage {...replay.exit} />
+            </Button>
+          </div>
+        )}
         <label className="block font-medium">
           <FormattedMessage {...replay.target} />
           <select
             className={fieldClass}
+            aria-describedby={historicalReports ? historyId : undefined}
             required
             value={selected?.id ?? ''}
             disabled={!targets.data?.length}
@@ -169,19 +186,9 @@ function ReplayForm({ close }: { close: () => void }) {
                     : replay.chooseSubject,
                 )}
               </option>
-              {subjects.data?.map((item) => (
-                <option key={item.id} value={item.id} data-i18n-exempt>
-                  {item.startsAt
-                    ? intl.formatMessage(replay.eventLabel, {
-                        title: item.name,
-                        instant: formatInstant(
-                          Temporal.Instant.from(item.startsAt),
-                          { locale: intl.locale, timeZone, style: 'dateTime' },
-                        ),
-                      })
-                    : item.name}
-                </option>
-              ))}
+              {subjects.data && (
+                <SubjectOptions type={type} items={subjects.data} />
+              )}
             </select>
           </label>
         )}
@@ -210,6 +217,50 @@ function ReplayForm({ close }: { close: () => void }) {
       )}
     </>
   );
+}
+
+export function SubjectOptions({
+  type,
+  items,
+}: {
+  type: Subject['type'];
+  items: SubjectOption[];
+}) {
+  const intl = useIntl();
+  const { timeZone } = useOrg();
+  const production = type === 'production';
+  const choices = items.map(({ id, name, startsAt }) => ({
+    id,
+    label: startsAt
+      ? intl.formatMessage(
+          production ? replay.productionLabel : replay.eventLabel,
+          {
+            title: name,
+            instant: formatInstant(Temporal.Instant.from(startsAt), {
+              locale: intl.locale,
+              timeZone,
+              style: production ? 'date' : 'dateTime',
+            }),
+          },
+        )
+      : name,
+  }));
+  // Even undated productions or starts with the same local label must be distinguishable.
+  const labels = Map.groupBy(choices, ({ label }) => label);
+  const suffixes = Map.groupBy(choices, ({ id }) => id.slice(-8));
+  return choices.map(({ id, label }) => {
+    const suffix = id.slice(-8);
+    return (
+      <option key={id} value={id} data-i18n-exempt>
+        {labels.get(label)?.length === 1
+          ? label
+          : intl.formatMessage(replay.subjectId, {
+              id: suffixes.get(suffix)?.length === 1 ? suffix : id,
+              label,
+            })}
+      </option>
+    );
+  });
 }
 
 export function ReplayResult({

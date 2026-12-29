@@ -10,7 +10,7 @@ import { OrgContext } from '../org/index.ts';
 import { AccessDenied } from '../org/queries.ts';
 import { navItems, visibleNavItems } from '../shell/nav.ts';
 import { Message } from './Mail.tsx';
-import { ReplayResult } from './Replay.tsx';
+import { ReplayResult, SubjectOptions } from './Replay.tsx';
 import {
   captureQuery,
   outboxQuery,
@@ -186,6 +186,56 @@ test('the event picker centers a 400 day window on the replay and follows cursor
     'productions',
     'productions',
   ]);
+});
+
+test('production labels use the org date across seasons and distinguish identical or missing starts across pages', async () => {
+  const name = 'Winter Concert';
+  const page = (next: boolean) => {
+    const year = next ? '2026' : '2025';
+    return [
+      {
+        id: year + '0000-0000-7000-8000-000000000001',
+        name,
+        span: { from: year + '-12-11T01:00:00Z' },
+      },
+      {
+        id: '01920000-0000-7000-8000-00000000' + year,
+        name,
+        span: { from: next ? '2026-11-01T06:30:00Z' : '2026-11-01T05:30:00Z' },
+      },
+      { id: year + '0000-0000-7000-8000-000000000002', name, span: null },
+    ];
+  };
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      const next = new URL(request.url).searchParams.has('cursor');
+      return Promise.resolve(
+        Response.json({
+          items: page(next),
+          nextCursor: next ? null : 'next',
+          asOf: at.toString(),
+        }),
+      );
+    },
+  });
+  const items = await new QueryClient().query(
+    subjectsQuery(api, ORG_A, 'production', at),
+  );
+  const html = render(
+    <select>
+      <SubjectOptions type="production" items={items} />
+    </select>,
+  );
+  for (const year of ['2025', '2026']) {
+    expect(html).toContain('>Dec 10, ' + year + ' · Winter Concert</option>');
+    expect(html).toContain(
+      '>0000' + year + ' · Nov 1, 2026 · Winter Concert</option>',
+    );
+    const undated = year + '0000-0000-7000-8000-000000000002';
+    expect(html).toContain('>' + undated + ' · Winter Concert</option>');
+    expect(html).toContain('value="' + undated + '"');
+  }
 });
 
 test('reminder subjects follow the trigger and inactive rules remain available', async () => {

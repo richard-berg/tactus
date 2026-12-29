@@ -261,6 +261,18 @@ const replayMessages = defineMessages({
     description:
       'Describe replay and reassure the administrator about delivery.',
   },
+  history: {
+    id: 'evaluation.replay.history',
+    defaultMessage:
+      'This list shows past schedules, names and statuses. Replay uses current settings. Deleted schedules can’t run. Mail stays in the outbox. For today’s list, exit time travel, reopen Replay a run and set the date and time there.',
+    description:
+      'Explain why historical report choices can differ from the current schedules used for replay.',
+  },
+  exit: {
+    id: 'evaluation.replay.exit',
+    defaultMessage: 'Exit time travel',
+    description: 'Close the replay dialog and return to current schedules.',
+  },
   kind: {
     id: 'evaluation.replay.kind',
     defaultMessage: 'Kind',
@@ -321,6 +333,18 @@ const replayMessages = defineMessages({
     defaultMessage: '{title} · {instant}',
     description:
       'Identify an event by title and date in the organization’s zone.',
+  },
+  productionLabel: {
+    id: 'evaluation.replay.production-label',
+    defaultMessage: '{instant} · {title}',
+    description:
+      'Identify a production by the start date of its span in the organization’s zone, then its name.',
+  },
+  subjectId: {
+    id: 'evaluation.replay.subject-id',
+    defaultMessage: '{id} · {label}',
+    description:
+      'Distinguish subjects with identical labels by a stable part of their ID.',
   },
   submit: {
     id: 'evaluation.replay.submit',

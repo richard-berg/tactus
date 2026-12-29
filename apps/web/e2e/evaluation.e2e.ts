@@ -317,9 +317,29 @@ test('a past report replay links to all captured IDs and handles a day with no r
     );
   await page.goto(appUrl(outbox));
   const open = button(page, 'Replay a run');
-  await open.press('Enter');
   const dialog = page.getByRole('dialog');
+  await travel(page);
+  const history = page.waitForResponse('**/report-schedules');
+  await open.click();
+  expect((await history).request().headers()['tactus-as-of']).toBe(asOf);
+  await expect(dialog).toContainText(
+    'Replay uses current settings. Deleted schedules can’t run.',
+  );
+  await expect(
+    dialog.getByRole('combobox', { name: 'Target' }),
+  ).toHaveAccessibleDescription(
+    /exit time travel, reopen Replay a run and set the date and time there/,
+  );
+  await expect(dialog.getByRole('combobox', { name: 'Target' })).toContainText(
+    'No targets available',
+  );
+  await expectAccessible(page, 'evaluation-replay-history');
+  await button(page, 'Exit time travel').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(button(page, 'As of…')).toBeVisible();
+  await open.press('Enter');
   await expect(dialog).toBeVisible();
+  await expect(button(page, 'Exit time travel')).toHaveCount(0);
   for (const key of ['Shift+Tab', ...Array<string>(14).fill('Tab')]) {
     await page.keyboard.press(key);
     expect(
@@ -384,15 +404,20 @@ test('time-travel replay requires the right subject and only the command omits t
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('input[type=date]')).toHaveValue('2026-11-01');
   await expect(dialog.locator('input[type=time]')).toHaveValue('00:30');
+  await expect(button(page, 'Exit time travel')).toBeVisible();
   await dialog
     .getByRole('combobox', { name: 'Kind' })
     .selectOption('reminder_rule');
+  await expect(button(page, 'Exit time travel')).toHaveCount(0);
   const target = dialog.getByRole('combobox', { name: 'Target' });
   await target.selectOption({ label: 'Weekly update (inactive)' });
   await expect(dialog.getByRole('combobox')).toHaveCount(2);
   await target.selectOption({ label: 'Production kickoff (inactive)' });
   const production = dialog.getByRole('combobox', { name: 'Production' });
-  await production.selectOption({ label: '2026-27 Concert 1' });
+  await production.selectOption({
+    label: 'Oct 1, 2026 · 2026-27 Concert 1',
+  });
+  await expectAccessible(page, 'evaluation-replay-production');
   await target.selectOption({ label: 'Rehearsal reminder' });
   const event = dialog.getByRole('combobox', { name: 'Event' });
   await expect(event).toBeEnabled();

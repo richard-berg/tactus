@@ -71,6 +71,8 @@ The Administration links require `admin:read`. The API enforces access on every 
 
 **Replay a run** on the outbox requires `admin:write`. Select a report schedule or reminder rule, including an inactive one. For a relative rule, choose a production or an event within 200 days of the selected instant. The picker uses the organization’s time zone and starts at the tab’s selected instant when time traveling. Replay carries its own time in the request body. All output stays in the outbox, including for live organizations. **Show them** filters by the target ID and replay reason, so it includes earlier replays of the same target.
 
+The production picker shows the start date of each production’s span in the organization’s time zone and an ID when labels still match. During time travel, report names, availability and active states reflect the selected time. Replay uses today’s settings, so deleted schedules cannot run. To select a current schedule, exit time travel, reopen **Replay a run** and enter the past date and time there.
+
 ## People
 
 The [directory](../../docs/screenshots/people/people-1280-light.png) at `/o/$orgSlug/people` and [profile](../../docs/screenshots/people/person-1280-light.png) at `/o/$orgSlug/people/$orgPersonId` require `people:read`. See the [mobile directory](../../docs/screenshots/people/people-390-dark.png) and [mobile profile](../../docs/screenshots/people/person-390-dark.png) in dark mode.

@@ -18,6 +18,11 @@ export type Target = components['schemas']['ReplayTarget'];
 export type Subject = NonNullable<
   Extract<Target, { kind: 'reminder_rule' }>['subject']
 >;
+export type SubjectOption = {
+  id: string;
+  name: string;
+  startsAt: string | null;
+};
 export type Result = components['schemas']['ReplayResult'];
 
 const origin = z.enum(['report', 'reminder', 'list', 'notification']);
@@ -181,7 +186,7 @@ export function subjectsQuery(
     ...options,
     queryKey: orgQueryKey(orgId, 'evaluation', 'subjects', type, range),
     enabled: type !== null,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal }): Promise<SubjectOption[]> => {
       if (range) {
         const { items } = await allPages<EventSummary>(async (cursor) => {
           const { data, error, response } = await api.GET(
@@ -207,7 +212,11 @@ export function subjectsQuery(
         );
         return data ?? failed(response.status, error);
       });
-      return items.map(({ id, name }) => ({ id, name, startsAt: null }));
+      return items.map(({ id, name, span }) => ({
+        id,
+        name,
+        startsAt: span?.from ?? null,
+      }));
     },
   });
 }
