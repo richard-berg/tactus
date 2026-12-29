@@ -12,9 +12,15 @@ import type { Decision, ReviewItem } from '../queries.ts';
 import { connectorNames } from '../SourceForms.tsx';
 import { AlsoApplied, Data, ReviewCard, useEditor } from './ReviewCard.tsx';
 import { ReviewItemEditor } from './ReviewItemEditor.tsx';
+import { LinkPicker } from './LinkPicker.tsx';
 import { PeopleList } from './PeopleList.tsx';
 import { r } from './messages.ts';
-import { separator, orderedMembers } from './model.ts';
+import {
+  keepSeparate,
+  linkTarget,
+  separator,
+  orderedMembers,
+} from './model.ts';
 
 type Proposal<K extends ReviewItem['kind']> = Extract<
   ReviewItem['proposal'],
@@ -98,7 +104,7 @@ function Partition({
   const { drafts, change, submit, locked } = useEditor();
   const draft = drafts.get(item) ?? item.decidedValue ?? group;
   if (draft.kind !== 'identity.partition') return null;
-  const members = orderedMembers(group.value);
+  const members = orderedMembers(group.value, proposal.memberKeys);
   const positions = new Map(
     draft.value.flatMap((part, i) =>
       part.map((key) => [importIdentityKey(key), i] as const),
@@ -172,6 +178,60 @@ function Partition({
         <FormattedMessage {...r.save} />
       </CommandButton>
     </>
+  );
+}
+
+function Unmatched({ item, person }: { item: ReviewItem; person: Person }) {
+  const [open, setOpen] = useState(false);
+  const { locked } = useEditor();
+  const saved = linkTarget(item.decidedValue ?? item.defaultValue);
+  return (
+    <ReviewCard item={item}>
+      <RecordPreview person={person} />
+      {person.conflict && (
+        <p className="text-warning">
+          <FormattedMessage {...r.linkConflict} />
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Answer
+          item={item}
+          label={r.create}
+          choice={{ kind: 'identity.unmatched', value: 'create' }}
+        />
+        <Answer
+          item={item}
+          label={r.skip}
+          choice={{ kind: 'identity.unmatched', value: 'skip' }}
+        />
+        {person.clusterKey && (
+          <CommandButton
+            size="sm"
+            variant={saved ? 'default' : 'outline'}
+            aria-expanded={open}
+            aria-disabled={locked}
+            onClick={() => {
+              if (!locked) setOpen(!open);
+            }}
+          >
+            <FormattedMessage {...r.linkTo} />
+          </CommandButton>
+        )}
+      </div>
+      {!person.clusterKey && (
+        <p className="text-muted">
+          <FormattedMessage {...r.legacyPerson} />
+        </p>
+      )}
+      {((open && person.clusterKey) || saved) && (
+        <LinkPicker
+          item={item}
+          own={person.clusterKey}
+          open={open && !!person.clusterKey}
+          saved={saved}
+        />
+      )}
+    </ReviewCard>
   );
 }
 
@@ -330,11 +390,17 @@ function PersonCard({ item }: { item: ReviewItem }) {
             <RecordPreview person={proposal.value.right} />
           </div>
           <div className="flex flex-wrap gap-2">
-            <Answer
-              item={item}
-              label={r.same}
-              choice={{ kind: proposal.kind, value: 'same' }}
-            />
+            {keepSeparate(item) ? (
+              <p className="w-full">
+                <FormattedMessage {...r.keepSeparate} />
+              </p>
+            ) : (
+              <Answer
+                item={item}
+                label={r.same}
+                choice={{ kind: proposal.kind, value: 'same' }}
+              />
+            )}
             <Answer
               item={item}
               label={r.different}
@@ -345,23 +411,7 @@ function PersonCard({ item }: { item: ReviewItem }) {
       );
     }
     case 'identity.unmatched':
-      return (
-        <ReviewCard item={item}>
-          <RecordPreview person={proposal.value} />
-          <div className="flex flex-wrap gap-2">
-            <Answer
-              item={item}
-              label={r.create}
-              choice={{ kind: proposal.kind, value: 'create' }}
-            />
-            <Answer
-              item={item}
-              label={r.skip}
-              choice={{ kind: proposal.kind, value: 'skip' }}
-            />
-          </div>
-        </ReviewCard>
-      );
+      return <Unmatched item={item} person={proposal.value} />;
     case 'people.emails':
       return (
         <ReviewCard item={item}>

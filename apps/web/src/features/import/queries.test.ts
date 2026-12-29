@@ -2,7 +2,13 @@ import { createApiClient } from '@tactus/api-client';
 import { QueryClient } from '@tanstack/react-query';
 import { expect, test } from 'vitest';
 import { AccessDenied } from '../../org/queries.ts';
-import { profileQuery, runQuery, runsQuery, sourcesQuery } from './queries.ts';
+import {
+  profileQuery,
+  reviewClustersQuery,
+  runQuery,
+  runsQuery,
+  sourcesQuery,
+} from './queries.ts';
 
 const orgId = '01920000-0000-7000-8000-000000005710';
 const runId = '01920000-0000-7000-8000-000000005711';
@@ -30,6 +36,53 @@ test('newest-first history includes a committed predecessor beyond the first cur
   expect(items.map((item) => item.status)).toEqual(['failed', 'committed']);
 });
 
+test('review clusters follow their own cursors and stay scoped to a confirmed viewer, org and run', async () => {
+  const requests: string[] = [];
+  const session = '01920000-0000-7000-8000-000000005712';
+  const cursor = '01920000-0000-7000-8000-000000005713';
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      requests.push(request.url);
+      const next = new URL(request.url).searchParams.has('cursor');
+      return Promise.resolve(
+        Response.json({
+          items: [{ displayName: next ? 'Ash Example' : 'Sky Example' }],
+          nextCursor: next ? null : cursor,
+        }),
+      );
+    },
+  });
+  const client = new QueryClient();
+  const directory = reviewClustersQuery(api, orgId, runId, session);
+  expect(directory.gcTime).toBe(0);
+  expect(directory.queryKey).not.toEqual(
+    reviewClustersQuery(api, cursor, runId, session).queryKey,
+  );
+  expect(directory.queryKey).not.toEqual(
+    reviewClustersQuery(api, orgId, cursor, session).queryKey,
+  );
+  expect(directory.queryKey).not.toEqual(
+    reviewClustersQuery(api, orgId, runId, cursor).queryKey,
+  );
+  await expect(
+    client.query(reviewClustersQuery(api, orgId, runId, undefined)),
+  ).rejects.toThrow('Missing import viewer');
+  const rows = await client.query(directory);
+  expect(rows.map(({ displayName }) => displayName)).toEqual([
+    'Sky Example',
+    'Ash Example',
+  ]);
+  const url =
+    baseUrl +
+    '/api/v1/orgs/' +
+    orgId +
+    '/imports/runs/' +
+    runId +
+    '/review-clusters?limit=200';
+  expect(requests).toEqual([url, url + '&cursor=' + cursor]);
+});
+
 test('missing profiles begin setup, foreign runs stay missing and forbidden queries reach the shell', async () => {
   const client = new QueryClient();
   const api = (status: number) =>
@@ -46,6 +99,9 @@ test('missing profiles begin setup, foreign runs stay missing and forbidden quer
   ).rejects.toBeInstanceOf(AccessDenied);
   await expect(
     client.query(sourcesQuery(api(403), orgId)),
+  ).rejects.toBeInstanceOf(AccessDenied);
+  await expect(
+    client.query(reviewClustersQuery(api(403), orgId, runId, orgId)),
   ).rejects.toBeInstanceOf(AccessDenied);
   await expect(
     client.query(runQuery(api(403), orgId, 'invalid')),

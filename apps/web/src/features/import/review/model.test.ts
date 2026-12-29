@@ -1,9 +1,10 @@
 import { expect, test } from 'vitest';
 import config from '../../../../vite.config.ts';
-import type { ReviewItem } from '../queries.ts';
+import type { ReviewCluster, ReviewItem } from '../queries.ts';
 import { supported, type Field } from './fields.ts';
 import {
   countsMatch,
+  matchingClusters,
   orderedMembers,
   screenOf,
   stillCurrent,
@@ -72,6 +73,110 @@ test('partition positions follow encoded source keys across interleaved suggesti
         '01920000-0000-7000-8000-0000000000ab/example%2Fkey/' +
         encodeURIComponent(id),
     })),
+  );
+  const explicit = [key('B'), key('/A'), key('C')];
+  expect(
+    orderedMembers([[key('C'), key('/A')], [key('B')]], explicit).map(
+      ({ key }) => key,
+    ),
+  ).toEqual(explicit);
+});
+
+test('existing people cannot be combined by individual or bulk decisions', () => {
+  if (item.proposal.kind !== 'identity.link')
+    throw new Error('Missing link fixture');
+  const same = { kind: 'identity.link', value: 'same' } as const;
+  const existing: ReviewItem = {
+    ...item,
+    proposal: {
+      kind: 'identity.link',
+      value: { ...item.proposal.value, reason: 'existing_entities' },
+    },
+  };
+  expect(suggestions([{ ...existing, defaultValue: same }])).toEqual([]);
+  expect(
+    stillCurrent(
+      [{ reviewItemId: id, value: same }],
+      [existing],
+      [existing],
+      'decision',
+    ),
+  ).toBe(false);
+  expect(
+    stillCurrent(
+      suggestions([existing]),
+      [existing],
+      [existing],
+      'suggestions',
+    ),
+  ).toBe(true);
+});
+
+test('person search excludes the source and a link requires its original key and exact target revision', () => {
+  const first: ReviewCluster = {
+    id,
+    clusterKey: { sourceId: id, type: 'example.account', id: 'A' },
+    clusterRevision: '1'.repeat(64),
+    context: 'Example roster',
+    displayName: 'Sky Example',
+    emails: ['sky@example.test'],
+  };
+  const second: ReviewCluster = {
+    ...first,
+    id: '01920000-0000-7000-8000-000000000078',
+    clusterKey: { ...first.clusterKey, id: 'B' },
+    clusterRevision: '2'.repeat(64),
+    displayName: 'Ash Example',
+    emails: ['other@example.test', 'late@example.test'],
+  };
+  const people = [first, second];
+  expect(matchingClusters(people, first.clusterKey, ' example ')).toEqual([
+    second,
+  ]);
+  expect(matchingClusters(people, first.clusterKey, 'ASH')).toEqual([second]);
+  expect(matchingClusters(people, first.clusterKey, 'LaTe@')).toEqual([second]);
+  expect(matchingClusters(people, first.clusterKey, 'sky')).toEqual([]);
+  const unmatched: ReviewItem = {
+    ...item,
+    kind: 'identity.unmatched',
+    defaultValue: { kind: 'identity.unmatched', value: 'create' },
+    proposal: {
+      kind: 'identity.unmatched',
+      value: {
+        displayName: first.displayName,
+        emails: first.emails,
+        context: first.context,
+        clusterKey: first.clusterKey,
+      },
+    },
+  };
+  const canLink = (
+    { clusterKey, clusterRevision }: ReviewCluster,
+    directory: ReviewCluster[],
+  ) =>
+    stillCurrent(
+      [
+        {
+          reviewItemId: id,
+          value: {
+            kind: 'identity.unmatched',
+            value: { action: 'link', clusterKey, clusterRevision },
+          },
+        },
+      ],
+      [unmatched],
+      [unmatched],
+      'decision',
+      directory,
+    );
+  expect(canLink(second, people)).toBe(true);
+  expect(canLink(first, people)).toBe(false);
+  expect(canLink(second, [first])).toBe(false);
+  expect(
+    canLink(second, [{ ...second, clusterRevision: '3'.repeat(64) }]),
+  ).toBe(false);
+  expect(canLink(second, [{ ...second, clusterKey: first.clusterKey }])).toBe(
+    false,
   );
 });
 

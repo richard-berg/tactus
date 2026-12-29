@@ -5,9 +5,15 @@ import { sessionQuery } from '../../../auth/session.ts';
 import { useOrg } from '../../../org/index.ts';
 import { useReadOnly } from '../../../time-travel/index.ts';
 import { useImportCommand } from '../commands.ts';
-import { pollInterval, reviewQuery, runQuery } from '../queries.ts';
+import {
+  pollInterval,
+  reviewClustersQuery,
+  reviewQuery,
+  runQuery,
+} from '../queries.ts';
 import {
   countsMatch,
+  linkTarget,
   stillCurrent,
   type Answer,
   type SaveMode,
@@ -74,6 +80,7 @@ export function useReview(runId: string) {
   }, [mismatch, counts, automatic, refetch]);
   const updating = command.busy || status === 'mapping' || mismatch;
   const locked = updating || readOnly || status !== 'awaiting_review';
+  const clusters = reviewClustersQuery(api, orgId, runId, viewer?.session.id);
   const params = { path: { orgId, runId } };
 
   function submit(input: Answer[] | string, mode: SaveMode = 'decision') {
@@ -118,6 +125,10 @@ export function useReview(runId: string) {
           signal.throwIfAborted();
           return data;
         }
+        async function readTargets() {
+          await confirmViewer();
+          return client.query(clusters);
+        }
         async function refresh() {
           await confirmViewer();
           let result = await run.refetch({ throwOnError: true });
@@ -132,11 +143,16 @@ export function useReview(runId: string) {
 
         let remaining = typeof input === 'string' ? [] : input;
         let done = 0;
+        // A link is an individual decision. Check its target separately,
+        // then read the source item last in case the directory is large.
+        const targets = remaining.some(({ value }) => linkTarget(value))
+          ? await readTargets()
+          : [];
         let rows = await readItems();
         while (rows) {
-          await confirmViewer(true);
           const intended = typeof input === 'string' ? input : remaining;
-          if (!stillCurrent(intended, before, rows, mode)) {
+          await confirmViewer(true);
+          if (!stillCurrent(intended, before, rows, mode, targets)) {
             setProgress({ done, total, stale: true });
             await run.refetch({ throwOnError: true });
             return;
@@ -172,6 +188,15 @@ export function useReview(runId: string) {
   return {
     run,
     list,
+    clusters: {
+      ...clusters,
+      enabled:
+        !!viewer &&
+        !checking &&
+        !unconfirmed &&
+        !updating &&
+        status === 'awaiting_review',
+    },
     unconfirmed,
     updating,
     locked,

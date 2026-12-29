@@ -175,7 +175,7 @@ const messages = defineMessages({
   unmatched: {
     id: 'import.review.unmatched',
     defaultMessage: 'Not matched',
-    description: 'People tab for creating or skipping a person.',
+    description: 'People tab for creating, linking or skipping a person.',
   },
   grid: {
     id: 'import.review.grid',
@@ -195,7 +195,13 @@ const messages = defineMessages({
   existing_entities: {
     id: 'import.review.existing-entities',
     defaultMessage: 'Two existing people',
-    description: 'Warning before linking existing records.',
+    description: 'Identity evidence for distinct existing records.',
+  },
+  keepSeparate: {
+    id: 'import.review.keep-separate',
+    defaultMessage:
+      'These records already belong to separate people. Confirm that they should stay separate.',
+    description: 'Only a different-people decision is allowed here.',
   },
   matchingEmail: {
     id: 'import.review.matching-email',
@@ -226,6 +232,70 @@ const messages = defineMessages({
     id: 'import.review.skip',
     defaultMessage: 'Skip',
     description: 'Omit a record.',
+  },
+  linkTo: {
+    id: 'import.review.link-to',
+    defaultMessage: 'Link to…',
+    description: 'Show the picker for a person in this import.',
+  },
+  linkName: {
+    id: 'import.review.link-name',
+    defaultMessage: 'Link to {person}',
+    description: 'Save a link to the named record.',
+  },
+  linkedTo: {
+    id: 'import.review.linked-to',
+    defaultMessage: 'Linked to {person}',
+    description:
+      'Saved link shown independently of the current search results.',
+  },
+  legacyPerson: {
+    id: 'import.review.legacy-person',
+    defaultMessage: 'Linking is unavailable in this older preview.',
+    description: 'A proposal without a key cannot be linked.',
+  },
+  linkConflict: {
+    id: 'import.review.link-conflict',
+    defaultMessage:
+      'The previous link could not be applied. Check the records and choose again.',
+    description: 'A previously linked identity now requires review.',
+  },
+  invalidLink: {
+    id: 'import.review.invalid-link',
+    defaultMessage:
+      'Check the latest matches. If another record links to this person, reset that link first.',
+    description: 'A rejected decision for an unmatched record.',
+  },
+  personSearch: {
+    id: 'import.review.person-search',
+    defaultMessage: 'Search by name or email',
+    description: 'Local search over eligible people in this import.',
+  },
+  peopleRange: {
+    id: 'import.review.people-range',
+    defaultMessage:
+      '{count, plural, one {# match} other {{from, number}–{to, number} of #}}',
+    description: 'Range of people shown in the picker.',
+  },
+  nextPeople: {
+    id: 'import.review.next-people',
+    defaultMessage: 'Next matches',
+    description: 'Show the next page of matching people.',
+  },
+  previousPeople: {
+    id: 'import.review.previous-people',
+    defaultMessage: 'Previous matches',
+    description: 'Show the previous page of matching people.',
+  },
+  peopleUnavailable: {
+    id: 'import.review.people-unavailable',
+    defaultMessage: 'We couldn’t load people for this import.',
+    description: 'Import identity directory request failed.',
+  },
+  reloadPeople: {
+    id: 'import.review.reload-people',
+    defaultMessage: 'Try again',
+    description: 'Reload eligible people.',
   },
   noEmail: {
     id: 'import.review.no-email',
@@ -272,7 +342,7 @@ const messages = defineMessages({
   noMatches: {
     id: 'import.review.no-matches',
     defaultMessage: 'No matching people.',
-    description: 'No grid candidates.',
+    description: 'No people match this search.',
   },
   drop: {
     id: 'import.review.drop',
@@ -350,7 +420,48 @@ const messages = defineMessages({
     id: 'import.review.no-events',
     defaultMessage:
       'This preview includes the date range only. Individual events aren’t available here.',
-    description: 'The production proposal does not expose source events.',
+    description: 'An older production proposal does not expose source events.',
+  },
+  noAssignedEvents: {
+    id: 'import.review.no-assigned-events',
+    defaultMessage: 'No events are assigned to this production.',
+    description: 'The production has an empty event list.',
+  },
+  productionEvents: {
+    id: 'import.review.production-events',
+    defaultMessage:
+      '{count, plural, one {# event} other {# events}} in this production',
+    description: 'Accessible caption for a production’s event list.',
+  },
+  eventTitle: {
+    id: 'import.review.event-title',
+    defaultMessage: 'Event',
+    description: 'Event title in the production preview.',
+  },
+  eventDate: {
+    id: 'import.review.event-date',
+    defaultMessage: 'Date',
+    description: 'Event date in the production preview.',
+  },
+  eventType: {
+    id: 'import.review.event-type',
+    defaultMessage: 'Type',
+    description: 'Mapped event type in the production preview.',
+  },
+  mondayColumn: {
+    id: 'import.review.monday-column',
+    defaultMessage: 'Monday column',
+    description: 'Original board column supplying the production.',
+  },
+  eventCluster: {
+    id: 'import.review.event-cluster',
+    defaultMessage: 'ChoirGenius event cluster',
+    description: 'Original group of events supplying the production.',
+  },
+  assignedSeason: {
+    id: 'import.review.assigned-season',
+    defaultMessage: 'Season {season}',
+    description: 'Mapped production season, including board-year assignments.',
   },
   unknownType: {
     id: 'import.review.unknown-type',

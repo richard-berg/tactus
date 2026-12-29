@@ -124,29 +124,69 @@ export function runQuery(api: ApiClient, orgId: string, runId: string) {
 }
 
 export type ReviewItem = components['schemas']['ReviewItem'];
+export type ReviewCluster = components['schemas']['ImportReviewCluster'];
 export type Decision = components['schemas']['ImportDecisionValue'];
+
+async function reviewPages<T>(
+  read: (query: { limit: number; cursor?: string }) => Promise<{
+    data?: { items: T[]; nextCursor: string | null };
+    response: Response;
+  }>,
+) {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const result = await read({ limit: 200, ...(cursor && { cursor }) });
+    if (!result.data) failed(result.response);
+    items.push(...result.data.items);
+    cursor = result.data.nextCursor;
+  } while (cursor);
+  return items;
+}
 
 export function reviewQuery(api: ApiClient, orgId: string, runId: string) {
   return queryOptions({
     ...options,
     queryKey: orgQueryKey(orgId, 'import', 'runs', runId, 'review'),
-    queryFn: async ({ signal }) => {
-      const items: ReviewItem[] = [];
-      let cursor: string | null = null;
-      do {
-        const query: { limit: number; cursor?: string } = {
-          limit: 200,
-          ...(cursor && { cursor }),
-        };
-        const result = await api.GET(
-          '/api/v1/orgs/{orgId}/imports/runs/{runId}/review-items',
-          { params: { path: { orgId, runId }, query }, signal },
-        );
-        if (!result.data) failed(result.response);
-        items.push(...result.data.items);
-        cursor = result.data.nextCursor;
-      } while (cursor);
-      return items;
+    queryFn: ({ signal }) =>
+      reviewPages<ReviewItem>((query) =>
+        api.GET('/api/v1/orgs/{orgId}/imports/runs/{runId}/review-items', {
+          params: { path: { orgId, runId }, query },
+          signal,
+        }),
+      ),
+  });
+}
+
+// Only an open picker or a saved link needs this directory. Keep searches
+// local and separate from the proposals that determine review counts.
+export function reviewClustersQuery(
+  api: ApiClient,
+  orgId: string,
+  runId: string,
+  sessionId: string | undefined,
+) {
+  return queryOptions({
+    ...options,
+    // Virtualized cards share the directory. Mounting another saved link
+    // while scrolling must not reload every page.
+    refetchOnMount: false,
+    queryKey: orgQueryKey(
+      orgId,
+      'import',
+      'runs',
+      runId,
+      'review-clusters',
+      sessionId,
+    ),
+    queryFn: ({ signal }) => {
+      if (!sessionId) throw new Error('Missing import viewer');
+      return reviewPages<ReviewCluster>((query) =>
+        api.GET('/api/v1/orgs/{orgId}/imports/runs/{runId}/review-clusters', {
+          params: { path: { orgId, runId }, query },
+          signal,
+        }),
+      );
     },
   });
 }

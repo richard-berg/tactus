@@ -1,5 +1,5 @@
 import { importIdentityKey } from '@tactus/domain/import-wizard';
-import type { Decision, ReviewItem, Run } from '../queries.ts';
+import type { Decision, ReviewCluster, ReviewItem, Run } from '../queries.ts';
 
 export const screens = ['people', 'structure', 'schedule', 'values'] as const;
 export type Screen = (typeof screens)[number];
@@ -48,10 +48,42 @@ export function countsMatch(
 }
 
 export function suggestions(items: ReviewItem[]): Answer[] {
-  return items.flatMap(({ id, status, defaultValue, kind }) =>
-    status === 'pending' && kind === defaultValue.kind && writable(defaultValue)
-      ? [{ reviewItemId: id, value: defaultValue }]
+  return items.flatMap((item) =>
+    item.status === 'pending' &&
+    item.kind === item.defaultValue.kind &&
+    writable(item.defaultValue) &&
+    !(keepSeparate(item) && item.defaultValue.value === 'same')
+      ? [{ reviewItemId: item.id, value: item.defaultValue }]
       : [],
+  );
+}
+
+export function keepSeparate(item: ReviewItem) {
+  return (
+    item.proposal.kind === 'identity.link' &&
+    item.proposal.value.reason === 'existing_entities'
+  );
+}
+
+export function linkTarget(choice: ReviewItem['defaultValue']) {
+  return choice.kind === 'identity.unmatched' &&
+    typeof choice.value === 'object'
+    ? choice.value
+    : undefined;
+}
+
+export function matchingClusters(
+  people: ReviewCluster[],
+  own: ReviewCluster['clusterKey'],
+  search: string,
+) {
+  const id = importIdentityKey(own);
+  const query = search.trim().toLowerCase();
+  const match = (text: string) => text.toLowerCase().includes(query);
+  return people.filter(
+    (person) =>
+      (match(person.displayName) || person.emails.some(match)) &&
+      importIdentityKey(person.clusterKey) !== id,
   );
 }
 
@@ -62,6 +94,7 @@ export function stillCurrent(
   before: ReviewItem[],
   after: ReviewItem[],
   mode: SaveMode,
+  clusters: ReviewCluster[] = [],
 ) {
   const previous = new Map(before.map((item) => [item.id, item]));
   const fresh = new Map(after.map((item) => [item.id, item]));
@@ -74,17 +107,45 @@ export function stillCurrent(
   if (typeof input === 'string') return unchanged(input)?.status === 'decided';
   return input.every(({ reviewItemId, value }) => {
     const item = unchanged(reviewItemId);
+    if (
+      !item ||
+      item.kind !== value.kind ||
+      (keepSeparate(item) && value.value === 'same')
+    )
+      return false;
+    const link = linkTarget(value);
+    if (link) {
+      const own =
+        item.proposal.kind === 'identity.unmatched' &&
+        item.proposal.value.clusterKey;
+      const target = importIdentityKey(link.clusterKey);
+      if (
+        !own ||
+        target === importIdentityKey(own) ||
+        !clusters.some(
+          (person) =>
+            person.clusterRevision === link.clusterRevision &&
+            importIdentityKey(person.clusterKey) === target,
+        )
+      )
+        return false;
+    }
     return (
-      item?.kind === value.kind &&
-      (mode === 'decision' ||
-        (item.status === 'pending' &&
-          JSON.stringify(item.defaultValue) === JSON.stringify(value)))
+      mode === 'decision' ||
+      (item.status === 'pending' &&
+        JSON.stringify(item.defaultValue) === JSON.stringify(value))
     );
   });
 }
 
 type Partition = Extract<Decision, { kind: 'identity.partition' }>['value'];
-export function orderedMembers(parts: Partition) {
+export function orderedMembers(
+  parts: Partition,
+  memberKeys?: Partition[number],
+) {
+  // Older proposals rely on the mapper's encoded-key order.
+  if (memberKeys)
+    return memberKeys.map((key) => ({ id: importIdentityKey(key), key }));
   return parts
     .flat()
     .map((key) => ({ id: importIdentityKey(key), key }))

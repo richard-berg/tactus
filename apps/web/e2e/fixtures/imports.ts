@@ -187,6 +187,8 @@ export async function mockImports(page: Page) {
     credentialSite: undefined as string | undefined,
     readRun: 0,
     reviews: [] as Schemas['ReviewItem'][],
+    clusters: [] as Schemas['ImportReviewCluster'][],
+    clusterReads: 0,
     batches: [] as {
       reviewItemId: string;
       value: Schemas['ImportDecisionValue'];
@@ -276,18 +278,28 @@ export async function mockImports(page: Page) {
           ),
           nextCursor: null,
         } satisfies Runs);
-      if (target === 'runs/' + runId + '/review-items') {
-        state.reads++;
+      const directory = target === 'runs/' + runId + '/review-clusters';
+      if (directory || target === 'runs/' + runId + '/review-items') {
         const query = new URL(request.url()).searchParams;
+        const records = directory ? state.clusters : state.reviews;
+        if (directory) {
+          state.clusterReads++;
+          expect(query.get('limit')).toBe('200');
+          expect(
+            [...query.keys()].every(
+              (key) => key === 'limit' || key === 'cursor',
+            ),
+          ).toBe(true);
+        } else state.reads++;
         const cursor = query.get('cursor');
         const offset = cursor
-          ? state.reviews.findIndex((item) => item.id === cursor) + 1
+          ? records.findIndex((item) => item.id === cursor) + 1
           : 0;
         const end = offset + Number(query.get('limit') ?? 100);
-        const items = state.reviews.slice(offset, end);
+        const items = records.slice(offset, end);
         return reply({
           items,
-          nextCursor: end < state.reviews.length ? items.at(-1)?.id : null,
+          nextCursor: end < records.length ? items.at(-1)?.id : null,
         });
       }
       if (target.startsWith('runs/')) {

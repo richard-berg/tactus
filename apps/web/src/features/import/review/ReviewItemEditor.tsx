@@ -150,7 +150,13 @@ function Proposal({ proposal }: { proposal: ReviewItem['proposal'] }) {
     case 'schedule.production':
       return (
         <p>
-          <FormattedMessage {...r.mappedTo} />
+          <FormattedMessage
+            {...(proposal.value.source === 'monday'
+              ? r.mondayColumn
+              : proposal.value.source === 'choirgenius'
+                ? r.eventCluster
+                : r.mappedTo)}
+          />
           {separator}
           <Data>{proposal.value.title}</Data>
         </p>

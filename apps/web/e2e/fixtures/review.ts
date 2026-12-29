@@ -47,6 +47,26 @@ const roster = {
   context: 'Monday · Roster 2025-26',
 };
 export const hostileName = '<img src=x onerror=alert(1)>';
+export function clusters(
+  count = 202,
+): components['schemas']['ImportReviewCluster'][] {
+  return Array.from({ length: count }, (_, index) => {
+    const first = index === 0;
+    const last = index === count - 1;
+    return {
+      id: '01920000-0000-7000-8000-00000002' + String(index).padStart(4, '0'),
+      clusterKey: key(first ? 'A' : last ? 'B' : 'member-' + String(index)),
+      clusterRevision: index.toString(16).padStart(64, '0'),
+      displayName: first
+        ? 'Own Example'
+        : last
+          ? 'Ash Example'
+          : 'Singer Example ' + String(index),
+      emails: first ? account.emails : last ? ['ash.late@example.test'] : [],
+      context: first ? account.context : roster.context,
+    };
+  });
+}
 const season = {
   name: 'Winter 2025',
   startsOn: '2025-01-01',
@@ -88,10 +108,11 @@ export function reviews(): Item[] {
       'identity.partition',
       {
         members: [
-          account,
           { ...roster, displayName: 'Sky B. Example' },
+          account,
           { ...roster, displayName: 'Sky C. Example' },
         ],
+        memberKeys: [key('B'), key('A'), key('C')],
       },
       [[key('A'), key('C')], [key('B')]],
       true,
@@ -111,7 +132,7 @@ export function reviews(): Item[] {
     item(
       5,
       'identity.unmatched',
-      { ...account, displayName: hostileName },
+      { ...account, displayName: hostileName, clusterKey: key('A') },
       'create',
     ),
     item(
@@ -213,8 +234,60 @@ export function reviews(): Item[] {
     item(
       19,
       'schedule.production',
-      { title: 'Spring program', startsOn: '2025-04-05', endsOn: '2025-05-21' },
+      {
+        title: 'Spring program',
+        startsOn: '2025-04-05',
+        endsOn: '2025-05-21',
+        season: next.name,
+        source: 'monday',
+        events: [
+          {
+            date: '2025-04-05',
+            title: 'First reading',
+            type: 'Rehearsal',
+            weight: '1.00',
+          },
+          {
+            date: '2025-05-18',
+            title: 'Dress rehearsal',
+            type: 'Rehearsal',
+            weight: '1.50',
+          },
+          {
+            date: '2025-05-20',
+            title: 'Festival rehearsal',
+            type: 'Rehearsal',
+            weight: '2.50',
+          },
+          {
+            date: '2025-05-21',
+            title: 'Spring evening',
+            type: 'Performance',
+            weight: '3.00',
+          },
+        ],
+      },
       { name: 'Spring concert', kind: 'cycle', include: true },
+    ),
+    item(
+      30,
+      'schedule.production',
+      {
+        title: 'Festival matinee',
+        startsOn: '2025-05-20',
+        endsOn: '2025-05-24',
+        season: season.name,
+        source: 'choirgenius',
+        events: [
+          {
+            date: '2025-05-24',
+            title: 'Festival matinee',
+            type: 'Performance',
+            weight: '1.00',
+          },
+        ],
+      },
+      { name: 'Festival set', kind: 'cycle', include: true },
     ),
     item(20, 'schedule.weight_rules', preset, {
       rules: [{ titleContains: 'Dress', weight: 1.5 }],

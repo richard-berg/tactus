@@ -17,7 +17,7 @@ import { writable } from './model.ts';
 
 interface Editor extends Pick<
   ReturnType<typeof useReview>,
-  'locked' | 'submit' | 'target' | 'failure' | 'updating'
+  'locked' | 'submit' | 'target' | 'failure' | 'updating' | 'clusters'
 > {
   drafts: ReadonlyMap<ReviewItem, Decision>;
   change: (item: ReviewItem, value: Decision) => void;
@@ -96,6 +96,11 @@ export function ReviewCard({
       {inline?.message === r.invalid && item.kind === 'structure.season' ? (
         <p role="alert" className="text-danger">
           <FormattedMessage {...r.invalidSeason} />
+        </p>
+      ) : inline?.message === r.invalid &&
+        item.kind === 'identity.unmatched' ? (
+        <p role="alert" className="text-danger">
+          <FormattedMessage {...r.invalidLink} />
         </p>
       ) : (
         <CommandError failure={inline} />

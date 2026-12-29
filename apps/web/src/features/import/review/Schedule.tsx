@@ -1,12 +1,77 @@
 import { useState, type ReactNode } from 'react';
 import { FormattedMessage, type MessageDescriptor } from 'react-intl';
 import { Button } from '../../../components/ui/button.tsx';
+import { schedule } from '../../../schedule/messages.ts';
 import type { ReviewItem } from '../queries.ts';
 import { AlsoApplied, Data, Status } from './ReviewCard.tsx';
 import { ReviewItemEditor } from './ReviewItemEditor.tsx';
 import { Period, Swatch } from './Structure.tsx';
 import { separator } from './model.ts';
 import { r } from './messages.ts';
+
+type Production = Extract<
+  ReviewItem['proposal'],
+  { kind: 'schedule.production' }
+>['value'];
+
+function startsOn(item: ReviewItem) {
+  return item.proposal.kind === 'schedule.production'
+    ? item.proposal.value.startsOn
+    : '';
+}
+
+function Events({ events }: { events: Production['events'] }) {
+  if (!events?.length)
+    return (
+      <p className="text-sm text-muted">
+        <FormattedMessage {...(events ? r.noAssignedEvents : r.noEvents)} />
+      </p>
+    );
+  return (
+    <table className="w-full text-start text-sm">
+      <caption className="pb-2 text-start font-semibold">
+        <FormattedMessage
+          {...r.productionEvents}
+          values={{ count: events.length }}
+        />
+      </caption>
+      <thead className="bg-surface max-sm:sr-only">
+        <tr>
+          {[r.eventTitle, r.eventDate, r.eventType, r.weight].map((label) => (
+            <th scope="col" className="p-2 text-start" key={label.id}>
+              <FormattedMessage {...label} />
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody className="max-sm:block">
+        {events
+          .toSorted((a, b) => a.date.localeCompare(b.date))
+          .map(({ date, title, type, weight }, index) => (
+            <tr
+              key={index}
+              className="border-b border-line/35 max-sm:grid max-sm:pb-2"
+            >
+              <th scope="row" className="p-2 text-start">
+                <Data>{title}</Data>
+              </th>
+              <TypeCell label={r.eventDate}>
+                <time dateTime={date}>
+                  <Period startsOn={date} endsOn={date} />
+                </time>
+              </TypeCell>
+              <TypeCell label={r.eventType}>
+                <Data>{type}</Data>
+              </TypeCell>
+              <TypeCell label={r.weight}>
+                <Data>{weight}</Data>
+              </TypeCell>
+            </tr>
+          ))}
+      </tbody>
+    </table>
+  );
+}
 
 function Timeline({ items, all }: { items: ReviewItem[]; all: ReviewItem[] }) {
   const [selected, setSelected] = useState<string>();
@@ -28,11 +93,14 @@ function Timeline({ items, all }: { items: ReviewItem[]; all: ReviewItem[] }) {
             choice.kind !== 'schedule.production'
           )
             return null;
-          const { endsOn } = proposal.value;
-          // A board year can determine the assigned season independently.
-          const endSeason = seasons.find(
-            (value) => value.startsOn <= endsOn && value.endsOn >= endsOn,
-          );
+          const { endsOn, season, events } = proposal.value;
+          // Older previews only give date context. A board year can assign
+          // a different season, so only label it as assigned when supplied.
+          const endSeason =
+            !season &&
+            seasons.find(
+              (value) => value.startsOn <= endsOn && value.endsOn >= endsOn,
+            );
           const expanded = selected === item.id;
           return (
             <li key={item.id} className="space-y-2">
@@ -52,6 +120,15 @@ function Timeline({ items, all }: { items: ReviewItem[]; all: ReviewItem[] }) {
               </div>
               <p className="text-sm">
                 <Period {...proposal.value} />
+                {season && (
+                  <span className="font-medium">
+                    {separator}
+                    <FormattedMessage
+                      {...r.assignedSeason}
+                      values={{ season: <Data>{season}</Data> }}
+                    />
+                  </span>
+                )}
                 {endSeason && (
                   <span className="font-medium">
                     {separator}
@@ -67,12 +144,19 @@ function Timeline({ items, all }: { items: ReviewItem[]; all: ReviewItem[] }) {
                     ? r[choice.value.kind]
                     : r.excluded)}
                 />
+                {events && !expanded && (
+                  <>
+                    {separator}
+                    <FormattedMessage
+                      {...schedule.count}
+                      values={{ count: events.length }}
+                    />
+                  </>
+                )}
               </p>
               {expanded && (
                 <>
-                  <p className="text-sm text-muted">
-                    <FormattedMessage {...r.noEvents} />
-                  </p>
+                  <Events events={events} />
                   <p className="text-sm text-muted">
                     <FormattedMessage {...r.cycleHelp} />
                   </p>
@@ -190,9 +274,9 @@ export function Schedule({
         const types = part.filter(
           (item) => item.kind === 'schedule.event_type',
         );
-        const productions = part.filter(
-          (item) => item.kind === 'schedule.production',
-        );
+        const productions = part
+          .filter((item) => item.kind === 'schedule.production')
+          .sort((a, b) => startsOn(a).localeCompare(startsOn(b)));
         return (
           <>
             {productions.length > 0 && (

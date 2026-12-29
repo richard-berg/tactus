@@ -15,7 +15,14 @@ import {
   problem,
   runPath,
 } from './fixtures/imports.ts';
-import { future, hostileName, key, many, reviews } from './fixtures/review.ts';
+import {
+  clusters,
+  future,
+  hostileName,
+  key,
+  many,
+  reviews,
+} from './fixtures/review.ts';
 
 const review = runPath + '/review/';
 const button = (scope: Page | Locator, name: string) =>
@@ -73,6 +80,9 @@ test('people compare both records, preserve focus while mapping and regroup inte
   await expect(accept).toBeInViewport();
   await expect(page.getByRole('link', { name: 'People 2' })).toBeVisible();
   const group = card(page, 'Combined records');
+  await expect(
+    group.getByRole('combobox', { name: 'Sky B. Example' }),
+  ).toHaveValue('1');
   const member = group.getByRole('combobox', { name: 'Sky C. Example' });
   await member.focus();
   await page.keyboard.press('ArrowDown');
@@ -152,6 +162,232 @@ test('optional emails, unmatched source text and grid matches use only the allow
     /Example|Ash|onerror|synthetic\.account|@example\.test/,
   );
   await inspect(page, 'grid');
+});
+
+function unmatchedFixture() {
+  const item = reviews().find((item) => item.kind === 'identity.unmatched');
+  if (item?.proposal.kind !== 'identity.unmatched')
+    throw new Error('Missing unmatched fixture');
+  return { item, person: item.proposal.value };
+}
+
+test('an unmatched record links by keyboard across directory pages, replays and resets without persisting the search', async ({
+  page,
+}) => {
+  const { item, person } = unmatchedFixture();
+  item.blocking = true;
+  item.status = 'pending';
+  person.conflict = true;
+  const state = await open(page, 'people', [item]);
+  state.clusters = clusters(2003);
+  const target = state.clusters.at(-1);
+  if (!target) throw new Error('Missing link target');
+  const record = card(page, 'Unmatched people');
+  await expect(record).toContainText('The previous link could not be applied.');
+  expect(state.clusterReads).toBe(0);
+  await button(record, 'Link to…').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  const input = record.getByRole('searchbox', {
+    name: 'Search by name or email',
+  });
+  await expect(input).toBeFocused();
+  await expect(record).toContainText('1–5 of 2,002');
+  const reads = state.clusterReads;
+  expect(reads).toBeGreaterThanOrEqual(11);
+  await expect(
+    record.getByRole('button', { name: /Link to Singer/ }),
+  ).toHaveCount(5);
+  await button(record, 'Next matches').click();
+  await expect(record).toContainText('6–10 of 2,002');
+  await button(record, 'Previous matches').click();
+  await input.fill('Own Example');
+  await expect(record).toContainText('No matching people.');
+  await input.fill('LATE@');
+  const match = record.getByRole('button', { name: /Link to Ash Example/ });
+  await expect(match).toContainText('ash.late@example.test');
+  await input.fill('ash ex');
+  await expect(match).toContainText('Monday · Roster 2025-26');
+  await expect(record.locator('img')).toHaveCount(0);
+  expect(state.clusterReads).toBe(reads);
+  await inspect(page, 'link-search');
+  state.holdMapping = true;
+  await page.keyboard.press('Tab');
+  await expect(match).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => state.batches.length).toBe(1);
+  expect(state.batches[0]).toEqual([
+    {
+      reviewItemId: item.id,
+      value: {
+        kind: 'identity.unmatched',
+        value: {
+          action: 'link',
+          clusterKey: target.clusterKey,
+          clusterRevision: target.clusterRevision,
+        },
+      },
+    },
+  ]);
+  await expect(match).toBeDisabled();
+  item.blocking = false;
+  delete person.conflict;
+  state.holdMapping = false;
+  state.runs = [preview(state.reviews)];
+  state.clusters.shift();
+  await page.clock.fastForward(2100);
+  await expect(record).toContainText('Linked to Ash Example');
+  await expect(match).toBeEnabled();
+  await expect(match).toHaveAttribute('aria-pressed', 'true');
+  await expect(match).toBeFocused();
+  await expect(page.getByRole('link', { name: 'People 0' })).toBeVisible();
+  await input.fill('No possible person');
+  await expect(match).toHaveCount(0);
+  await expect(record).toContainText('Linked to Ash Example');
+  expect(page.url()).toBe(appUrl(review + 'people'));
+  const stored = await page.evaluate(() =>
+    JSON.stringify([localStorage, sessionStorage, history.state]),
+  );
+  expect(stored).not.toMatch(
+    /ash ex|ash\.late|late@|onerror|synthetic\.account|No possible person/i,
+  );
+  await inspect(page, 'linked');
+  await page.reload();
+  await expect(page.locator('main details > summary')).toBeVisible();
+  await expand(page);
+  await expect(record).toContainText('Linked to Ash Example');
+  await expect(input).toHaveCount(0);
+  await inspect(page, 'link-replay');
+  await button(record, 'Reset to suggestion').click();
+  await expect(record).toContainText('Suggested');
+  await expect(button(record, 'Import')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(record).not.toContainText('Linked to');
+  expect(state.resets).toEqual([[item.id]]);
+  await inspect(page, 'link-reset');
+});
+
+test('a changed link target with unchanged counts sends no POST and a rejected choice explains conflicting links', async ({
+  page,
+  problems,
+}) => {
+  const { item, person } = unmatchedFixture();
+  const state = await open(page, 'people', [item]);
+  state.clusters = clusters(2);
+  const target = state.clusters[1];
+  if (!target) throw new Error('Missing link target');
+  await expand(page);
+  const record = card(page, 'Unmatched people');
+  await button(record, 'Link to…').click();
+  await expect(
+    record.getByRole('button', { name: /Link to Ash Example/ }),
+  ).toBeEnabled();
+  target.clusterRevision = 'a'.repeat(64);
+  target.displayName = 'Ash B. Example';
+  await record.getByRole('button', { name: /Link to Ash Example/ }).click();
+  await expectStaleItem(page);
+  await expect(
+    record.getByRole('button', { name: /Link to Ash B. Example/ }),
+  ).toBeEnabled();
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'link-stale');
+  // Another admin edits the source while the target directory is loading.
+  await page.route(
+    '**/review-clusters?**',
+    (route) => {
+      person.displayName = 'River Example';
+      return route.fallback();
+    },
+    { times: 1 },
+  );
+  await record.getByRole('button', { name: /Link to Ash B. Example/ }).click();
+  await expect(record).toContainText('River Example');
+  await expectStaleItem(page);
+  expect(state.commands).toEqual([]);
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 422 /,
+  );
+  state.refusal = problem(422, 'command-rejected', 'invalid_value');
+  await button(record, 'Skip').click();
+  await expect(record.getByRole('alert')).toContainText(
+    'reset that link first',
+  );
+  await expect(page.locator('main')).not.toContainText('Untrusted');
+  await inspect(page, 'link-conflict');
+});
+
+test('an unavailable directory offers retry without showing stale people or affecting import choices', async ({
+  page,
+  problems,
+}) => {
+  const { item } = unmatchedFixture();
+  const state = await open(page, 'people', [item]);
+  state.clusters = clusters(2);
+  await expand(page);
+  const record = card(page, 'Unmatched people');
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 503 /,
+  );
+  await page.route(
+    '**/review-clusters?**',
+    (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        json: problem(503, 'unavailable'),
+      }),
+    { times: 1 },
+  );
+  await button(record, 'Link to…').click();
+  await expect(record.getByRole('alert')).toContainText('couldn’t load people');
+  await expect(record).not.toContainText('Untrusted');
+  await expect(button(record, 'Import')).toBeEnabled();
+  await expect(record.getByRole('button', { name: /Link to Ash/ })).toHaveCount(
+    0,
+  );
+  await inspect(page, 'link-unavailable');
+  await button(record, 'Try again').click();
+  await expect(
+    record.getByRole('button', { name: /Link to Ash/ }),
+  ).toBeEnabled();
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'link-retry');
+});
+
+test('existing people must stay separate and a legacy unmatched record still supports Import and Skip', async ({
+  page,
+}) => {
+  const pair = reviews().find((item) => item.kind === 'identity.link');
+  if (pair?.proposal.kind !== 'identity.link')
+    throw new Error('Missing pair fixture');
+  pair.proposal.value.reason = 'existing_entities';
+  pair.defaultValue = { kind: 'identity.link', value: 'different' };
+  const { item, person } = unmatchedFixture();
+  delete person.clusterKey;
+  const state = await open(page, 'people', [pair, item]);
+  const existing = card(page, 'Two existing people');
+  await expect(existing).toContainText('already belong to separate people');
+  await expect(button(existing, 'Same person')).toHaveCount(0);
+  await button(existing, 'Different people').click();
+  await expect(existing).toContainText('Decided');
+  expect(state.batches[0]?.[0]?.value).toEqual(pair.defaultValue);
+  await inspect(page, 'existing-people');
+  await page.getByRole('tab', { name: 'Not matched' }).click();
+  await expand(page);
+  const record = card(page, 'Unmatched people');
+  await expect(record).toContainText('Linking is unavailable');
+  await expect(button(record, 'Link to…')).toHaveCount(0);
+  await expect(button(record, 'Skip')).toBeEnabled();
+  await button(record, 'Import').click();
+  await expect(record).toContainText('Decided');
+  expect(state.batches[1]?.[0]?.value).toEqual({
+    kind: 'identity.unmatched',
+    value: 'create',
+  });
+  expect(state.clusterReads).toBe(0);
+  await inspect(page, 'unmatched-legacy');
 });
 
 function gridFixture() {
@@ -313,7 +549,7 @@ test('structure previews edits, shows season rejection inline and records a flag
   await inspect(page, 'flag');
 });
 
-test('schedule changes a production and shows remapped standalone totals and event roles', async ({
+test('schedule shows assigned events, their new production after remapping, standalone totals and event roles', async ({
   page,
 }) => {
   const state = await open(page, 'schedule');
@@ -321,25 +557,72 @@ test('schedule changes a production and shows remapped standalone totals and eve
   await expect(page.getByRole('table')).toContainText('Needs a decision');
   await button(page, 'Spring concert').click();
   const production = card(page, 'Productions');
-  await expect(production).toContainText('Spring program');
-  await expect(page.locator('main')).toContainText(
+  await expect(production).toContainText('Monday column · Spring program');
+  await expect(page.locator('main')).toContainText('Season Winter 2026');
+  await expect(page.locator('main')).not.toContainText(
     'End date falls in Winter 2025',
   );
+  const events = page.getByRole('table', { name: /events in this production/ });
+  await expect(events.getByRole('row')).toHaveCount(5);
+  const moved = events
+    .getByRole('row')
+    .filter({ hasText: 'Festival rehearsal' });
+  await expect(moved).toContainText('May 20, 2025');
+  await expect(moved).toContainText('Rehearsal');
+  await expect(moved).toContainText('2.50');
+  await expect(events).not.toContainText('Festival matinee');
   await inspect(page, 'production');
   await production.getByRole('radio', { name: 'One-off' }).check();
   await production.getByRole('switch').uncheck();
   const unplaced = state.reviews.find(
     (item) => item.kind === 'schedule.unplaced_events',
   );
-  if (!unplaced) throw new Error('Missing review fixture');
+  const [spring, festival] = state.reviews.filter(
+    (item) => item.kind === 'schedule.production',
+  );
+  if (
+    !unplaced ||
+    spring?.proposal.kind !== 'schedule.production' ||
+    festival?.proposal.kind !== 'schedule.production'
+  )
+    throw new Error('Missing review fixture');
+  const rehearsal = spring.proposal.value.events?.find(
+    ({ title }) => title === 'Festival rehearsal',
+  );
+  if (!rehearsal || !festival.proposal.value.events)
+    throw new Error('Missing event fixture');
+  state.holdMapping = true;
+  const save = button(production, 'Save decision');
+  await save.click();
+  await expect.poll(() => state.batches.length).toBe(1);
+  await expect(production).toContainText('Updating…');
+  spring.proposal.value.events = [];
+  festival.proposal.value.events.unshift(rehearsal);
   unplaced.proposal = { kind: 'schedule.unplaced_events', value: { count: 5 } };
-  await button(production, 'Save decision').click();
+  state.holdMapping = false;
+  state.runs = [preview(state.reviews)];
+  await page.clock.fastForward(2100);
   await expect(production).toContainText('Decided');
+  await expect(save).toBeFocused();
+  await expect(page.locator('main')).toContainText(
+    'No events are assigned to this production.',
+  );
+  await expect(events).toHaveCount(0);
   await expect(card(page, 'Standalone events')).toContainText('5 events');
   expect(state.batches[0]?.[0]?.value).toEqual({
     kind: 'schedule.production',
     value: { kind: 'one_off', include: false, name: 'Spring concert' },
   });
+  await inspect(page, 'production-empty');
+  await button(page, 'Festival set').click();
+  await expect(production).toContainText(
+    'ChoirGenius event cluster · Festival matinee',
+  );
+  await expect(events.getByRole('row')).toHaveCount(3);
+  await expect(moved).toContainText('Festival rehearsal');
+  await expect(events).toContainText('Festival matinee');
+  await expect(events).not.toContainText('Spring evening');
+  await inspect(page, 'production-remapped');
   await button(page, 'Event type 8').click();
   const type = card(page, 'Event types');
   await type.getByRole('radio', { name: 'Rehearsal' }).check();
@@ -373,6 +656,42 @@ test('schedule changes a production and shows remapped standalone totals and eve
     },
   });
   await inspect(page, 'weight-rules');
+});
+
+test('an older production preview distinguishes missing details from an empty event list', async ({
+  page,
+}) => {
+  const items = reviews().filter(
+    (item) =>
+      item.kind === 'structure.season' || item.kind === 'schedule.production',
+  );
+  for (const { proposal } of items) {
+    if (proposal.kind === 'schedule.production') {
+      delete proposal.value.source;
+      delete proposal.value.season;
+      delete proposal.value.events;
+    }
+  }
+  const state = await mockImports(page);
+  state.reviews = items;
+  state.runs = [preview(items)];
+  await page.goto(appUrl(review + 'schedule'));
+  await expect(page.locator('main details > summary')).toBeVisible();
+  await expand(page);
+  await button(page, 'Spring concert').click();
+  await expect(page.locator('main')).toContainText(
+    'End date falls in Winter 2025',
+  );
+  await expect(page.locator('main')).toContainText(
+    'Individual events aren’t available here.',
+  );
+  await expect(page.locator('main')).not.toContainText(
+    'No events are assigned',
+  );
+  await expect(card(page, 'Productions')).toContainText(
+    'Source label · Spring program',
+  );
+  await inspect(page, 'production-legacy');
 });
 
 test('generic editors use schema widgets and replay shows stored choices and reset', async ({
@@ -688,6 +1007,11 @@ test('review links and decisions require an admin and time travel remains read-o
   await expect(page.getByRole('combobox').first()).toBeDisabled();
   expect(state.commands).toEqual([]);
   await inspect(page, 'readonly');
+  await page.getByRole('tab', { name: 'Not matched' }).click();
+  await expand(page);
+  await expect(button(page, 'Link to…')).toBeDisabled();
+  expect(state.clusterReads).toBe(0);
+  await inspect(page, 'link-readonly');
 });
 
 test('all four review screens and expanded editors reflow and localize', async ({
@@ -713,5 +1037,16 @@ test('all four review screens and expanded editors reflow and localize', async (
     await expectNoUnlocalizedText(page);
     await expectNoHorizontalScroll(page);
     await inspect(page, 'pseudo-' + screen);
+    if (screen === 'people') {
+      state.clusters = clusters(10);
+      await page.getByRole('tab').nth(2).click();
+      await expand(page);
+      await page.locator('main article button[aria-expanded]').click();
+      await expect(page.locator('main article')).toContainText(
+        'Singer Example 1',
+      );
+      await expectNoUnlocalizedText(page);
+      await inspect(page, 'pseudo-link');
+    }
   }
 });
