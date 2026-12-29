@@ -1,11 +1,7 @@
+import { reportEmail } from './planned-email.ts';
 import { Temporal } from '@tactus/clock';
 import { getOrg, schema, uuidv7, type DbExecutor } from '@tactus/db';
-import {
-  NotificationInbox,
-  NOTIFICATION_SUBJECTS,
-  REPORT_ERROR_KINDS,
-  URGENCIES,
-} from '@tactus/domain';
+import { REPORT_ERROR_KINDS } from '@tactus/domain';
 import {
   cadenceOccurrences,
   commitPlannedEmails,
@@ -28,36 +24,8 @@ const occurrence = z.strictObject({
   revision: z.uuid(),
   firesAt: z.iso.datetime(),
 });
-const address = z.strictObject({ address: z.string() });
-const planned = z.strictObject({
-  orgPersonId: z.uuid(),
-  origin: z.literal('report'),
-  originId: z.uuid(),
-  category: z.literal('admin_reports'),
-  urgency: z.enum(URGENCIES),
-  inbox: NotificationInbox,
-  subjectRef: z
-    .strictObject({ type: z.enum(NOTIFICATION_SUBJECTS), id: z.uuid() })
-    .nullable(),
-  mail: z
-    .strictObject({
-      origin: z.strictObject({ kind: z.literal('org'), orgId: z.uuid() }),
-      stream: z.literal('transactional'),
-      from: address.extend({ name: z.string() }),
-      replyTo: z.array(address).max(5),
-      to: z.array(address).length(1),
-      subject: z.string(),
-      text: z.string(),
-      html: z.string(),
-      headers: z.strictObject({
-        'Auto-Submitted': z.literal('auto-generated'),
-      }),
-      tags: z.strictObject({ category: z.literal('admin_reports') }),
-    })
-    .nullable(),
-});
 export const RunReportScheduleInput = occurrence.extend({
-  planned: z.array(planned),
+  planned: z.array(reportEmail),
   excludedCount: z.int().nonnegative(),
 });
 export const RecordReportFailureInput = occurrence.extend({

@@ -163,6 +163,105 @@ attempt number on completion.
 Delivery is **at least once**. If a provider accepts the message and the
 database commit fails, the retry may send another copy.
 
+## Reminder rules
+
+Each rule references a saved template of the same kind. Org-wide `comms:write`
+allows creation, replacement and deletion. `comms:read` allows reading rules and
+cursor-paged run counts. A referenced template cannot be deleted. Deleting a
+rule removes its runs and leaves the originating rule ID on inbox items.
+
+| Trigger | Fire time | Occurrence key |
+| --- | --- | --- |
+| `event_relative` | Event start plus a minute offset, optionally filtered by event type | `event:<id>` |
+| `production_start_relative` | First non-cancelled event start plus a minute offset in the selected or default ensemble | `production:<id>` |
+| `recurring` | Weekly cadence in the org time zone, with optional context production | `recurring:<YYYY-MM-DD>` |
+
+Cancelled events and productions never fire. The org tick considers active
+rules in the same 60-minute window as reports, from the latest edit onward.
+It warns once per missed occurrence. Weekly rules advance a local schedule's
+cutoff. Relative rules record the subject key and missed fire time in
+`reminder_skip` so even a later insertion with an earlier fire time gets
+counted. A skipped subject can still run if it moves to a future time.
+A unique key prevents another run after a reschedule, a retry or a concurrent
+tick. Before committing, the worker rechecks the rule revision and the
+subject event's ID, production, start and end. A move to another production
+or to standalone invalidates the planned audience even if the times match.
+A later tick can replan within the window. The worker commits notifications,
+deliveries, jobs and the completed run together. Empty runs record `nothing_to_send`.
+Planning errors produce a terminal `failed` run with a fixed error code.
+
+For replay, use `findOccurrences(tx, ctx, rule, { after, upTo })` to discover
+subjects in the half-open window `(after, upTo]`, including previously run
+occurrences. Call `planReminderRun(ctx, tx, rule, occurrence, deps)` in a
+read-only tenant transaction with the clock pinned to `occurrence.firesAt`.
+Pass the notification configuration and `inertTokenMinter`. Capture
+`.planned` directly without committing. The worker passes `noTokenMinter`.
+
+The planner evaluates the audience at the fire instant and suppresses
+approved leave as of that instant. It checks the org-local calendar day
+from midnight to the next midnight and any overlap with the subject event's
+`[starts_at, ends_at)`, using the first event for a production. It then counts
+each person's notifications for that rule in
+`(firesAt - capDays × 24 hours, firesAt]`. The default cap is one per day.
+The worker rechecks the cap under the rule lock at commit to account for
+other delayed or simultaneous runs. This check includes visible commits
+with later timestamps because command clocks freeze before lock acquisition.
+Each distinct recipient gets one inbox item, even with no address. Runs
+store suppression and missing-address counts.
+Position holders supply Reply-To. There are no staff copies. Normal and low
+urgency are allowed, and account security is reserved for the system.
+The same evaluation and live delivery gates apply as for reports.
+
+### Reminder presets
+
+With org-wide `comms:write`, call `POST /api/v1/orgs/{orgId}/reminder-rules/presets`
+once per preset. The request takes a `preset` key and optional `overrides`.
+For example, this installs a paused rule for review.
+
+```json
+{ "preset": "unanswered_rsvp_nag", "overrides": { "active": false } }
+```
+
+The response is 201 with `rule` and `template`. Both are ordinary editable
+records. The template starts in the org locale with English fallback.
+Changing the locale later leaves its wording intact. Installations default
+to active, with no Reply-To. Set `replyToPositionId` for replies. Neither
+preset family copies staff. The live readiness check still applies.
+
+- `unanswered_rsvp_nag` runs Tuesdays at 07:30 local time, capped at one
+  reminder per person per six days. Override `cadence` to change the schedule.
+  The audience is the current production roster with an unanswered upcoming
+  RSVP. The recurring catalog's `recipient.unanswered_events` lists future
+  non-cancelled events in that production in start order, filtered by
+  `contextEventTypeIds` (all types by default). The recipient must be on the
+  effective roster at event start with neither a visible RSVP nor an
+  attendance mark at the fire instant. Leave marks count as answers.
+  The list supplies `title`, `starts_at`, `time_zone` and the event page `url`.
+  A template referencing this list skips recipients with an empty list
+  (`skipRecipientIfEmpty`). Runs expose the count as `suppressedEmpty`.
+- `welcome_new` and `welcome_returner` fire 14 days before a production's first
+  non-cancelled event in the default ensemble. Override `offsetMinutes` or
+  `ensembleId` to change these defaults. Both audiences require an on-roster
+  entry for the subject production and none for its eligible predecessor.
+  New members have an accepted audition in the subject season. Returners
+  do not. The comparisons hold even after the previous concert ends.
+
+For Cantori, use `America/New_York`, set the nag's `contextEventTypeIds` to
+an array containing just the Rehearsal type ID, and set `replyToPositionId`
+to the attendance position ID. For both welcomes, start with Python's target
+date, 14 calendar days before the current concert. Choose the desired local
+send time that day. Set `offsetMinutes` to the signed elapsed minutes from
+the **next** production's first event to that target, accounting for DST.
+For example, if that event is exactly seven 24-hour days after the concert
+and the target is exactly fourteen 24-hour days before it, use `-30240`.
+
+A fixed offset can drift from Python as the gap changes. For each pair of
+productions, replay a window covering both target dates with the read-only
+planner described above. Compare the production ID, local `firesAt`, recipient
+IDs and rendered dates with the intended schedule. Check season boundaries
+explicitly. Python skipped the last cycle, while Tactus evaluates each
+production with a first event, even at the start of a new season.
+
 ## Report schedules
 
 Inject a registry from the composition root with

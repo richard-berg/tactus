@@ -169,6 +169,10 @@ test('every product command has its expected capability and target or an explici
       system: [],
     });
   const templates = [
+    'reminder_preset.install',
+    'reminder_rule.create',
+    'reminder_rule.update',
+    'reminder_rule.delete',
     'message_template.create',
     'message_template.update',
     'message_template.delete',
@@ -195,6 +199,9 @@ test('every product command has its expected capability and target or an explici
     });
   const systemOnly = {
     'notify.fan_out_ticks': ['job.notify.tick'],
+    'reminder_rule.run': ['job.notify.org_tick'],
+    'reminder_rule.record_failure': ['job.notify.org_tick'],
+    'reminder_rule.skip': ['job.notify.org_tick'],
     'report_schedule.run': ['job.notify.org_tick'],
     'report_schedule.record_failure': ['job.notify.org_tick'],
     'report_schedule.skip': ['job.notify.org_tick'],

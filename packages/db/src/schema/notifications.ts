@@ -1,5 +1,10 @@
 import type {
   WeeklyCadence,
+  AudienceExpression,
+  ReminderRuleInput,
+  ReminderTrigger,
+  TriggerKind,
+  ReminderOutcome,
   ReportRecipient,
   ReportOutcome,
   ReportErrorKind,
@@ -301,6 +306,153 @@ export const reportRun = tenantTable(
     check(
       'report_run_count_check',
       sql`${t.recipientCount} >= 0 and ${t.excludedCount} >= 0`,
+    ),
+  ],
+);
+
+export const reminderRule = tenantTable(
+  'reminder_rule',
+  {
+    name: dataClass('directory', text('name').notNull()),
+    triggerKind: dataClass(
+      'directory',
+      text('trigger_kind').$type<TriggerKind>().notNull(),
+    ),
+    trigger: dataClass(
+      'directory',
+      jsonb('trigger').$type<ReminderTrigger>().notNull(),
+    ),
+    audience: dataClass(
+      'directory',
+      jsonb('audience').$type<AudienceExpression>().notNull(),
+    ),
+    templateId: dataClass('directory', uuid('template_id').notNull()),
+    category: dataClass(
+      'directory',
+      text('category').$type<ReminderRuleInput['category']>().notNull(),
+    ),
+    urgency: dataClass(
+      'directory',
+      text('urgency').$type<ReminderRuleInput['urgency']>().notNull(),
+    ),
+    replyToPositionId: dataClass('directory', uuid('reply_to_position_id')),
+    capCount: dataClass('directory', integer('cap_count').notNull()),
+    capDays: dataClass('directory', integer('cap_days').notNull()),
+    active: dataClass('directory', boolean('active').notNull()),
+    revision: dataClass('directory', uuid('revision').notNull()),
+    updatedAt: dataClass('directory', instant('updated_at').notNull()),
+    skippedThrough: dataClass('directory', instant('skipped_through')),
+  },
+  (t) => [
+    tenantUniqueIndex(t, 'reminder_rule_name_uq').on(t.name),
+    tenantForeignKey(t, {
+      columns: [t.templateId],
+      foreignTable: messageTemplate,
+    }),
+    tenantForeignKey(t, {
+      columns: [t.replyToPositionId],
+      foreignTable: position,
+    }),
+    check(
+      'reminder_rule_name_check',
+      sql`char_length(${t.name}) between 1 and 120`,
+    ),
+    // TRIGGER_KINDS, ReminderCategory, ReminderUrgency.
+    check(
+      'reminder_rule_trigger_kind_check',
+      sql`${t.triggerKind} in ('event_relative','production_start_relative','recurring')`,
+    ),
+    check(
+      'reminder_rule_trigger_check',
+      sql`${t.triggerKind} is not distinct from (${t.trigger}->>'kind')`,
+    ),
+    check(
+      'reminder_rule_category_check',
+      sql`${t.category} in ('schedule_changes','reminders','mentions_comments','bulletins','tasks','admin_reports')`,
+    ),
+    check('reminder_rule_urgency_check', sql`${t.urgency} in ('normal','low')`),
+    check(
+      'reminder_rule_cap_check',
+      sql`${t.capCount} between 1 and 10 and ${t.capDays} between 1 and 365`,
+    ),
+  ],
+);
+
+export const reminderRun = tenantTable(
+  'reminder_run',
+  {
+    ruleId: dataClass('directory', uuid('rule_id').notNull()),
+    occurrenceKey: dataClass('directory', text('occurrence_key').notNull()),
+    firesAt: dataClass('directory', instant('fires_at').notNull()),
+    subjectType: dataClass(
+      'directory',
+      text('subject_type').$type<NotificationSubject>(),
+    ),
+    subjectId: dataClass('directory', uuid('subject_id')),
+    outcome: dataClass(
+      'directory',
+      text('outcome').$type<ReminderOutcome>().notNull(),
+    ),
+    recipientCount: dataClass(
+      'directory',
+      integer('recipient_count').notNull(),
+    ),
+    suppressedLeave: dataClass(
+      'directory',
+      integer('suppressed_leave').notNull(),
+    ),
+    suppressedCap: dataClass('directory', integer('suppressed_cap').notNull()),
+    suppressedEmpty: dataClass(
+      'directory',
+      integer('suppressed_empty').notNull().default(0),
+    ),
+    noAddress: dataClass('directory', integer('no_address').notNull()),
+    errorKind: dataClass('directory', text('error_kind').$type<'plan_error'>()),
+    committedAt: dataClass('directory', instant('committed_at').notNull()),
+  },
+  (t) => [
+    tenantForeignKey(t, { columns: [t.ruleId], foreignTable: reminderRule }),
+    tenantUniqueIndex(t, 'reminder_run_uq').on(t.ruleId, t.occurrenceKey),
+    tenantIndex(t, 'reminder_run_time_idx').on(t.ruleId, t.firesAt, t.id),
+    // NOTIFICATION_SUBJECTS and REMINDER_OUTCOMES.
+    check(
+      'reminder_run_subject_type_check',
+      sql`${t.subjectType} in ('event','production')`,
+    ),
+    check(
+      'reminder_run_subject_check',
+      sql`(${t.subjectType} is null) = (${t.subjectId} is null)`,
+    ),
+    check(
+      'reminder_run_outcome_check',
+      sql`${t.outcome} in ('sent','nothing_to_send','failed')`,
+    ),
+    check(
+      'reminder_run_error_check',
+      sql`(${t.outcome} = 'failed') = (${t.errorKind} is not null) and ${t.errorKind} = 'plan_error' or (${t.outcome} <> 'failed' and ${t.errorKind} is null)`,
+    ),
+    check(
+      'reminder_run_counts_check',
+      sql`${t.recipientCount} >= 0 and ${t.noAddress} between 0 and ${t.recipientCount} and ${t.suppressedLeave} >= 0 and ${t.suppressedCap} >= 0 and ${t.suppressedEmpty} >= 0`,
+    ),
+  ],
+);
+
+// Relative triggers can acquire new subjects before any previous skip.
+// Keep each missed fire distinct from a run, including after a reschedule.
+export const reminderSkip = tenantTable(
+  'reminder_skip',
+  {
+    ruleId: dataClass('directory', uuid('rule_id').notNull()),
+    occurrenceKey: dataClass('directory', text('occurrence_key').notNull()),
+    firesAt: dataClass('directory', instant('fires_at').notNull()),
+  },
+  (t) => [
+    tenantForeignKey(t, { columns: [t.ruleId], foreignTable: reminderRule }),
+    tenantUniqueIndex(t, 'reminder_skip_uq').on(
+      t.ruleId,
+      t.occurrenceKey,
+      t.firesAt,
     ),
   ],
 );

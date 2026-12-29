@@ -1,0 +1,3 @@
+ALTER TABLE "reminder_run" DROP CONSTRAINT "reminder_run_counts_check";--> statement-breakpoint
+ALTER TABLE "reminder_run" ADD COLUMN "suppressed_empty" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "reminder_run" ADD CONSTRAINT "reminder_run_counts_check" CHECK ("reminder_run"."recipient_count" >= 0 and "reminder_run"."no_address" between 0 and "reminder_run"."recipient_count" and "reminder_run"."suppressed_leave" >= 0 and "reminder_run"."suppressed_cap" >= 0 and "reminder_run"."suppressed_empty" >= 0);

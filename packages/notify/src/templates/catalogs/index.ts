@@ -101,5 +101,25 @@ export const CATALOGS: Readonly<Record<TemplateKind, MergeFieldCatalog>> =
     recurring: defineCatalog('recurring', 1, [
       ...common,
       ...productionFields('context_production'),
+      {
+        ...field(
+          'recipient.unanswered_events',
+          'Upcoming events where this recipient is expected and has no visible RSVP or attendance mark',
+          [
+            event.status,
+            event.startsAt,
+            event.id,
+            event.eventTypeId,
+            rsvp.recordedAt,
+            rsvp.source,
+            schema.attendance.recordedAt,
+            schema.rosterEventOverride.category,
+            schema.rosterStateDef.category,
+          ],
+          'list',
+        ),
+        skipRecipientIfEmpty: true,
+        item: [...eventSummary(), field('url', 'Event page')],
+      },
     ]),
   });

@@ -336,6 +336,8 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 ### Audience-expression grammar (v1)
 
+**Built (2026-12-29, #140).** Event and production-start reminders pass the occurrence's production to the audience resolver. The production references `subject` and `subjectPrevious` and season reference `subject` resolve to IDs before compilation. A recurring rule, group or report schedule using these references fails validation with `subjectRefOutsideRule`.
+
 ```
 Expr     := And(Expr[]) | Or(Expr[]) | Not(Expr) | Operand
 TimeRef  := Now | AsOf(date) | During(range) | AtFact      // AtFact = time of the enclosing fact
@@ -571,6 +573,10 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 
 ## 11. Notifications (ADR-026)
 
+**Built (2026-12-29, #140).** The [reminder presets](../packages/notify/README.md#reminder-presets) install editable rules and templates. `unanswered_rsvp_nag` lists each singer's unanswered upcoming events, optionally filtered by type. A recipient with no qualifying event is counted in `reminder_run.suppressed_empty`. The `welcome_new` and `welcome_returner` rules target members joining the subject production after sitting out its predecessor. Acceptance in the subject season distinguishes new members from returners.
+
+**Built (2026-12-29, #69).** `reminder_rule` stores a weekly local cadence or a minute offset from an event or the first non-cancelled event of a production. Rules can filter by event type or select an ensemble (defaulting to the org's default). Cancelled subjects never fire. `reminder_run` records one outcome per rule and event ID, production ID or recurring local date. Moving a subject cannot repeat its run. `reminder_skip` tracks missed relative occurrences by subject key and fire time, separately from completed runs. Each person gets at most one notification per run. Approved leave covering the local fire day or the subject event suppresses it. The cap defaults to one per person per rule per 24 hours. Urgency is normal or low, and the category excludes account security. See the [invariant 22 tests](../packages/mail/src/reminders.test.ts).
+
 **Built (2026-12-29, #68).** `notification` records a source as `origin` (report or reminder), `origin_id` (schedule or rule) and `run_id`. The unique key `(org_id, run_id, recipient_org_person_id)` enforces one inbox item per person per run. The rendered `email` is stored at commit and is null when there is no address. `notification_delivery` records the result per channel. Inbox state (`read_at`, `done_at`, `archived_at`) and `opened_at` await #88.
 
 **Built (2026-12-29, #67).** The org-scoped `message_template` stores a unique name, kind, subject, Markdown body, catalog version and update instant. The version 1 catalogs cover `event_relative`, `production_start_relative` and `recurring`. [Catalog tests](../packages/notify/src/templates/catalogs/catalogs.test.ts) enforce invariant 21 on every field, including list items.
@@ -703,7 +709,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.
 21. No message template can reference a `sensitive` field. [Catalog sources](../packages/notify/src/templates/catalogs/catalogs.test.ts), [projection and rendering](../packages/notify/src/templates/engine.test.ts), [save-time validation](../packages/commands/src/notify/message-template.test.ts), [API errors](../apps/api/src/message-templates.test.ts).
 22. A reminder rule never messages a person on approved leave on the day it fires, never lists an event their leave marked, and never messages the same person twice in one run (wording updated in the interview, 2026-11-01).
-    - The [notification schema](../packages/test-db/src/notifications.test.ts) and [commit tests](../packages/mail/src/notifications.test.ts) cover duplicate recipients and repeated runs (#68). Leave filtering belongs to the reminder planner.
+    - The [notification schema](../packages/test-db/src/notifications.test.ts) and [commit tests](../packages/mail/src/notifications.test.ts) cover duplicate recipients and repeated runs (#68). The [reminder tests](../packages/mail/src/reminders.test.ts) cover leave, overlapping audiences, concurrent ticks and rescheduling (#69). They also cover individual unanswered event lists and subject-relative welcomes (#140).
 23. Push is never delivered during a person's quiet hours unless the notification is urgent.
 24. An EngagementService's event belongs to the engagement's production.
 25. An UploadLink accepts exactly one upload, before it expires, for its one engagement and purpose.

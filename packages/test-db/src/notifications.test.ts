@@ -19,6 +19,10 @@ import {
 } from './fixtures/index.ts';
 import {
   CHANNELS,
+  TRIGGER_KINDS,
+  ReminderCategory,
+  ReminderUrgency,
+  REMINDER_OUTCOMES,
   REPORT_OUTCOMES,
   REPORT_ERROR_KINDS,
   DELIVERY_STATUSES,
@@ -52,6 +56,11 @@ dbTest(
 
 dbTest('notification CHECK lists exactly match the domain', async ({ db }) => {
   for (const [name, values] of [
+    ['reminder_rule_trigger_kind_check', TRIGGER_KINDS],
+    ['reminder_rule_category_check', ReminderCategory.options],
+    ['reminder_rule_urgency_check', ReminderUrgency.options],
+    ['reminder_run_subject_type_check', NOTIFICATION_SUBJECTS],
+    ['reminder_run_outcome_check', REMINDER_OUTCOMES],
     ['report_run_outcome_check', REPORT_OUTCOMES],
     ['report_run_error_kind_check', REPORT_ERROR_KINDS],
     ['notification_category_check', NOTIFICATION_CATEGORIES],

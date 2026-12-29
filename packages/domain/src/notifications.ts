@@ -1,3 +1,8 @@
+import {
+  parseAudienceExpression,
+  prodRefWithoutSubjectSchema,
+} from './audience/index.ts';
+import { WeeklyCadence } from './scheduling.ts';
 import { z } from 'zod';
 import type { CapturedMailOrigin } from './evaluation.ts';
 import { defineTask } from './tasks.ts';
@@ -116,3 +121,57 @@ export type NotificationInbox = z.infer<typeof NotificationInbox>;
 export const deliverEmailTask = defineTask('notify.deliver_email', {
   deliveryId: z.uuid(),
 });
+
+export const TRIGGER_KINDS = [
+  'event_relative',
+  'production_start_relative',
+  'recurring',
+] as const;
+export type TriggerKind = (typeof TRIGGER_KINDS)[number];
+export const REMINDER_OUTCOMES = ['sent', 'nothing_to_send', 'failed'] as const;
+export type ReminderOutcome = (typeof REMINDER_OUTCOMES)[number];
+export const ReminderCategory = z
+  .enum(NOTIFICATION_CATEGORIES)
+  .exclude(['account_security']);
+export const ReminderUrgency = z.enum(['normal', 'low']);
+export const ReminderEventTypeIds = z.array(z.uuid()).min(1).max(20).nullable();
+export const ProductionOffsetMinutes = z.int().min(-259_200).max(43_200);
+export const ReminderTrigger = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('event_relative'),
+    offsetMinutes: z.int().min(-43_200).max(43_200),
+    eventTypeIds: ReminderEventTypeIds,
+  }),
+  z.strictObject({
+    kind: z.literal('production_start_relative'),
+    offsetMinutes: ProductionOffsetMinutes,
+    ensembleId: z.uuid().nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal('recurring'),
+    cadence: WeeklyCadence,
+    contextEventTypeIds: ReminderEventTypeIds.default(null),
+    contextProduction: prodRefWithoutSubjectSchema.nullable(),
+  }),
+]);
+export type ReminderTrigger = z.infer<typeof ReminderTrigger>;
+export const ReminderRuleInput = z.strictObject({
+  name: sourceText.min(1).max(120),
+  trigger: ReminderTrigger,
+  // Bound recursive parsing before invoking Zod on the expression tree.
+  audience: z.record(z.string(), z.unknown()).transform((raw, ctx) => {
+    const result = parseAudienceExpression(raw);
+    if (result.ok) return result.value;
+    for (const { path, code } of result.issues)
+      ctx.addIssue({ code: 'custom', path, message: code });
+    return z.NEVER;
+  }),
+  templateId: z.uuid(),
+  category: ReminderCategory.default('reminders'),
+  urgency: ReminderUrgency.default('normal'),
+  replyToPositionId: z.uuid().nullable().default(null),
+  capCount: z.int().min(1).max(10).default(1),
+  capDays: z.int().min(1).max(365).default(1),
+  active: z.boolean().default(true),
+});
+export type ReminderRuleInput = z.infer<typeof ReminderRuleInput>;

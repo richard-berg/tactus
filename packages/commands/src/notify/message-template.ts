@@ -91,7 +91,7 @@ export async function createMessageTemplate(
 
 // Serialize edits and deletion. SELECT FOR UPDATE would give even an
 // unchanged update a transaction ID, violating invariant 41.
-async function lockTarget(
+export async function lockTemplate(
   tx: CommandTx,
   ctx: HandlerContext,
   templateId: string,
@@ -111,7 +111,7 @@ export async function updateMessageTemplate(
   ctx: HandlerContext,
   input: UpdateMessageTemplateInput,
 ) {
-  const where = await lockTarget(tx, ctx, input.templateId);
+  const where = await lockTemplate(tx, ctx, input.templateId);
   const [current] = await tx.select().from(messageTemplate).where(where);
   if (!current) throw new CommandNotFound();
   const next = {
@@ -146,9 +146,17 @@ export async function deleteMessageTemplate(
   ctx: HandlerContext,
   { templateId }: DeleteMessageTemplateInput,
 ) {
+  const where = await lockTemplate(tx, ctx, templateId);
+  const r = schema.reminderRule;
+  const [reference] = await tx
+    .select({ id: r.id })
+    .from(r)
+    .where(and(eq(r.orgId, tenantOf(ctx)), eq(r.templateId, templateId)))
+    .limit(1);
+  if (reference) throw new CommandRejected('template_in_use');
   const rows = await tx
     .delete(messageTemplate)
-    .where(await lockTarget(tx, ctx, templateId))
+    .where(where)
     .returning({ id: messageTemplate.id });
   if (!rows.length) throw new CommandNotFound();
   await tx.emit({ type: 'message_template.deleted', templateId });

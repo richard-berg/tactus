@@ -55,6 +55,7 @@ import {
   toValidationErrors,
   type ProblemSlug,
 } from './problems.ts';
+import { registerReminderRules } from './routes/reminder-rules.ts';
 import { registerMessageTemplates } from './routes/message-templates.ts';
 import { registerOrgs } from './routes/orgs.ts';
 import { registerRosters } from './routes/rosters.ts';
@@ -203,6 +204,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   registerPreRehearsal(app);
   registerPipeline(app);
   registerRehearsalDebrief(app);
+  registerReminderRules(app);
   registerMessageTemplates(app, deps, secret);
 
   app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));
