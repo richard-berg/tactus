@@ -873,6 +873,25 @@ describe('import tenant isolation', () => {
 
       // The same child rows succeed with B's own parents.
       await tenant(app, ORG_B, (db) => insertRows(db, b));
+      const bind = (createdInRunId: string) => (db: Db) =>
+        db
+          .update(externalRef)
+          .set({ createdInRunId })
+          .where(
+            and(eq(externalRef.orgId, ORG_B), eq(externalRef.id, b.ref.id)),
+          )
+          .returning({ runId: externalRef.createdInRunId });
+      await expectViolation(
+        app,
+        ORG_B,
+        FOREIGN_KEY_VIOLATION,
+        bind(a.run.id),
+        'external_ref.created_in_run_id',
+        'external_ref_created_in_run_id_fkey',
+      );
+      expect(await tenant(app, ORG_B, bind(b.run.id))).toEqual([
+        { runId: b.run.id },
+      ]);
     },
   );
 

@@ -73,6 +73,29 @@ export interface SeasonCalendar {
   boardSeasons: Map<string, MappedSeason>;
 }
 
+/** A new board or event year can collide with an earlier saved edit.
+ * Falling back on one date can expose a second collision at its other end.
+ * Reopen only affected decisions, keeping a valid calendar for the preview. */
+function conflictingEdits(
+  rows: { fallback: CreateSeasonInput; saved: CreateSeasonInput | undefined }[],
+) {
+  const reopen = new Set<number>();
+  for (;;) {
+    const values = rows.map(({ fallback, saved }, i) =>
+      reopen.has(i) ? fallback : (saved ?? fallback),
+    );
+    const result = seasonReview.valueSet.safeParse(values);
+    if (result.success) return reopen;
+    const before = reopen.size;
+    for (const {
+      path: [index],
+    } of result.error.issues) {
+      if (typeof index === 'number' && rows[index]?.saved) reopen.add(index);
+    }
+    if (before === reopen.size) throw new ImportError('unexpected_response');
+  }
+}
+
 /** Both structure and taxonomy depend on the same reviewed calendar. */
 export async function mapSeasons(
   input: StageInput,
@@ -112,21 +135,33 @@ export async function mapSeasons(
     }
   }
   const seasons = new Map<number, MappedSeason>();
-  const values: CreateSeasonInput[] = [];
-  for (const [year, label] of [...labels].sort(([a], [b]) => a - b)) {
-    const start = Temporal.PlainDate.from(
-      String(year).padStart(4, '0') + '-' + monthDay,
-    );
-    const endsOn = start.add({ years: 1 }).subtract({ days: 1 });
-    const dates = { startsOn: start.toString(), endsOn: endsOn.toString() };
-    const fallback = { name: label, ...dates };
-    const key = { sourceId, type: 'import.season', id: label };
+  const rows = [...labels]
+    .sort(([a], [b]) => a - b)
+    .map(([year, label]) => {
+      const start = Temporal.PlainDate.from(
+        String(year).padStart(4, '0') + '-' + monthDay,
+      );
+      const endsOn = start.add({ years: 1 }).subtract({ days: 1 });
+      const dates = { startsOn: start.toString(), endsOn: endsOn.toString() };
+      const fallback = { name: label, ...dates };
+      const key = { sourceId, type: 'import.season', id: label };
+      const id = subjectKey(sourceId, key.type, label);
+      const saved = input.savedDecision?.(seasonReview, id, dates);
+      return { year, key, id, dates, fallback, saved };
+    });
+  const conflicts = conflictingEdits(rows);
+  for (const [
+    index,
+    { year, key, id, dates, fallback, saved },
+  ] of rows.entries()) {
+    const reopen = conflicts.has(index);
     const value = input.decide(seasonReview, {
-      subjectKey: subjectKey(sourceId, key.type, label),
+      subjectKey: id,
       subject: dates,
-      proposal: fallback,
+      proposal: reopen && saved ? saved : fallback,
       defaultValue: fallback,
       blocking: false,
+      reopen,
       sortKey: dates.startsOn,
     });
     const range = seasonRange(
@@ -137,10 +172,7 @@ export async function mapSeasons(
       input.org.timeZone,
     );
     seasons.set(year, { ...value, key, range });
-    values.push(value);
   }
-  if (!seasonReview.valueSet.safeParse(values).success)
-    throw new ImportError('unexpected_response');
   const boardSeasons = new Map<string, MappedSeason>();
   for (const board of boards) {
     const season = seasons.get(board.year);

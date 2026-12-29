@@ -718,7 +718,7 @@ The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign k
 
 `import_run.uploads` maps each fetched source ID to its completed upload ID. Both are directory UUIDs. The run survives an evaluation wipe so the worker can reopen its snapshot after the wipe purges domain events.
 
-`import_decision` keeps saved choices by profile, kind and subject. The command layer replaces `import_review_item` rows and run counts together. A unique `external_ref` maps a source, external type and external ID to an entity within the org. The writer checks that polymorphic target. Subject keys, proposals and external IDs are personal data. Store only an opaque credential reference and keep source snapshots outside Postgres. See the [import engine](../import/README.md) for replay and batch semantics.
+`import_decision` keeps saved choices by profile, kind and subject. The command layer replaces `import_review_item` rows and run counts together. A unique `external_ref` maps a source, external type and external ID to an entity within the org. The writer checks that polymorphic target. The nullable tenant foreign key `external_ref.created_in_run_id` records the first run to bind the key. Older references have no run ID. Run history survives wipes, including the runs that created retained admin bindings. Subject keys, proposals and external IDs are personal data. Store only an opaque credential reference and keep source snapshots outside Postgres. See the [import engine](../import/README.md) for replay and batch semantics.
 
 ## Notifications
 

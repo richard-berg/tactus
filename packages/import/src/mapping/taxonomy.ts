@@ -74,11 +74,13 @@ export const taxonomyStage = defineStage({
         )) {
           members.set(term.name, new Set());
         }
-        for (const { account, cluster } of people) {
-          for (const name of account?.[field] ?? []) {
-            const group = members.get(name) ?? new Set<ExternalKey>();
-            group.add(cluster.primaryKey);
-            members.set(name, group);
+        for (const { accounts, cluster } of people) {
+          for (const account of accounts) {
+            for (const name of account[field]) {
+              const group = members.get(name) ?? new Set<ExternalKey>();
+              group.add(cluster.primaryKey);
+              members.set(name, group);
+            }
           }
         }
         for (const [name, keys] of members) {

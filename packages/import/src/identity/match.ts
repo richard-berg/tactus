@@ -292,8 +292,7 @@ function makeCluster(part: Member[], review: Reviewer): IdentityCluster {
   const ordered = part.sort(compare);
   const [first] = ordered;
   if (!first) throw new ImportError('unexpected_response');
-  // After a successful batch every alias has a ref. Use the same precedence
-  // among anchors as before commit so derived fact keys survive a retry.
+  // Only references predating the run qualify as identity anchors.
   const anchors = ordered.filter((m) => m.entity !== undefined);
   const primary = (anchors.length ? anchors : ordered).reduce((a, b) =>
     a.person.precedence >= b.person.precedence ? a : b,

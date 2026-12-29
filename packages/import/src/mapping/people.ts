@@ -144,7 +144,8 @@ export async function peopleProviders(input: StageInput) {
 
 export interface MappedPerson {
   cluster: IdentityCluster;
-  account?: ChoirGeniusAccount;
+  /** Primary CG account first, then the cluster's stable external-key order. */
+  accounts: ChoirGeniusAccount[];
   roster: MondayRosterItem[];
 }
 
@@ -155,7 +156,8 @@ export interface PeopleResult {
   auditions: MondayBoard[];
 }
 
-function profile({ account, roster, cluster }: MappedPerson): ProfileFields {
+function profile({ accounts, roster, cluster }: MappedPerson): ProfileFields {
+  const [account] = accounts;
   const email = cluster.emails[0];
   const fields = account
     ? {
@@ -188,8 +190,9 @@ export const peopleStage = defineStage({
     const people = new Map<string, MappedPerson>();
     for (const cluster of identity.clusters) {
       if (!cluster.skipped)
-        people.set(cluster.clusterId, { cluster, roster: [] });
+        people.set(cluster.clusterId, { cluster, accounts: [], roster: [] });
     }
+    const accounts = new Map<string, ChoirGeniusAccount>();
     const { boards, auditions } = await mondayBoards(input);
     const ordinals = new Map(boards.map((b, i) => [b.boardId, i]));
     const ordinal = (row: MondayRosterItem) =>
@@ -203,8 +206,10 @@ export const peopleStage = defineStage({
           ChoirGeniusRecords,
           'choirgenius.account',
         )) {
-          const match = person(accountKey(source.id, account.accountId));
-          if (match) match.account = account;
+          accounts.set(
+            identityKey(accountKey(source.id, account.accountId)),
+            account,
+          );
         }
       } else {
         for await (const row of input.snapshot.read(
@@ -218,12 +223,21 @@ export const peopleStage = defineStage({
     }
     const writes: PlannedWrite[] = [];
     for (const mapped of people.values()) {
-      mapped.roster.sort((a, b) => ordinal(a) - ordinal(b));
+      mapped.roster.sort(
+        (a, b) => ordinal(a) - ordinal(b) || a.itemId.localeCompare(b.itemId),
+      );
       const { primaryKey, keys } = mapped.cluster;
+      const aliases = keys.filter(
+        (k) => identityKey(k) !== identityKey(primaryKey),
+      );
+      for (const key of [primaryKey, ...aliases]) {
+        if (key.type === 'cg.account')
+          mapped.accounts.push(required(accounts.get(identityKey(key))));
+      }
       writes.push({
         op: 'org_person.upsert',
         key: primaryKey,
-        aliases: keys.filter((k) => identityKey(k) !== identityKey(primaryKey)),
+        aliases,
         input: profile(mapped),
       });
     }

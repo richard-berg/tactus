@@ -10,6 +10,7 @@ import {
 } from '@tactus/domain';
 import { z } from 'zod';
 import {
+  canonicalJson,
   defineStage,
   type PlannedWrite,
   type StageInput,
@@ -34,7 +35,11 @@ const section = z.strictObject({
 });
 const voicePart = {
   kind: 'structure.voice_part',
-  proposal: z.strictObject({ label: z.string(), color: HexColor.nullable() }),
+  proposal: z.strictObject({
+    label: z.string(),
+    color: HexColor.nullable(),
+    conflictingEdit: section.optional(),
+  }),
   value: z.discriminatedUnion('action', [
     section,
     z.strictObject({ action: z.literal('none') }),
@@ -144,8 +149,10 @@ async function voices(
     )) {
       add(cg.id, 'cg.voice_part', voice.name);
     }
-    for (const { account } of people) {
-      if (account?.voicePart) add(cg.id, 'cg.voice_part', account.voicePart);
+    for (const { accounts } of people) {
+      for (const account of accounts) {
+        if (account.voicePart) add(cg.id, 'cg.voice_part', account.voicePart);
+      }
     }
   }
   return entries.values();
@@ -164,17 +171,37 @@ async function mapSections(
   >();
   const monday = new Map<string, ExternalKey>();
   const choirgenius = new Map<string, ExternalKey>();
-  let position = 0;
-  for (const { key, color } of await voices(input, data)) {
-    const label = key.id;
+  // Preserve board order and source keys, but let an edit on *any* alias
+  // determine the shared leaf. Reopen incompatible explicit choices together.
+  const edits = new Map<string, z.infer<typeof section>>();
+  const conflicts = new Set<string>();
+  const entries = [...(await voices(input, data))].map(({ key, color }) => {
+    const subject = { label: key.id, color };
+    const id = identityKey(key);
+    const saved = input.savedDecision?.(voicePart, id, subject);
+    if (saved?.action === 'section') {
+      const prior = edits.get(saved.name);
+      if (prior && canonicalJson(prior) !== canonicalJson(saved))
+        conflicts.add(saved.name);
+      edits.set(saved.name, saved);
+    }
+    return { key, id, subject, saved };
+  });
+  for (const [index, { key, id, subject, saved }] of entries.entries()) {
+    const { label, color } = subject;
     const fallback = parseLabel(label, color);
+    const conflictingEdit =
+      saved?.action === 'section' && conflicts.has(saved.name)
+        ? saved
+        : undefined;
     const value = input.decide(voicePart, {
-      subjectKey: identityKey(key),
-      subject: { label, color },
-      proposal: { label, color },
+      subjectKey: id,
+      subject,
+      proposal: conflictingEdit ? { ...subject, conflictingEdit } : subject,
       defaultValue: fallback,
       blocking: fallback.action === 'none',
-      sortKey: String(++position).padStart(6, '0'),
+      reopen: conflictingEdit !== undefined,
+      sortKey: String(index + 1).padStart(6, '0'),
     });
     if (value.action === 'none') continue;
 
@@ -182,7 +209,9 @@ async function mapSections(
     // resolve to the same product row. Bind both source keys to that row.
     let leaf = leaves.get(value.name);
     if (!leaf) {
-      const { name, abbreviation, color, parent } = value;
+      const { name, abbreviation, color, parent } = conflicts.has(value.name)
+        ? value
+        : (edits.get(value.name) ?? value);
       let parentSectionId: ExternalKey | undefined;
       if (parent) {
         parentSectionId = roots.get(parent);
@@ -233,7 +262,8 @@ function mapAssignments(
   structure: StructureResult,
   writes: PlannedWrite[],
 ) {
-  const { roster, account, cluster } = person;
+  const { roster, accounts, cluster } = person;
+  const account = accounts.find((account) => account.voicePart);
   const { sections, ensemble, boardSeasons } = structure;
   const cg = account?.voicePart && sections.choirgenius.get(account.voicePart);
   function record(sectionId: ExternalKey, range: InstantRange) {

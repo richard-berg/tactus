@@ -10,7 +10,11 @@ import {
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
 import { schema, uuidv7 } from '@tactus/db';
-import { MondayConfig, type ImportDecisionValue } from '@tactus/domain';
+import {
+  MondayConfig,
+  type ImportDecisionValue,
+  type ImportRunCounts,
+} from '@tactus/domain';
 import { createMemoryObjectStore } from '@tactus/object-store/testing';
 import type { FreshDb } from '@tactus/test-db';
 import {
@@ -38,7 +42,7 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
   const id = () => uuidv7(clock);
   const orgId = ORG_A;
   const profileId = id();
-  const runId = id();
+  let runId = id();
   const requestId = id();
   const cgId = id();
   const mondayId = id();
@@ -76,6 +80,9 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
         label: 'Synthetic Monday',
         config: { workspaceId },
       });
+    await seedRun();
+  });
+  async function seedRun() {
     await db.insert(importRun).values({
       orgId,
       id: runId,
@@ -88,14 +95,14 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
       progress: { phase: 'mapping', done: 0 },
       counts: { entities: {}, reviews: {} },
     });
-  });
+  }
   const pool = freshDb.appPool();
   const deps = {
     pool,
     store: createMemoryObjectStore(),
     ...timeContext(clock, null),
   };
-  const args = { orgId, runId, requestId, stages: peopleStages };
+  const args = () => ({ orgId, runId, requestId, stages: peopleStages });
   const imports = createImportRegistry({
     stages: peopleStages,
     flags: importFlagsFromEnv({ TACTUS_MONDAY_IMPORT_ORGS: orgId }),
@@ -113,11 +120,25 @@ export async function peopleFixture(freshDb: FreshDb, workspaceId?: string) {
     cgId,
     mondayId,
     config,
-    snapshot: createSnapshotStore(deps.store, orgId, runId),
-    map: () => runMapping(deps, args),
+    get snapshot() {
+      return createSnapshotStore(deps.store, orgId, runId);
+    },
+    map: (purpose: 'job.import.map' | 'job.import.commit' = 'job.import.map') =>
+      runMapping(deps, { ...args(), purpose }),
+    beginCommit: () => runCommand(pool, ctx, commitImportRunCommand, { runId }),
+    async nextRun(counts: ImportRunCounts) {
+      await runCommand(
+        pool,
+        { ...ctx, actor: systemActor('job.import.commit'), source: 'system' },
+        setImportRunStatusCommand,
+        { runId, to: 'committed', counts },
+      );
+      runId = id();
+      await asTenant(app, orgId, seedRun);
+    },
     commit: (plan: MappingResult) =>
       commitPlan(deps, {
-        ...args,
+        ...args(),
         writers: peopleWriters,
         plan,
         batchSize: 50,

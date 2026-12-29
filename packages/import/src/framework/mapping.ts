@@ -123,6 +123,7 @@ async function readMappingState(
           id: externalRef.externalId,
           entityType: externalRef.entityType,
           entityId: externalRef.entityId,
+          createdInRunId: externalRef.createdInRunId,
         })
         .from(externalRef)
         .where(
@@ -144,6 +145,7 @@ async function readMappingState(
           Object.freeze({
             entityType: ref.entityType,
             entityId: ref.entityId,
+            createdInThisRun: ref.createdInRunId === runId.toLowerCase(),
           }),
         );
       }

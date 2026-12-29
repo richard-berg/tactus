@@ -68,7 +68,10 @@ export function identityStage(
             if (ref !== undefined) {
               if (ref.entityType !== 'org_person')
                 throw new ImportError('commit_conflict');
-              existing.set(identityKey(candidate.key), ref.entityId);
+              // Replay the preview's identity graph. Newly bound aliases
+              // still participate in the commit command's conflict checks.
+              if (!ref.createdInThisRun)
+                existing.set(identityKey(candidate.key), ref.entityId);
             }
             candidates.push(candidate);
           }

@@ -27,6 +27,8 @@ export type ImportSourceRow = Readonly<
 export interface ExternalRefTarget {
   readonly entityType: string;
   readonly entityId: string;
+  /** A batch in the run being mapped created this binding. */
+  readonly createdInThisRun?: boolean;
 }
 
 export interface ExternalRefLookup {
@@ -49,6 +51,9 @@ export interface DecideOptions<P, V> {
   proposal: P;
   defaultValue: V;
   blocking: boolean;
+  /** A previously valid answer conflicts with another item in this preview.
+   * Require a fresh answer or reset, keeping the same subject fingerprint. */
+  reopen?: boolean;
   sortKey: string;
 }
 
