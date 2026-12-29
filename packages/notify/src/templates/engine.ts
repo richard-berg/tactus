@@ -578,6 +578,14 @@ export function compileSystemTemplate(
   return { mode: 'system', catalog, [compiled]: { subject, text, html } };
 }
 
+// Liquid escapes can produce text PostgreSQL cannot store. Reject it during
+// rendering so a bad template fails in planning, before the notification commit.
+function checkedOutput(output: string): string {
+  if (output.includes('\u0000') || !output.isWellFormed())
+    throw new TemplateRenderError('syntax');
+  return output;
+}
+
 function renderMarkdown(context: Context, text: string) {
   const md = new MarkdownIt('commonmark', {
     html: false,
@@ -621,7 +629,7 @@ function renderMarkdown(context: Context, text: string) {
   md.core.ruler.push('before_html', () => {
     context.renderLimit.check();
   });
-  return charge(context, md.render(text));
+  return charge(context, checkedOutput(md.render(text)));
 }
 
 export async function renderTemplate(
@@ -648,7 +656,9 @@ export async function renderTemplate(
         timeZone: opts.timeZone,
         escape,
       });
-      const output = String(await liquid.render(templates, context));
+      const output = checkedOutput(
+        String(await liquid.render(templates, context)),
+      );
       context.renderLimit.check();
       return { output, context };
     };

@@ -153,9 +153,11 @@ test('the source uses no ambient randomness, clock, locale, or platform math', a
   for (const file of files) {
     const text = await readFile(join(dir, file), 'utf8');
     for (const pattern of banned) {
-      // The executable supplies an explicit clock. The generator remains deterministic.
+      // Only the two CLI entry points supply a clock. Keep all other bans in both.
       if (
-        file === join('bin', 'seed.ts') &&
+        [join('bin', 'seed.ts'), join('bin', 'preview-logins.ts')].includes(
+          file,
+        ) &&
         pattern.source === /\bSystemClock\b/.source
       )
         continue;

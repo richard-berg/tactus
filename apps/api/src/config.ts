@@ -1,4 +1,5 @@
 import { AppOrigin } from '@tactus/domain';
+import { EdgeSecret } from '@tactus/domain/edge';
 import { Buffer } from 'node:buffer';
 import {
   MailConfigError,
@@ -11,7 +12,10 @@ import { z } from 'zod';
 
 type Env = Record<string, string | undefined>;
 
+const Environment = z.enum(['local', 'preview', 'staging', 'production']);
+
 export interface AppConfig {
+  readonly env: z.infer<typeof Environment>;
   readonly databaseUrl: string;
   readonly appOrigin: string;
   readonly notifyMailDomain?: string | undefined;
@@ -88,14 +92,6 @@ const authSecret = z.string().refine((value) => {
   return bytes.length >= 32 && bytes.toString('base64') === value;
 });
 
-// Compare the literal header value. Visible ASCII makes every character one byte.
-// Exclude commas so joined duplicate fields can never match.
-const edgeSecret = z
-  .string()
-  .min(32)
-  .regex(/^[!-~]+$/)
-  .refine((value) => !value.includes(','));
-
 const address = z.email().max(254);
 
 function parseFrom(value: string, domains: readonly string[]): MailAddress {
@@ -152,9 +148,12 @@ function readMail(env: Env): MailConfig {
 
 export function parseAppConfig(env: Env): AppConfig {
   const database = read(env, 'DATABASE_URL', databaseUrl);
+  // Existing local SMTP/SES callers omit this setting. Dev requires an explicit
+  // preview in parseMailConfig() and the API composition root.
+  const environment = read(env, 'TACTUS_ENV', Environment.default('local'));
   const origin = read(env, 'TACTUS_APP_ORIGIN', AppOrigin);
   const secret = read(env, 'TACTUS_AUTH_SECRET', authSecret);
-  const edge = read(env, 'TACTUS_EDGE_SECRET', edgeSecret.optional());
+  const edge = read(env, 'TACTUS_EDGE_SECRET', EdgeSecret.optional());
   const clientIpHeader = read(
     env,
     'TACTUS_CLIENT_IP_HEADER',
@@ -168,6 +167,7 @@ export function parseAppConfig(env: Env): AppConfig {
   const from = read(env, 'TACTUS_AUTH_MAIL_FROM', z.string().min(1));
 
   return {
+    env: environment,
     databaseUrl: database,
     appOrigin: origin,
     notifyMailDomain: read(
