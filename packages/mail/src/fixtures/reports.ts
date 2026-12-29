@@ -1,4 +1,4 @@
-import { FixedClock, Temporal, timeContext } from '@tactus/clock';
+import { FixedClock, Temporal, timeContext, type Clock } from '@tactus/clock';
 import {
   createReportScheduleCommand,
   cronHandlers,
@@ -131,10 +131,10 @@ export async function setupReports(
   async function execute(
     taskName: string,
     payload: unknown,
-    now = firesAt.add({ minutes: 1 }),
+    now: Temporal.Instant | Clock = firesAt.add({ minutes: 1 }),
     beforeCommit?: () => Promise<void>,
   ) {
-    const clock = new FixedClock(now);
+    const clock = 'now' in now ? now : new FixedClock(now);
     const log = createLogger({
       clock,
       policy: redactionPolicy(sensitiveColumns(schema)),

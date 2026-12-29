@@ -176,9 +176,10 @@ to the occurrence. Resolve audience membership and positions at that time.
 Recipients need a linked, provisioned and verified login. They must also meet
 the current login policy and pass the kind's current app access check.
 The worker acquires the lifecycle lock, checks the live gate and rechecks
-access immediately before handing the message to the gated sender. It uses
-the delivery command's fixed instant for role and policy validity, so elapsed
-time during a lock wait does not change that instant. The schedule, identity,
+access immediately before handing the message to the gated sender. After
+acquiring the locks, the worker checks role and policy validity at the current
+wall-clock instant. The delivery update, event and audit record keep the
+command's original timestamp. The schedule, identity,
 address, login policy, existing recipient assignments and report subject stay
 locked through the send. A dynamic login policy can also depend on other
 facts, including newly inserted rows. Changes to those facts after the check

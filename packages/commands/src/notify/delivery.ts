@@ -9,7 +9,7 @@ import {
   type OutboundMail,
   type SendResult,
 } from '@tactus/domain';
-import { liveMailReadiness, canReceiveReport } from '@tactus/notify';
+import { liveMailReadiness } from '@tactus/notify';
 import { AppError } from '@tactus/observability';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -117,17 +117,9 @@ async function verifyReport(
   if (
     schedule?.active &&
     current?.revision === schedule.revision &&
-    ctx.reports &&
     current.email &&
     current.email === row.email?.to[0]?.address &&
-    (await canReceiveReport(
-      tx,
-      ctx.reports,
-      schedule,
-      subject,
-      row.orgPersonId,
-      ctx.now,
-    ))
+    (await ctx.job?.checkReportAccess?.(tx, schedule, subject, row.orgPersonId))
   )
     return true;
   await tx
