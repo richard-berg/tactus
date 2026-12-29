@@ -5,6 +5,8 @@ import {
   runCommand,
   runReminderRuleCommand,
   deleteReminderRuleCommand,
+  setEventStatusCommand,
+  updateEventCommand,
   withReadTransaction,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
@@ -14,6 +16,8 @@ import {
   findOccurrences,
   inertTokenMinter,
   planReminderRun,
+  relativeOccurrence,
+  type Occurrence,
   type ReminderRuleRow,
 } from '@tactus/notify';
 import { dbTest } from '@tactus/test-db';
@@ -102,19 +106,26 @@ async function setup(f: Awaited<ReturnType<typeof setupNotifications>>) {
     withReadTransaction(pool, ctx, (tx) =>
       findOccurrences(tx, ctx, rule, { after, upTo }),
     );
-  async function replay(rule: ReminderRuleRow, firesAt: Temporal.Instant) {
-    const pinned = {
-      ...ctx,
-      ...timeContext(new FixedClock(firesAt.add({ hours: 3 })), {
-        instant: firesAt,
-      }),
-    };
+  async function scheduledAt(rule: ReminderRuleRow, firesAt: Temporal.Instant) {
     const [occurrence] = await occurrences(
       rule,
       firesAt.subtract({ minutes: 1 }),
       firesAt,
     );
     if (!occurrence) throw new Error('Missing synthetic occurrence');
+    return occurrence;
+  }
+  async function replay(rule: ReminderRuleRow, firesAt: Temporal.Instant) {
+    return plan(rule, await scheduledAt(rule, firesAt));
+  }
+  async function plan(rule: ReminderRuleRow, occurrence: Occurrence) {
+    const { firesAt } = occurrence;
+    const pinned = {
+      ...ctx,
+      ...timeContext(new FixedClock(firesAt.add({ hours: 3 })), {
+        instant: firesAt,
+      }),
+    };
     return withReadTransaction(pool, pinned, (tx) =>
       planReminderRun(pinned, tx, rule, occurrence, {
         tokens: inertTokenMinter,
@@ -122,17 +133,24 @@ async function setup(f: Awaited<ReturnType<typeof setupNotifications>>) {
       }),
     );
   }
-  async function tick(now: Temporal.Instant, concurrent = false) {
+  async function tick(
+    now: Temporal.Instant,
+    concurrent = false,
+    beforeCommit?: () => Promise<void>,
+  ) {
     const envelopes = await worker.tick(now);
     const envelope = envelopes.find((item) => item.orgId === ctx.orgId);
-    const run = () => worker.execute('notify.org_tick', envelope, now);
+    const run = () =>
+      worker.execute('notify.org_tick', envelope, now, beforeCommit);
     if (concurrent) await Promise.all([run(), run()]);
     else await run();
   }
   return {
     create,
     readRuns,
+    plan,
     replay,
+    scheduledAt,
     occurrences,
     tick,
     capture: worker.capture,
@@ -201,6 +219,115 @@ dbTest(
     ).toBe(0);
     expect(await occurrences(p, firesAt, firesAt)).toEqual([]);
     expect(await f.jobs()).toEqual([]);
+  },
+);
+
+dbTest(
+  'invariant 22: extending an event past midnight into approved leave invalidates the plan before commit',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, replay, tick, readRuns } = await setup(f);
+    const rule = await create('Overnight', event, {
+      audience: { version: 1, root: { kind: 'people', ids: [ids[0]] } },
+    });
+    const start = instant('2026-11-09T00:00:00Z');
+    const midnight = instant('2026-11-09T05:00:00Z'); // Start of the approved leave in New York
+    const firesAt = start.subtract({ hours: 24 });
+    const endAt = async (end: Temporal.Instant) => {
+      await runCommand(f.pool, f.ctx, updateEventCommand, {
+        eventId: ORG_A_EVENTS.winter.rehearsal1,
+        timing: {
+          allDay: false,
+          startsAt: start.toString(),
+          endsAt: end.toString(),
+        },
+      });
+    };
+    await endAt(midnight);
+    expect((await replay(rule, firesAt)).planned).toHaveLength(1);
+    await tick(firesAt, false, () => endAt(midnight.add({ microseconds: 1 })));
+    expect(await readRuns()).toEqual([]);
+    expect((await f.read()).notifications).toEqual([]);
+    expect(await f.jobs()).toEqual([]);
+    await tick(firesAt.add({ minutes: 1 }));
+    expect(await readRuns()).toMatchObject([
+      { outcome: 'nothing_to_send', recipientCount: 0, suppressedLeave: 1 },
+    ]);
+    expect(await f.jobs()).toEqual([]);
+  },
+);
+
+dbTest(
+  'a replacement first event with identical times invalidates scheduled plans and supplies off-cadence replays',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, scheduledAt, plan, tick, readRuns } = await setup(f);
+    const rule = await create(
+      'First rehearsal',
+      { ...production, offsetMinutes: -1440 },
+      { audience: { version: 1, root: { kind: 'people', ids: [ids[1]] } } },
+      '{{ production.first_event.title }}',
+    );
+    const firesAt = first.subtract({ hours: 24 });
+    const winter = ORG_A_EVENTS.winter;
+    await runCommand(f.pool, f.ctx, updateEventCommand, {
+      eventId: winter.rehearsal2,
+      timing: {
+        allDay: false,
+        startsAt: first.toString(),
+        endsAt: first.add({ minutes: 150 }).toString(),
+      },
+    });
+    const scheduled = await scheduledAt(rule, firesAt);
+    expect((await plan(rule, scheduled)).planned[0]?.mail?.text).toBe(
+      'Synthetic rehearsal 1',
+    );
+    const later = firesAt.add({ minutes: 1 });
+    await expect(plan(rule, { ...scheduled, firesAt: later })).rejects.toThrow(
+      'Invalid reminder subject',
+    );
+    await tick(firesAt, false, async () => {
+      await runCommand(f.pool, f.ctx, setEventStatusCommand, {
+        eventId: winter.rehearsal1,
+        status: 'cancelled',
+      });
+    });
+    expect(await readRuns()).toEqual([]);
+    expect(await f.jobs()).toEqual([]);
+    await expect(plan(rule, scheduled)).rejects.toThrow(
+      'Invalid reminder subject',
+    );
+    const replay = relativeOccurrence(later, {
+      type: 'production',
+      id: ORG_A_PRODUCTIONS.winter,
+    });
+    expect((await plan(rule, replay)).planned[0]?.mail?.text).toBe(
+      'Synthetic rehearsal 2',
+    );
+    await tick(later);
+    expect((await f.read()).notifications).toMatchObject([
+      { email: { text: 'Synthetic rehearsal 2' } },
+    ]);
+  },
+);
+
+dbTest(
+  'the inbox keeps the first 500 Unicode code points and the email keeps the entire reminder',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { create, tick } = await setup(f);
+    const summary = '𝄞'.repeat(498) + '\n🎶';
+    const body = summary + ' more';
+    await create(
+      'Long reminder',
+      weekly,
+      { audience: { version: 1, root: { kind: 'people', ids: [ids[0]] } } },
+      body,
+    );
+    await tick(tuesday);
+    expect((await f.read()).notifications).toMatchObject([
+      { payload: { summary }, email: { text: body } },
+    ]);
   },
 );
 

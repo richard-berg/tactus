@@ -183,8 +183,9 @@ cutoff. Relative rules record the subject key and missed fire time in
 `reminder_skip` so even a later insertion with an earlier fire time gets
 counted. A skipped subject can still run if it moves to a future time.
 A unique key prevents another run after a reschedule, a retry or a concurrent
-tick. A revision check discards
-work invalidated by an edit. The worker commits notifications, deliveries,
+tick. Before committing, the worker rechecks the rule revision and the
+subject event's ID, start and end. If any changed, a later tick can replan
+the occurrence within the window. The worker commits notifications, deliveries,
 jobs and the completed run together. Empty runs record `nothing_to_send`.
 Planning errors produce a terminal `failed` run with a fixed error code.
 

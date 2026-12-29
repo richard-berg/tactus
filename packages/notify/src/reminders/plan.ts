@@ -26,6 +26,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
+import { isDeepStrictEqual } from 'node:util';
 import {
   buildOutboundMail,
   senderIdentity,
@@ -44,6 +45,9 @@ export interface Occurrence {
   firesAt: Temporal.Instant;
   key: string;
   subject: { type: NotificationSubject; id: string } | null;
+  // Cron pins the event used for leave and rendering through to commit.
+  // A replay selects the effective event when planning at its chosen instant.
+  subjectEvent?: { id: string; startsAt: string; endsAt: string };
 }
 export interface ReminderPlan {
   planned: PlannedEmail[];
@@ -72,9 +76,13 @@ async function eligibleSubjects(
   const offset = { minutes: trigger.offsetMinutes };
   const tenant = sql`${orgId}::uuid`;
   const eventRule = trigger.kind === 'event_relative';
-  const id = eventRule ? e.id : p.id;
-  return tx
-    .select({ id, from: e.startsAt, to: e.endsAt })
+  const rows = await tx
+    .select({
+      eventId: e.id,
+      productionId: e.productionId,
+      from: e.startsAt,
+      to: e.endsAt,
+    })
     .from(e)
     .leftJoin(p, and(eq(p.orgId, orgId), eq(p.id, e.productionId)))
     .leftJoin(
@@ -87,7 +95,7 @@ async function eligibleSubjects(
         ne(e.status, 'cancelled'),
         or(isNull(e.productionId), ne(p.state, 'cancelled')),
         'subjectId' in scope
-          ? eq(id, scope.subjectId)
+          ? eq(eventRule ? e.id : p.id, scope.subjectId)
           : and(
               gt(e.startsAt, scope.after.subtract(offset)),
               lte(e.startsAt, scope.upTo.subtract(offset)),
@@ -105,6 +113,22 @@ async function eligibleSubjects(
       ),
     )
     .orderBy(e.startsAt, e.id);
+  const type: NotificationSubject = eventRule ? 'event' : 'production';
+  return rows.map(({ eventId, productionId, from, to }) => {
+    const id = eventRule ? eventId : productionId;
+    if (!id) throw new AppError('Missing reminder subject');
+    return {
+      occurrence: {
+        ...relativeOccurrence(from.add(offset), { type, id }),
+        subjectEvent: {
+          id: eventId,
+          startsAt: from.toString(),
+          endsAt: to.toString(),
+        },
+      },
+      range: { from, to },
+    };
+  });
 }
 
 export function relativeOccurrence(
@@ -134,14 +158,7 @@ export async function findOccurrences(
   const { trigger } = rule;
   if (trigger.kind !== 'recurring') {
     const rows = await eligibleSubjects(tx, rule, window);
-    const type = trigger.kind === 'event_relative' ? 'event' : 'production';
-    return rows.map(({ id, from }) => {
-      if (!id) throw new AppError('Missing reminder subject');
-      return relativeOccurrence(from.add({ minutes: trigger.offsetMinutes }), {
-        type,
-        id,
-      });
-    });
+    return rows.map(({ occurrence }) => occurrence);
   }
   const { timeZone } = await getOrg(tx);
   return cadenceOccurrences(trigger.cadence, timeZone, window).map((firesAt) =>
@@ -206,9 +223,21 @@ export async function planReminderRun(
       subject?.type !== 'production')
   )
     throw new AppError('Invalid reminder subject');
-  const [range] = subject
+  const [eligibleSubject] = subject
     ? await eligibleSubjects(tx, rule, { subjectId: subject.id })
     : [];
+  // Only a discovered occurrence must still match its scheduled fire time
+  // and the exact event that determined it, including a production's first.
+  if (
+    occurrence.subjectEvent &&
+    (!eligibleSubject?.occurrence.firesAt.equals(firesAt) ||
+      !isDeepStrictEqual(
+        eligibleSubject.occurrence.subjectEvent,
+        occurrence.subjectEvent,
+      ))
+  )
+    throw new AppError('Invalid reminder subject');
+  const range = eligibleSubject?.range;
   if (subject && !range) return result;
   const ids = await evaluateAudience(tx, rule.audience, { orgId, now });
   if (!ids.length) return result;
@@ -284,7 +313,7 @@ export async function planReminderRun(
       subjectRef: subject,
       inbox: {
         title: rendered.subject,
-        summary: rendered.text.slice(0, 500).replace(/[\uD800-\uDBFF]$/u, ''),
+        summary: rendered.text.match(/^.{0,500}/su)?.[0] ?? '',
       },
       mail: email
         ? buildOutboundMail({
