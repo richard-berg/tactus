@@ -30,6 +30,7 @@ COPY packages/import/package.json /repo/packages/import/
 COPY packages/mail/package.json /repo/packages/mail/
 COPY packages/object-store/package.json /repo/packages/object-store/
 COPY packages/observability/package.json /repo/packages/observability/
+COPY packages/secrets/package.json /repo/packages/secrets/
 COPY packages/synthetic/package.json /repo/packages/synthetic/
 COPY packages/test-db/package.json /repo/packages/test-db/
 COPY packages/ui-tokens/package.json /repo/packages/ui-tokens/
@@ -60,6 +61,7 @@ COPY packages/import/package.json /repo/packages/import/
 COPY packages/mail/package.json /repo/packages/mail/
 COPY packages/object-store/package.json /repo/packages/object-store/
 COPY packages/observability/package.json /repo/packages/observability/
+COPY packages/secrets/package.json /repo/packages/secrets/
 COPY packages/synthetic/package.json /repo/packages/synthetic/
 COPY packages/test-db/package.json /repo/packages/test-db/
 COPY packages/ui-tokens/package.json /repo/packages/ui-tokens/

@@ -47,6 +47,7 @@ function fixture() {
     JSON.stringify({ staging: {}, production: {} }),
   );
   for (const key of [
+    'modules/ses',
     'modules/gcp-bootstrap',
     'modules/gcp-env',
     'modules/gcp-runtime',
@@ -68,8 +69,11 @@ function fixture() {
       writeFileSync(
         join(dir, 'tests/check.tftest.hcl'),
         'mock_provider "' +
-          (key.includes('cloudflare') ? 'cloudflare' : 'google') +
+          (key.includes('cloudflare') || key === 'modules/ses'
+            ? 'cloudflare'
+            : 'google') +
           '" {}\n' +
+          (key === 'modules/ses' ? 'mock_provider "aws" {}\n' : '') +
           (key === 'roots/staging' || key === 'roots/production'
             ? 'mock_provider "random" {}\n'
             : '') +
@@ -102,6 +106,7 @@ test('initializes without a backend, validates and runs every mock suite', () =>
   const result = run();
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim().split('\n')).toEqual([
+    'mock',
     'mock',
     'mock',
     'mock',
@@ -352,5 +357,36 @@ test.each([
   const result = run();
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('plan-only runs');
+  expect(result.stderr).not.toContain('invoked');
+});
+
+test.each([
+  '',
+  'mock_provider "google" {}',
+  'mock_provider "aws" { alias = "other" }',
+  'mock_provider "aws" {}\nprovider "aws" {}',
+])('SES plans require both default mocks (%s)', (extra) => {
+  const { infra, install, run } = fixture();
+  install();
+  writeFileSync(
+    join(infra, 'modules/ses/tests/check.tftest.hcl'),
+    'mock_provider "cloudflare" {}\n' +
+      extra +
+      '\nrun "check" {\n  command = plan\n}\n',
+  );
+  const result = run();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('plan-only runs');
+  expect(result.stderr).not.toContain('invoked');
+});
+
+test('the SES names fixture cannot replace its mock suite', () => {
+  const { infra, install, run } = fixture();
+  install();
+  const suite = join(infra, 'modules/ses/tests');
+  renameSync(join(suite, 'check.tftest.hcl'), join(suite, 'names.golden.json'));
+  const result = run();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('Empty mock test directory');
   expect(result.stderr).not.toContain('invoked');
 });

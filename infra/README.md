@@ -85,10 +85,10 @@ Secret IDs below refer to version `latest` in this environment's Secret Manager.
 | Worker | `DATABASE_URL_WORKER` from `db-worker-url`. `TACTUS_BOOTSTRAP_EMAILS` stays empty. |
 | Migration | `DATABASE_URL` from `db-migrator-url`. |
 | Bootstrap | `DATABASE_URL` from `db-admin-url`. `TACTUS_APP_DATABASE_URL`, `TACTUS_MIGRATOR_DATABASE_URL` and `TACTUS_WORKER_DATABASE_URL` reference the three matching role URLs. |
-| API and worker, `mail_enabled` | `TACTUS_MAIL_PROVIDER=ses`, `TACTUS_MAIL_FROM_DOMAINS` from `mailDomain`, `TACTUS_SES_REGION` from future `aws.region`, `TACTUS_SES_NAME_PREFIX=tactus-<env>`, `TACTUS_SES_ACCESS_KEY_ID` and `TACTUS_SES_SECRET_ACCESS_KEY` from the matching `ses-*` IDs. |
+| API and worker, `mail_enabled` | `TACTUS_MAIL_PROVIDER=ses`, `TACTUS_MAIL_FROM_DOMAINS` from `mailDomain`, `TACTUS_SES_REGION` from `var.ses_region` (the roots must pass inventory `aws.region` at rollout), `TACTUS_SES_NAME_PREFIX=tactus-<env>`, `TACTUS_SES_ACCESS_KEY_ID` and `TACTUS_SES_SECRET_ACCESS_KEY` from the matching `ses-*` IDs. |
 | API and worker, `sentry_enabled` | `SENTRY_DSN` from `sentry-dsn`. |
 
-Mail and Sentry default off. Wait for #155's verified SES identity, inventory region and send-only key, and #82's DSN respectively. The current [API parser](../apps/api/src/config.ts) requires mail configuration even with the gate off. Resolve that before deploying the API. Never enable external mail as a workaround. A sensitive variable would still persist operator addresses in plans and state. Decide how to deliver `BOOTSTRAP_EMAILS` privately before enabling provisioning. #47, #148 and #45 own future storage, edge and release variables.
+Mail and Sentry default off. Wait for #155's verified SES identity and send-only key, and #82's DSN respectively. The current [API parser](../apps/api/src/config.ts) requires mail configuration even with the gate off. Resolve that before deploying the API. Never enable external mail as a workaround. A sensitive variable would still persist operator addresses in plans and state. Decide how to deliver `BOOTSTRAP_EMAILS` privately before enabling provisioning. #47, #148 and #45 own future storage, edge and release variables.
 
 ### Rotating credentials
 
@@ -102,6 +102,33 @@ Coordinate a maintenance window for role rotation. Drain callers, update the mat
 - Use synthetic data only. Record the paired apply and an empty second plan, plus connectivity, role isolation, suspend and wake-up tests with idle pools, health checks and scheduled jobs. Keep credentials, SQL and tenant values out of evidence.
 - Before #83, demonstrate restricted emergency access, audited approval and revocation and provider alerts (#125). Test synthetic canaries against provider and server logs for credentials, parameters, statements and failed row values. Provider coverage and retention remain unverified.
 - Prove locked nightly dump retention and a successful isolated restore including per-tenant counts (#48). Record available PITR and test within its window if supported. Resolve control gaps with the operator before importing real data.
+
+## SES
+
+[The SES module](modules/ses) is for offline review only (#155). No root calls it. Its transactional sets explicitly disable sending. No IAM access, topic policy, credentials, account changes or CI deployment are included. Leave the runtime mail gate off.
+
+The inventory pins the shared account and region. Staging uses `mail.staging.jointactus.com`, production uses `mail.jointactus.com`. Each platform gets a transactional set and no tenant. To propose an org for real sending, submit a PR adding its directory UUID and slug to that environment’s `sesOrgs`. Check the pair against the intended org. Each ID names a tenant and a transactional set using the [shared names fixture](modules/ses/tests/names.golden.json). The slug names its identity under the mail domain for strict DKIM alignment. Reserve `bounce` for the platform return path. Review removal or renaming carefully. The offline tests compare planned resource addresses only. Verify actual replacements and deletions against state before approval. Inventory membership alone never authorizes sending or bypasses the application allowlist.
+
+For each identity domain D, plan these unproxied DNS records at TTL 3600. The apex’s strict DMARC policy covers the managed domains.
+
+| Owner | Type | Value |
+| --- | --- | --- |
+| `<token>._domainkey.D` (three selectors) | CNAME | `<token>.dkim.amazonses.com` |
+| `bounce.D` | MX | `10 feedback-smtp.us-east-1.amazonses.com` |
+| `bounce.D` | TXT | `"v=spf1 include:amazonses.com -all"` |
+| D | MX | `0 .` |
+| D | TXT | `"v=spf1 -all"` |
+
+List only operator-controlled personal-project domains outside the managed zone in `sesTestbedDomains`. Keep the domains disjoint across both environments. After authorized rollout the operator publishes `testbed_records` in the corresponding external zones and checks their DMARC policies separately. Never publish mock selectors.
+
+CloudWatch groups events by the [SES configuration set auto-tag](https://docs.aws.amazon.com/ses/latest/dg/event-publishing-add-event-destination-cloudwatch.html), with the set name as the fixed fallback. A separate `origin` tag cannot supply a dynamic default for that dimension. Confirm this interpretation of #155 before activation.
+
+### Before activation
+
+1. Review and authorize a separate one-time AWS bootstrap, GitHub OIDC trust for the current repository and protected environments, read-only Plan and restricted Apply roles, and storage of their non-secret outputs. No long-lived CI key. Review the shared root, account suppression and per-environment send-only IAM policies. Require an account-bound SES publish policy for each SNS topic. Keep topics unsubscribed until #89. Events may contain personal addresses.
+2. Review cost, approvals and a second empty plan. Verify Easy DKIM and MAIL FROM success for each identity. Review the sending flag change separately. In the SES sandbox use verified recipients only.
+3. Only after authorization, have the operator mint the sender key outside OpenTofu. Deliver both values directly into the environment’s `ses-access-key-id` and `ses-secret-access-key` secret versions, keeping values out of files, output, arguments, logs and state. For rotation, mint a replacement, update both versions together, redeploy and verify consumers, then revoke the old key.
+4. Before enabling runtime mail, require an operator check using the operator’s mailbox and a synthetic staging org. Verify platform and org DKIM, SPF, DMARC, tenant and configuration set selection, the minimal SendEmail permissions for raw messages, and rejection of a foreign From domain. Keep addresses and message content out of evidence.
 
 ## Offline checks
 
@@ -196,4 +223,4 @@ Staging applies its saved plan after all three plans succeed. The production job
 
 Inventory the existing zone and records first. Require import of `module.zone.cloudflare_zone.this` using the reviewed zone ID. Stop if the plan would create, replace or delete the zone, or conflict with existing DNS records. Reconcile existing resources by reviewed imports where needed.
 
-Strict origin TLS, HTTPS redirects and rewrites, TLS 1.2 minimum and TLS 1.3 cover the zone. #25's HSTS `includeSubDomains` commits all subdomains to HTTPS. Confirm DNSSEC delegation at the registrar, the `ad` flag with a validating resolver and all three CAA issuers. Verify the apex null MX, SPF denial and strict DMARC rejection. #155 owns changes to these records and the separate SES sending subdomain. After approval and rollout, require a second plan with no changes.
+Strict origin TLS, HTTPS redirects and rewrites, TLS 1.2 minimum and TLS 1.3 cover the zone. #25's HSTS `includeSubDomains` commits all subdomains to HTTPS. Confirm DNSSEC delegation at the registrar, the `ad` flag with a validating resolver and all three CAA issuers. Verify the apex null MX, SPF denial and strict DMARC rejection. SES uses separate sending subdomains and requires no apex change. After approval and rollout, require a second plan with no changes.

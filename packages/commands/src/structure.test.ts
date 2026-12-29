@@ -1,23 +1,15 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { mkdir, mkdtempDisposable, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { isCommandDefinition } from './define.ts';
 import { commands } from './registry.ts';
+import { readSources, tsFiles } from './testing/source-files.ts';
 
 const SRC = fileURLToPath(new URL('.', import.meta.url));
 const REPO = resolve(SRC, '../../..');
 const INTERNAL = resolve(SRC, 'internal.ts');
-
-const SKIP = /[\\/](node_modules|dist|coverage|\.turbo|\.git)([\\/]|$)/;
-
-async function tsFiles(dir: string): Promise<string[]> {
-  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
-  return entries
-    .filter((e) => e.isFile() && /\.(ts|tsx|mts|cts)$/.test(e.name))
-    .map((e) => join(e.parentPath, e.name))
-    .filter((path) => !SKIP.test(path));
-}
 
 /** Files outside packages/commands/src/ that import its internal.ts. */
 export function internalImporters(
@@ -36,16 +28,33 @@ export function internalImporters(
     .map(({ path }) => relative(REPO, path).replaceAll('\\', '/'));
 }
 
+test('the source scan keeps nested TypeScript and skips only exact excluded directory names', async () => {
+  await using dir = await mkdtempDisposable(join(tmpdir(), 'tactus-sources-'));
+  const included = [
+    'src/deep/file.ts',
+    'dist-tools/view.tsx',
+    'node_modules_extra/index.cts',
+    '.github/task.mts',
+  ];
+  const excluded = ['node_modules', 'dist', 'coverage', '.turbo', '.git'].map(
+    (name) => `src/${name}/ignored.ts`,
+  );
+  for (const file of [...included, ...excluded, 'src/file.js']) {
+    const path = join(dir.path, file);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, '');
+  }
+  expect((await tsFiles(dir.path)).sort()).toEqual(
+    included.map((file) => join(dir.path, file)).sort(),
+  );
+});
+
 describe('src/internal.ts stays internal', () => {
   test('nothing outside packages/commands/src/ imports it', async () => {
     const roots = ['apps', 'packages', 'scripts', 'tooling'].map((d) =>
       join(REPO, d),
     );
-    const files = (await Promise.all(roots.map(tsFiles))).flat();
-    const texts = await Promise.all(
-      files.map(async (path) => ({ path, text: await readFile(path, 'utf8') })),
-    );
-    expect(internalImporters(texts)).toEqual([]);
+    expect(internalImporters(await readSources(roots))).toEqual([]);
   });
 
   test('the check catches an outside importer', () => {
