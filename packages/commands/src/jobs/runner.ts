@@ -3,6 +3,7 @@
 import { timeContext, Temporal, type Clock } from '@tactus/clock';
 import { SYSTEM_PURPOSE_PATTERN, uuidv7, WORKER_SCHEMA } from '@tactus/db';
 import { deliverEmailTask, EVENT_SOURCES } from '@tactus/domain';
+import { canReceiveReport } from '@tactus/notify';
 import { graphileLogFactory, type Logger } from '@tactus/observability';
 import {
   Logger as GraphileLogger,
@@ -169,6 +170,19 @@ export function createJobRunner(options: JobRunnerOptions) {
             ...(task === deliverEmailTask.name && {
               job: {
                 attempt: attempts,
+                // Keep the command's timestamp frozen, including during a lock wait.
+                // Only the authorization check needs the wall clock after that wait.
+                async checkReportAccess(tx, schedule, subject, orgPersonId) {
+                  if (!options.reports) return false;
+                  return canReceiveReport(
+                    tx,
+                    options.reports,
+                    schedule,
+                    subject,
+                    orgPersonId,
+                    clock.now(),
+                  );
+                },
                 ...(options.sendNotification && {
                   sendNotification: options.sendNotification,
                 }),

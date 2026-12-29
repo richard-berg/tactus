@@ -1,6 +1,10 @@
-import type { ReportKindRegistry } from '@tactus/notify';
+import type {
+  ReportKindRegistry,
+  ReportScheduleRow,
+  ReportSubject,
+} from '@tactus/notify';
 import type { Clock, Temporal, TimeContext } from '@tactus/clock';
-import type { Actor } from '@tactus/db';
+import type { Actor, DbExecutor } from '@tactus/db';
 import type { NotificationSender } from './notify/delivery.ts';
 import type { EventSource } from '@tactus/domain';
 
@@ -24,5 +28,15 @@ export interface HandlerContext extends Omit<
   /** Injected by the composition root. Never populated from request or queue input. */
   readonly reports?: ReportKindRegistry;
   /** Only job runners inject this. Never populated from the job payload. */
-  readonly job?: { attempt: number; sendNotification?: NotificationSender };
+  readonly job?: {
+    attempt: number;
+    sendNotification?: NotificationSender;
+    /** The worker evaluates access on its wall clock after the delivery locks. */
+    checkReportAccess?: (
+      tx: DbExecutor,
+      schedule: ReportScheduleRow,
+      subject: ReportSubject,
+      orgPersonId: string,
+    ) => Promise<boolean>;
+  };
 }
