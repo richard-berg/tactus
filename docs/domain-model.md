@@ -534,6 +534,8 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 10. **Scopes**, around an anchor event: `production` (its production's counted events), `season` (those of every production in the same ensemble and season), and `rolling_window` (the ensemble's counted events starting in `[at − window_days days, at]`, a day being 24 hours; nothing is projected).
 11. With **no ladder**, the scope is the production, with no steps and no at-risk threshold.
 
+**Policy visibility (#137).** Under time travel, the editor treats the ladder as absent before its first recorded `attendance_policy.configured` event. From that instant, the current definition applies. A definition without a recorded creation event stays visible. Edits do not create historical versions. Historical reports still use the current policy to evaluate the visible attendance facts (ADR-024).
+
 ## 10. Import, evaluation, and reports (ADR-024)
 
 **Built (2026-12-29, #65).** Each `pipeline_section` orders one manual or expression group in the next-production pipeline and marks it for action or information. The optional preset key identifies one of five ordinary saved audiences covering undecided singers, returners, joining and uncommitted auditionees, and departures. Membership is evaluated live at the requested instant. Deleting the group removes its section.

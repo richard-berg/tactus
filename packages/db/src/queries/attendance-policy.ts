@@ -14,6 +14,7 @@ import {
 } from '@tactus/domain';
 import { asc, and, eq, is, SQL, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../facts.ts';
+import { domainEvent } from '../schema/domain-event.ts';
 import { rsvp } from '../schema/attendance.ts';
 import {
   escalationLadder,
@@ -245,7 +246,20 @@ const normalized = (value: string) => addDecimals(value, '0');
 export async function getAttendancePolicy(
   db: DbExecutor,
   ensembleId: string,
+  timeTravel: TimeTravel | null = null,
 ): Promise<AttendancePolicy | null> {
+  // The first configuration establishes when a ladder exists. As with other
+  // definitions, keep the current steps after creation. No audit snapshots
+  // or historical content are needed. Imported definitions without a known
+  // creation event stay visible.
+  const visible =
+    timeTravel &&
+    sql`coalesce((
+    select min(${domainEvent.occurredAt}) from ${domainEvent}
+    where ${domainEvent.orgId} = ${escalationLadder.orgId}
+      and ${domainEvent.type} = 'attendance_policy.configured'
+      and ${domainEvent.payload}->>'ladderId' = ${escalationLadder.id}::text
+  ) <= ${instantOf(timeTravel.instant)}, true)`;
   // One statement, so a concurrent replacement can't mix two ladders' rows.
   const rows = await db
     .select({ ladder: escalationLadder, step: escalationStep })
@@ -261,6 +275,7 @@ export async function getAttendancePolicy(
       and(
         eq(escalationLadder.orgId, sql`public.tactus_org_id()`),
         eq(escalationLadder.ensembleId, ensembleId),
+        visible ?? undefined,
       ),
     )
     .orderBy(asc(escalationStep.position));

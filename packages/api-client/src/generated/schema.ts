@@ -469,6 +469,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/reports/attendance-events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List counted events readable by the attendance team, in report order */
+    get: operations['listAttendanceReportEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/ensembles': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List ensembles for policy configuration, default first */
+    get: operations['listAttendancePolicyEnsembles'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the attendance ladder for an ensemble */
+    get: operations['getAttendancePolicy'];
+    /** Create or replace an ensemble’s attendance ladder */
+    put: operations['putAttendancePolicy'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/reports/pipeline': {
     parameters: {
       query?: never;
@@ -760,6 +812,7 @@ export interface components {
       /** Format: uuid */
       orgPersonId: string;
       displayName: string;
+      productionAttendance?: boolean;
       capabilities: components['schemas']['Capability'][];
     };
     /** @enum {string} */
@@ -1233,6 +1286,45 @@ export interface components {
           sectionId: string | null;
         }[];
       };
+    };
+    AttendanceReportEvent: {
+      /** Format: uuid */
+      id: string;
+      title: string;
+      /** Format: date-time */
+      startsAt: string;
+      timeZone: string;
+      productionName: string;
+    };
+    AttendancePolicy: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      ensembleId: string;
+      name: string;
+      /** @enum {string} */
+      scope: 'production' | 'season' | 'rolling_window';
+      windowDays: number | null;
+      atRiskThreshold: string | null;
+      atRiskCountsProjected: boolean;
+      steps: {
+        threshold: string;
+        name: string;
+        guidance: string;
+      }[];
+    };
+    AttendancePolicyInput: {
+      name: string;
+      /** @enum {string} */
+      scope: 'production' | 'season' | 'rolling_window';
+      windowDays: number | null;
+      atRiskThreshold: string | null;
+      atRiskCountsProjected: boolean;
+      steps: {
+        threshold: string;
+        name: string;
+        guidance: string;
+      }[];
     };
     PipelineView: {
       /** Format: date-time */
@@ -3044,6 +3136,198 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['PreRehearsalDashboard'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listAttendanceReportEvents: {
+    parameters: {
+      query?: {
+        period?: 'past' | 'upcoming';
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Event choices, with the default first. Upcoming includes in-progress events. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: components['schemas']['AttendanceReportEvent'][];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listAttendancePolicyEnsembles: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Ensembles in the current organization. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            items: {
+              /** Format: uuid */
+              id: string;
+              name: string;
+            }[];
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getAttendancePolicy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ensembleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Attendance policy, or null if not configured. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            policy: components['schemas']['AttendancePolicy'] | null;
+          };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  putAttendancePolicy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ensembleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AttendancePolicyInput'];
+      };
+    };
+    responses: {
+      /** @description Configured attendance policy. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            policy: components['schemas']['AttendancePolicy'];
+          };
         };
       };
       /** @description Client error */

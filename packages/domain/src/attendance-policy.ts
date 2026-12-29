@@ -3,15 +3,14 @@
 // preset. Points are exact decimal strings. Error messages are fixed text that never quotes input.
 import { z } from 'zod';
 import type { RsvpValue } from './attendance.ts';
+import { ESCALATION_SCOPES, Threshold } from './attendance-policy-settings.ts';
+export {
+  ATTENDANCE_POLICY_PRESETS,
+  ESCALATION_SCOPES,
+  MAX_ESCALATION_STEPS,
+  type EscalationScope,
+} from './attendance-policy-settings.ts';
 import { addDecimals, compareDecimals } from './decimal.ts';
-
-/** What the ladder's points are counted over (decision 10). */
-export const ESCALATION_SCOPES = [
-  'production',
-  'season',
-  'rolling_window',
-] as const;
-export type EscalationScope = (typeof ESCALATION_SCOPES)[number];
 
 /** Where an event stands at the evaluation's instant (decision 3). */
 export const POLICY_PHASES = ['past', 'in_progress', 'future'] as const;
@@ -23,9 +22,6 @@ export type AbsenceKind = (typeof ABSENCE_KINDS)[number];
 
 /** The credit an RSVP projects for a future event (R4). Other values project nothing. */
 export const RSVP_PROJECTED_CREDIT = { no: '0', partial: '0.5' } as const;
-
-/** The most steps a ladder holds; `attendance_policy.configure` refuses more (`too_many_steps`). */
-export const MAX_ESCALATION_STEPS = 10;
 
 /** R3: at counted events an expected person without a mark is absent once the event ends. */
 export function isUnmarked({
@@ -82,12 +78,6 @@ export function isAtRisk({
   const points = countsProjected ? addDecimals(soFar, projected) : soFar;
   return compareDecimals(points, threshold) >= 0;
 }
-
-/** A positive threshold, `numeric(6,2)`. */
-const Threshold = z
-  .string({ error: 'Invalid threshold' })
-  .regex(/^\d{1,4}(\.\d{1,2})?$/, { error: 'Invalid threshold' })
-  .refine((value) => /[1-9]/.test(value), { error: 'Invalid threshold' });
 
 const PolicyName = z
   .string({ error: 'Invalid name' })
@@ -199,38 +189,3 @@ export const PolicyEvaluation = z.object({
   ),
 });
 export type PolicyEvaluation = z.infer<typeof PolicyEvaluation>;
-
-/** Presets an org may start from (ADR-024). Guidance names positions, never people. */
-export const ATTENDANCE_POLICY_PRESETS = {
-  cantori: {
-    name: 'Cantori attendance policy',
-    scope: 'production',
-    windowDays: null,
-    atRiskThreshold: '3',
-    atRiskCountsProjected: true,
-    steps: [
-      {
-        threshold: '2',
-        name: '2nd absence',
-        guidance: 'A section leader sends a friendly reminder of the policy.',
-      },
-      {
-        threshold: '3',
-        name: '3rd absence',
-        guidance: 'Section leaders check in in person.',
-      },
-      {
-        threshold: '4',
-        name: '4th absence',
-        guidance:
-          'The section coordinator talks with the singer about the concert.',
-      },
-      {
-        threshold: '5',
-        name: '5th absence',
-        guidance:
-          'The music director and section coordinator decide whether the singer performs.',
-      },
-    ],
-  },
-} as const satisfies Record<string, AttendancePolicyInput>;

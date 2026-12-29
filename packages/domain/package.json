@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./attendance-policy-settings": {
+      "@tactus/source": "./src/attendance-policy-settings.ts",
+      "types": "./dist/attendance-policy-settings.d.ts",
+      "default": "./dist/attendance-policy-settings.js"
+    },
     "./seasons": {
       "@tactus/source": "./src/seasons.ts",
       "types": "./dist/seasons.d.ts",

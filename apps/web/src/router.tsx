@@ -13,6 +13,12 @@ import {
   useSession,
   type RouterContext,
 } from './auth/session.ts';
+import { attendanceReportAccess, pipelineAccess } from './org/access.ts';
+import { reports, policy } from './reports/messages.ts';
+import { AttendancePolicyPage } from './routes/AttendancePolicyPage.tsx';
+import { Debrief } from './routes/Debrief.tsx';
+import { PreRehearsal } from './routes/PreRehearsal.tsx';
+import { Pipeline } from './routes/Pipeline.tsx';
 import { Schedule } from './routes/Schedule.tsx';
 import { ProductionPage } from './routes/ProductionPage.tsx';
 import { EventPage } from './routes/EventPage.tsx';
@@ -200,6 +206,41 @@ const eventRoute = createRoute({
   staticData: { title: schedule.event },
 });
 
+function reportEvent(search: Record<string, unknown>): { event?: string } {
+  return typeof search['event'] === 'string' ? { event: search['event'] } : {};
+}
+
+const debriefRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'reports/debrief',
+  validateSearch: reportEvent,
+  beforeLoad: requireCapability(attendanceReportAccess),
+  component: Debrief,
+  staticData: { title: reports.debrief },
+});
+const preRehearsalRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'reports/pre-rehearsal',
+  validateSearch: reportEvent,
+  beforeLoad: requireCapability(attendanceReportAccess),
+  component: PreRehearsal,
+  staticData: { title: reports.preTitle },
+});
+const pipelineRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'reports/pipeline',
+  beforeLoad: requireCapability(pipelineAccess),
+  component: Pipeline,
+  staticData: { title: reports.pipelineTitle },
+});
+const policyRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'settings/attendance-policy',
+  beforeLoad: requireCapability('admin:write'),
+  component: AttendancePolicyPage,
+  staticData: { title: policy.title },
+});
+
 // The separate Playwright bundle exercises guards and the original #70 health probe.
 const e2e = pseudoMessages !== null;
 const healthRoutes = e2e
@@ -267,6 +308,10 @@ export const routeTree = rootRoute.addChildren([
         scheduleRoute,
         productionRoute,
         eventRoute,
+        debriefRoute,
+        preRehearsalRoute,
+        pipelineRoute,
+        policyRoute,
         ...guardRoutes,
       ]),
     ]),

@@ -54,6 +54,8 @@ import { registerMessageTemplates } from './routes/message-templates.ts';
 import { registerOrgs } from './routes/orgs.ts';
 import { registerSchedule } from './routes/schedule.ts';
 import { registerPeople } from './routes/people.ts';
+import { registerAttendanceEvents } from './routes/attendance-events.ts';
+import { registerAttendancePolicy } from './routes/attendance-policy.ts';
 import { registerPipeline } from './routes/pipeline.ts';
 import { registerReports } from './routes/reports.ts';
 import { registerPreRehearsal } from './routes/pre-rehearsal.ts';
@@ -190,6 +192,8 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   registerEvaluation(app);
   registerReports(app, deps.reports ?? productReports());
   registerPreRehearsal(app);
+  registerAttendanceEvents(app);
+  registerAttendancePolicy(app);
   registerPipeline(app);
   registerRehearsalDebrief(app);
   registerMessageTemplates(app, deps, secret);

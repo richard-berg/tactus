@@ -375,6 +375,9 @@
           "displayName": {
             "type": "string"
           },
+          "productionAttendance": {
+            "type": "boolean"
+          },
           "capabilities": {
             "type": "array",
             "items": {
@@ -1810,6 +1813,154 @@
           }
         },
         "required": ["asOf", "event", "sections", "rows", "totals", "lists"]
+      },
+      "AttendanceReportEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "productionName": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "title", "startsAt", "timeZone", "productionName"]
+      },
+      "AttendancePolicy": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ensembleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["production", "season", "rolling_window"]
+          },
+          "windowDays": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 366
+          },
+          "atRiskThreshold": {
+            "type": ["string", "null"],
+            "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+          },
+          "atRiskCountsProjected": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "threshold": {
+                  "type": "string",
+                  "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "guidance": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "required": ["threshold", "name", "guidance"]
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "id",
+          "ensembleId",
+          "name",
+          "scope",
+          "windowDays",
+          "atRiskThreshold",
+          "atRiskCountsProjected",
+          "steps"
+        ]
+      },
+      "AttendancePolicyInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["production", "season", "rolling_window"]
+          },
+          "windowDays": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 366
+          },
+          "atRiskThreshold": {
+            "type": ["string", "null"],
+            "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+          },
+          "atRiskCountsProjected": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "threshold": {
+                  "type": "string",
+                  "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "guidance": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "required": ["threshold", "name", "guidance"]
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "name",
+          "scope",
+          "windowDays",
+          "atRiskThreshold",
+          "atRiskCountsProjected",
+          "steps"
+        ],
+        "additionalProperties": false
       },
       "PipelineView": {
         "type": "object",
@@ -4923,6 +5074,304 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PreRehearsalDashboard"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/attendance-events": {
+      "get": {
+        "tags": ["reports"],
+        "operationId": "listAttendanceReportEvents",
+        "summary": "List counted events readable by the attendance team, in report order",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["past", "upcoming"]
+            },
+            "required": false,
+            "name": "period",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event choices, with the default first. Upcoming includes in-progress events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AttendanceReportEvent"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/ensembles": {
+      "get": {
+        "operationId": "listAttendancePolicyEnsembles",
+        "tags": ["attendance"],
+        "summary": "List ensembles for policy configuration, default first",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ensembles in the current organization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["id", "name"]
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy": {
+      "get": {
+        "tags": ["attendance"],
+        "operationId": "getAttendancePolicy",
+        "summary": "Read the attendance ladder for an ensemble",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "ensembleId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attendance policy, or null if not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "policy": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/AttendancePolicy"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["policy"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["attendance"],
+        "operationId": "putAttendancePolicy",
+        "summary": "Create or replace an ensemble’s attendance ladder",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "ensembleId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttendancePolicyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Configured attendance policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "policy": {
+                      "$ref": "#/components/schemas/AttendancePolicy"
+                    }
+                  },
+                  "required": ["policy"]
                 }
               }
             }

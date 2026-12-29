@@ -1,0 +1,371 @@
+import type { Locator, Page } from '@playwright/test';
+import type { components } from '@tactus/api-client';
+import { ATTENDANCE_POLICY_PRESETS } from '@tactus/domain/attendance-policy-settings';
+import {
+  ORG_A,
+  ORG_A_EVENTS,
+  POLICY_ENSEMBLE,
+  POLICY_EVENTS,
+} from '@tactus/test-db/fixtures';
+import {
+  appUrl,
+  expect,
+  expectAccessible,
+  expectNoHorizontalScroll,
+  expectNoUnlocalizedText,
+  pseudoUrl,
+  test,
+} from './fixtures.ts';
+import { MEMBER, reportCanaries } from './seed.ts';
+import { signIn } from './signin.ts';
+
+type Debrief = components['schemas']['RehearsalDebrief'];
+type Dashboard = components['schemas']['PreRehearsalDashboard'];
+type Pipeline = components['schemas']['PipelineView'];
+const org = '/o/synthetic-alpha';
+const debrief = org + '/reports/debrief';
+const dashboard = org + '/reports/pre-rehearsal';
+const pipeline = org + '/reports/pipeline';
+const policy = org + '/settings/attendance-policy';
+const selected = debrief + '?event=' + POLICY_EVENTS.marked.r2;
+const upcoming = dashboard + '?event=' + ORG_A_EVENTS.winter.rehearsal2;
+const button = (page: Page, name: string) =>
+  page.getByRole('button', { name, exact: true });
+const section = (page: Page, name: string) =>
+  page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name, exact: true }) });
+const snapshot = '2026-10-31T12:34:56.123456Z';
+
+test.use({ timezoneId: 'UTC' });
+
+async function asOf(page: Page) {
+  await page.evaluate((id) => {
+    sessionStorage.setItem(
+      'tactus.asOf.' + id,
+      '2026-10-31 12:34:56.123456+00',
+    );
+  }, ORG_A);
+}
+
+async function compareSection(
+  table: Locator,
+  index: number,
+  label: string,
+  counts: number[],
+) {
+  const row =
+    index === -1
+      ? table.locator('tfoot tr')
+      : table.locator('tbody tr').nth(index);
+  await expect(row.locator('th')).toHaveText(label);
+  await expect(row.locator('td > span:last-child')).toHaveText(
+    counts.map(String),
+  );
+}
+async function check(page: Page, name: string) {
+  await expectNoHorizontalScroll(page);
+  for (const canary of reportCanaries)
+    await expect(page.locator('main')).not.toContainText(canary);
+  await expectAccessible(page, name);
+}
+
+test('debrief follows event, section and policy data, renders guidance as text and requests risk overrides', async ({
+  page,
+}) => {
+  await signIn(page);
+  const result = page.waitForResponse('**/reports/rehearsal-debrief?*');
+  await page.goto(appUrl(selected));
+  const data = (await (await result).json()) as Debrief;
+  const main = page.locator('main');
+  await expect(main.locator('time')).toContainText('Oct 15, 2026, 7:00 PM');
+  await expect(main.locator('time')).toContainText('America/New_York');
+  const table = page.getByRole('table', { name: 'Attendance by section' });
+  const cells = (counts: Record<string, number>) =>
+    data.tonight.columns.map((c) => counts[c.key] ?? 0);
+  for (const [index, row] of data.tonight.rows.entries()) {
+    const group = data.sections.find((s) => s.sectionId === row.sectionId);
+    if (!group) throw new Error('Section missing from response');
+    await compareSection(table, index, group.name, cells(row.counts));
+    if (group.color)
+      await expect(
+        table.locator('tbody tr').nth(index).locator('circle'),
+      ).toHaveAttribute('fill', group.color);
+  }
+  await compareSection(table, -1, 'Total', cells(data.tonight.totals));
+  const absences = section(page, 'Absences');
+  await expect(absences).toContainText('AWOL');
+  await expect(absences).toContainText('Marked');
+  await expect(absences).toContainText('Unmarked');
+  await expect(absences).toContainText('2nd absence');
+  for (const person of data.absences) {
+    await expect(
+      absences.locator('li').filter({ hasText: person.displayName }),
+    ).toContainText(person.kind === 'awol' ? 'AWOL' : 'Marked');
+  }
+  for (const step of data.guidance)
+    await expect(section(page, 'Policy guidance')).toContainText(step.guidance);
+  await expect(section(page, 'Flagged attendance')).toContainText('Late');
+  await expect(section(page, 'Flagged attendance')).toContainText(
+    'Synthetic Soprano 1',
+  );
+  await check(page, 'debrief');
+
+  const literal = '<script>throw new Error()</script> <em>text</em>';
+  await page.route(
+    '**/reports/rehearsal-debrief?*',
+    async (route) => {
+      const response = await route.fetch();
+      const original = (await response.json()) as Debrief;
+      await route.fulfill({
+        response,
+        json: {
+          ...original,
+          guidance: original.guidance.map((step) => ({
+            ...step,
+            guidance: literal,
+          })),
+        },
+      });
+    },
+    { times: 1 },
+  );
+  await page.reload();
+  await expect(section(page, 'Policy guidance')).toContainText(literal);
+  await expect(main.locator('script,em')).toHaveCount(0);
+
+  await asOf(page);
+  await page.reload();
+  const before = page.waitForResponse((response) =>
+    response
+      .url()
+      .includes('reports/rehearsal-debrief?eventId=' + POLICY_EVENTS.atRisk.r4),
+  );
+  await page
+    .getByRole('combobox', { name: 'Event' })
+    .selectOption(POLICY_EVENTS.atRisk.r4);
+  const first = await before;
+  expect(first.request().headers()['tactus-as-of']).toBe(snapshot);
+  const initial = (await first.json()) as Debrief;
+  const list = main.locator('[aria-live=polite] li');
+  await expect(list).toHaveCount(initial.production.atRisk.length);
+  await expect(main).toContainText('Synthetic Tenor 4');
+  await page.getByLabel('At-risk threshold').fill('3.5');
+  await page.getByLabel('Count projected absences').uncheck();
+  const after = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname.endsWith('/reports/rehearsal-debrief') &&
+      url.searchParams.get('atRiskThreshold') === '3.5' &&
+      url.searchParams.get('countProjected') === 'false'
+    );
+  });
+  await button(page, 'Apply to this report').click();
+  const updated = (await (await after).json()) as Debrief;
+  expect(updated.production.atRisk.length).toBeLessThan(
+    initial.production.atRisk.length,
+  );
+  await expect(list).toHaveCount(updated.production.atRisk.length);
+  for (const person of updated.production.atRisk)
+    await expect(main.locator('[aria-live=polite]')).toContainText(
+      person.displayName,
+    );
+  await expect(main.locator('[aria-live=polite]')).not.toContainText(
+    'Synthetic Tenor 4',
+  );
+});
+
+test('pre-rehearsal shows the API status counts, names and section colors', async ({
+  page,
+}) => {
+  await signIn(page);
+  await asOf(page);
+  const result = page.waitForResponse(
+    '**/api/v1/orgs/*/reports/pre-rehearsal?*',
+  );
+  await page.goto(appUrl(upcoming));
+  const response = await result;
+  expect(response.request().headers()['tactus-as-of']).toBe(snapshot);
+  const data = (await response.json()) as Dashboard;
+  const table = page.getByRole('table', { name: 'Expected by section' });
+  const counts = (c: Dashboard['totals']) => [
+    c.confirmed,
+    c.maybe,
+    c.absent,
+    c.excused,
+    c.not_marked,
+  ];
+  for (const [index, row] of data.rows.entries()) {
+    const group = data.sections.find((s) => s.sectionId === row.sectionId);
+    if (!group) throw new Error('Section missing from response');
+    await compareSection(table, index, group.name, counts(row.counts));
+  }
+  await compareSection(table, -1, 'Total', counts(data.totals));
+  for (const people of Object.values(data.lists))
+    for (const person of people)
+      await expect(section(page, 'Responses to review')).toContainText(
+        person.displayName,
+      );
+  await expect(section(page, 'Responses to review')).toContainText(
+    'Tenor Synthetic',
+  );
+  await check(page, 'pre-rehearsal');
+});
+
+test('pipeline installs and orders the live sections and becomes read-only in the past', async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto(appUrl(pipeline));
+  const installed = page.waitForResponse('**/reports/pipeline/presets');
+  await button(page, 'Install presets').click();
+  const view = (await (await installed).json()) as Pipeline;
+  const groups = page.locator('main ol > li');
+  await expect(groups).toHaveCount(5);
+  for (const [index, item] of view.sections.entries()) {
+    const group = groups.nth(index);
+    await expect(group.locator('h2 bdi')).toHaveText(item.name);
+    await expect(group).toContainText(
+      item.emphasis === 'action' ? 'Action needed' : 'For information',
+    );
+    await expect(group.locator('ul > li')).toHaveCount(item.members.length);
+    for (const person of item.members)
+      await expect(group).toContainText(person.displayName);
+  }
+  await check(page, 'pipeline');
+  const first = view.sections[0];
+  if (!first) throw new Error('Expected presets');
+  const moved = page.waitForResponse('**/reports/pipeline/sections');
+  await button(page, 'Move down · ' + first.name).click();
+  expect((await moved).status()).toBe(200);
+  await expect(groups.nth(1).locator('h2 bdi')).toHaveText(first.name);
+  await button(page, 'Move up · ' + first.name).click();
+  await expect(groups.first().locator('h2 bdi')).toHaveText(first.name);
+  await asOf(page);
+  const historical = page.waitForResponse('**/api/v1/orgs/*/reports/pipeline');
+  await page.reload();
+  expect((await historical).request().headers()['tactus-as-of']).toBe(snapshot);
+  await expect(button(page, 'Install presets')).toBeDisabled();
+  await expect(button(page, 'Move down · ' + first.name)).toBeDisabled();
+});
+
+test('ensemble editor fills a local draft, marks the refused step and saves through the API', async ({
+  page,
+  problems,
+}) => {
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of (422|409) /,
+  );
+  await signIn(page);
+  await page.goto(appUrl(policy));
+  const name = page.getByLabel('Policy name');
+  await expect(name).toBeVisible();
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/attendance-policy'))
+      requests.push(request.method());
+  });
+  await button(page, 'Use the Cantori preset').click();
+  await expect(name).toHaveValue(ATTENDANCE_POLICY_PRESETS.cantori.name);
+  const steps = page.getByLabel('Absence points', { exact: true });
+  await expect(steps).toHaveCount(
+    ATTENDANCE_POLICY_PRESETS.cantori.steps.length,
+  );
+  expect(requests).toEqual([]);
+  await check(page, 'attendance-policy');
+  await steps.nth(1).fill('1');
+  const save = button(page, 'Save policy');
+  await save.click();
+  await expect(steps.nth(1)).toHaveAttribute('aria-invalid', 'true');
+  await expect(steps.nth(1)).toHaveAccessibleDescription(/more absence points/);
+  await expect(steps.first()).toHaveAttribute('aria-invalid', 'false');
+  await check(page, 'attendance-policy-error');
+  await steps.nth(1).fill('3.25');
+  await page.getByLabel('Count points over').selectOption('rolling_window');
+  await page.getByLabel('Window in days').fill('90');
+  await name.fill('Synthetic rolling policy');
+  await button(page, 'Add step').click();
+  await expect(steps).toHaveCount(5);
+  await button(page, 'Remove step 5').click();
+  await save.click();
+  await expect(page.locator('main')).toContainText('Attendance policy saved');
+  expect(requests.filter((method) => method === 'PUT')).toHaveLength(2);
+  await page.reload();
+  await expect(steps.nth(1)).toHaveValue('3.25');
+  await expect(page.getByLabel('Window in days')).toHaveValue('90');
+  await page.getByLabel('Ensemble').selectOption(POLICY_ENSEMBLE);
+  await expect(name).toHaveValue(ATTENDANCE_POLICY_PRESETS.cantori.name);
+  await asOf(page);
+  const past = page.waitForResponse('**/ensembles/*/attendance-policy');
+  await page.reload();
+  expect((await past).request().headers()['tactus-as-of']).toBe(snapshot);
+  await expect(
+    page.getByText(/Viewing Synthetic Alpha as of/).first(),
+  ).toBeVisible();
+  for (const label of ['Use the Cantori preset', 'Add step', 'Save policy'])
+    await expect(button(page, label)).toBeDisabled();
+  await page.locator('main form').evaluate((form) => {
+    (form as HTMLFormElement).requestSubmit();
+  });
+  await expect(page.getByRole('alert')).toContainText(
+    'You can’t make changes while viewing the past',
+  );
+});
+
+test('member navigation and direct report addresses both honor access', async ({
+  page,
+}) => {
+  await signIn(page, MEMBER);
+  await expect(page.locator('h1')).toHaveText('Synthetic Alpha');
+  for (const path of [debrief, dashboard, pipeline, policy]) {
+    await expect(page.locator('nav a[href="' + path + '"]')).toHaveCount(0);
+    await page.goto(appUrl(path));
+    await expect(page.locator('h1')).toHaveText(
+      "You don't have access to this page",
+    );
+  }
+});
+
+test('report and policy pages localize and reflow', async ({ page }) => {
+  await signIn(page);
+  for (const [path, ready] of [
+    [selected, 'main table'],
+    [upcoming, 'main table'],
+    [pipeline, 'main ol'],
+    [policy, 'main form'],
+  ] as const) {
+    await page.goto(pseudoUrl(path));
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en-XA');
+    await expect(page.locator(ready).first()).toBeAttached();
+    await expectNoUnlocalizedText(page);
+    await expectNoHorizontalScroll(page);
+  }
+});
+
+test('empty states offer a next action', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/reports/attendance-events?*', (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
+  await page.goto(appUrl(debrief));
+  await expect(page.locator('main')).toContainText('No counted events');
+  await expect(
+    page.getByRole('link', { name: 'View schedule' }),
+  ).toHaveAttribute('href', org + '/schedule');
+  await page.route('**/api/v1/orgs/*/reports/pipeline', (route) =>
+    route.fulfill({
+      json: { asOf: snapshot, current: null, next: null, sections: [] },
+    }),
+  );
+  await page.goto(appUrl(pipeline));
+  await expect(page.locator('main')).toContainText('No sections yet');
+  await expect(button(page, 'Install presets')).toBeEnabled();
+  await page.route('**/ensembles/*/attendance-policy', (route) =>
+    route.fulfill({ json: { policy: null } }),
+  );
+  await page.goto(appUrl(policy));
+  await expect(
+    page.getByRole('link', { name: 'Create a ladder' }),
+  ).toBeVisible();
+  await expect(page.getByLabel('Policy name')).toHaveValue('');
+});

@@ -2,7 +2,8 @@ import { Link } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { Button } from '../components/ui/button.tsx';
-import { useOrg, useOrgCapabilities } from '../org/index.ts';
+import { reports } from '../reports/messages.ts';
+import { useOrg, useOrgCapabilities, useOrgMembership } from '../org/index.ts';
 import { messages } from './messages.ts';
 import { navItems, visibleNavItems, type NavItem } from './nav.ts';
 
@@ -12,10 +13,13 @@ export function Navigation() {
   const org = useOrg();
   const intl = useIntl();
   const capabilities = useOrgCapabilities();
-  const items = visibleNavItems(navItems, (capability) =>
-    capabilities.has(capability),
+  const items = visibleNavItems(
+    navItems,
+    (capability) => capabilities.has(capability),
+    useOrgMembership().productionAttendance,
   );
 
+  const reportItems = items.filter((item) => item.group === 'reports');
   const admin = items.filter((item) => item.group === 'admin');
   function close() {
     if (!open) return;
@@ -71,6 +75,14 @@ export function Navigation() {
         className={open ? 'mt-3 lg:mt-0' : 'hidden lg:block'}
       >
         {items.filter((item) => item.group === 'main').map(link)}
+        {reportItems.length > 0 && (
+          <>
+            <h2 className="mt-6 mb-2 px-4 text-sm font-semibold text-muted">
+              <FormattedMessage {...reports.title} />
+            </h2>
+            {reportItems.map(link)}
+          </>
+        )}
         <Administration items={admin}>{admin.map(link)}</Administration>
       </div>
     </nav>

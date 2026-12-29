@@ -132,7 +132,24 @@ interface RequestContext extends TimeContext {
 }
 ```
 
+## Attendance policy
+
+Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy`. Unknown and foreign ensembles return the same 404.
+
+| Operation | Current org permission | Result |
+|---|---|---|
+| `GET` (`getAttendancePolicy`) | `attendance:read` | `{ policy }` with ordered steps, or `{ policy: null }` for an ensemble without a ladder |
+| `PUT` (`putAttendancePolicy`) | `admin:write` | Configures the whole ladder with `attendance_policy.configure` and returns `{ policy }` |
+
+`PUT` accepts `AttendancePolicyInput`. Thresholds are exact decimal strings. Use a null at-risk threshold to disable the at-risk list. Only rolling windows take a day count. The body may contain zero to ten steps. Shape errors return 422 `validation-failed`. Rule violations return 422 `command-rejected` with a stable code and a zero-based `details.stepIndex` for a non-increasing threshold. A write with `Tactus-As-Of` returns 409.
+
+The policy GET uses the first `attendance_policy.configured` event to hide a ladder before creation. Later reads use its current definition, including after edits. Definitions without a recorded creation event remain visible. As in ADR-024, historical reports apply the current policy to the attendance facts visible at the selected instant. Reads never reconstruct past steps from the audit log.
+
+`GET /api/v1/orgs/{orgId}/ensembles` (`listAttendancePolicyEnsembles`) supplies the editor with IDs and names, default first, including ensembles without productions. It requires `admin:write`.
+
 ## Attendance reports
+
+`GET /api/v1/orgs/{orgId}/reports/attendance-events` (`listAttendanceReportEvents`) lists counted events for the picker. The default `period=past` lists the most recently ended first. `period=upcoming` includes events in progress and sorts by start time. Both use the requested instant. An org attendance reader sees all eligible productions. A production manager sees only authorized productions. Membership includes the optional `productionAttendance` navigation hint for a production-only reader, leaving the list of org capabilities unchanged. Each report still checks the selected event.
 
 `GET /api/v1/orgs/{orgId}/reports/rehearsal-debrief` (`getRehearsalDebrief`) shows attendance by section, absences, flagged and unexpected marks, policy guidance and production risk. An expected absence without a policy score appears only in the counts. The localized `absenceNotice` explains this when applicable and is otherwise `null`. Supply an `eventId` UUID or default to the latest counted event ending by the read instant. The optional positive decimal `atRiskThreshold` and `countProjected` (`true` or `false`) override risk settings. `Tactus-As-Of` applies to event selection and visible marks and responses. Current `attendance:read` access to the event allows the whole report, including for group-scoped section leaders. It omits addresses, notes and leave reasons.
 
