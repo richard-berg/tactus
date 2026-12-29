@@ -2,6 +2,7 @@ import * as commands from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
 import { schema, uuidv7, WIPE_HISTORY_TABLES, WIPE_POLICY } from '@tactus/db';
 import { importOrgWiped } from '@tactus/domain';
+import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
@@ -11,12 +12,15 @@ import {
   ORG_A_PEOPLE,
   ORG_A_POSITIONS,
   ORG_B,
+  ORG_B_PEOPLE,
   PERSON_LINKED,
   PERSON_UNLINKED,
   seedAttendance,
+  seedCustomFields,
   seedOrgs,
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
+  SYNTHETIC_ROLE_ASSIGNMENTS,
 } from '@tactus/test-db/fixtures';
 import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -191,11 +195,27 @@ async function setup(freshDb: FreshDb, extraStages: MapStage[] = []) {
       else expect(after[table], table).toEqual(rows);
     }
   }
+  async function expectLockout(runId: string, previousKey: string) {
+    const before = await state();
+    await expect(
+      f.execute(commands.wipeForRunCommand, { runId }, commitJob),
+    ).rejects.toMatchObject({ code: 'wipe_would_lock_out' });
+    expect(await state()).toEqual(before);
+    await f.drain();
+    expect(await run(runId)).toMatchObject({
+      status: 'failed',
+      errorCode: 'commit_conflict',
+      wipedAt: null,
+    });
+    await expectPreserved(before);
+    expect(f.objects.keys()).toContain(previousKey);
+  }
   return {
     ...f,
     people,
     state,
     expectPreserved,
+    expectLockout,
     initial,
     startWipe,
     queueCommit,
@@ -295,6 +315,11 @@ dbTest(
     const previous = await f.initial();
     const other = await f.initial(ORG_B);
     const { orgPersonId, roleAssignmentId } = await f.addAdmin();
+    // This grant still qualifies. The original admin's grant stays open.
+    await f.execute(commands.revokeRoleCommand, {
+      roleAssignmentId,
+      at: SYNTHETIC_NOW.add({ hours: 1 }).toString(),
+    });
     const member = await f.link('2');
     // The product also rejects scoped administrator assignments at grant time.
     await expect(
@@ -378,6 +403,9 @@ dbTest(
         org_person_id: orgPersonId,
         role: 'org_admin',
       }),
+    );
+    expect(after.role_assignment).toContainEqual(
+      before.role_assignment?.find((row) => row.id === roleAssignmentId),
     );
     expect(
       await f.query(
@@ -604,9 +632,110 @@ dbTest(
 );
 
 dbTest(
+  'invariant 56: anchors lose custom values with their definitions, including sensitive keys and references to purged people',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    await seedCustomFields(f.migrator);
+    await f.initial();
+    const { orgPersonId } = await f.addAdmin();
+    const marker = canary('anchor-contact');
+    await f.execute(commands.updateOrgPersonCommand, {
+      orgPersonId,
+      patch: { bio: 'Synthetic administrator' },
+      custom: { emergency_contact: marker, buddy: ORG_A_PEOPLE[1]?.id },
+    });
+    const directoryField = {
+      entity: 'org_person',
+      key: 'emergency_contact',
+      label: 'Directory contact',
+      type: 'text',
+      dataClass: 'directory',
+      visibility: 'members',
+      memberEditable: false,
+    };
+    await f.execute(commands.defineCustomFieldCommand, directoryField, {
+      orgId: ORG_B,
+    });
+    await f.execute(
+      commands.updateOrgPersonCommand,
+      {
+        orgPersonId: ORG_B_PEOPLE[0]?.id,
+        custom: { emergency_contact: 'Other synthetic contact' },
+      },
+      { orgId: ORG_B },
+    );
+    const other = await f.state(ORG_B);
+    const runId = await f.queueCommit();
+    const anchors = (await f.state()).org_person?.filter(
+      ({ id }) => id === ORG_A_PEOPLE[0]?.id || id === orgPersonId,
+    );
+    expect(anchors).toHaveLength(2);
+    expect(anchors).toContainEqual(
+      expect.objectContaining({
+        id: orgPersonId,
+        custom: { emergency_contact: marker, buddy: ORG_A_PEOPLE[1]?.id },
+      }),
+    );
+    await f.execute(commands.wipeForRunCommand, { runId }, commitJob);
+    const wiped = await f.state();
+    expect(wiped.org_person).toEqual(
+      anchors?.map((row) => ({ ...row, custom: {} })),
+    );
+    expect(wiped.custom_field_def).toEqual([]);
+    expect(wiped.audit_log).not.toContainEqual(
+      expect.objectContaining({ table_name: 'org_person' }),
+    );
+    await f.drain();
+    expect(await f.run(runId)).toMatchObject({ status: 'committed' });
+    // A new member-visible field must never expose an admins-only value.
+    await f.execute(commands.defineCustomFieldCommand, directoryField);
+    expect(
+      await f.query(
+        "select id from org_person where org_id = public.tactus_org_id() and custom ? 'emergency_contact'",
+      ),
+    ).toEqual([]);
+    expectNoCanaries([wiped, await f.state(), f.logs.text()], [marker]);
+    expect(await f.state(ORG_B)).toEqual(other);
+  },
+);
+
+for (const successor of ['scheduled', 'unlinked']) {
+  dbTest(
+    'invariant 56: the wipe refuses a handoff when the only successor is ' +
+      successor,
+    async ({ freshDb }) => {
+      const f = await setup(freshDb);
+      const earlier = await f.initial();
+      const runId = await f.queueCommit();
+      // Both handoffs satisfy role.revoke. Neither successor would survive
+      // the wipe, and the immediate handoff leaves no current anchor at all.
+      const at =
+        successor === 'scheduled'
+          ? SYNTHETIC_NOW.add({ hours: 1 }).toString()
+          : SYNTHETIC_NOW.toString();
+      await f.execute(commands.grantRoleCommand, {
+        orgPersonId:
+          successor === 'scheduled' ? await f.link('1') : ORG_A_PEOPLE[1]?.id,
+        role: 'org_admin',
+        at,
+      });
+      const current = SYNTHETIC_ROLE_ASSIGNMENTS.find(
+        (row) => row.orgId === ORG_A && row.role === 'org_admin',
+      );
+      await f.execute(commands.revokeRoleCommand, {
+        roleAssignmentId: current?.id,
+        at,
+      });
+      await f.expectLockout(runId, earlier.key);
+    },
+  );
+}
+
+dbTest(
   'invariant 56: if any administrator would lose login access, the job rolls back the entire wipe',
   async ({ freshDb }) => {
     const f = await setup(freshDb);
+    await seedCustomFields(f.migrator);
     const earlier = await f.initial();
     const { orgPersonId } = await f.addAdmin();
     // The initiator keeps explicit access. The second admin depends on a
@@ -634,20 +763,8 @@ dbTest(
       );
     expect(await canLogIn()).toBe(true);
     const runId = await f.queueCommit();
-    const before = await f.state();
-    await expect(
-      f.execute(commands.wipeForRunCommand, { runId }, commitJob),
-    ).rejects.toMatchObject({ code: 'wipe_would_lock_out' });
-    expect(await f.state()).toEqual(before);
-    await f.drain();
-    expect(await f.run(runId)).toMatchObject({
-      status: 'failed',
-      errorCode: 'commit_conflict',
-      wipedAt: null,
-    });
-    await f.expectPreserved(before);
+    await f.expectLockout(runId, earlier.key);
     expect(await canLogIn()).toBe(true);
-    expect(f.objects.keys()).toContain(earlier.key);
   },
 );
 

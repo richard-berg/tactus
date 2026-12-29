@@ -1,12 +1,13 @@
 import { activeAt, schema } from '@tactus/db';
 import { ImportRunInput, ImportRunUploads } from '@tactus/domain';
-import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandForbidden, CommandRejected } from '../errors.ts';
 import { requireEvaluation } from '../people/lifecycle.ts';
 import { hasLoginAccess } from '../permissions/login.ts';
 import { postgresError } from '../pg-error.ts';
+import { openOf } from '../taxonomy/shared.ts';
 import { wipeOrgData } from '../wipe.ts';
 import { lockedRun } from './runs.ts';
 import { refuseImportActor } from './shared.ts';
@@ -52,7 +53,11 @@ export async function wipeForRun(
   // Hold each retained link and grant, and the binding used for the final
   // check. A concurrent edit must wait or invalidate this transaction's snapshot.
   const anchors = await tx
-    .select({ orgPersonId: orgPerson.id, roleId: role.id })
+    .select({
+      orgPersonId: orgPerson.id,
+      roleId: role.id,
+      validDuring: role.validDuring,
+    })
     .from(orgPerson)
     .innerJoin(
       role,
@@ -69,6 +74,9 @@ export async function wipeForRun(
       ),
     )
     .for('update');
+  // Future grants are purged, including scheduled successors. Keep every
+  // current anchor, but at least one must hold an open-ended grant.
+  if (!openOf(anchors)) throw new CommandRejected('wipe_would_lock_out');
   const people = anchors.map((a) => a.orgPersonId);
   const refs = await tx
     .select({ id: externalRef.id })
@@ -91,6 +99,19 @@ export async function wipeForRun(
       ),
     )
     .for('share');
+
+  // Custom definitions and referenced people can disappear in the purge.
+  // Clear their values before it removes the corresponding audit history.
+  await tx
+    .update(orgPerson)
+    .set({ custom: {} })
+    .where(
+      and(
+        eq(orgPerson.orgId, orgId),
+        inArray(orgPerson.id, people),
+        ne(orgPerson.custom, {}),
+      ),
+    );
 
   const { deleted, eventsDeleted, auditDeleted } = await wipeOrgData(
     tx,
