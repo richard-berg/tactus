@@ -193,6 +193,43 @@ test('attendance has accessible scoped headers, a keyboard scroll region, and hi
   await expectNoHorizontalScroll(page);
 });
 
+test('an unmarked rehearsal still announces the original expectation after someone leaves the roster', async ({
+  page,
+}) => {
+  await production(page);
+  await page.route(
+    '**/api/v1/orgs/*/productions/*/attendance',
+    async (route) => {
+      const response = await route.fetch();
+      const grid =
+        (await response.json()) as components['schemas']['AttendanceGrid'];
+      const rehearsal = grid.events.find(
+        (e) => e.title === 'Overnight rehearsal',
+      );
+      const cell = grid.rows
+        .find((r) => r.displayName === 'Crystal Buchanan')
+        ?.cells.find((c) => c.eventId === rehearsal?.id);
+      if (!cell?.unmarked) throw new Error('Missing unmarked rehearsal');
+      // Reproduce the off-roster snapshot and event-start expectation in rosters.test.ts.
+      cell.rosterCategory = 'off_roster';
+      grid.asOf = '2026-11-02T15:00:00Z';
+      await route.fulfill({ response, json: grid });
+    },
+  );
+  await page.getByRole('link', { name: 'Attendance', exact: true }).click();
+  const cell = page.getByRole('cell', {
+    name: /Crystal Buchanan, Nov 1 Rehearsal:/,
+  });
+  await expect(cell).toHaveText('Unmarked');
+  await expect(cell).toHaveClass(/text-muted/);
+  await expect(cell).toHaveAccessibleName(
+    /Unmarked \(expected at event start\), Off the roster as of Nov 2, 2026.*10:00\s*AM$/,
+  );
+  await expect(
+    page.getByRole('cell', { name: /Judy Cónley, Jan 25 Rehearsal:/ }),
+  ).toHaveAccessibleName(/Not on the roster for this date$/);
+});
+
 test('a member managing one production can open only its roster and attendance', async ({
   page,
 }) => {

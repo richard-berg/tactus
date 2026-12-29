@@ -361,7 +361,7 @@
   },
   "rosters.muted": {
     "defaultMessage": "Not on the roster for this date",
-    "description": "Off-roster cell."
+    "description": "Off-roster cell for an upcoming event."
   },
   "rosters.none": {
     "defaultMessage": "No productions.",
@@ -370,6 +370,10 @@
   "rosters.off": {
     "defaultMessage": "Off the roster ({count, number})",
     "description": "Collapsed list of people off the roster."
+  },
+  "rosters.off-as-of": {
+    "defaultMessage": "Off the roster as of {date}",
+    "description": "Roster status at the observation date and time for an event that has started."
   },
   "rosters.person": {
     "defaultMessage": "Name",
@@ -398,6 +402,10 @@
   "rosters.unmarked": {
     "defaultMessage": "Unmarked",
     "description": "Expected but not marked after an event ended."
+  },
+  "rosters.unmarked-expected": {
+    "defaultMessage": "Unmarked (expected at event start)",
+    "description": "Accessible attendance flag based on the roster when the event started."
   },
   "rosters.upcoming": {
     "defaultMessage": "Upcoming events show RSVPs only.",

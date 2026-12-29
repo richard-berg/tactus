@@ -97,10 +97,22 @@ const messages = defineMessages({
     defaultMessage: 'Unmarked',
     description: 'Expected but not marked after an event ended.',
   },
+  unmarkedExpected: {
+    id: 'rosters.unmarked-expected',
+    defaultMessage: 'Unmarked (expected at event start)',
+    description:
+      'Accessible attendance flag based on the roster when the event started.',
+  },
+  offAsOf: {
+    id: 'rosters.off-as-of',
+    defaultMessage: 'Off the roster as of {date}',
+    description:
+      'Roster status at the observation date and time for an event that has started.',
+  },
   muted: {
     id: 'rosters.muted',
     defaultMessage: 'Not on the roster for this date',
-    description: 'Off-roster cell.',
+    description: 'Off-roster cell for an upcoming event.',
   },
   cancelled: {
     id: 'rosters.cancelled',

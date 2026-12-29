@@ -17,7 +17,7 @@ import {
   type RequestContext,
 } from './context.ts';
 import { OrgParams } from './openapi.ts';
-import { requestPermissions } from './permissions.ts';
+import { livePermissions, requestPermissions } from './permissions.ts';
 import { problem, toValidationErrors } from './problems.ts';
 
 export { hasLoginAccess };
@@ -84,14 +84,25 @@ export function requireOrg(c: Context<AppEnv>): RequestContext &
   return { ...ctx, actor, org, orgPersonId, permissions };
 }
 
-/** Authorize at the wall clock before opening the domain read transaction. */
+/** Authorize at the wall clock before running the domain query. */
 export async function orgRead<T>(
   c: Context<AppEnv>,
   capability: Capability | null,
   fn: Parameters<typeof withReadTransaction<T>>[2],
-  target?: Target,
+  requested?: Target,
 ): Promise<T> {
   const ctx = requireOrg(c);
-  if (capability !== null) await ctx.permissions.assert(capability, target);
-  return withReadTransaction(c.var.pool, commandContext(ctx, ctx.org.id), fn);
+  const target = requested && { ...requested };
+  if (capability !== null && !target) await ctx.permissions.assert(capability);
+  return withReadTransaction(
+    c.var.pool,
+    commandContext(ctx, ctx.org.id),
+    async (db) => {
+      // An event can move between productions. Resolve its scope in the same
+      // repeatable-read snapshot as the data, even after a prior request check.
+      if (capability !== null && target)
+        await livePermissions(db, ctx).assert(capability, target);
+      return fn(db);
+    },
+  );
 }

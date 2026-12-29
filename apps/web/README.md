@@ -82,7 +82,7 @@ The [mobile attendance table](../../docs/screenshots/rosters/attendance-390-dark
 - RSVP records intent. **Y**, **N**, **?**, **P** and **V** stand for yes, no, maybe, partial and virtual.
 - Attendance uses the first three characters of the organization’s value. The abbreviation title and legend give its full name. A leave mark includes **(leave)**.
 - **Unmarked** means a person who was on the roster when a tracked event started has no mark when it ends. Later roster changes affect the displayed category but leave that expectation intact. This counts as an absence under R3. The table shows no score.
-- Off-roster cells are muted. Cancelled dates show a dash. Upcoming dates and events without attendance tracking show only RSVPs. A pre-recorded mark, including leave, becomes visible in the grid when the event starts.
+- Off-roster cells are muted. Once an event starts, screen readers announce the roster status with its as-of date and time. Someone who left after rehearsal can be off that roster and still have an **Unmarked** flag for a rehearsal they were expected to attend. Cancelled dates show a dash. Upcoming dates and events without attendance tracking show only RSVPs. A pre-recorded mark, including leave, becomes visible in the grid when the event starts.
 - Time travel hides later marks and replies. Imported RSVPs remain visible at every instant. The grid includes people with visible responses even when they have no roster entry. Neither RSVP notes nor attendance notes are included.
 
 ## Adding a screen

@@ -121,6 +121,14 @@ export function AttendancePage({
   if (!data || !roster.data) return <Loading />;
   const { name, span } = production;
   const { asOf, events, valueDefs } = data;
+  const observed = Temporal.Instant.from(asOf);
+  const offAsOf = intl.formatMessage(rosters.offAsOf, {
+    date: formatInstant(observed, {
+      locale: intl.locale,
+      timeZone: org.timeZone,
+      style: 'dateTime',
+    }),
+  });
   const during =
     span &&
     Temporal.Instant.compare(asOf, span.from) >= 0 &&
@@ -155,9 +163,9 @@ export function AttendancePage({
       cancelled && intl.formatMessage(rosters.cancelled),
       mark?.name,
       leave && intl.formatMessage(rosters.leave),
-      cell.unmarked && intl.formatMessage(rosters.unmarked),
+      cell.unmarked && intl.formatMessage(rosters.unmarkedExpected),
       answer && intl.formatMessage(rosters.rsvp, { value: answer }),
-      off && intl.formatMessage(rosters.muted),
+      off && (event.started ? offAsOf : intl.formatMessage(rosters.muted)),
     ]
       .filter(Boolean)
       .join(', ');
@@ -255,7 +263,7 @@ export function AttendancePage({
               {...rosters.caption}
               values={{
                 production: name,
-                date: formatInstant(Temporal.Instant.from(asOf), {
+                date: formatInstant(observed, {
                   locale: intl.locale,
                   timeZone: org.timeZone,
                   style: 'date',
