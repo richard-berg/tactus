@@ -364,8 +364,8 @@
     "description": "Off-roster cell for an upcoming event."
   },
   "rosters.none": {
-    "defaultMessage": "No productions.",
-    "description": "Empty roster membership list on a profile."
+    "defaultMessage": "No visible productions.",
+    "description": "No productions are visible to the viewer on this profile."
   },
   "rosters.off": {
     "defaultMessage": "Off the roster ({count, number})",

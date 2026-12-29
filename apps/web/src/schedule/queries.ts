@@ -4,7 +4,7 @@ import { seasonRange, EVENT_WINDOW_HOURS } from '@tactus/domain/seasons';
 import { queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { ApiClient } from '../app/health.ts';
-import { AccessDenied, orgQueryKey } from '../org/queries.ts';
+import { AccessDenied, orgAccessOptions, orgQueryKey } from '../org/queries.ts';
 
 export type Season = components['schemas']['Season'];
 export type Production = components['schemas']['ProductionSummary'];
@@ -131,7 +131,8 @@ export function productionQuery(
   productionId: string,
 ) {
   return queryOptions({
-    ...options,
+    ...orgAccessOptions,
+    gcTime: 0,
     queryKey: orgQueryKey(orgId, 'production', productionId),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(productionId).success) return null;
@@ -147,7 +148,8 @@ export function productionQuery(
 
 export function eventQuery(api: ApiClient, orgId: string, eventId: string) {
   return queryOptions({
-    ...options,
+    ...orgAccessOptions,
+    gcTime: 0,
     queryKey: orgQueryKey(orgId, 'event', eventId),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(eventId).success) return null;

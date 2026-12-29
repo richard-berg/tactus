@@ -22,8 +22,8 @@ const messages = defineMessages({
   },
   noProductions: {
     id: 'rosters.none',
-    defaultMessage: 'No productions.',
-    description: 'Empty roster membership list on a profile.',
+    defaultMessage: 'No visible productions.',
+    description: 'No productions are visible to the viewer on this profile.',
   },
   summary: {
     id: 'rosters.summary',

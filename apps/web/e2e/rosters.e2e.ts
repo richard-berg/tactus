@@ -2,19 +2,24 @@ import type { components } from '@tactus/api-client';
 import type { Page } from '@playwright/test';
 import {
   appUrl,
+  denyAccess,
   expect,
   expectAccessible,
   expectNoHorizontalScroll,
   expectNoUnlocalizedText,
+  holdReplies,
   pseudoUrl,
+  refocusWindow,
   screenshot,
+  setCapabilities,
   test,
 } from './fixtures.ts';
 import { signIn } from './signin.ts';
 
 const concert = '2026-27 Concert 1';
-async function production(page: Page) {
-  await signIn(page);
+const manager = 'judy.conley.15@synthetic-chorale.example.test';
+async function production(page: Page, email?: string) {
+  await signIn(page, email);
   await page.goto(appUrl('/o/synthetic-chorale/schedule'));
   await page
     .getByRole('combobox', { name: 'Season' })
@@ -233,7 +238,7 @@ test('an unmarked rehearsal still announces the original expectation after someo
 test('a member managing one production can open only its roster and attendance', async ({
   page,
 }) => {
-  await signIn(page, 'judy.conley.15@synthetic-chorale.example.test');
+  await signIn(page, manager);
   await page.goto(appUrl('/o/synthetic-chorale/schedule'));
   await page
     .getByRole('combobox', { name: 'Season' })
@@ -271,17 +276,7 @@ test('a member managing one production can open only its roster and attendance',
   }
   expect(reads).toEqual([]);
 
-  // Simulate the membership summary for a production-only manager.
-  // The scoped production, event and roster responses still come from the API.
-  await page.route('**/api/v1/orgs/*/me', async (route) => {
-    const response = await route.fetch();
-    const membership =
-      (await response.json()) as components['schemas']['OrgMembership'];
-    await route.fulfill({
-      response,
-      json: { ...membership, capabilities: [] },
-    });
-  });
+  await setCapabilities(page, []);
   await page.goto(assigned);
   await expect(page.locator('h1')).toHaveText(concert);
   await expect(page.getByRole('link', { name: /Season/ })).toHaveCount(0);
@@ -290,6 +285,44 @@ test('a member managing one production can open only its roster and attendance',
   await page.goto(assigned + '/roster');
   await expect(page.locator('h1')).toHaveText(concert + ' roster');
 });
+
+for (const resource of ['production', 'event']) {
+  test(
+    'a second focus replaces pending ' + resource + ' access after revocation',
+    async ({ page, problems }) => {
+      await production(page, manager);
+      await setCapabilities(page, []);
+      await page.reload();
+      await expect(page.locator('h1')).toHaveText(concert);
+      if (resource === 'event') {
+        await page.getByRole('link', { name: /Overnight rehearsal/ }).click();
+        await expect(page.locator('h1')).toHaveText('Overnight rehearsal');
+      }
+
+      const detail = '**/api/v1/orgs/*/' + resource + 's/*';
+      const release = await holdReplies(page, [detail]);
+      try {
+        // The viewer retains the same login and membership. Only the
+        // production-specific grant has been revoked since the held 200.
+        await denyAccess(page, problems, detail);
+        const membership = page.waitForResponse('**/api/v1/orgs/*/me');
+        const recheck = page.waitForResponse(detail);
+        await refocusWindow(page);
+        expect((await membership).status()).toBe(200);
+        expect((await recheck).status()).toBe(403);
+        await expect(page.locator('h1')).toHaveText(
+          "You don't have access to this page",
+        );
+      } finally {
+        release();
+      }
+      await expect(page.locator('main')).not.toContainText(concert);
+      await expect(
+        page.getByRole('link', { name: 'Go to overview' }),
+      ).toBeVisible();
+    },
+  );
+}
 
 test('a production from another organization is not found on either direct route', async ({
   page,

@@ -6,6 +6,7 @@ import {
   expectNoHorizontalScroll,
   expectNoUnlocalizedText,
   pseudoUrl,
+  setCapabilities,
   test,
 } from './fixtures.ts';
 import { signIn } from './signin.ts';
@@ -132,6 +133,24 @@ test('a member may browse but sees no profile contact data', async ({
   await expect(page.getByRole('heading', { name: 'Contact' })).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText(address);
   await expectAccessible(page, 'person-member');
+});
+
+test('a scoped leader sees an empty list described in terms of visibility', async ({
+  page,
+}) => {
+  await signIn(page, address);
+  // Model the scoped leader's org capabilities with a real profile response
+  // that hides the person's production entries.
+  await setCapabilities(page, ['people:read', 'rosters:read']);
+  await page.goto(appUrl(directory));
+  await card(page).click();
+  await expect(
+    page.getByRole('heading', { name: 'Productions' }),
+  ).toBeVisible();
+  await expect(page.getByText('No visible productions.')).toBeVisible();
+  await page.goto(pseudoUrl(new URL(page.url()).pathname));
+  await expect(page.locator('h1')).toHaveText(member);
+  await expectNoUnlocalizedText(page);
 });
 
 test('time travel changes the card and hides the future of the selected person', async ({
