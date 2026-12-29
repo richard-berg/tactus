@@ -18,6 +18,7 @@ import {
 } from '@tactus/domain';
 import { AppError } from '@tactus/observability';
 import { and, eq, sql } from 'drizzle-orm';
+import { orderedSections } from '../../sections.ts';
 
 const { production, orgPerson: p, pipelineSection: s, personGroup: g } = schema;
 export class UnknownPipelineEnsemble extends AppError<'Unknown pipeline ensemble'> {
@@ -142,6 +143,14 @@ export async function pipelineWithMembers(
     displayName: displayName(row),
     sectionId: row.sectionId,
   }));
+  if (refs.length && target && ensembleId) {
+    const tree = await orderedSections(tx, orgId, ensembleId);
+    const ranks = new Map(tree.map((s, index) => [s.sectionId, index]));
+    const rank = (id: string | null) =>
+      id === null ? tree.length : (ranks.get(id) ?? tree.length);
+    // Stable sorting keeps the SQL name order within each section.
+    refs.sort((a, b) => rank(a.sectionId) - rank(b.sectionId));
+  }
   return PipelineView.parse({
     asOf: now.toString(),
     current,

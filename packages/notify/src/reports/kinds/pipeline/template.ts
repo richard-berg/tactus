@@ -56,16 +56,16 @@ const dates = productions.map(
 const action = "{% if section.emphasis == 'action' %}";
 const text = `${subject}
 ${dates.join('\n')}
-{% for section in sections %}
+{% for section in sections %}{% if section.members != empty %}
 ${action}${label('action')}: {% endif %}{{ section.name }}
 {% for member in section.members %}- {{ member.displayName }}
-{% endfor %}{% endfor %}`;
+{% endfor %}{% endif %}{% endfor %}`;
 const html = `<div style="max-width:600px;margin:auto;font-family:sans-serif">
 <h1 style="font-size:22px">${subject}</h1>
 ${dates.map((line) => '<p>' + line + '</p>').join('\n')}
-{% for section in sections %}
+{% for section in sections %}{% if section.members != empty %}
 <h2 style="font-size:18px;${action}border-left:4px solid #9a3412;padding-left:8px;color:#9a3412{% endif %}">${action}${label('action')}: {% endif %}{{ section.name }}</h2>
 <ul>{% for member in section.members %}<li><a href="{{ app.url }}/people/{{ member.orgPersonId }}">{{ member.displayName }}</a></li>{% endfor %}</ul>
-{% endfor %}</div>`;
+{% endif %}{% endfor %}</div>`;
 
 export const template = { subject, text, html };

@@ -15,13 +15,13 @@ import {
 } from '@tactus/domain';
 import { AppError } from '@tactus/observability';
 import { and, eq, gt, inArray, isNotNull, sql } from 'drizzle-orm';
+import { orderedSections } from '../../sections.ts';
 import { formatMessage } from '../../../templates/engine.ts';
 
 const {
   event,
   eventType,
   production,
-  section,
   orgPerson,
   rsvp,
   attendance,
@@ -151,42 +151,6 @@ async function expectedPeople(tx: DbExecutor, ctx: Context, eventId: string) {
     .orderBy(person.familyName, person.givenName, person.id);
 }
 
-async function orderedSections(
-  tx: DbExecutor,
-  ctx: Context,
-  ensembleId: string,
-) {
-  const definitions = await tx
-    .select({
-      sectionId: section.id,
-      parent: section.parentSectionId,
-      name: section.name,
-      abbreviation: section.abbreviation,
-      color: section.color,
-    })
-    .from(section)
-    .where(
-      and(eq(section.orgId, ctx.orgId), eq(section.ensembleId, ensembleId)),
-    )
-    .orderBy(section.sortOrder, section.id);
-  const children = Map.groupBy(definitions, (row) => row.parent);
-  const ordered: PreRehearsalDashboard['sections'] = [];
-  function visit(parent: string | null) {
-    for (const child of children.get(parent) ?? []) {
-      ordered.push(child);
-      visit(child.sectionId);
-    }
-  }
-  visit(null);
-  ordered.push({
-    sectionId: null,
-    name: formatMessage('report.noSection', ctx.locale ?? 'en', {}),
-    abbreviation: null,
-    color: null,
-  });
-  return ordered;
-}
-
 function zeroCounts() {
   return { confirmed: 0, maybe: 0, absent: 0, excused: 0, not_marked: 0 };
 }
@@ -203,9 +167,16 @@ export async function buildPreRehearsalDashboard(
     await expectedPeople(tx, ctx, target.id),
     (person) => person.sectionId,
   );
-  const sections = (await orderedSections(tx, ctx, target.ensembleId)).filter(
-    (s) => people.has(s.sectionId),
-  );
+  const sections: PreRehearsalDashboard['sections'] = (
+    await orderedSections(tx, ctx.orgId, target.ensembleId)
+  ).filter((s) => people.has(s.sectionId));
+  if (people.has(null))
+    sections.push({
+      sectionId: null,
+      name: formatMessage('report.noSection', ctx.locale ?? 'en', {}),
+      abbreviation: null,
+      color: null,
+    });
   const totals = zeroCounts();
   const lists: PreRehearsalDashboard['lists'] = {
     absent: [],

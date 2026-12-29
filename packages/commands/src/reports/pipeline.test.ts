@@ -19,6 +19,7 @@ import {
   ORG_A_PRODUCTIONS,
   ORG_A_ROSTER_STATES,
   ORG_A_SEASONS,
+  ORG_A_SECTIONS,
   ORG_B_GROUPS,
   PERSON_LINKED,
   PERSON_UNLINKED,
@@ -232,8 +233,17 @@ dbTest(
       groupId,
       name: '<b>Group & names</b>',
     });
+    const { groupId: empty } = await runCommand(
+      pool,
+      admin,
+      createGroupCommand,
+      {
+        name: 'Empty action',
+      },
+    );
     const sections = [
       { groupId: ORG_A_GROUPS.socialEmails, emphasis: 'info' },
+      { groupId: empty, emphasis: 'action' },
       { groupId, emphasis: 'action' },
     ];
     await runCommand(pool, admin, set, { sections });
@@ -245,6 +255,7 @@ dbTest(
     expect(planned.data).toMatchObject({
       sections: [
         { presetKey: null },
+        { groupId: empty, members: [] },
         {
           presetKey: 'next_undecided',
           members: [{ displayName: 'Lin Linked' }],
@@ -271,10 +282,71 @@ dbTest(
    - Lin Linked
    "
  `);
+    expect(rendered.html).not.toContain('Empty action');
+    expect(rendered.html.match(/<ul>/g)).toHaveLength(2);
     expect(rendered.html.match(/<h2 /g)).toHaveLength(2);
     expect(rendered.html.match(/border-left/g)).toHaveLength(1);
     expect(rendered.html).toContain('&lt;b&gt;Group &amp; names&lt;/b&gt;');
     expect(rendered.html).toContain('/people/' + String(ORG_A_PEOPLE[0]?.id));
+  },
+);
+
+dbTest(
+  'pipeline members follow the next production section tree, then name, with unassigned last',
+  async ({ freshDb }) => {
+    const { client, pool, view } = await setup(freshDb);
+    const groupId = ORG_A_GROUPS.chorusEmails;
+    const { soprano, s2, a1, t2, bass } = ORG_A_SECTIONS;
+    await asTenant(client, orgId, async () => {
+      const db = drizzle({ client });
+      for (const [familyName, sectionId] of [
+        ['Zed', soprano],
+        ['Able', s2],
+        ['Absent', null],
+      ] as const) {
+        const orgPersonId = id();
+        await db.insert(schema.orgPerson).values({
+          orgId,
+          id: orgPersonId,
+          givenName: 'Synthetic',
+          familyName,
+          sharedFields: [],
+          overriddenFields: [],
+        });
+        await db.insert(schema.groupMembership).values({
+          orgId,
+          id: id(),
+          groupId,
+          groupKind: 'manual',
+          orgPersonId,
+          validDuring: { from: admin.clock.now(), to: null },
+        });
+        if (sectionId)
+          await db.insert(schema.productionSectionOverride).values({
+            orgId,
+            id: id(),
+            orgPersonId,
+            ensembleId,
+            productionId: gig,
+            sectionId,
+          });
+      }
+    });
+    await runCommand(pool, admin, set, {
+      sections: [{ groupId, emphasis: 'info' }],
+    });
+    const report = await view('2026-11-21T14:00:00Z');
+    expect(
+      report.sections[0]?.members.map((m) => [m.sectionId, m.displayName]),
+    ).toEqual([
+      [soprano, 'Synthetic Zed'],
+      [s2, 'Synthetic Able'],
+      [s2, 'Lin Linked'],
+      [a1, 'Al'],
+      [t2, 'Tenor Synthetic'],
+      [bass, 'Bass'],
+      [null, 'Synthetic Absent'],
+    ]);
   },
 );
 

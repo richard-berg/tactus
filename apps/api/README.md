@@ -128,8 +128,11 @@ A missing or foreign event, or no default event, returns 404. A cancelled, stand
 ## Next-production pipeline
 
 All three operations under `/api/v1/orgs/{orgId}/reports/pipeline` return
-a `PipelineView` with nullable current and next production summaries,
-ordered sections and live members sorted by family and given names.
+a `PipelineView` with nullable current and next production summaries
+and all configured groups in order, including empty groups. Each group's
+live members follow the section tree depth first, with direct members
+before child sections and unassigned members last. Within a section,
+members sort by family name, given name and person ID.
 
 - `GET` (`getPipelineView`) accepts optional `ensembleId` and honors
   `Tactus-As-Of`. It requires current org-wide `rosters:read` and
