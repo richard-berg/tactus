@@ -21,7 +21,7 @@ class WithConstructorError extends AppError<'with constructor failed'> {
 describe('types: messages are string literals', () => {
   test('literal and union messages compile; values do not', () => {
     // `tsc` checks each directive: if an expected error disappears, typecheck fails.
-    const check = (s: string) => {
+    const check = (s: string, caught: unknown) => {
       // @ts-expect-error: an interpolated template
       new AppError(`row ${s}`);
       // @ts-expect-error: a string variable
@@ -31,10 +31,16 @@ describe('types: messages are string literals', () => {
       // @ts-expect-error: a message outside the subclass's union
       new ImportRowError('import row lost');
 
+      // @ts-expect-error: a string cause would bypass key-based redaction
+      new AppError('import row rejected', { cause: s });
       new AppError('import row rejected');
       new AppError('import row rejected', { details: { s } });
       new ImportRowError('import row rejected');
       new ImportRowError('import row duplicated');
+      // @ts-expect-error: a caught value must be narrowed first
+      new ImportRowError('import row rejected', { cause: caught });
+      if (caught instanceof Error)
+        new ImportRowError('import row rejected', { cause: caught });
     };
     expect(check).toBeTypeOf('function');
   });

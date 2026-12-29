@@ -3,7 +3,7 @@
 import type { Message } from './logger.ts';
 
 export interface AppErrorOptions {
-  cause?: unknown;
+  cause?: Error | undefined;
   /** Redacted by key, like logger fields: use the source field's name, such as `{ orgPersonId }`. */
   details?: Readonly<Record<string, unknown>>;
 }

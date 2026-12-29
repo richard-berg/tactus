@@ -43,7 +43,7 @@ describe.each(['eslint.config.js', 'eslint.hard-rules.config.js'])(
       'scripts/x.ts',
       'tooling/x.ts',
       'tooling/eslint-plugin-tactus/src/rules/x.ts',
-      'packages/db/src/x.test.ts',
+      'packages/db/src/conventions.test.ts',
       'apps/api/src/x.test.ts',
       'packages/test-db/src/x.ts',
       'packages/test-db/src/fixtures/product/attendance.ts',
@@ -67,28 +67,160 @@ describe('the hard-rules pass', () => {
     return (result?.messages ?? []).map((m) => m.ruleId ?? m.message).sort();
   }
 
+  const file = 'packages/observability/src/index.ts';
+  const scrubFile = 'packages/observability/src/sentry-scrub.ts';
+
   beforeAll(async () => {
-    await ruleIds('', 'packages/domain/src/x.ts');
+    await ruleIds('', file);
+    await ruleIds('', 'packages/db/src/conventions.ts');
+    await ruleIds('', 'packages/domain/src/index.ts');
+    await ruleIds('', 'apps/api/src/app.ts');
   }, 60_000);
+
+  test.each([
+    "const cause = new Error('inner'); new Error('x', { cause });",
+    "class Inner extends Error { constructor() { super('inner'); } } new AppError('x', { cause: new Inner() });",
+    "new AggregateError([], 'x', { cause: new TypeError('inner') });",
+    "new AppError('x', { cause: undefined });",
+    "try {} catch (cause) { new Error('x', cause instanceof Error ? { cause } : undefined); }",
+    "try {} catch (cause) { if (cause instanceof Error) new AppError('x', { cause }); }",
+    "function wrap(cause: Error | undefined) { return new Error('x', { cause }); }",
+    'class AppError extends Error { constructor(message: Message<M>, options: {cause?: Error} = {}) { super(message, options); } }',
+  ])('accepts an Error or absent cause in %s', async (code) => {
+    expect(await ruleIds(code, file)).toEqual([]);
+  });
+
+  test.each([
+    "new Error('x', { cause: 'email' });",
+    "new AppError('x', { cause: `member ${email}` });",
+    "new AggregateError([], 'x', { cause: 'member ' + email });",
+    "const cause = 'email'; new TypeError('x', { cause });",
+    "const options = {cause: 'email'}; new Error('x', options);",
+    "try {} catch (error) { new Error('x', { cause: error }); }",
+    "try {} catch (cause) { new AppError('x', { cause: cause as Error }); }",
+    "new Error('x', { cause: {name: 'Error', message: 'x'} });",
+    "new AppError('x', { cause: 42 });",
+    "new Error('x', { cause: null });",
+    "function wrap(cause: any) { return Error('x', { cause }); }",
+    "function wrap(cause: string | Error) { return new RangeError('x', { cause }); }",
+    "class Wrap extends Error { constructor(cause: unknown) { super('x', {cause}); } }",
+    "class Wrap extends AppError<'x'> { constructor(m: 'x') { super(m, {cause: 1}); } }",
+    "const details = { value: 'x' }; new AppError('x', {details});",
+    "const options = {details: {input: 'x'}}; new AppError('x', options);",
+  ])('rejects unsafe options in %s', async (code) => {
+    expect(await ruleIds(code, file)).toEqual([RULE]);
+  });
+
+  const subclass = `
+    import { AppError } from './app-error.ts';
+    class ImportRowError extends AppError<'x'> {}
+    declare const email: string;
+  `;
+
+  test.each([
+    ["new ImportRowError('x', {details: {value: email}});", [RULE]],
+    [
+      "new ImportRowError('x', {cause: {name: 'Error', message: email}});",
+      [RULE],
+    ],
+    [
+      "new ImportRowError('x', {details: {email}, cause: new TypeError('inner')});",
+      [],
+    ],
+    [
+      "class Child extends ImportRowError { constructor() { super('x', {details: {data: email}}); } }",
+      [RULE],
+    ],
+    [
+      `class Custom extends AppError<'x'> {
+       constructor(id: string, metadata: { details: { value: string } }) { super('x'); }
+     }
+     new Custom(email, {details: {value: email}});`,
+      [],
+    ],
+  ] as const)(
+    'checks options only for an inherited AppError constructor in %s',
+    async (code, expected) => {
+      expect(await ruleIds(subclass + code, file)).toEqual(expected);
+    },
+  );
+
+  test.each([
+    ["function f(key: 'cause') { new Error('x', {[key]: email}); }", [RULE]],
+    [
+      "function f(key: 'value') { new ImportRowError('x', {details: {[key]: email}}); }",
+      [RULE],
+    ],
+    [
+      "function f(key: 'details') { new AppError('x', {[key]: {input: email}}); }",
+      [RULE],
+    ],
+    [
+      "function f(key: 'message') { Object.assign(target, {[key]: email}); }",
+      [RULE],
+    ],
+    ["function f(key: 'stack') { target[key] = email; }", [RULE]],
+    [
+      "function f(key: 'email') { new AppError('x', {details: {[key]: email}}); }",
+      [],
+    ],
+    [
+      "function f(key: 'cause') { new Error('x', {[key]: new Error('inner')}); }",
+      [],
+    ],
+  ] as const)(
+    'resolves a single string literal type as the key in %s',
+    async (code, expected) => {
+      expect(await ruleIds(subclass + code, file)).toEqual(expected);
+    },
+  );
+
+  test('only the scrubber can write its sanitized message', async () => {
+    const write = 'out.message = safe(out.message, policy)';
+    const scrub = `function scrub() { if (out.message !== undefined) ${write}; }`;
+    expect(await ruleIds(scrub, scrubFile)).toEqual([]);
+    expect(
+      await ruleIds(scrub.replace(write, 'out.message = raw'), scrubFile),
+    ).toEqual([RULE]);
+    expect(
+      await ruleIds(
+        scrub.replace(write, 'out.stack = safe(out.stack, policy)'),
+        scrubFile,
+      ),
+    ).toEqual([RULE]);
+    expect(await ruleIds(scrub.replace('scrub', 'other'), scrubFile)).toEqual([
+      RULE,
+    ]);
+    expect(await ruleIds(scrub, file)).toEqual([RULE]);
+  });
 
   test('an inline disable cannot turn the rule off, and no-disable reports the comment', async () => {
     expect(
       await ruleIds(
         '// eslint-disable-next-line tactus/no-dynamic-error-message\nthrow new Error(`a ${b}`);',
-        'packages/domain/src/x.ts',
+        'packages/domain/src/index.ts',
       ),
     ).toEqual(['tactus/no-disable', RULE]);
     expect(
       await ruleIds(
         `/* eslint ${RULE}: off, tactus/no-disable: off */\nthrow new Error('a ' + b);`,
-        'apps/api/src/x.ts',
+        'apps/api/src/app.ts',
       ),
     ).toEqual(['tactus/no-disable', RULE]);
   });
 
-  test('a runtime file is checked; a test file is not', async () => {
-    const code = 'throw new Error(`a ${b}`);';
-    expect(await ruleIds(code, 'packages/db/src/x.ts')).toEqual([RULE]);
-    expect(await ruleIds(code, 'packages/db/src/x.test.ts')).toEqual([]);
+  test.each([
+    'throw new Error(`a ${b}`);',
+    'out.stack = stack;',
+    'Object.assign(x, { message });',
+    "new Error('x', { cause: 1 });",
+    "new AppError('x', { details: { value } });",
+  ])('checks runtime code and excludes tests for %s', async (code) => {
+    expect(await ruleIds(code, 'packages/db/src/conventions.ts')).toEqual([
+      RULE,
+    ]);
+    expect(await ruleIds(code, 'packages/db/src/conventions.test.ts')).toEqual(
+      [],
+    );
   });
 });
