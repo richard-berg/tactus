@@ -32,6 +32,7 @@ async function allPages<T>(
 }
 
 const options = { gcTime: 0, retry: false } as const;
+const detailOptions = { ...orgAccessOptions, gcTime: 0 } as const;
 
 export function seasonsQuery(api: ApiClient, orgId: string) {
   return queryOptions({
@@ -131,8 +132,7 @@ export function productionQuery(
   productionId: string,
 ) {
   return queryOptions({
-    ...orgAccessOptions,
-    gcTime: 0,
+    ...detailOptions,
     queryKey: orgQueryKey(orgId, 'production', productionId),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(productionId).success) return null;
@@ -148,8 +148,7 @@ export function productionQuery(
 
 export function eventQuery(api: ApiClient, orgId: string, eventId: string) {
   return queryOptions({
-    ...orgAccessOptions,
-    gcTime: 0,
+    ...detailOptions,
     queryKey: orgQueryKey(orgId, 'event', eventId),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(eventId).success) return null;
@@ -169,7 +168,7 @@ export function attendanceQuery(
   productionId: string,
 ) {
   return queryOptions({
-    ...options,
+    ...detailOptions,
     queryKey: orgQueryKey(orgId, 'attendance', productionId),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(productionId).success) return null;
@@ -189,7 +188,7 @@ export function rosterQuery(
   productionId: string,
 ) {
   return queryOptions({
-    ...options,
+    ...detailOptions,
     queryKey: orgQueryKey(orgId, 'roster', productionId),
     queryFn: async ({ signal }) => {
       if (!z.uuid().safeParse(productionId).success) return null;

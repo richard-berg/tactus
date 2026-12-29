@@ -1,8 +1,15 @@
 import { createApiClient } from '@tactus/api-client';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { expect, test } from 'vitest';
+import type { ApiClient } from '../app/health.ts';
 import { AccessDenied, refreshOrgAccess } from '../org/queries.ts';
-import { eventQuery, productionQuery, standaloneQuery } from './queries.ts';
+import {
+  attendanceQuery,
+  eventQuery,
+  productionQuery,
+  rosterQuery,
+  standaloneQuery,
+} from './queries.ts';
 
 const orgId = '01920000-0000-7000-8000-000000001460';
 const id = '01920000-0000-7000-8000-000000001461';
@@ -76,7 +83,17 @@ test('denied and missing schedule resources route to the corresponding shell vie
   ).resolves.toBeNull();
 });
 
-for (const resource of ['production', 'event']) {
+const observers = {
+  production: (client, api) =>
+    new QueryObserver(client, productionQuery(api, orgId, id)),
+  event: (client, api) => new QueryObserver(client, eventQuery(api, orgId, id)),
+  attendance: (client, api) =>
+    new QueryObserver(client, attendanceQuery(api, orgId, id)),
+  roster: (client, api) =>
+    new QueryObserver(client, rosterQuery(api, orgId, id)),
+} satisfies Record<string, (client: QueryClient, api: ApiClient) => unknown>;
+
+for (const [resource, observe] of Object.entries(observers)) {
   test.each(['initial load', 'background refresh'])(
     resource + ' access replaces a pending %s after revocation',
     async (stage) => {
@@ -94,10 +111,7 @@ for (const resource of ['production', 'event']) {
           return Promise.resolve(Response.json({}, { status: 403 }));
         },
       });
-      const observer =
-        resource === 'production'
-          ? new QueryObserver(client, productionQuery(api, orgId, id))
-          : new QueryObserver(client, eventQuery(api, orgId, id));
+      const observer = observe(client, api);
       const unsubscribe = observer.subscribe(() => undefined);
       try {
         if (background) {

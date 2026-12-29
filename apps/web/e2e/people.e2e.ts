@@ -1,3 +1,4 @@
+import type { components } from '@tactus/api-client';
 import type { Page } from '@playwright/test';
 import {
   appUrl,
@@ -5,7 +6,9 @@ import {
   expectAccessible,
   expectNoHorizontalScroll,
   expectNoUnlocalizedText,
+  holdReplies,
   pseudoUrl,
+  refocusWindow,
   setCapabilities,
   test,
 } from './fixtures.ts';
@@ -151,6 +154,38 @@ test('a scoped leader sees an empty list described in terms of visibility', asyn
   await page.goto(pseudoUrl(new URL(page.url()).pathname));
   await expect(page.locator('h1')).toHaveText(member);
   await expectNoUnlocalizedText(page);
+});
+
+test('a second focus hides profile productions after the person leaves the leader’s group', async ({
+  page,
+}) => {
+  await signIn(page);
+  await setCapabilities(page, ['people:read', 'rosters:read']);
+  await page.goto(appUrl(directory));
+  await card(page).click();
+  const concert = page.getByRole('link', { name: '2026-27 Concert 1' });
+  await expect(concert).toBeVisible();
+
+  const profile = '**/api/v1/orgs/*/people/*';
+  const release = await holdReplies(page, [profile]);
+  try {
+    // Only this person's roster visibility changes. The same viewer can
+    // still read the profile, and the membership summary stays unchanged.
+    await page.route(profile, async (route) => {
+      const response = await route.fetch();
+      const person =
+        (await response.json()) as components['schemas']['PersonDetail'];
+      await route.fulfill({ response, json: { ...person, productions: [] } });
+    });
+    const recheck = page.waitForResponse(profile);
+    await refocusWindow(page);
+    expect((await recheck).status()).toBe(200);
+    await expect(page.getByText('No visible productions.')).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.locator('h1')).toHaveText(member);
+  await expect(concert).toHaveCount(0);
 });
 
 test('time travel changes the card and hides the future of the selected person', async ({
