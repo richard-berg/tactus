@@ -22,12 +22,15 @@ async function guarded(ctx: Context, run: () => Promise<void>) {
   }
 }
 
+async function checkWorkspace(query: ReturnType<typeof client>, ws: string) {
+  const { workspaces } = await query('Check', { ws });
+  if (workspaces[0].id !== ws) throw new ImportError('unexpected_response');
+}
+
 function check(ctx: Context) {
-  return guarded(ctx, async () => {
-    const ws = ctx.config.workspaceId;
-    const { workspaces } = await client(ctx)('Check', { ws });
-    if (workspaces[0].id !== ws) throw new ImportError('unexpected_response');
-  });
+  return guarded(ctx, () =>
+    checkWorkspace(client(ctx), ctx.config.workspaceId),
+  );
 }
 
 // Never copy a reflected personal token into a snapshot or request body.
@@ -54,6 +57,9 @@ function fetchMonday(ctx: Context, out: Writer) {
         ws: [config.workspaceId],
         page,
       });
+      // Monday can return an empty list for an unknown workspace, too.
+      if (page === 1 && boards.length === 0)
+        await checkWorkspace(query, config.workspaceId);
       for (const raw of boards) {
         if (boardIds.has(raw.id)) throw new ImportError('unexpected_response');
         boardIds.add(raw.id);
