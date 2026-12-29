@@ -9,6 +9,7 @@ import { CommandButton, CommandGroup } from '../../../time-travel/index.ts';
 import { CommandError, Frame, Loading } from '../Frame.tsx';
 import { m } from '../messages.ts';
 import type { ReviewItem, Decision } from '../queries.ts';
+import { WipeNotice, wipeNoticeId } from '../RunPage.tsx';
 import { pendingCount } from '../Summary.tsx';
 import { r } from './messages.ts';
 import { screenOf, screens, suggestions } from './model.ts';
@@ -71,6 +72,7 @@ export function ReviewPage() {
   }
   return (
     <Frame page="review">
+      <WipeNotice run={run.data} />
       <div className="grid items-start gap-5 lg:grid-cols-[11rem_minmax(0,1fr)]">
         <div className="space-y-3 lg:sticky lg:top-4">
           <ReviewNav run={run.data} screen={screen} />
@@ -89,7 +91,13 @@ export function ReviewPage() {
           </Button>
         </div>
         <section className="min-w-0 space-y-4">
-          <CommandGroup>
+          <CommandGroup
+            descriptionId={
+              run.data.wipe && run.data.autoCommit && !run.data.wipedAt
+                ? wipeNoticeId
+                : undefined
+            }
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xl font-semibold">
                 <FormattedMessage {...r[screen]} />

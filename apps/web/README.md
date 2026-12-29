@@ -121,6 +121,8 @@ Vite selects the decision field definitions from the generated OpenAPI contract.
 
 Committed runs show final outcomes. Only an evaluation organization with a committed run offers a wipe from history. The server checks the exact typed slug and eligibility again before starting a replay.
 
+Keep the wipe notice visible on both the run and review pages. An admin returning to a replay needs to know when **Commit** or saving the last answer can delete evaluation data. The [wipe transaction](../../packages/import/README.md#wipe-and-re-import) can succeed before the run returns to review or fails. Both pages use `wipedAt` to show when the deletion happened in the organization’s time zone.
+
 ## Adding a screen
 
 1. Write the page in `src/routes/`. Use `<PageHeading org={useOrg().name} />` to focus the heading and set the localized browser title. Define request options with `queryOptions()` like `src/org/queries.ts`.

@@ -11,9 +11,15 @@ import { NotFoundPage } from '../../routes/NotFoundPage.tsx';
 import { PageError } from '../../shell/Shell.tsx';
 import { CommandButton, CommandGroup } from '../../time-travel/index.ts';
 import { useImportCommand } from './commands.ts';
-import { CommandError, dialogClass, Frame, Loading } from './Frame.tsx';
+import {
+  CommandError,
+  dialogClass,
+  Frame,
+  Loading,
+  Timestamp,
+} from './Frame.tsx';
 import { m } from './messages.ts';
-import { isActive, runQuery, type Run } from './queries.ts';
+import { isActive, runQuery, type Run, type RunSummary } from './queries.ts';
 import { ReviewNav } from './review/ReviewNav.tsx';
 import { connectorNames } from './SourceForms.tsx';
 import { Entities, pendingCount, ReviewCounts } from './Summary.tsx';
@@ -126,6 +132,45 @@ function Progress({ run }: { run: Run }) {
   );
 }
 
+export const wipeNoticeId = 'import-wipe-notice';
+
+function wipeMessage(run: RunSummary) {
+  // A commit can fail or return to review after the wipe transaction succeeds.
+  if (run.wipedAt) {
+    if (run.status === 'failed') return m.wipeFailed;
+    if (run.status === 'awaiting_review') return m.alreadyWiped;
+    return m.wipeFinished;
+  }
+  if (!isActive(run)) return m.wipeSkipped;
+  if (run.status === 'committing') return m.wipeInProgress;
+  return run.autoCommit ? m.wipeAutomatic : m.wipeManual;
+}
+
+export function WipeNotice({ run }: { run: RunSummary }) {
+  if (!run.wipe) return null;
+  const warn = run.wipedAt ? run.status === 'failed' : isActive(run);
+  return (
+    <section
+      aria-live="polite"
+      aria-atomic="true"
+      className={
+        'space-y-1 rounded-lg border-s-4 bg-surface p-4 ' +
+        (warn ? 'border-danger' : 'border-line')
+      }
+    >
+      <h2 className="text-lg font-semibold">
+        <FormattedMessage {...m.wipe} />
+      </h2>
+      <p id={wipeNoticeId}>
+        <FormattedMessage
+          {...wipeMessage(run)}
+          values={{ time: run.wipedAt && <Timestamp value={run.wipedAt} /> }}
+        />
+      </p>
+    </section>
+  );
+}
+
 function Actions({
   run,
   refresh,
@@ -140,6 +185,7 @@ function Actions({
   const dialog = useRef<HTMLDialogElement>(null);
   const params = { path: { orgId: org.id, runId: run.id } };
   const pending = pendingCount(run);
+  const wipeDescription = run.wipe ? wipeNoticeId : undefined;
   if (run.status === 'committing') return null;
   return (
     <CommandGroup>
@@ -150,11 +196,13 @@ function Actions({
               <Link
                 to="/o/$orgSlug/admin/import/runs/$runId/review"
                 params={{ orgSlug: org.slug, runId: run.id }}
+                aria-describedby={wipeDescription}
               >
                 <FormattedMessage {...m.review} />
               </Link>
             </Button>
             <CommandButton
+              aria-describedby={wipeDescription}
               disabled={
                 pending > 0 || command.busy || org.status !== 'evaluation'
               }
@@ -247,6 +295,7 @@ export function RunPage({ review = false }: { review?: boolean }) {
   return (
     <Frame page={review ? 'review' : 'run'}>
       <Progress run={run} />
+      <WipeNotice run={run} />
       {review ? (
         <>
           {run.status === 'awaiting_review' && <ReviewNav run={run} />}
@@ -264,11 +313,6 @@ export function RunPage({ review = false }: { review?: boolean }) {
         <>
           {run.status === 'awaiting_review' && (
             <>
-              {run.wipedAt && (
-                <p className="font-medium">
-                  <FormattedMessage {...m.alreadyWiped} />
-                </p>
-              )}
               <Entities run={run} />
               <ReviewCounts run={run} />
             </>

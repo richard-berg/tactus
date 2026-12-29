@@ -24,6 +24,8 @@ import {
 const sources = root + '/sources';
 const history = root + '/history';
 const review = runPath + '/review';
+const automaticWipe = { mode: 'replay', autoCommit: true, wipe: true } as const;
+const wipedAt = '2026-11-01T12:01:00Z';
 const button = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true });
 const link = (page: Page, name: string) =>
@@ -481,10 +483,16 @@ test('active redirect and visible-only polling follow fetch, mapping, review and
   await expect(page.locator('main')).toContainText('3 pending decisions');
   await expect(page.getByText('16', { exact: true })).toBeVisible();
   await expect(button(page, 'Commit (3 pending items)')).toBeDisabled();
+  await expect(
+    page.getByRole('heading', { name: 'Wipe and re-import' }),
+  ).toHaveCount(0);
   await inspect(page, 'pending');
   await link(page, 'Review').click();
   await expect(page).toHaveURL(appUrl(review));
   await expect(page.locator('main')).toContainText('Identity matches');
+  await expect(
+    page.getByRole('heading', { name: 'Wipe and re-import' }),
+  ).toHaveCount(0);
   await inspect(page, 'review');
   state.runs = [run('awaiting_review')];
   await link(page, 'View import').click();
@@ -636,7 +644,66 @@ test('history redirect, exact typed slug, destructive scope and localized replay
     wipe: true,
     confirmSlug: org.slug,
   });
+  await expect(
+    page.getByText(/commits automatically and permanently deletes/),
+  ).toBeVisible();
   await inspect(page, 'replay');
+});
+
+test('a resumed wipe warns before the last answer and reports a later failure on both pages', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  state.runs = [{ ...run('awaiting_review', 1), ...automaticWipe }];
+  await page.goto(appUrl(root));
+  await expect(page).toHaveURL(appUrl(runPath));
+  const warning =
+    /commits automatically and permanently deletes.*evaluation data.*Saving the last answer can trigger the wipe/;
+  await expect(link(page, 'Review')).toHaveAccessibleDescription(warning);
+  await expect(button(page, 'Commit (1 pending item)')).toBeDisabled();
+  await inspect(page, 'wipe-auto-run');
+  await link(page, 'Review').click();
+  await expect(page).toHaveURL(appUrl(review));
+  await expect(page.getByText(warning)).toBeVisible();
+  await inspect(page, 'wipe-auto-review');
+
+  // Another admin completes review and the worker fails after the wipe.
+  state.runs = [{ ...run('failed', 0, 'internal'), ...automaticWipe, wipedAt }];
+  await page.clock.fastForward(2100);
+  await expect(phase(page)).toHaveText('Import failed');
+  const failure = page.getByText(
+    /import failed after Tactus permanently deleted/,
+  );
+  await expect(failure.locator('time')).toHaveAttribute('datetime', wipedAt);
+  await expect(page.getByText(warning)).toHaveCount(0);
+  await inspect(page, 'wipe-failed-review');
+  await link(page, 'View import').click();
+  await expect(page.getByRole('alert')).toContainText(failureMessages.internal);
+  await expect(failure.locator('time')).toHaveAttribute('datetime', wipedAt);
+  await inspect(page, 'wipe-failed');
+});
+
+test('manual replay explains what Commit deletes before the admin acts', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  state.runs = [
+    { ...run('awaiting_review'), ...automaticWipe, autoCommit: false },
+  ];
+  await page.goto(appUrl(root));
+  const commit = button(page, 'Commit');
+  await expect(commit).toBeEnabled();
+  await expect(commit).toHaveAccessibleDescription(
+    /Choosing Commit permanently deletes.*evaluation data/,
+  );
+  await expect(page.getByText(/Saving the last answer/)).toHaveCount(0);
+  await inspect(page, 'wipe-manual');
+  await commit.click();
+  await expect(phase(page)).toHaveText('Committing changes');
+  await expect(
+    page.getByText(/Committing this import permanently deletes/),
+  ).toBeVisible();
+  await inspect(page, 'wipe-committing');
 });
 
 test('live organizations have no wipe action, and post-wipe review cannot cancel', async ({
@@ -650,19 +717,17 @@ test('live organizations have no wipe action, and post-wipe review cannot cancel
   await expect(button(page, 'Wipe and re-import')).toHaveCount(0);
   await inspect(page, 'live');
   state.org.status = 'evaluation';
-  state.runs = [
-    {
-      ...run('awaiting_review', 1),
-      mode: 'replay',
-      autoCommit: true,
-      wipe: true,
-      wipedAt: '2026-11-01T12:01:00Z',
-    },
-  ];
+  state.runs = [{ ...run('awaiting_review', 1), ...automaticWipe, wipedAt }];
   await page.goto(appUrl(runPath));
   await expect(page.locator('main')).toContainText('The wipe has finished');
   await expect(button(page, 'Cancel')).toHaveCount(0);
   await inspect(page, 'after-wipe');
+  await link(page, 'Review').click();
+  await expect(page).toHaveURL(appUrl(review));
+  await expect(
+    page.getByText(/The wipe has finished/).locator('time'),
+  ).toHaveAttribute('datetime', wipedAt);
+  await inspect(page, 'after-wipe-review');
 });
 
 test('invariant 16: time travel disables all import commands and localizes server refusals', async ({
@@ -726,7 +791,7 @@ test('every wizard route localizes under the pseudo-locale and reflows at enlarg
   page,
 }) => {
   const state = await mockImports(page);
-  state.runs = [run('awaiting_review', 2)];
+  state.runs = [{ ...run('awaiting_review', 2), ...automaticWipe }];
   state.monday = true;
   state.sources = [source(), source('auth_failed', 'monday')];
   for (const [name, path] of [

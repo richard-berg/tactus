@@ -13,6 +13,7 @@ import {
   org,
   preview,
   problem,
+  run,
   runPath,
 } from './fixtures/imports.ts';
 import {
@@ -998,6 +999,41 @@ test('unfamiliar kinds are read-only except for accepting the supplied default',
     value: 'New mapping',
   });
   await inspect(page, 'unknown-decided');
+});
+
+test('a direct review link warns before automatic deletion and reports a failure after the wipe', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  const replay = { mode: 'replay', autoCommit: true, wipe: true } as const;
+  state.reviews = many(2);
+  state.runs = [{ ...preview(state.reviews), ...replay }];
+  await page.goto(appUrl(review + 'people'));
+  const warning = /Saving the last answer can trigger the wipe/;
+  const answer = button(page, 'Different people').first();
+  await expect(answer).toHaveAccessibleDescription(warning);
+  await answer.click();
+  const last = button(page, 'Accept suggestions for all 1');
+  await expect(last).toBeEnabled();
+  await expect(last).toHaveAccessibleDescription(warning);
+  await expect(page.getByText(warning)).toBeVisible();
+  await inspect(page, 'wipe-auto-editor');
+
+  state.holdMapping = true;
+  await last.click();
+  await expect.poll(() => state.batches.length).toBe(2);
+  await expect(page.locator('main')).toContainText('Updating…');
+  await expect(page.getByText(warning)).toBeVisible();
+  const wipedAt = '2026-11-01T12:01:00Z';
+  state.runs = [{ ...run('failed', 0, 'internal'), ...replay, wipedAt }];
+  await page.clock.fastForward(2100);
+  const failure = page.getByText(
+    /import failed after Tactus permanently deleted/,
+  );
+  await expect(failure.locator('time')).toHaveAttribute('datetime', wipedAt);
+  await expect(page.getByText(warning)).toHaveCount(0);
+  await expect(page.locator('main article')).toHaveCount(0);
+  await inspect(page, 'wipe-failed-editor');
 });
 
 test('bulk confirms the original 1,200 suggestions in three batches and unlocks commit', async ({
