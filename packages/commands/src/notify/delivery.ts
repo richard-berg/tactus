@@ -158,27 +158,34 @@ export async function sendNotificationDelivery(
       errorKind: 'live_not_ready',
       errorCode: null,
     });
-  if (!row.email || !ctx.job?.sendNotification)
-    throw new DeliveryFailure({
-      status: 'failed',
-      errorKind: 'gate_error',
-      errorCode: null,
-    });
-  const outcome = await ctx.job.sendNotification(
-    tx,
-    {
-      orgId,
-      origin: row.origin,
-      originId: row.originId,
-      idempotencyKey: deliveryId,
-      replay: null,
-    },
-    row.email,
-  );
-  // Always roll back the send transaction, including any capture, on error.
-  if (outcome.status === 'failed') throw new DeliveryFailure(outcome);
+  // Keep both delivery locks and the lifecycle lock outside the savepoint.
+  // A permanent failure must discard any capture without letting a waiting
+  // duplicate see a queued row between the rollback and the failure update.
+  await tx.execute(sql`savepoint notification_send`);
+  const send = ctx.job?.sendNotification;
+  const outcome: Awaited<ReturnType<NotificationSender>> =
+    row.email && send
+      ? await send(
+          tx,
+          {
+            orgId,
+            origin: row.origin,
+            originId: row.originId,
+            idempotencyKey: deliveryId,
+            replay: null,
+          },
+          row.email,
+        )
+      : { status: 'failed', errorKind: 'gate_error', errorCode: null };
+  if (outcome.status === 'failed') {
+    if (outcome.errorKind === 'provider_retryable')
+      throw new DeliveryFailure(outcome);
+    await tx.execute(sql`rollback to savepoint notification_send`);
+  }
+  await tx.execute(sql`release savepoint notification_send`);
   if (outcome.status === 'sent') await recordOutboundEmail(tx, orgId, 1);
-  return finish(tx, ctx, deliveryId, outcome);
+  await finish(tx, ctx, deliveryId, outcome);
+  return outcome.status === 'failed' ? outcome : outcome.status;
 }
 
 export async function failNotificationDelivery(
@@ -215,20 +222,27 @@ export const deliverEmailHandler = defineTaskHandler(
   deliverEmailTask,
   async ({ deliveryId }, job) => {
     const fields = { orgId: job.orgId, deliveryId };
-    try {
-      const status = await job.run(sendNotificationDeliveryCommand, {
-        deliveryId,
-      });
-      job.log.info({ ...fields, status }, 'notification delivery attempted');
-    } catch (error) {
-      if (!(error instanceof DeliveryFailure)) throw error;
-      const { errorKind, errorCode } = error.outcome;
+    const warn = ({ errorKind, errorCode }: DeliveryFailure['outcome']) => {
       job.log.warn(
         { ...fields, errorCode: errorCode ?? errorKind },
         'notification delivery failed',
       );
-      if (errorKind === 'provider_retryable' && job.attempt < job.maxAttempts)
-        throw error;
+    };
+    try {
+      const result = await job.run(sendNotificationDeliveryCommand, {
+        deliveryId,
+      });
+      if (typeof result === 'string')
+        job.log.info(
+          { ...fields, status: result },
+          'notification delivery attempted',
+        );
+      else warn(result);
+    } catch (error) {
+      if (!(error instanceof DeliveryFailure)) throw error;
+      warn(error.outcome);
+      const { errorKind, errorCode } = error.outcome;
+      if (job.attempt < job.maxAttempts) throw error;
       await job.run(failNotificationDeliveryCommand, {
         deliveryId,
         errorKind,
