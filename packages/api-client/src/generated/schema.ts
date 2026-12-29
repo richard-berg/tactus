@@ -312,6 +312,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/productions/{productionId}/roster': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List active roster entries and event overrides by effective section */
+    get: operations['getProductionRoster'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{orgId}/productions/{productionId}/attendance': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Show attendance and RSVPs by person and event */
+    get: operations['getProductionAttendance'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/mail-allowlist': {
     parameters: {
       query?: never;
@@ -1314,6 +1348,16 @@ export interface components {
         /** Format: date */
         birthday: string | null;
       } | null;
+      /** @description Active production entries. Empty without rosters:read. */
+      productions: {
+        /** Format: uuid */
+        productionId: string;
+        name: string;
+        /** Format: uuid */
+        stateDefId: string | null;
+        /** @enum {string|null} */
+        category: 'candidate' | 'on_roster' | 'off_roster' | null;
+      }[];
       sectionHistory: {
         section: components['schemas']['SectionRef'];
         /** Format: date-time */
@@ -1400,6 +1444,8 @@ export interface components {
       /** Format: date-time */
       anchorAt: string | null;
       eventCount: number;
+      canReadRoster: boolean;
+      canReadAttendance: boolean;
       /** Format: date-time */
       asOf: string;
       events: components['schemas']['EventSummary'][];
@@ -1480,6 +1526,87 @@ export interface components {
       } | null;
       /** Format: date-time */
       scheduleChangedAt: string | null;
+    };
+    RosterView: {
+      /** Format: date-time */
+      asOf: string;
+      sections: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        abbreviation: string | null;
+        color: string | null;
+        /** Format: uuid */
+        parentSectionId: string | null;
+        order: number;
+      }[];
+      stateDefs: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        color: string;
+        order: number;
+        /** @enum {string} */
+        category: 'candidate' | 'on_roster' | 'off_roster';
+      }[];
+      entries: {
+        /** Format: uuid */
+        orgPersonId: string;
+        displayName: string;
+        givenName: string;
+        familyName: string | null;
+        /** Format: uuid */
+        sectionId: string | null;
+        /** @enum {string|null} */
+        sectionSource: 'override' | 'anchor' | 'span' | null;
+        /** Format: uuid */
+        stateDefId: string | null;
+        eventOverrides: {
+          /** Format: uuid */
+          eventId: string;
+          /** @enum {string} */
+          category: 'on_roster' | 'off_roster';
+        }[];
+      }[];
+    };
+    AttendanceGrid: {
+      /** Format: date-time */
+      asOf: string;
+      events: components['schemas']['EventSummary'][];
+      valueDefs: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+        color: string;
+        order: number;
+        /** @enum {string} */
+        category: 'present' | 'partial' | 'absent' | 'excused';
+        credit: string | null;
+        flagInDebrief: boolean;
+      }[];
+      rows: {
+        /** Format: uuid */
+        orgPersonId: string;
+        displayName: string;
+        givenName: string;
+        familyName: string | null;
+        /** Format: uuid */
+        sectionId: string | null;
+        cells: {
+          /** Format: uuid */
+          eventId: string;
+          /** @enum {string|null} */
+          rosterCategory: 'candidate' | 'on_roster' | 'off_roster' | null;
+          /** @enum {string|null} */
+          rsvp: 'yes' | 'no' | 'maybe' | 'partial' | 'virtual' | null;
+          /** Format: uuid */
+          attendanceValueId: string | null;
+          /** @enum {string|null} */
+          attendanceSource:
+            'admin' | 'kiosk' | 'qr' | 'leave' | 'import' | null;
+          unmarked: boolean;
+        }[];
+      }[];
     };
     MailAllowlistEntry: {
       /** Format: uuid */
@@ -3467,6 +3594,94 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['EventDetail'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getProductionRoster: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        productionId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Roster and section definitions. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RosterView'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  getProductionAttendance: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        productionId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One cell per event in start time and ID order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AttendanceGrid'];
         };
       };
       /** @description Client error */

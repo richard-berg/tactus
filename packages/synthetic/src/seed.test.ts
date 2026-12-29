@@ -29,6 +29,7 @@ import type { Pool, PoolClient } from 'pg';
 import { describe, expect, vi } from 'vitest';
 import {
   generateOrg,
+  PRESETS,
   SEED_STEPS,
   seedOrgCommand,
   seedSyntheticOrgs,
@@ -97,6 +98,95 @@ async function counts(freshDb: FreshDb) {
 }
 
 describe('seeding', () => {
+  dbTest(
+    'a seeded weekly rehearsal crossing the Sydney spring gap keeps its usual wall time',
+    async ({ freshDb }) => {
+      const plan = generateOrg({
+        seed: 'candidate',
+        anchor: new FixedClock(
+          Temporal.Instant.from('2027-10-01T12:00:00Z'),
+        ).now(),
+        shape: {
+          ...PRESETS.tiny,
+          timeZone: 'Australia/Sydney',
+          seasonStartMonth: 10,
+          rehearsal: { weekday: 7, start: '02:30', minutes: 120 },
+        },
+      });
+      expect(validateSyntheticOrg(plan)).toEqual([]);
+      const [org] = await seedSyntheticOrgs(freshDb.appPool(), [plan]);
+      if (!org) throw new Error('one org');
+      expectMatches(plan, org);
+      const past = byId(org.rows.event, org.handles.pastRehearsal);
+      const next = byId(org.rows.event, org.handles.nextRehearsal);
+      const local = (instant: Temporal.Instant) =>
+        instant
+          .toZonedDateTimeISO(plan.shape.timeZone)
+          .toPlainDateTime()
+          .toString();
+      expect(local(past.startsAt)).toBe('2027-09-26T02:30:00');
+      expect(local(next.startsAt)).toBe('2027-10-03T03:30:00');
+      expect(validateSyntheticOrg(org)).toEqual([]);
+
+      past.startsAt = past.startsAt.add({ minutes: 15 });
+      expect(validateSyntheticOrg(org)).toEqual([]);
+    },
+  );
+
+  dbTest(
+    'a seeded Apia rehearsal on a skipped Friday stays with the December performances',
+    async ({ freshDb }) => {
+      const plan = generateOrg({
+        seed: 'apia',
+        anchor: new FixedClock(
+          Temporal.Instant.from('2011-12-29T00:00:00Z'),
+        ).now(),
+        shape: {
+          ...PRESETS.tiny,
+          timeZone: 'Pacific/Apia',
+          seasonStartMonth: 1,
+          rehearsal: { weekday: 5, start: '19:00', minutes: 120 },
+          concertsPerCycle: [2, 2],
+        },
+      });
+      expect(validateSyntheticOrg(plan)).toEqual([]);
+      const [org] = await seedSyntheticOrgs(freshDb.appPool(), [plan]);
+      if (!org) throw new Error('one org');
+      expectMatches(plan, org);
+      const next = byId(org.rows.event, org.handles.nextRehearsal);
+      expect(next.startsAt.toString()).toBe('2011-12-31T05:00:00Z');
+      const concerts = org.rows.event.filter(
+        (e) => e.productionId === next.productionId && e.title === 'Concert',
+      );
+      expect(concerts).toHaveLength(2);
+      for (const concert of concerts)
+        expect(
+          Temporal.Instant.compare(concert.endsAt, next.startsAt),
+        ).toBeLessThan(0);
+      expect(validateSyntheticOrg(org)).toEqual([]);
+    },
+  );
+
+  dbTest(
+    'seeds the full-return alum history and normalized org options',
+    async ({ freshDb }) => {
+      const plan = generateOrg({
+        seed: 'retained',
+        // The required next rehearsal is across the season boundary.
+        anchor: new FixedClock(
+          Temporal.Instant.from('2027-08-31T12:00:00Z'),
+        ).now(),
+        orgId: ORG_A.toUpperCase(),
+        name: '  Synthetic Ensemble  ',
+        shape: { ...PRESETS.tiny, activeMembers: 1, returnRate: 1 },
+      });
+      const [org] = await seedSyntheticOrgs(freshDb.appPool(), [plan]);
+      if (!org) throw new Error('one org');
+      expectMatches(plan, org);
+      expect(validateSyntheticOrg(org)).toEqual([]);
+    },
+  );
+
   dbTest(
     'seeds ORG_A and ORG_B through the command layer',
     async ({ freshDb }) => {
