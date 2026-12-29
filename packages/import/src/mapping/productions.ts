@@ -1,25 +1,12 @@
 import { Temporal } from '@tactus/clock';
-import { IsoDate, ProductionName, type ExternalKey } from '@tactus/domain';
-import { z } from 'zod';
+import { ProductionName, type ExternalKey } from '@tactus/domain';
+import type { z } from 'zod';
 import type { PlannedWrite, StageInput } from '../framework/index.ts';
 import { identityKey } from '../identity/index.ts';
 import { required, type PeopleResult, type RosterBoard } from './people.ts';
+import { productionReview } from './schedule-reviews.ts';
 import type { MappedEvent } from './schedule.ts';
 import type { StructureResult } from './structure.ts';
-
-export const productionReview = {
-  kind: 'schedule.production',
-  proposal: z.strictObject({
-    title: z.string().min(1),
-    startsOn: IsoDate,
-    endsOn: IsoDate,
-  }),
-  value: z.strictObject({
-    name: ProductionName,
-    kind: z.enum(['cycle', 'one_off']),
-    include: z.boolean(),
-  }),
-};
 
 interface Candidate extends z.infer<typeof productionReview.proposal> {
   key: ExternalKey;

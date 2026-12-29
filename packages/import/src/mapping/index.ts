@@ -1,29 +1,36 @@
-import type { MapStage } from '../framework/index.ts';
+import type { EntityWriter, MapStage } from '../framework/index.ts';
 import { identityStage } from '../identity/index.ts';
+import { attendanceStage } from './attendance.ts';
+import { attendanceWriters, rosterWriters } from './attendance-writers.ts';
+import { auditionsStage } from './auditions.ts';
+import { auditionWriters } from './audition-writers.ts';
 import { peopleProviders, peopleStage } from './people.ts';
+import { rostersStage } from './rosters.ts';
+import { scheduleStage } from './schedule.ts';
+import { scheduleWriters } from './schedule-writers.ts';
 import { structureStage } from './structure.ts';
 import { taxonomyStage } from './taxonomy.ts';
+import { peopleWriters } from './writers.ts';
 
 export {
   peopleProviders,
   peopleStage,
-  type PeopleResult,
-  type MappedPerson,
-  type RosterBoard,
-} from './people.ts';
-export { structureStage, type StructureResult } from './structure.ts';
-export type { MappedSeason } from './seasons.ts';
-export { taxonomyStage } from './taxonomy.ts';
-export { peopleWriters } from './writers.ts';
-export {
+  structureStage,
+  taxonomyStage,
+  peopleWriters,
   scheduleStage,
-  type MappedEvent,
-  type ScheduleResult,
-} from './schedule.ts';
-export { scheduleWriters } from './schedule-writers.ts';
-export { rostersStage } from './rosters.ts';
-export { attendanceStage } from './attendance.ts';
-export { rosterWriters, attendanceWriters } from './attendance-writers.ts';
+  scheduleWriters,
+  rostersStage,
+  rosterWriters,
+  attendanceStage,
+  attendanceWriters,
+  auditionsStage,
+  auditionWriters,
+};
+export type { PeopleResult, MappedPerson, RosterBoard } from './people.ts';
+export type { StructureResult } from './structure.ts';
+export type { MappedSeason } from './seasons.ts';
+export type { MappedEvent, ScheduleResult } from './schedule.ts';
 
 export const peopleStages: readonly MapStage[] = [
   identityStage(peopleProviders),
@@ -31,3 +38,24 @@ export const peopleStages: readonly MapStage[] = [
   structureStage,
   taxonomyStage,
 ];
+
+/** Pass the stages and their writers together when composing an import worker. */
+export const importMapping: {
+  readonly stages: readonly MapStage[];
+  readonly writers: readonly EntityWriter<unknown>[];
+} = {
+  stages: [
+    ...peopleStages,
+    scheduleStage,
+    auditionsStage,
+    rostersStage,
+    attendanceStage,
+  ],
+  writers: [
+    ...peopleWriters,
+    ...scheduleWriters,
+    ...auditionWriters,
+    ...rosterWriters,
+    ...attendanceWriters,
+  ],
+};

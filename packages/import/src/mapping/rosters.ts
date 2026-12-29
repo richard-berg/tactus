@@ -14,8 +14,8 @@ import {
 import { identityKey } from '../identity/index.ts';
 import {
   partialOverride,
+  rosterKinds,
   statusLabel,
-  unresolvedRow,
 } from './attendance-reviews.ts';
 import { catalogKey } from './facts.ts';
 import { mapGrids, type PersonGrid } from './grids.ts';
@@ -174,7 +174,7 @@ function factKey(
 export const rostersStage = defineStage({
   name: 'rosters',
   after: ['schedule'],
-  kinds: [statusLabel, partialOverride, unresolvedRow],
+  kinds: rosterKinds,
   async run(input) {
     const schedule = input.prior<ScheduleResult>('schedule');
     const cg = input.sources.find((s) => s.connector === 'choirgenius');

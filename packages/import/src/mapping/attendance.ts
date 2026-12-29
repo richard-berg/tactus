@@ -10,7 +10,12 @@ import {
   type PlannedWrite,
   type StageInput,
 } from '../framework/index.ts';
-import { attendanceValues, rsvpValues, skipped } from './attendance-reviews.ts';
+import {
+  attendanceKinds,
+  attendanceValues,
+  rsvpValues,
+  skipped,
+} from './attendance-reviews.ts';
 import type { PersonGrid } from './grids.ts';
 import { required } from './people.ts';
 import type { ScheduleResult } from './schedule.ts';
@@ -110,7 +115,7 @@ function preferences(
 export const attendanceStage = defineStage({
   name: 'attendance',
   after: ['rosters'],
-  kinds: [rsvpValues, attendanceValues, skipped],
+  kinds: attendanceKinds,
   run(input) {
     const writes: PlannedWrite[] = [];
     const cg = input.sources.find((s) => s.connector === 'choirgenius');

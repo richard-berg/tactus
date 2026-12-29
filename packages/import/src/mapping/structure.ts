@@ -111,7 +111,10 @@ async function voices(
         add(monday.id, 'monday.voice_part', label, color);
     }
     for (const person of people) {
-      for (const { voicePart: voice } of person.roster) {
+      for (const { voicePart: voice } of [
+        ...person.roster,
+        ...person.auditions,
+      ]) {
         if (voice) add(monday.id, 'monday.voice_part', voice.label);
       }
     }

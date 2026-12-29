@@ -9,6 +9,9 @@ import {
 import { z } from 'zod';
 import type { MapStage } from './framework/stage.ts';
 import { kinds as identityKinds } from './identity/model.ts';
+import { attendanceKinds, rosterKinds } from './mapping/attendance-reviews.ts';
+import { auditionReviews } from './mapping/audition-reviews.ts';
+import { scheduleKinds } from './mapping/schedule-reviews.ts';
 import {
   peopleKinds,
   structureKinds,
@@ -60,6 +63,10 @@ export function defaultImportRegistration(
       { kinds: peopleKinds },
       { kinds: structureKinds },
       { kinds: taxonomyKinds },
+      { kinds: scheduleKinds },
+      { kinds: auditionReviews },
+      { kinds: rosterKinds },
+      { kinds: attendanceKinds },
     ],
     flags,
   };

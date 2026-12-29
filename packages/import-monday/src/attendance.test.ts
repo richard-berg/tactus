@@ -1,16 +1,9 @@
 import { schema, sensitiveColumns } from '@tactus/db';
 import { ChoirGeniusRecords, MondayRecords } from '@tactus/domain';
 import {
-  attendanceStage,
-  attendanceWriters,
   choirGeniusConnector,
   fingerprint,
-  peopleStages,
-  peopleWriters,
-  rosterWriters,
-  rostersStage,
-  scheduleStage,
-  scheduleWriters,
+  importMapping,
   type MappingResult,
 } from '@tactus/import';
 import {
@@ -43,7 +36,8 @@ function scenario(rowName: string) {
   const board = required(
     monday.boards.find((b) => b.name === 'Roster 2026-27'),
   );
-  monday.boards = [board];
+  const auditions = required(monday.boards.find((b) => b.name === 'Auditions'));
+  monday.boards = [board, auditions];
   const cycle = required(board.columns.find((c) => c.id === 'cycle_0'));
   board.columns = board.columns.filter(
     (c) => c.id === cycle.id || !c.id.startsWith('cycle_'),
@@ -75,6 +69,12 @@ function scenario(rowName: string) {
       ],
     };
   });
+  // Keep an audition, a Monday roster row and CG grid cells on one person.
+  const applicant = required(auditions.items[0]);
+  applicant.name = account(0).whole_name;
+  required(applicant.column_values.find((v) => v.id === 'email')).email =
+    account(0).primary_email;
+  auditions.items = [applicant];
   const ambiguous = 'Shared Example';
   account(7).whole_name = ambiguous;
   account(8).whole_name = ambiguous;
@@ -145,13 +145,7 @@ dbTest(
     const { monday, schedule, account, ambiguous, board } = scenario(missing);
     const f = await peopleFixture(freshDb, monday.workspaceId, {
       preset: 'cantori',
-      stages: [...peopleStages, scheduleStage, rostersStage, attendanceStage],
-      writers: [
-        ...peopleWriters,
-        ...scheduleWriters,
-        ...rosterWriters,
-        ...attendanceWriters,
-      ],
+      ...importMapping,
     });
     const logs = captureLogs();
     const log = createLogger({
@@ -222,6 +216,18 @@ dbTest(
       sourceId: f.cgId,
       type: 'cg.account',
       id: account(i).uid,
+    });
+    expect(writes(initial, 'audition.upsert')).toMatchObject([
+      { refs: { orgPersonId: person(0) } },
+    ]);
+    expect(initial.counts.planned).toMatchObject({
+      audition: 1,
+      custom_field_def: 2,
+      production: 1,
+      event: schedule.events.length,
+      roster_entry: 4,
+      roster_event_override: 1,
+      attendance: 5,
     });
     const entries = writes(initial, 'roster_entry.record');
     expect(entries).toHaveLength(4);
@@ -345,6 +351,16 @@ dbTest(
     await f.review();
     await f.beginCommit();
     const counts = await f.commit(plan);
+    expect(counts.planned).toBeUndefined();
+    expect(plan.counts.planned).toEqual(
+      Object.fromEntries(
+        Object.entries(counts.entities).map(([entity, totals]) => [
+          entity,
+          totals.created + totals.updated + totals.unchanged,
+        ]),
+      ),
+    );
+    expect(counts.entities.audition?.created).toBe(1);
     const retry = await f.commit(plan);
     const bound = required(
       entries.find((entry) => entry.refs?.orgPersonId?.id === account(0).uid),
@@ -356,6 +372,7 @@ dbTest(
       }),
     ).rejects.toMatchObject({ code: 'not_found' });
     for (const name of [
+      'audition',
       'roster_state_def',
       'roster_entry',
       'roster_event_override',

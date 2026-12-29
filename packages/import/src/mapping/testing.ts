@@ -7,6 +7,8 @@ import {
   runCommand,
   setImportRunStatusCommand,
   updateOrgCommand,
+  updateOrgPersonCommand,
+  type UpdateOrgPersonInput,
   wipeOrgData,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
@@ -124,6 +126,9 @@ export async function peopleFixture(
     ...timeContext(clock, null),
   };
   const args = () => ({ orgId, runId, requestId, stages });
+  const entityTypes = new Map(
+    writers.map(({ op, entityType }) => [op, entityType]),
+  );
   async function mappingPass() {
     const [run] = await asTenant(app, orgId, () =>
       db
@@ -157,9 +162,17 @@ export async function peopleFixture(
     },
     map: async (
       purpose: 'job.import.map' | 'job.import.commit' = 'job.import.map',
-    ) => runMapping(deps, { ...args(), purpose, ...(await mappingPass()) }),
+    ) =>
+      runMapping(deps, {
+        ...args(),
+        purpose,
+        entityTypes,
+        ...(await mappingPass()),
+      }),
     updateOrg: (name: string, timeZone: string) =>
       runCommand(pool, ctx, updateOrgCommand, { name, timeZone }),
+    updatePerson: (input: UpdateOrgPersonInput) =>
+      runCommand(pool, ctx, updateOrgPersonCommand, input),
     beginCommit: () => runCommand(pool, ctx, commitImportRunCommand, { runId }),
     async nextRun(counts: ImportRunCounts) {
       await runCommand(

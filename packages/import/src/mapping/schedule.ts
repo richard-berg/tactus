@@ -1,19 +1,15 @@
 import { Temporal } from '@tactus/clock';
 import {
-  ChoirGeniusEventType,
   ChoirGeniusRecords,
-  CreateEventTypeInput,
   effectiveWeight,
   EventTitle,
   EventTypeName,
-  PROFILE_PRESETS,
   Weight,
   type ChoirGeniusEvent,
   type EventTiming,
   type ExternalKey,
   type InvitationMode,
 } from '@tactus/domain';
-import { z } from 'zod';
 import {
   defineStage,
   ImportError,
@@ -23,42 +19,14 @@ import {
 } from '../framework/index.ts';
 import { identityKey } from '../identity/index.ts';
 import { required } from './people.ts';
-import { mapProductions, productionReview } from './productions.ts';
-
-const typeChoice = CreateEventTypeInput.omit({
-  defaultInvitationMode: true,
-})
-  .extend({
-    productionRole: z.enum(['performance', 'rehearsal', 'standalone']),
-  })
-  .strict();
-type ProductionRole = z.infer<typeof typeChoice>['productionRole'];
-
-const eventTypeReview = {
-  kind: 'schedule.event_type',
-  proposal: ChoirGeniusEventType.extend({
-    name: ChoirGeniusEventType.shape.name.nullable(),
-    conflictingTarget: typeChoice.optional(),
-  }),
-  value: typeChoice,
-};
-const weightRules = {
-  kind: 'schedule.weight_rules',
-  proposal: z.strictObject({ preset: z.enum(PROFILE_PRESETS) }),
-  value: z.strictObject({
-    rules: z.array(
-      z.strictObject({
-        titleContains: z.string().trim().normalize('NFC').min(1).max(200),
-        weight: z.number().refine((n) => Weight.safeParse(n).success),
-      }),
-    ),
-  }),
-};
-const unplaced = {
-  kind: 'schedule.unplaced_events',
-  proposal: z.strictObject({ count: z.int().nonnegative() }),
-  value: z.strictObject({ action: z.literal('standalone') }),
-};
+import { mapProductions } from './productions.ts';
+import {
+  eventTypeReview,
+  scheduleKinds,
+  unplaced,
+  weightRules,
+  type ProductionRole,
+} from './schedule-reviews.ts';
 
 // The six generated event types retain the synthetic palette and invitation modes.
 const defaults = new Map<string, [ProductionRole, string, InvitationMode]>([
@@ -276,7 +244,7 @@ async function mapEvents(
 export const scheduleStage = defineStage({
   name: 'schedule',
   after: ['structure'],
-  kinds: [eventTypeReview, productionReview, weightRules, unplaced],
+  kinds: scheduleKinds,
   async run(input) {
     const writes: PlannedWrite[] = [];
     const cg = input.sources.find(

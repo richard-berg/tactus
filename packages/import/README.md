@@ -23,7 +23,7 @@ Remapping preserves a review ID only while the kind, subject key and fingerprint
 
 `runMapping` uses the system purpose `job.import.map` or `job.import.commit`. It replaces review items and counts atomically through `import.record_mapping`. The preview consists of those rows and counts. Each run keeps the org name and time zone from `import.start_run`. For older runs, the first successful mapping pins these settings under the run lock. Later org edits apply to subsequent runs. Keep the returned plan in trusted worker memory. Recompute after a decision or snapshot change. Its review revision binds it to the saved values and the review content, independently of row order.
 
-The worker supplies `runMapping` with a map from registered operations to entity types. Each planned write contributes one to `counts.planned` for its entity type, regardless of aliases or references. Each mapping pass replaces these totals, including when the new plan is empty. Commit replaces the preview totals with the writers’ actual outcomes in `counts.entities`.
+The worker supplies `runMapping` with a map from registered operations to entity types. Each planned write contributes one to `counts.planned` for its entity type, regardless of aliases or references. For example, an applicant’s profile update and the original person upsert both count toward `org_person`. Each mapping pass replaces these totals, including when the new plan is empty. Commit replaces the preview totals with the writers’ actual outcomes in `counts.entities`.
 
 ## Commit and resume
 
@@ -89,7 +89,7 @@ Reviews use stable sorted external keys. Pair fingerprints depend only on normal
 
 ## People, structure and taxonomy
 
-The [worker factory](../../apps/api/src/jobs/imports.ts) uses `peopleStages` and `peopleWriters` by default. An explicit mapping can replace both together. The [API registry](src/api.ts) shares the [identity](src/identity/model.ts) and [mapping](src/mapping/reviews.ts) review schemas with these stages. The worker remains responsible for enabling the disposable Monday connector.
+The [worker factory](../../apps/api/src/jobs/imports.ts) uses [`importMapping`](src/mapping/index.ts) when explicitly called. This pairs all eight stages with their writers. Supply `stages` and `writers` together to replace the mapping. The first four stages (`peopleStages`) and their writers (`peopleWriters`) establish the common identities and calendar for all downstream stages.
 
 1. `identityStage(peopleProviders)` prepares the roster board order once for this pass. An existing reference wins, followed by a CG account (300), a roster item (200 plus season ordinal) and an audition item (100). Each Monday board is exclusive. Only roster boards share continuity.
 2. `people` creates one OrgPerson per accepted cluster. Its primary key and every alias become external references. Later mappings can read `prior<PeopleResult>('people')` for the accepted clusters, CG accounts, roster rows and boards. For an approved merge, `accounts` lists the primary CG account first when it is the cluster anchor, then other accounts in external-key order. The first supplies the profile, the first with a voice supplies the CG part, and all contribute labels and subgroups once per person. This stage prepares both season reviews and groups each person's roster rows by approved season in `bySeason`.
@@ -104,7 +104,7 @@ The [worker factory](../../apps/api/src/jobs/imports.ts) uses `peopleStages` and
 | The most recent Monday roster email comes first, followed by older rosters, auditions (newest first, undated last) and CG. Only the first normalized address reaches the OrgPerson. | Identity reviews above and `people.emails` | When identity proposals omit any address, a read-only, nonblocking proposal shows the cluster’s display name and addresses in contact order. It accepts no decision. Additional addresses stay in the preview and cluster. |
 | One default ensemble with the org's name | `structure.ensemble` | Rename the ensemble. |
 | Seasons start on 1 September | `structure.season_start` | Set one recurring `MM-DD` for the profile. |
-| Each roster board and each otherwise uncovered CG event year supplies a season. For example, `2025-26` runs from 1 September 2025 through 31 August 2026. | `structure.season` | Rename or change inclusive dates. Submit adjacent edits together. Overlapping dates and duplicate names reject the batch. If new seasons conflict with saved edits, the affected choices reopen. |
+| Roster boards, audition groups containing `YYYY-YY` and otherwise uncovered CG event years supply seasons. For example, `2025-26` runs from 1 September 2025 through 31 August 2026. | `structure.season` | Rename or change inclusive dates. Submit adjacent edits together. Overlapping dates and duplicate names reject the batch. If new seasons conflict with saved edits, the affected choices reopen. |
 | Voice labels such as Soprano 1 and S1 share a leaf under Soprano. The latest board supplies order and lowercase colors. A missing color uses the parent's palette entry. | `structure.voice_part` | Set parent, name, abbreviation and color or choose no section. An unrecognized label blocks until answered. An edit on either alias controls a shared leaf. Incompatible edits reopen together. A section and a parent cannot share a name, including when a section names itself as its parent. Rename one or choose a different parent. When merged rows assign different sections in one season, split the identity or resolve the conflicting labels to at most one section. |
 | Monday supplies each season's section. Adjacent ranges in the same section merge. People with only a CG account receive their CG section from the import instant. | `structure.section_disagreement` | Keep Monday or use CG for the latest conflicting season. |
 | CG labels and subgroups become manual groups from the import instant. | `taxonomy.cg_label`, `taxonomy.cg_subgroup` | Rename or drop each group. A source name that fails `GroupName` blocks until explicitly renamed or dropped. |
@@ -115,18 +115,32 @@ All three taxonomy review kinds share the same group names. Duplicate group name
 
 Profiles must pass `ProfileFields`. For example, a postal address needs a street line and a two-letter country code. For CG, match assigned alpha-2 codes and their unambiguous English region names from `Intl.DisplayNames` without regard to case. If a source value cannot be represented, mapping stops with a fixed error that excludes contact data.
 
-Only labels and flags, approved dates, names and enumerated choices enter these new saved decisions. Label and flag fingerprints depend on their names, voice parts on label and color, seasons on their derived dates. Membership changes leave those decisions intact. When a label, subgroup or voice part exceeds the external ID or encoded review key limit, the mapping appends `.digest` to its key type and uses a fingerprint as its ID. The proposal still shows the full label. The mapping never uses audition notes. Each history key includes the fact kind, cluster primary key, target key and start instant. A retry with an identical range is a no-op. A correction replaces the fact in the same transaction, retaining its ID and external binding.
+Only labels and flags, approved dates, names and enumerated choices enter these new saved decisions. Label and flag fingerprints depend on their names, voice parts on label and color, seasons on their derived dates. Membership changes leave those decisions intact. When a label, subgroup or voice part exceeds the external ID or encoded review key limit, the mapping appends `.digest` to its key type and uses a fingerprint as its ID. The proposal still shows the full label. Each history key includes the fact kind, cluster primary key, target key and start instant. A retry with an identical range is a no-op. A correction replaces the fact in the same transaction, retaining its ID and external binding.
+
+## Monday auditions
+
+The `auditions` stage runs after `structure`. Each accepted identity cluster can have one audition per ensemble and season. An item's `monday.item/<itemId>` reference identifies the OrgPerson. Its separate `monday.audition/<itemId>` reference identifies the audition.
+
+| Source and default | Review kind | Administrator choices |
+| --- | --- | --- |
+| Each distinct result keeps its name. Accepted → `accepted`, Waitlist → `waitlisted`, Rejected → `declined`, Cancelled → `withdrawn`. | `auditions.result_label` | Rename or set the category. Unknown labels block. Labels containing “offer” suggest `accepted`, others suggest `auditioned`. Resolve duplicate stage names before commit. |
+| A blank result gives Inquiry without a date, Auditioned before the run's start, or Scheduled at or after that instant. | Derived from dates | Use the start of the local day for inquiry and audition dates in the run's org zone. Use the audition time when present. |
+| A group title containing `YYYY-YY` selects that year's reviewed season. Other titles block. | `auditions.group_season` | Select a season by name or skip the group's auditions and profile values. Identity reviews remain separate. A missing season or multiple auditions for the same person in a season reopen the affected choices. |
+| The Monday voice label uses the same section mapping as rosters. | `structure.voice_part` | Select a section or none. An audition alone creates no section assignment. |
+| Bio fills `org_person.bio`. Website and How they heard about us become personal, admin-only text fields keyed `website` and `heard_about`. | `auditions.custom_fields` | Rename or drop either custom field. A dropped field has no definition or values. The newest nonblank source value fills each empty profile field independently. Replays preserve existing values. |
+
+Result labels use `monday.audition_result/<label>`, inferred stages use `import.audition_stage/<category>`, and custom fields use `import.custom_field/<key>`. The natural profile writer resolves the person's existing reference. Only the audition write receives `auditionNotes` for the sensitive `audition_notes` column. Never include notes in review subjects, proposals, events or diagnostics.
 
 ## Schedule
 
-Register `[...peopleStages, scheduleStage]` with the API and worker and `[...peopleWriters, ...scheduleWriters]` with the worker. The schedule uses the reviewed seasons and default ensemble from `structure`. Downstream stages read `prior<ScheduleResult>('schedule')`. Its `events` map holds the CG record, external keys, approved role, timing, tracking flag, effective weight and weight override by event key. `productionOf(eventKey)` and `cycleFor(boardId, columnId)` return the included production's external key or `undefined`.
+The schedule uses the reviewed seasons and default ensemble from `structure`. Downstream stages read `prior<ScheduleResult>('schedule')`. Its `events` map holds the CG record, external keys, approved role, timing, tracking flag, effective weight and weight override by event key. `productionOf(eventKey)` and `cycleFor(boardId, columnId)` return the included production's external key or `undefined`.
 
 | Source and default | Review kind | Administrator choices |
 | --- | --- | --- |
 | Rehearsal is a rehearsal. Concert and Gig are performances. All three track attendance. Public Workshop, Meeting, Board Dates and Social Event are standalone and untracked. Every type starts at weight 1. | `schedule.event_type` | Set the name, color, attendance flag, default weight and production role. Unknown or missing types require a decision. Duplicate target names reopen the affected choices. |
 | Each cycle column on a Monday roster board supplies one production named for the column. In seasons without a board, consecutive CG performances at most seven days apart form a production named for the first performance and its month and year. | `schedule.production` | Rename the production, mark it as a one-off or exclude it. The preview keeps the full source title if the default name needs shortening. |
 | The Cantori preset assigns weight 2 to titles containing “retreat”. The generic preset has no rules. | `schedule.weight_rules` | Set an ordered list of case-insensitive literal substrings and weights. The first match overrides the event weight and leaves the event type intact. |
-| Rehearsals and performances outside every included window become standalone. | `schedule.unplaced_events` | Check the count. Events with an explicitly standalone role are excluded from it. |
+| Rehearsals and performances outside every included window become standalone. | `schedule.unplaced_events` | Check the read-only count. Events with an explicitly standalone role are excluded from it. |
 
 Each cycle covers dates after the previous included cycle through its own final performance date, inclusive. The first starts on the reviewed season's first day. One-offs take precedence only on their own inclusive dates and leave surrounding cycle boundaries intact. An excluded production contributes no write or boundary. Events in gaps between seasons stay standalone.
 
@@ -138,7 +152,7 @@ Bindings use `cg.event_type/<typeId>`, `monday.cycle/<boardId>/<columnId>` or `c
 
 ## Rosters, RSVPs and attendance
 
-For both mappings use `[...peopleStages, scheduleStage, rostersStage, attendanceStage]` and register `[...peopleWriters, ...scheduleWriters, ...rosterWriters, ...attendanceWriters]` in the worker. The six review contracts in `src/mapping/attendance-reviews.ts` depend only on domain schemas and Zod. The roster stage resolves grid rows once, so assigning a row affects both date overrides and the attendance stage.
+The `rosters` stage follows `schedule` and provides the grids used by `attendance`. The roster stage resolves grid rows once, so assigning a row affects both date overrides and the attendance stage.
 
 | Source and default | Review kind | Administrator choices |
 | --- | --- | --- |
@@ -157,7 +171,7 @@ Cantori sets absence rounding to `floor`, initializes an empty leave setting to 
 
 ## Run lifecycle
 
-The HTTP app imports `@tactus/import/api` for connector configuration schemas, review kinds, task definitions and flags. Its default registration includes the ChoirGenius and Monday configuration schemas and the identity, people, structure and taxonomy review kinds. Both registries enforce each kind's `valueFor` and `valueSet` rules. A `readOnly` kind displays its fallback in the preview and is excluded from decision submissions. This entry point has no connector sessions, worker job handlers or system actors. Keep registration in sync with the worker when adding a stage or connector.
+The HTTP app imports `@tactus/import/api` for connector configuration schemas, review kinds, task definitions and flags. Its [default registration](src/api.ts) includes both connector configuration schemas and the [identity](src/identity/model.ts), [people, structure and taxonomy](src/mapping/reviews.ts), [schedule](src/mapping/schedule-reviews.ts), [audition](src/mapping/audition-reviews.ts) and [roster, RSVP and attendance](src/mapping/attendance-reviews.ts) review schemas. Both registries enforce each kind's `valueFor` and `valueSet` rules. A `readOnly` kind displays its fallback in the preview and is excluded from decision submissions. This entry point has no connector sessions, worker job handlers or system actors. Keep registration in sync with the worker when adding a stage or connector.
 
 Use `importSchemaRegistry({ connectors, stages, flags })` in the API command context. The [worker factory](../../apps/api/src/jobs/imports.ts) supplies both connectors to `createImportWorker` from `@tactus/import/jobs` along with a `tactus_app` pool, clock, logger, secret reader, object store, `createGuardedClient` and entity writers. Both processes use `importFlagsFromEnv` to read the comma-separated org UUIDs in `TACTUS_MONDAY_IMPORT_ORGS`. An empty or missing list disables Monday for every org.
 

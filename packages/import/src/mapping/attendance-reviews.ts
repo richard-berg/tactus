@@ -74,6 +74,10 @@ export const attendanceValues = {
     ),
 };
 
+const rowChoice = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('drop') }),
+  z.strictObject({ action: z.literal('assign'), clusterKey: ExternalKey }),
+]);
 export const unresolvedRow = {
   kind: 'attendance.unresolved_row',
   proposal: z.strictObject({
@@ -85,10 +89,10 @@ export const unresolvedRow = {
     ),
     conflict: z.boolean().optional(),
   }),
-  value: z.discriminatedUnion('action', [
-    z.strictObject({ action: z.literal('drop') }),
-    z.strictObject({ action: z.literal('assign'), clusterKey: ExternalKey }),
-  ]),
+  value: rowChoice,
+  sourceIds(value: z.output<typeof rowChoice>) {
+    return value.action === 'assign' ? [value.clusterKey.sourceId] : [];
+  },
 };
 
 const skippedCounts = z.strictObject({
@@ -99,5 +103,12 @@ export const skipped = {
   kind: 'attendance.skipped',
   proposal: skippedCounts,
   value: skippedCounts,
-  valueFor: () => z.never(),
+  readOnly: true,
 };
+
+export const rosterKinds = [
+  statusLabel,
+  partialOverride,
+  unresolvedRow,
+] as const;
+export const attendanceKinds = [rsvpValues, attendanceValues, skipped] as const;
