@@ -19,7 +19,7 @@ The [queries](src/protocol.ts) use GraphQL variables over guarded JSON POSTs to 
 1. `Check` verifies both the current user and the requested workspace ID.
 2. `Boards` discovers workspace boards 50 at a time, including archived boards. It saves every board, even when neither name pattern matches.
 3. `Items` requests the first 200 items for each matching board. Both board queries explicitly use `state: all` because [the default is active](https://developer.monday.com/api-reference/reference/boards).
-4. `MoreItems` sends each opaque cursor to `next_items_page` until the cursor is null. A repeated cursor, duplicate item or a continuation past page 100 fails the import.
+4. `MoreItems` sends each opaque cursor to `next_items_page` until the cursor is null. A repeated cursor, a cursor containing the token, a duplicate item or a continuation past page 100 fails the import.
 
 Each query requests remaining complexity and reset time. Below one million points the next query waits until reset. [Rate limits](https://developer.monday.com/api-reference/docs/error-handling) allow three retries with waits capped at 60 seconds. Network and server failures allow two retries. Authentication failures stop immediately. A GraphQL error invalidates even partial data. Logs include only recognized error codes from Monday. Error messages and response bodies never enter diagnostics.
 
@@ -33,7 +33,7 @@ Each query requests remaining complexity and reset time. Below one million point
 
 Use the typed column values when available. [Date values](https://developer.monday.com/api-reference/reference/date) retain the local dates and times Monday returns to the token owner. Status columns ending in `Dec 14, 2025`, `Dec 12-14, 2025` or `Nov 30-Dec 2, 2025` identify cycles. Blank cycle statuses become null. A checked checkbox or a case-insensitive Yes sets a flag. The board includes status labels seen on items even when their settings lack a position or color.
 
-Keep audition notes in the private snapshot only. A second field using the notes column, or a source value reflecting the token, causes the fetch to fail. The field name matches the sensitive database column for redaction. Never put its contents in a review item, an event, a job payload, a log or an outbound message.
+Keep audition notes in the private snapshot only. If the notes column is a status, its labels stay out of the directory board metadata, including labels observed only on items. A second field using the notes column, or a source value reflecting the token, causes the fetch to fail. The field name matches the sensitive database column for redaction. Never put its contents in a review item, an event, a job payload, a log or an outbound message.
 
 ## Testing and removal
 
