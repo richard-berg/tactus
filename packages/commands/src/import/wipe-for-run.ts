@@ -6,6 +6,7 @@ import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandForbidden, CommandRejected } from '../errors.ts';
 import { requireEvaluation } from '../people/lifecycle.ts';
 import { hasLoginAccess } from '../permissions/login.ts';
+import { postgresError } from '../pg-error.ts';
 import { wipeOrgData } from '../wipe.ts';
 import { lockedRun } from './runs.ts';
 import { refuseImportActor } from './shared.ts';
@@ -101,7 +102,12 @@ export async function wipeForRun(
         external_ref: refs.map((ref) => ref.id),
       },
     },
-  );
+  ).catch((error: unknown) => {
+    const pg = postgresError(error);
+    if (pg?.code === '23514' && pg.constraint === 'import_wipe_start_event')
+      commitConflict();
+    throw error;
+  });
   for (const orgPersonId of people) {
     const allowed = await hasLoginAccess(tx, {
       orgId,
