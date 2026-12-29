@@ -281,8 +281,11 @@ interface Cookie {
 /** One jar per invocation, permanently bound to one HTTPS hostname. */
 class CookieJar {
   private readonly cookies = new Map<string, Cookie>();
+  private readonly host: string;
 
-  constructor(private readonly host: string) {}
+  constructor(host: string) {
+    this.host = host;
+  }
 
   clear(): void {
     this.cookies.clear();
@@ -455,6 +458,7 @@ async function wait(ctx: ChoirGeniusSessionContext, ms: number): Promise<void> {
 }
 
 class Session {
+  private readonly ctx: ChoirGeniusSessionContext;
   private readonly forms = new Map<
     Report,
     ReturnType<typeof parseReportForm>
@@ -467,7 +471,8 @@ class Session {
   private closed = false;
   private tail: Promise<void> = Promise.resolve();
 
-  constructor(private readonly ctx: ChoirGeniusSessionContext) {
+  constructor(ctx: ChoirGeniusSessionContext) {
+    this.ctx = ctx;
     const config = ChoirGeniusConfig.safeParse(ctx.config);
     if (!config.success) throw new ImportError('blocked_address');
 

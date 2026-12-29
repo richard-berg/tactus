@@ -10,7 +10,7 @@ import type {
 import { createJobRunner } from '@tactus/commands/jobs';
 import type { NotifyConfig, ReportKindRegistry } from '@tactus/notify';
 import { checkRolePosture, type RoleKey } from '@tactus/db';
-import { importFlagsFromEnv } from '@tactus/import';
+import { importFlagsFromEnv } from '@tactus/import/api';
 import type { Logger, Message } from '@tactus/observability';
 import { run, runOnce, type WorkerEvents } from 'graphile-worker';
 import { Pool } from 'pg';
