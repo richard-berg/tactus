@@ -1,5 +1,11 @@
 import { FixedClock, timeContext } from '@tactus/clock';
-import { grantRoleCommand, runCommand } from '@tactus/commands';
+import {
+  createEventCommand,
+  grantRoleCommand,
+  runCommand,
+  updateEventCommand,
+  updateSeasonCommand,
+} from '@tactus/commands';
 import { generateOrg, seedSyntheticOrgs } from '@tactus/synthetic';
 import { Pool } from 'pg';
 import { DEFAULT_POLICY_BINDINGS, POLICY_KINDS } from '@tactus/domain';
@@ -165,18 +171,72 @@ async function seedChorale(migratorUrl: string, appUrl: string) {
       },
       org.orgId,
     );
-    await runCommand(
-      pool,
-      {
-        ...timeContext(new FixedClock(SYNTHETIC_NOW), null),
-        orgId: org.orgId,
-        actor: { kind: 'person', id: admin },
-        requestId: '01920000-0000-7000-8000-000000000732',
-        source: 'admin',
-      },
-      grantRoleCommand,
-      { orgPersonId: operator.id, role: 'org_admin' },
+    const context = {
+      ...timeContext(new FixedClock(SYNTHETIC_NOW), null),
+      orgId: org.orgId,
+      actor: { kind: 'person', id: admin },
+      requestId: '01920000-0000-7000-8000-000000000732',
+      source: 'admin',
+    } as const;
+    await runCommand(pool, context, grantRoleCommand, {
+      orgPersonId: operator.id,
+      role: 'org_admin',
+    });
+
+    // Tiny has adjacent seasons and its guaranteed cancellation can belong to the previous season.
+    const previous = org.rows.production.find(
+      (p) => p.id === org.handles.pastProduction,
     );
+    const rehearsal = org.rows.event.find(
+      (e) => e.id === org.handles.nextRehearsal,
+    );
+    const standalone = org.rows.event.find((e) => !e.productionId);
+    if (!previous || !rehearsal || !standalone)
+      throw new Error('Missing schedule fixtures');
+    await runCommand(pool, context, updateSeasonCommand, {
+      seasonId: previous.seasonId,
+      endsOn: '2026-07-31',
+    });
+    const common = {
+      productionId: org.handles.currentProduction,
+      eventTypeId: rehearsal.eventTypeId,
+      location: 'Synthetic Hall',
+    };
+    await runCommand(pool, context, createEventCommand, {
+      ...common,
+      title: 'Open rehearsal',
+      status: 'cancelled',
+      timing: {
+        allDay: false,
+        startsAt: '2026-10-01T23:00:00Z',
+        endsAt: '2026-10-02T01:00:00Z',
+      },
+    });
+    // Two occurrences of 1:30 AM in New York, an hour apart.
+    const { eventId } = await runCommand(pool, context, createEventCommand, {
+      ...common,
+      title: 'Overnight rehearsal',
+      status: 'tentative',
+      timing: {
+        allDay: false,
+        startsAt: '2026-11-01T05:30:00Z',
+        endsAt: '2026-11-01T07:30:00Z',
+      },
+    });
+    await runCommand(pool, context, updateEventCommand, {
+      eventId,
+      timing: {
+        allDay: false,
+        startsAt: '2026-11-01T05:30:00Z',
+        endsAt: '2026-11-01T06:30:00Z',
+        callAt: '2026-11-01T05:00:00Z',
+      },
+    });
+    await runCommand(pool, context, createEventCommand, {
+      eventTypeId: standalone.eventTypeId,
+      title: 'Choir weekend',
+      timing: { allDay: true, startDate: '2026-11-07', endDate: '2026-11-08' },
+    });
   } finally {
     await pool.end();
   }

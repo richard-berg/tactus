@@ -1,0 +1,33 @@
+{
+  "name": "@tactus/notify",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@tactus/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tactus/clock": "workspace:*",
+    "@tactus/db": "workspace:*",
+    "@tactus/domain": "workspace:*",
+    "@tactus/observability": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "intl-messageformat": "^12.2.1",
+    "liquidjs": "^10.31.1",
+    "markdown-it": "^15.2.0"
+  },
+  "devDependencies": {
+    "@tactus/test-db": "workspace:*",
+    "@types/markdown-it": "^14.2.0"
+  }
+}

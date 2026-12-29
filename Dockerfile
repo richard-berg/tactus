@@ -21,6 +21,7 @@ COPY apps/api/package.json /repo/apps/api/
 COPY apps/web/package.json /repo/apps/web/
 COPY packages/api-client/package.json /repo/packages/api-client/
 COPY packages/audience/package.json /repo/packages/audience/
+COPY packages/notify/package.json /repo/packages/notify/
 COPY packages/clock/package.json /repo/packages/clock/
 COPY packages/commands/package.json /repo/packages/commands/
 COPY packages/db/package.json /repo/packages/db/
@@ -52,6 +53,7 @@ COPY apps/api/package.json /repo/apps/api/
 COPY apps/web/package.json /repo/apps/web/
 COPY packages/api-client/package.json /repo/packages/api-client/
 COPY packages/audience/package.json /repo/packages/audience/
+COPY packages/notify/package.json /repo/packages/notify/
 COPY packages/clock/package.json /repo/packages/clock/
 COPY packages/commands/package.json /repo/packages/commands/
 COPY packages/db/package.json /repo/packages/db/

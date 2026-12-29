@@ -15,6 +15,7 @@ export {
 export { customFieldDef } from './custom-fields.ts';
 export { domainEvent } from './domain-event.ts';
 export { capturedMail, mailAllowlistEntry } from './evaluation.ts';
+export { messageTemplate } from './notifications.ts';
 export {
   org,
   orgPerson,
