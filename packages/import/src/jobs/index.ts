@@ -284,6 +284,21 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
               deadline.controller.abort(new ImportError('internal'));
             });
         },
+        async () => {
+          const [binding] = await db.read((tx) =>
+            tx
+              .select({ secretRef: source.secretRef })
+              .from(source)
+              .where(
+                and(
+                  eq(source.orgId, orgId),
+                  eq(source.profileId, profileId),
+                  eq(source.id, sourceId),
+                ),
+              ),
+          );
+          return binding?.secretRef ?? null;
+        },
       );
       const uploadId = uuidv7(clock);
       const snapshot = createSnapshotStore(

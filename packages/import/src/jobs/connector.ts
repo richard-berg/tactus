@@ -7,7 +7,7 @@ import {
   type GuardedClient,
 } from '@tactus/http-guard';
 import type { Logger } from '@tactus/observability';
-import type { SecretReader } from '@tactus/secrets';
+import { SecretStoreError, type SecretReader } from '@tactus/secrets';
 import { ImportError, type ConnectorContext } from '../framework/index.ts';
 import type { RegisteredConnector } from './tasks.ts';
 import { failure } from './errors.ts';
@@ -79,14 +79,38 @@ export async function contextFor(
   client: GuardedClient,
   checkpoint: () => Promise<void>,
   progress: Context['progress'],
+  currentRef?: () => Promise<string | null>,
 ): Promise<Context> {
   const { signal, clock, sleep } = deadline;
-  const { id: sourceId, secretRef } = source;
+  const sourceId = source.id;
+  // Fetches can wait behind other connectors. Checks intentionally keep the
+  // original reference so their result remains tied to the checked version.
+  const secretRef = currentRef ? await currentRef() : source.secretRef;
   if (!secretRef || !sourceSecretMatches(sourceId, secretRef))
     throw new ImportError('credentials_missing');
   const config = connector.configSchema.safeParse(source.config);
   if (!config.success) throw new ImportError('unexpected_response');
-  const value = await deadline.wait(deps.secrets.get(secretRef));
+  let value: string;
+  try {
+    value = await deadline.wait(deps.secrets.get(secretRef));
+  } catch (error) {
+    // A rotation may have committed and destroyed the secret between the
+    // database read and the store read. Retry only a new, bound reference.
+    if (
+      !currentRef ||
+      !(error instanceof SecretStoreError) ||
+      error.code !== 'not_found'
+    )
+      throw error;
+    const replacement = await currentRef();
+    if (
+      !replacement ||
+      replacement === secretRef ||
+      !sourceSecretMatches(sourceId, replacement)
+    )
+      throw error;
+    value = await deadline.wait(deps.secrets.get(replacement));
+  }
   let credentials: unknown;
   try {
     credentials = connector.credentialsSchema.parse(JSON.parse(value));
