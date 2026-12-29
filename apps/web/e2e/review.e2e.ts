@@ -108,6 +108,46 @@ test('people compare both records, preserve focus while mapping and regroup inte
   await inspect(page, 'people-decided');
 });
 
+test('rejected saves stay visible after leaving the card or collapsing its disclosure', async ({
+  page,
+  problems,
+}) => {
+  const state = await open(page, 'people');
+  const emails = page.getByRole('tab', { name: 'Matched by email' });
+  await emails.click();
+  await expand(page);
+  const held = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route(
+    '**/decisions',
+    async (route) => {
+      started.resolve();
+      await held.promise;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 422 /,
+  );
+  state.refusal = problem(422, 'command-rejected', 'invalid_value');
+  try {
+    await button(card(page, 'Matching email'), 'Different people').click();
+    await started.promise;
+    await page.getByRole('tab', { name: 'Not matched' }).click();
+  } finally {
+    held.resolve();
+  }
+  const alert = page.locator('main').getByRole('alert');
+  await expect(alert).toBeVisible();
+  await inspect(page, 'rejected-away');
+  await emails.click();
+  await expect(alert).toBeVisible();
+  await expand(page);
+  await expect(card(page, 'Matching email').getByRole('alert')).toBeVisible();
+  await expect(alert).toHaveCount(1);
+});
+
 test('optional emails, unmatched source text and grid matches use only the allowed actions', async ({
   page,
 }) => {
@@ -591,6 +631,7 @@ test('a remap after directory validation cannot redirect a grid assignment', asy
   await expectStaleItem(page);
   expect(state.commands).toEqual([]);
   expect(state.batches).toEqual([]);
+  await inspect(page, 'grid-remapped-target');
 });
 
 test('a conflicting grid row linked to an account stays restricted to that person or drop', async ({
@@ -1297,6 +1338,7 @@ for (const action of ['decisions', 'decisions/reset']) {
     expect(state.commands).toHaveLength(1);
     expect(state.batches).toEqual([]);
     expect(state.resets).toEqual([]);
+    await inspect(page, action === 'decisions' ? 'stale-write' : 'stale-reset');
     await button(page, save).click();
     await expect(main).not.toContainText('This item changed');
     if (action === 'decisions')
@@ -1332,6 +1374,7 @@ test('a run poll recovers an interrupted preview even if the counts stay the sam
   await page.clock.fastForward(2100);
   await expect(button(page, 'Same person')).toBeEnabled();
   expect(state.commands).toEqual([]);
+  await inspect(page, 'preview-recovered');
 });
 
 test('a run poll refreshes decisions when another admin finishes mapping between polls', async ({

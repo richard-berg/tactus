@@ -58,8 +58,6 @@ export function ReviewPage() {
     open &&
     !failure &&
     !pendingCount(run.data);
-  // A concurrent remap can remove the card that would show this error.
-  const inline = target && open && items.some((item) => item.id === target);
   function change(item: ReviewItem, value: Decision) {
     // Structural sharing retains unchanged items across refetches. Never
     // apply an old draft to a replacement proposal or a new saved choice.
@@ -90,7 +88,7 @@ export function ReviewPage() {
             </Link>
           </Button>
         </div>
-        <section className="min-w-0 space-y-4">
+        <section className="review-editor min-w-0 space-y-4">
           <CommandGroup
             descriptionId={
               run.data.wipe && run.data.autoCommit && !run.data.wipedAt
@@ -146,7 +144,11 @@ export function ReviewPage() {
                 </p>
               )}
             </div>
-            {!inline && <CommandError failure={failure} />}
+            {failure && (
+              <div className="review-error-fallback">
+                <CommandError failure={failure} />
+              </div>
+            )}
             <EditorContext value={{ ...review, drafts, change }}>
               {!open ? (
                 <p>

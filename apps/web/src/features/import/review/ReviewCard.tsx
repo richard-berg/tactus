@@ -102,6 +102,7 @@ export function ReviewCard({
   const inline = target === item.id ? failure : undefined;
   return (
     <article
+      data-review-error={inline ? true : undefined}
       aria-labelledby={id}
       tabIndex={-1}
       className="min-w-0 space-y-3 rounded-lg border border-line/35 bg-bg p-4 text-sm"
