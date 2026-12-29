@@ -23,10 +23,12 @@ import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { expect, test } from 'vitest';
 import { CommandForbidden, CommandNotFound } from '../errors.ts';
+import { refuseImportActor } from '../import/shared.ts';
 import { makeGoLiveCommand } from '../people/go-live.ts';
 import { commands } from '../registry.ts';
 import { runCommand } from '../run.ts';
 import { context } from '../testing/fixtures.ts';
+import { participationCases } from '../testing/participation.ts';
 import {
   addPerson,
   administerOrg,
@@ -116,6 +118,10 @@ const admin = {
   'org.go_live': { confirmSlug: 'org-a' },
 };
 const directory = {
+  'group.set_expression': {
+    groupId: ORG_A_GROUPS.expression,
+    expression: { version: 1, root: { kind: 'people', ids: [alto] } },
+  },
   'group.create': { name: 'New group' },
   'group.update': { groupId: ORG_A_GROUPS.board, name: 'New board' },
   'group.add_member': { groupId: ORG_A_GROUPS.socialEmails, orgPersonId: lin },
@@ -133,7 +139,7 @@ const directory = {
   'org_person.create': { givenName: 'Synthetic' },
 };
 
-test('the #160 registry binds each command to its required capability and target', () => {
+test('every product command has its expected capability and target or an explicit account or system policy', () => {
   for (const type of Object.keys(admin))
     expect(registered(type), type).toMatchObject({ authorize: administerOrg });
   for (const type of Object.keys(directory))
@@ -144,58 +150,57 @@ test('the #160 registry binds each command to its required capability and target
     expect(registered(type), type).toMatchObject({
       authorize: type === 'org_person.update' ? editPerson : managePerson,
     });
-  const pending = [
-    'attendance_policy.configure',
-    'attendance.record',
-    'attendance_value_def.create',
-    'attendance_value_def.update',
-    'rsvp.record',
-    'audition.create',
-    'audition.update',
-    'audition.set_stage',
-    'audition_stage_def.create',
-    'audition_stage_def.update',
-    'event.create',
-    'event.update',
-    'event.set_status',
-    'event_type.create',
-    'event_type.update',
-    'production.create',
-    'production.update',
-    'production.transition',
-    'leave.request',
-    'leave.withdraw',
-    'leave.approve',
-    'leave.deny',
-    'roster.set_state',
-    'roster.set_event_override',
-    'roster.set_section_override',
-    'roster_state_def.create',
-    'roster_state_def.update',
-    'group.set_expression',
-  ];
-  const exceptions = [
+  for (const [type, [authorize]] of Object.entries(participationCases))
+    expect(registered(type), type).toMatchObject({ authorize });
+  const accountPolicies = [
     'org.create',
     'person.create',
     'person.delete',
     'person.update_profile',
     'org_person.set_sharing',
     'org_person.link',
-    'audience.refresh_all',
-    'audience.refresh_org',
-    'import.commit_batch',
-    'import.record_mapping',
   ];
+  const systemOnly = {
+    'audience.refresh_all': ['job.audience.refresh_all'],
+    'audience.refresh_org': ['job.audience.refresh_org'],
+    'import.commit_batch': ['import.commit'],
+    'import.record_mapping': ['job.import.map', 'job.import.commit'],
+  };
+  for (const [type, purposes] of Object.entries(systemOnly)) {
+    const command = registered(type);
+    expect(command.system, type).toEqual(purposes);
+    if (type.startsWith('import.'))
+      expect(command, type).toMatchObject({ authorize: refuseImportActor });
+  }
+  expect(registered('group.set_expression').system).toEqual([]);
   expect(commands.map((c) => c.type).sort()).toEqual(
     [
       ...Object.keys(admin),
       ...Object.keys(directory),
       ...Object.keys(affected(tenor)),
-      ...pending,
-      ...exceptions,
+      ...Object.keys(participationCases),
+      ...accountPolicies,
+      ...Object.keys(systemOnly),
     ].sort(),
   );
 });
+
+dbTest(
+  'even a platform operator cannot run system-only audience refreshes',
+  async ({ freshDb }) => {
+    const { pool } = await seeded(freshDb);
+    for (const type of ['audience.refresh_all', 'audience.refresh_org']) {
+      const command = registered(type);
+      const ctx = context({
+        orgId: command.scope === 'org' ? ORG_A : null,
+        actor: { kind: 'person', id: SYNTHETIC_OPERATOR },
+      });
+      await expect(runCommand(pool, ctx, command, {})).rejects.toBeInstanceOf(
+        CommandForbidden,
+      );
+    }
+  },
+);
 
 async function seeded(freshDb: FreshDb, linkMember = true) {
   const migrator = await freshDb.migrator();
@@ -229,43 +234,49 @@ for (const role of [
   'membership_coordinator',
   'unlinked',
 ] as const) {
-  dbTest(`#160 all mapped commands as ${role}`, async ({ freshDb }) => {
-    const { operator, run, pool } = await seeded(freshDb, role !== 'unlinked');
-    const id =
-      role === 'operator'
-        ? SYNTHETIC_OPERATOR
-        : role === 'org_admin'
-          ? PERSON_LINKED
-          : PERSON_UNLINKED;
-    if (role === 'membership_coordinator')
-      await operator('role.grant', { orgPersonId: bass, role });
-    for (const [type, input] of Object.entries({
-      ...directory,
-      ...affected(tenor),
-      ...admin,
-    })) {
-      const result = run(id, type, input);
-      if (
-        role === 'unlinked' ||
-        role === 'member' ||
-        (role === 'membership_coordinator' && Object.hasOwn(admin, type))
-      ) {
-        await expect(result, type).rejects.toBeInstanceOf(CommandForbidden);
-      } else if (type === 'org.go_live') {
-        // Keep the production gates intact. The gated error proves the
-        // registered command admitted this actor before checking readiness.
-        await expect(result).rejects.toMatchObject({ code: 'go_live_gated' });
-        await runCommand(
-          pool,
-          context({ orgId: ORG_A, actor: { kind: 'person', id } }),
-          makeGoLiveCommand({ gates: [] }),
-          input,
-        );
-      } else {
-        await result;
+  dbTest(
+    `administration and directory commands as ${role}`,
+    async ({ freshDb }) => {
+      const { operator, run, pool } = await seeded(
+        freshDb,
+        role !== 'unlinked',
+      );
+      const id =
+        role === 'operator'
+          ? SYNTHETIC_OPERATOR
+          : role === 'org_admin'
+            ? PERSON_LINKED
+            : PERSON_UNLINKED;
+      if (role === 'membership_coordinator')
+        await operator('role.grant', { orgPersonId: bass, role });
+      for (const [type, input] of Object.entries({
+        ...directory,
+        ...affected(tenor),
+        ...admin,
+      })) {
+        const result = run(id, type, input);
+        if (
+          role === 'unlinked' ||
+          role === 'member' ||
+          (role === 'membership_coordinator' && Object.hasOwn(admin, type))
+        ) {
+          await expect(result, type).rejects.toBeInstanceOf(CommandForbidden);
+        } else if (type === 'org.go_live') {
+          // Keep the production gates intact. The gated error proves the
+          // registered command admitted this actor before checking readiness.
+          await expect(result).rejects.toMatchObject({ code: 'go_live_gated' });
+          await runCommand(
+            pool,
+            context({ orgId: ORG_A, actor: { kind: 'person', id } }),
+            makeGoLiveCommand({ gates: [] }),
+            input,
+          );
+        } else {
+          await result;
+        }
       }
-    }
-  });
+    },
+  );
 }
 
 dbTest(

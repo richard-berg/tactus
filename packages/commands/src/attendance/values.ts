@@ -12,7 +12,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { administerOrg } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { rejectTakenName } from '../structure/shared.ts';
 
@@ -90,7 +90,7 @@ export const createAttendanceValueDefCommand = defineCommand({
   scope: 'org',
   input: CreateAttendanceValueDefInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: createAttendanceValueDef,
 });
 
@@ -185,7 +185,7 @@ export const updateAttendanceValueDefCommand = defineCommand({
   type: 'attendance_value_def.update',
   scope: 'org',
   input: UpdateAttendanceValueDefInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: administerOrg,
   handler: updateAttendanceValueDef,
 });
 

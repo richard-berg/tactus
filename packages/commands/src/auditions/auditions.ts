@@ -16,7 +16,11 @@ import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import {
+  addAudition,
+  editAudition,
+  changeAuditionStage,
+} from '../permissions/participation.ts';
 import { tenantOf } from '../people/profile.ts';
 import { isUniqueViolation } from '../pg-error.ts';
 import { requireSeason } from '../schedule/shared.ts';
@@ -123,7 +127,7 @@ export const createAuditionCommand = defineCommand({
   scope: 'org',
   input: CreateAuditionInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: addAudition,
   handler: createAudition,
 });
 
@@ -193,7 +197,7 @@ export const updateAuditionCommand = defineCommand({
   type: 'audition.update',
   scope: 'org',
   input: UpdateAuditionInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: editAudition,
   handler: updateAudition,
 });
 
@@ -256,6 +260,6 @@ export const setAuditionStageCommand = defineCommand({
   scope: 'org',
   input: SetAuditionStageInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: changeAuditionStage,
   handler: setAuditionStage,
 });

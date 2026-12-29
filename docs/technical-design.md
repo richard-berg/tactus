@@ -410,6 +410,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **Interview (2026-11-01):**
     - "Admins only" is refined to **per area, by role**: each `sensitive` column belongs to one area (ADR-028), and reading or writing it needs that area's `read_sensitive`. `org_admin` holds it for every area. The role matrix is in domain model §5.
     - **#159 (2026-12).** [`SENSITIVE_COLUMN_AREAS`](../packages/domain/src/permissions.ts) assigns each sensitive SQL column to one area (domain model §5, invariant 51). Check `attendance:read_sensitive` on the affected person for attendance notes and leave reasons, and `auditions:read_sensitive` for audition notes. Audit rows use `admin`, including global audit rows whose SQL privileges remain separate.
+    - **#161 (2026-12).** Command checks include explicit note removals and the custom keys supplied or removed on each entity. A person may supply their own leave reason. Acting for someone else requires the applicable sensitive grant as well as write access.
     - Until per-field visibility exists, personal profile fields require `admin:read` (W6). Sensitive custom fields on OrgPerson, Production and Event require `people:read_sensitive` and remain admin-only (C11).
 - **GDPR must-haves (all cheap):**
   - **Lawful basis for each purpose.** Health data (Art. 9) requires **explicit consent**, recorded with a timestamp.
@@ -472,7 +473,8 @@ Likely attack vectors for this project, most likely first:
     - **Dependency review** fails a PR at `high` severity in any scope, or on a license outside the AGPL-3.0-compatible list in `.github/dependency-review-config.yml`.
     - **Semgrep is advisory (changed 2026-12-23; it was to be required).** It runs weekly (`p/typescript`, `p/security-audit`, `p/github-actions`) and reports to the code-scanning page. Its registry rules aren't versioned, so as a required check an upstream change could block every PR, and ESLint already bans raw HTML in `apps/web`.
 - **Least privilege at runtime:**
-  - Separate service accounts for the API, worker, migrator, and media processor.
+  - **GCP identities (2026-11, #44).** Each environment gives `tactus-api`, `tactus-worker`, `tactus-migrator` and `tactus-db-admin` [per-secret access](../infra/README.md#service-accounts-and-secrets). Database secrets contain full connection URLs. Only the admin job can read all four. The worker uses both application and worker URLs. `tactus-media` has no grants.
+  - `tactus-deployer` can write to that project's image repository and has `actAs` only on those first four service accounts. Treat deployment as database-equivalent. WIF restricts impersonation to `main` in the matching GitHub Environment, with operator approval for production.
   - Database roles:
     - The `app` role owns no tables and doesn't have `BYPASSRLS`, so RLS always applies to it (`FORCE ROW LEVEL SECURITY` on every tenant table).
     - The `migrator` role is used only by the deploy job.
@@ -859,7 +861,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
     - Imported RSVPs have no history, so they show their final values at every instant.
       - **Interview (2026-11-01):** they're marked `rsvp.source = 'import'` and exempt from the hiding, but keep a real `recorded_at` (the import's), so a later member answer still wins (ADR-030).
 - **Org lifecycle:** an org's `status` goes from `evaluation` to `live`, one way only.
-  - **Built (2026-11, #58):** `org.go_live` (operator-only until #118, C12) takes `{ confirmSlug }`, which must equal the org's slug exactly. It refuses while any `GO_LIVE_GATES` entry (R8; the three #88 features) is unmet, and refuses a second go-live (`org_already_live`). A trigger makes every org start in `evaluation` and never leave `live`, and sets `went_live_at` once, for every role. `requireEvaluation()` (for wipes) and `getOrgLifecycle({ lock: 'share' })` read the status `FOR SHARE`, so a go-live can't land mid-transaction. Invariants 14 and 15 get their tests in #60 and #128, using this guard.
+  - **Built (2026-11, #58):** `org.go_live` (operator or org-wide `admin:write`, C12) takes `{ confirmSlug }`, which must equal the org's slug exactly. It refuses while any `GO_LIVE_GATES` entry (R8; the three #88 features) is unmet, and refuses a second go-live (`org_already_live`). A trigger makes every org start in `evaluation` and never leave `live`, and sets `went_live_at` once, for every role. `requireEvaluation()` (for wipes) and `getOrgLifecycle({ lock: 'share' })` read the status `FOR SHARE`, so a go-live can't land mid-transaction. Invariants 14 and 15 get their tests in #60 and #128, using this guard.
   - **Who confirms it (interview, 2026-11-01):** the operator for now; org admins too once the permission checker lands.
   - **Go-live gate (interview, 2026-11-01):** notification preferences, one-click unsubscribe, and open tracking (ADR-026) are deferred to #88, but must ship before any org goes live.
   - Only an `evaluation` org can be wiped and re-imported.
@@ -1039,6 +1041,7 @@ Entities are in [domain-model.md](domain-model.md) §13.
   - Each credential also has a data-class ceiling. Reading an area's `sensitive` values requires that area's `read_sensitive` scope, and only org admins can grant it.
     - **Interview (2026-11-01):** this replaces a single `sensitive:read` scope. Sensitive reads are granted per area for roles as well as credentials, not only to org admins; e.g., an auditions role can read audition notes. The role matrix is in domain model §5. A credential's data-class ceiling intersects with it once credentials ship.
     - **#159 (2026-12).** The six-role checker evaluates `area:access` on a tenant-visible target at wall time using live group membership (domain model §5). Neither `read` nor `write` implies `read_sensitive`. A scoped section leader can read event attendance across the org. Attendance edits and access to notes and leave reasons require checking the affected person in the group. An org capability list alone cannot authorize those operations. Personal profile fields still require `admin:read` (W6), and sensitive custom fields remain admin-only (C11).
+    - **#160 and #161 (2026-12).** Org commands evaluate the affected target inside the transaction. A production manager may create events only in a managed production. Moving an event checks both the existing event and the destination under a transaction lock. The API request checker follows in #144.
   - **A credential never exceeds its owner's permissions.**
 - **Conventions:**
   - Versioned under `/v1`. Only additive changes within a version. A breaking change means a new version, with at least 12 months of overlap and `Deprecation` / `Sunset` headers.
@@ -1075,7 +1078,7 @@ Entities are in [domain-model.md](domain-model.md) §14.
 
 - **Gate:**
   - Until cutover, only the operator creates orgs.
-    - **Built (2026-11, #30):** the operator is a person with a `platform_operator` row, which only the migrator writes (`pnpm --filter @tactus/db db:grant-operator <personId>`, for the deploy pipeline or break-glass use); the app role can only read it. The `operatorOnly` policy in `@tactus/commands` gates `org.create`, and, until #118's permission checker lands, the org-scoped people and org commands too (C12). See "People and orgs" in [`packages/db/README.md`](../packages/db/README.md#people-and-orgs).
+    - **Built (2026-11, #30):** the operator is a person with a `platform_operator` row, which only the migrator writes (`pnpm --filter @tactus/db db:grant-operator <personId>`, for the deploy pipeline or break-glass use); the app role can only read it. The `operatorOnly` policy in `@tactus/commands` gates `org.create`, `person.create` and linking an account pending consent. Other org writes use target-specific capabilities (#160, #161, C12) or explicit self-service or system rules. See "People and orgs" in [`packages/db/README.md`](../packages/db/README.md#people-and-orgs).
   - After cutover, an **org request form** (name, website, type, size, contact) feeds an operator approval queue. Approval may be automated later, once there are trust signals to base it on.
 - **Eligibility:** performing-arts groups (choirs, bands, orchestras, theater, dance) of any legal form, nonprofit or informal.
   - The Acceptable Use Policy bans commercial marketing lists and any use outside an ensemble.

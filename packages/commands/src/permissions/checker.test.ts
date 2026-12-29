@@ -288,6 +288,9 @@ test('invariant 53: permission modules keep mutable caches out of module scope',
     'resolvers.ts',
     'authorize.ts',
     'directory.ts',
+    'custom.ts',
+    'schedule.ts',
+    'participation.ts',
     'index.ts',
   ]) {
     const source = await readFile(new URL(file, import.meta.url), 'utf8');

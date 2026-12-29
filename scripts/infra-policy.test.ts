@@ -77,7 +77,69 @@ function source(hcl: string) {
   return code;
 }
 
+// Deny dynamic project roles unless the entire binding is a reviewed
+// bootstrap loop. Its two role lists are pinned by both bootstrap plans.
+// #47 still needs its own declaration review and updated golden plans.
+const importReader = `resource "google_project_iam_member" "import_reader" {
+project = var.project_id
+role = "roles/secretmanager.secretAccessor"
+member = "serviceAccount:\${local.emails.worker}"
+condition {
+title = "import-credentials"
+expression = "resource.name.startsWith(\\"projects/\${data.google_project.env.number}/secrets/tactus-import-\\")"
+}
+}`;
+
+function unsafeProjectRole(path: string, text: string) {
+  // Normalize layout outside strings, preserving the exact CEL expression.
+  let remaining = text
+    .replace(/^[ \t]+/gm, '')
+    .replace(/^([\w-]+)[ \t]+=[ \t]+/gm, '$1 = ')
+    .replace(/\n+/g, '\n');
+  if (path === 'infra/modules/gcp-bootstrap/main.tf') {
+    for (const [name, account, role] of [
+      ['apply', 'tactus-tofu', 'admin'],
+      ['plan', 'tactus-tofu-plan', 'viewer'],
+    ] as const) {
+      const roles =
+        remaining.split(name + '_roles = toset([')[1]?.split('])')[0] ?? '';
+      if (
+        roles.match(/roles\/secretmanager\.[\w.]+/g)?.join() !==
+        'roles/secretmanager.' + role
+      )
+        return true;
+      remaining = remaining.replace(
+        `resource "google_project_iam_member" "${name}" {
+for_each = local.${name}_roles
+project = var.project_id
+role = each.key
+member = "serviceAccount:\${local.emails["${account}"]}"
+}`,
+        '',
+      );
+    }
+  }
+  if (path === 'infra/modules/gcp-env/main.tf') {
+    remaining = remaining.replace(importReader, '');
+  }
+  // Only simple literal non-secret roles can be proved safe here. Reject
+  // additional templates, nested blocks or computed roles for review.
+  remaining = remaining.replace(
+    /\bresource\s+"google_project_iam_member"\s+"[\w-]+"\s*\{([^{}]*)\}/g,
+    (block: string, body: string) =>
+      /^role = "roles\/(?!secretmanager\.)[\w.]+"[ \t]*$/m.test(body)
+        ? ''
+        : block,
+  );
+  return /\bgoogle_project_iam_member\b(?!\.)/.test(remaining);
+}
+
 const forbidden = [
+  [
+    'secret version',
+    /\bgoogle_secret_manager_(?:regional_)?secret_version(?:_access)?\b/,
+  ],
+  ['credential value', /\brandom_password\b|\bsecret_data(?:_wo)?\s*=(?!=)/],
   ['service account key', /\bgoogle_service_account_key\b/],
   ['authoritative IAM', /\bgoogle_\w+_iam_(?:binding|policy|audit_config)\b/],
   ['basic role', /\broles\/(?:owner|editor|viewer)\b/],
@@ -114,6 +176,8 @@ function violations(path: string, hcl: string) {
   ) {
     findings.push('public principal');
   }
+  if (unsafeProjectRole(path, text))
+    findings.push('project Secret Manager access or unreviewed project role');
   return findings;
 }
 
@@ -258,3 +322,78 @@ test('the module guard distinguishes declarations from names and descriptions', 
     expect(backendBlocks(fixture(name)), name).toHaveLength(1);
   }
 });
+
+test('project Secret Manager access is limited to the reviewed bootstrap accounts and exact worker import prefix', () => {
+  const path = 'infra/modules/gcp-env/main.tf';
+  const approved = fixture('import-reader');
+  const rule = 'project Secret Manager access or unreviewed project role';
+  expect(violations(path, approved)).toEqual([]);
+  expect(violations('infra/example.tf', approved)).toEqual([rule]);
+  for (const candidate of [
+    approved.replace('worker', 'api'),
+    approved.replace('secretAccessor', 'admin'),
+    approved.replace('secretAccessor', 'viewer'),
+    approved.replace('tactus-import-', 'tactus-'),
+    approved.replace('tactus-import-', 'tactus-import'),
+    approved.replace('data.google_project.env.number', 'var.other_number'),
+    approved.replace('startsWith', 'contains'),
+    approved.replace('condition {', 'dynamic "condition" {'),
+    approved.replace(/condition \{[\s\S]+/, '}'),
+    approved.replace(
+      'roles/secretmanager.secretAccessor',
+      'roles/secretmanager.unknown',
+    ),
+    approved + approved,
+    'resource "google_project_iam_member" "access" { role = local.role }',
+    'resource "google_project_iam_member" "access" { role = "roles/secretmanager.secretAccessor" }',
+  ]) {
+    expect(violations(path, candidate)).toEqual([rule]);
+  }
+});
+
+test('bootstrap cannot add a project secret role or transfer its metadata access to the API', () => {
+  const path = 'infra/modules/gcp-bootstrap/main.tf';
+  const bootstrapFile = readSource(path);
+  for (const candidate of [
+    bootstrapFile.replace(
+      'roles/secretmanager.viewer',
+      'roles/secretmanager.secretAccessor',
+    ),
+    bootstrapFile.replace(
+      'roles/secretmanager.admin',
+      'roles/secretmanager.admin", "roles/secretmanager.viewer',
+    ),
+    bootstrapFile.replace(
+      'local.emails["tactus-tofu-plan"]',
+      'local.emails["tactus-api"]',
+    ),
+    bootstrapFile.replace(
+      'local.emails["tactus-tofu"]',
+      'local.emails["tactus-worker"]',
+    ),
+  ]) {
+    expect(unsafeProjectRole(path, source(candidate))).toBe(true);
+  }
+});
+
+// Deployment roots retain a second locked dependency and are only validated
+// by infra:check. Pin the inputs connecting them to the mock-tested plans.
+test.each(['staging', 'production'])(
+  '%s uses its matching inventory and WIF environment',
+  (env) => {
+    const root = source(readSource('infra/roots/' + env + '/main.tf')).replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(root).toContain(
+      'locals { project = jsondecode(file("${path.root}/../../environments.json")).' +
+        env +
+        ' }',
+    );
+    expect(root).toContain(
+      'module "env" { source = "../../modules/gcp-env" env = "' +
+        env +
+        '" project_id = local.project.projectId region = local.project.region }',
+    );
+  },
+);

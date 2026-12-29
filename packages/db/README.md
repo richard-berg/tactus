@@ -466,7 +466,7 @@ Strict FORCE hides other tenants' `org_person` rows, even from a person looking 
 
 ### The operator table
 
-`platform_operator` (C9) backs the interim `operatorOnly` policy (C12). `tactus_app` has only `SELECT` on it, so the app can't make anyone an operator. `grantPlatformOperator(migrator, clock, personId)` inserts the row in one transaction with `tactus.now` from `clock`, and does nothing if it exists; `pnpm --filter @tactus/db db:grant-operator <personId>` ([`src/bin/grant-operator.ts`](src/bin/grant-operator.ts)) runs it as the migrator with the `SystemClock`, like `db:migrate`. It's for the deploy pipeline or break-glass use, never the app. Like RLS, this stops bugs, not a compromised app process, which could set any actor.
+`platform_operator` (C9) backs the platform-operator check in `operatorOr` and the remaining account and org creation or linking checks (`operatorOnly`, C12). `tactus_app` has only `SELECT` on it, so the app can't make anyone an operator. `grantPlatformOperator(migrator, clock, personId)` inserts the row in one transaction with `tactus.now` from `clock`, and does nothing if it exists; `pnpm --filter @tactus/db db:grant-operator <personId>` ([`src/bin/grant-operator.ts`](src/bin/grant-operator.ts)) runs it as the migrator with the `SystemClock`, like `db:migrate`. It's for the deploy pipeline or break-glass use, never the app. Like RLS, this stops bugs, not a compromised app process, which could set any actor.
 
 ### Read helpers
 

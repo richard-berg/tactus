@@ -14,7 +14,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
-import { operatorOnly } from '../people/policies.ts';
+import { markAttendance } from '../permissions/participation.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findEvent, findEventType } from '../schedule/shared.ts';
 import { requireOrgPerson } from '../structure/shared.ts';
@@ -224,7 +224,7 @@ export const recordAttendanceCommand = defineCommand({
   scope: 'org',
   input: RecordAttendanceInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: markAttendance,
   handler: recordAttendance,
 });
 

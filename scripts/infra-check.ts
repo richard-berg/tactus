@@ -31,6 +31,7 @@ const deployment =
   '4f217ae91d48c265b3aff24a6287be40cc85ae05d3aee6b3a4f17b6e78a9a607';
 const locks = new Map([
   ['modules/gcp-bootstrap', google],
+  ['modules/gcp-env', google],
   ['modules/cloudflare-zone', cloudflare],
   ['roots/bootstrap-production', google],
   ['roots/bootstrap-staging', google],

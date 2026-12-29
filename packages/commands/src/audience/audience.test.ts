@@ -22,7 +22,7 @@ import {
   ORG_B_GROUPS,
   ORG_B_PEOPLE,
   ORG_B_SECTIONS,
-  PERSON_LINKED,
+  PERSON_UNLINKED,
   seedRosters,
   seedTaxonomy,
   SYNTHETIC_OPERATOR,
@@ -1059,7 +1059,7 @@ describe('refresh triggers and jobs', () => {
       await expect(
         t.set(ORG_A_GROUPS.sopranos, section(S.alto), {
           ...inOrg(),
-          actor: { kind: 'person', id: PERSON_LINKED },
+          actor: { kind: 'person', id: PERSON_UNLINKED },
         }),
       ).rejects.toBeInstanceOf(CommandForbidden);
     },

@@ -24,12 +24,17 @@ import {
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
 import { applyApprovedLeaves } from '../leave/leaves.ts';
-import { operatorOnly } from '../people/policies.ts';
+import {
+  addEvent,
+  editEvent,
+  changeEventStatus,
+} from '../permissions/schedule.ts';
 import { tenantOf } from '../people/profile.ts';
 import {
   findEvent,
   findEventType,
   findProduction,
+  lockEventProduction,
   orgTimeZone,
   resolveTiming,
   type ResolvedTiming,
@@ -96,7 +101,7 @@ export const createEventCommand = defineCommand({
   scope: 'org',
   input: CreateEventInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: addEvent,
   handler: createEvent,
 });
 
@@ -160,6 +165,11 @@ export async function updateEvent(
   input: UpdateEventInput,
 ): Promise<{ changed: EventField[]; scheduleChanged: boolean }> {
   const orgId = tenantOf(ctx);
+  // Direct operations and operators must take the same locks in the same
+  // order as scoped commands, including a combined move and timing edit.
+  if (input.productionId !== undefined) {
+    await lockEventProduction(tx, orgId, input.eventId, 'exclusive');
+  }
   if (input.timing !== undefined) {
     // Serialize replacements before findEvent so its snapshot includes the previous writer's
     // commit. A row lock would assign a transaction ID even on an exact repeat (invariant 41).
@@ -168,12 +178,7 @@ export async function updateEvent(
       sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
     );
   }
-  const current = await findEvent(
-    tx,
-    orgId,
-    input.eventId,
-    input.productionId === undefined ? undefined : 'exclusive',
-  );
+  const current = await findEvent(tx, orgId, input.eventId);
   const set: PgUpdateSetSource<typeof event> = {};
   const names = new Set<EventField>();
   const change = (name: EventField, values: Partial<typeof set>) => {
@@ -282,7 +287,7 @@ export const updateEventCommand = defineCommand({
   type: 'event.update',
   scope: 'org',
   input: UpdateEventInput,
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: editEvent,
   handler: updateEvent,
 });
 
@@ -336,6 +341,6 @@ export const setEventStatusCommand = defineCommand({
   scope: 'org',
   input: SetEventStatusInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: changeEventStatus,
   handler: setEventStatus,
 });
