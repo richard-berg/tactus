@@ -874,3 +874,124 @@ test.each(['break', 'continue'])(
     );
   },
 );
+
+test('matching when clauses see the previous matching assignments in order', async () => {
+  const prefix =
+    '{% assign x=recipient %}{% case 1 %}{% when 1 %}{% assign x=org %}{% when 1 %}';
+  expect(issues(prefix + '{{ x.first_name }}{% endcase %}')).toMatchObject([
+    { code: 'unknown_field', path: 'x.first_name' },
+  ]);
+  const constant = compile(prefix + '{{ x.name }}{% endcase %} {{ x.name }}');
+  const data = { ...person('Jo'), org: { name: 'Choir' } };
+  expect((await renderTemplate(constant, data, opts)).text).toBe('Choir Choir');
+  const byName = compile(
+    '{% assign x=recipient %}{% case recipient.first_name %}' +
+      '{% when "Jo", "Lee" %}{% assign x=org %}{% when "Lin" %}{{ x.first_name }}' +
+      "{% when 'Jo' %}{{ x.name }}{% else %}{{ x.first_name }}{% endcase %}",
+  );
+  for (const [name, expected] of [
+    ['Jo', 'Choir'],
+    ['Lin', 'Lin'],
+    ['Sam', 'Sam'],
+  ] as const)
+    expect(
+      (await renderTemplate(byName, { ...data, ...person(name) }, opts)).text,
+    ).toBe(expected);
+});
+
+test('loop reads must work for the first and subsequent iterations', async () => {
+  const initial = '{% assign prev = recipient %}';
+  const body = '{{ prev.first_name }}{% assign prev = e %}';
+  const loop = '{% for e in production.events %}';
+  for (const source of [
+    initial + loop + body + '{% endfor %}',
+    initial + loop + body + '{% continue %}{% endfor %}',
+    initial +
+      '{% assign next = recipient %}' +
+      loop +
+      '{{ prev.first_name }}{% assign prev = next %}{% assign next = e %}{% endfor %}',
+    initial +
+      loop +
+      '{% for nested in production.events %}{{ prev.first_name }}{% assign prev = nested %}{% endfor %}{% endfor %}',
+  ])
+    expect(issues(source), source).toMatchObject([
+      { code: 'unknown_field', path: 'prev.first_name' },
+    ]);
+  const data = {
+    ...person('Lin'),
+    production: {
+      first_event: { title: 'Start' },
+      events: [{ title: 'A' }, { title: 'B' }],
+    },
+  };
+  for (const once of [
+    initial +
+      '{% for e in production.events limit:1 %}' +
+      body +
+      '{% endfor %}',
+    initial + loop + body + '{% break %}{% endfor %}',
+  ])
+    expect((await renderTemplate(compile(once), data, opts)).text).toBe('Lin');
+  const compatible = compile(
+    '{% assign prev=production.first_event %}' +
+      loop +
+      '{{ prev.title }} {% assign prev=e %}{% endfor %}{{ prev.title }}',
+  );
+  expect((await renderTemplate(compatible, data, opts)).text).toBe('Start A B');
+});
+
+test('size counts the ISO text of catalog instants without losing date provenance', async () => {
+  const t = compile(
+    "{% assign instant = now %}{{ now | size }} {{ now | append:'' | size }} {{ instant | size }} {{ instant | date_local:'time' }}",
+  );
+  expect(
+    (await renderTemplate(t, { now: '2026-03-08T06:30:00Z' }, opts)).text,
+  ).toBe('20 20 20 1:30 AM');
+});
+
+test('dynamic when values account for earlier matches without leaking writes into else', async () => {
+  const source =
+    '{% case recipient.first_name %}{% when org.name %}{% assign x=production.first_event %}' +
+    '{% when production.name %}{% assign x=production.events[0] %}{% else %}{% assign x=production.performance %}{% endcase %}';
+  const data = {
+    ...person('Jo'),
+    org: { name: 'Jo' },
+    production: {
+      name: 'Jo',
+      first_event: { title: 'First' },
+      events: [{ title: 'Last' }],
+      performance: { title: 'Other' },
+    },
+  };
+  const t = compile(source + '{{ x.title }}');
+  expect((await renderTemplate(t, data, opts)).text).toBe('Last');
+  expect(
+    (await renderTemplate(t, { ...data, ...person('Lin') }, opts)).text,
+  ).toBe('Other');
+  const conflict =
+    '{% assign x=recipient %}{% case recipient.first_name %}{% when org.name %}{% assign x=org %}{% when "Jo" %}{{ x.first_name }}{% endcase %}';
+  expect(issues(conflict)[0]?.code).toBe('unknown_field');
+});
+
+test('nested loop analysis shares a bounded number of passes', () => {
+  const loop = '{% for e in production.events %}';
+  const end = '{% endfor %}';
+  const nested = loop.repeat(30) + '{% assign prev=e %}' + end.repeat(30);
+  expect(
+    compile('{% assign prev=recipient %}' + nested + '{{ prev.title }}'),
+  ).toBeDefined();
+  const count = 110;
+  const init = Array.from(
+    { length: count },
+    (_, i) => `{% assign x${String(i)}=recipient %}`,
+  ).join('');
+  const shift = Array.from(
+    { length: count - 1 },
+    (_, i) => `{% assign x${String(i)}=x${String(i + 1)} %}`,
+  ).join('');
+  expect(
+    issues(
+      init + loop + shift + `{% assign x${String(count - 1)}=e %}` + end,
+    )[0]?.code,
+  ).toBe('too_large');
+});

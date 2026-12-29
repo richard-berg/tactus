@@ -77,6 +77,10 @@ class CatalogInstant extends Drop {
     super();
     this.#iso = iso;
   }
+  // LiquidJS reads size directly on a Drop without unwrapping it.
+  get size(): number {
+    return this.#iso.length;
+  }
   override valueOf(): string {
     return this.#iso;
   }

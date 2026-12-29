@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   BreakTag,
   CaseTag,
@@ -48,7 +49,7 @@ interface Shape {
 interface Scope {
   bottom: Shape;
   locals: Shape;
-  loopExits?: Shape[];
+  loopExits?: { breaks: Shape[]; continues: Shape[] };
 }
 
 function shape(fields: readonly MergeField[]): Shape {
@@ -144,6 +145,19 @@ const numericFilters = new Set([
   'modulo',
   'round',
 ]);
+
+type CaseKey = string | number | boolean | null;
+
+function caseKey(token?: Token): CaseKey | undefined {
+  if (!token) return;
+  if (TypeGuards.isQuotedToken(token)) return evalQuotedToken(token);
+  if (TypeGuards.isNumberToken(token)) return token.content;
+  if (TypeGuards.isLiteralToken(token)) {
+    if (typeof token.content === 'boolean') return token.content;
+    if (token.literal === 'nil' || token.literal === 'null') return null;
+  }
+  // blank and empty use Liquid's comparison rules and can match multiple keys.
+}
 
 export const PARSE_LIMIT = 20_000;
 
@@ -316,6 +330,73 @@ export function parsePart(
     return result;
   }
 
+  // Each matching when runs, including repeated labels. Track one state
+  // per literal target. A dynamic when may also match a previous clause,
+  // so join the possible states instead of enumerating combinations.
+  function visitCase(node: CaseTag, scope: Scope): Shape[] {
+    expression(node.value, scope, node);
+    const tokens = node.value.initial.postfix;
+    const target =
+      !node.value.filters.length && tokens.length === 1
+        ? caseKey(tokens[0])
+        : undefined;
+    const paths = new Map<CaseKey, Shape | undefined>();
+    let unmatched = scope.bottom;
+    const state = (key: CaseKey) =>
+      paths.has(key) ? paths.get(key) : unmatched;
+    const outcomes: Shape[] = [];
+    let certain = false;
+    for (const branch of node.branches) {
+      const labels = branch.values.map(caseKey);
+      const keys = labels.filter((key) => key !== undefined);
+      const dynamic = labels.includes(undefined);
+      const matches = target !== undefined && keys.includes(target);
+      certain ||= matches;
+      const possible =
+        target !== undefined && (matches || dynamic)
+          ? [state(target)]
+          : dynamic
+            ? [unmatched, ...paths.values()]
+            : keys.map(state);
+      const inputs = possible.filter((shape) => shape !== undefined);
+      const incoming = {
+        ...scope,
+        bottom: inputs.length ? inputs.reduce(sharedShape) : scope.bottom,
+      };
+      if (!inputs.length || (target !== undefined && !matches && !dynamic))
+        delete incoming.loopExits;
+      for (const token of branch.values) inspect(token, incoming);
+      const end = visit(branch.templates, incoming);
+      const result = inputs.length ? end : undefined;
+      if (dynamic && !matches && result) {
+        if (target !== undefined) {
+          paths.set(target, sharedShape(incoming.bottom, result));
+        } else {
+          // A data-dependent match can affect every existing path.
+          for (const path of paths.values()) if (path) outcomes.push(path);
+          outcomes.push(result);
+          unmatched = sharedShape(incoming.bottom, result);
+          paths.clear();
+        }
+      }
+      for (const key of keys) paths.set(key, result);
+    }
+    const fallback = { ...scope };
+    if (certain) delete fallback.loopExits;
+    const otherwise = visit(node.elseTemplates, fallback);
+    if (otherwise && !certain) outcomes.push(otherwise);
+    const ends = target === undefined ? paths.values() : [paths.get(target)];
+    for (const end of ends) if (end) outcomes.push(end);
+    return outcomes;
+  }
+
+  // Revisit the whole tree only when an iteration changes a binding seen
+  // on entry. A shared work budget bounds deeply nested loops and chains
+  // of aliases, without recursively expanding nested iterations.
+  const loopHeads = new Map<ForTag, Shape>();
+  const analysis = { changed: true, firstPass: true, remaining: PARSE_LIMIT };
+  const exhausted = new Error('Template analysis limit exceeded');
+
   function visit(nodes: Template[], incoming: Scope): Shape | undefined {
     // Assignments replace top-level bindings, so sibling branches can
     // share nested catalog shapes but must have separate binding maps.
@@ -325,8 +406,10 @@ export function parsePart(
     };
     let fallsThrough = true;
     for (const node of nodes) {
+      if (--analysis.remaining < 0) throw exhausted;
       let value: Shape | undefined;
-      for (const arg of node.arguments?.() ?? []) {
+      const args = node instanceof CaseTag ? [] : (node.arguments?.() ?? []);
+      for (const arg of args) {
         const type =
           arg instanceof Value
             ? expression(arg, scope, node)
@@ -334,11 +417,9 @@ export function parsePart(
         value ??= type;
       }
       let outcomes: Shape[] | undefined;
-      if (
-        node instanceof IfTag ||
-        node instanceof UnlessTag ||
-        node instanceof CaseTag
-      ) {
+      if (node instanceof CaseTag) {
+        outcomes = visitCase(node, scope);
+      } else if (node instanceof IfTag || node instanceof UnlessTag) {
         outcomes = [];
         for (const branch of node.branches) {
           const end = visit(branch.templates, scope);
@@ -369,13 +450,31 @@ export function parsePart(
             ].map((name) => [name, {}]),
           ),
         });
-        outcomes = [];
+        const previous = loopHeads.get(node);
+        const entry = previous
+          ? sharedShape(scope.bottom, previous)
+          : scope.bottom;
+        const exits: NonNullable<Scope['loopExits']> = {
+          breaks: [],
+          continues: [],
+        };
         const body = visit(node.templates, {
-          bottom: scope.bottom,
+          bottom: entry,
           locals: { properties: locals },
-          loopExits: outcomes,
+          loopExits: exits,
         });
-        if (body) outcomes.push(body);
+        if (body) exits.continues.push(body);
+        const limit = node.hash.hash.limit;
+        const once =
+          limit && TypeGuards.isNumberToken(limit) && limit.content <= 1;
+        if (!once && exits.continues.length) {
+          const next = exits.continues.reduce(sharedShape, entry);
+          if (!isDeepStrictEqual(next, entry)) {
+            loopHeads.set(node, next);
+            analysis.changed = true;
+          }
+        }
+        outcomes = [...exits.breaks, ...exits.continues];
         // Without an explicit else the renderer checks any skipped writes
         // when the collection is empty, as for post-loop aliases.
         if (node.elseTemplates.length) {
@@ -388,7 +487,11 @@ export function parsePart(
       ) {
         // An early exit can determine the final iteration's bindings but
         // cannot reach later reads within this iteration.
-        scope.loopExits.push({ properties: new Map(scope.bottom.properties) });
+        const exits =
+          node instanceof BreakTag
+            ? scope.loopExits.breaks
+            : scope.loopExits.continues;
+        exits.push({ properties: new Map(scope.bottom.properties) });
         outcomes = [];
       } else if (node.children) {
         const end = visit(
@@ -416,7 +519,7 @@ export function parsePart(
       }
       // Liquid charges filters and ranges, but its default emitter does not
       // charge static text inside loops and captures against memoryLimit.
-      if (TypeGuards.isHTMLToken(node.token)) {
+      if (analysis.firstPass && TypeGuards.isHTMLToken(node.token)) {
         const size = node.token.size();
         const render = node.render.bind(node);
         node.render = (ctx, emitter): unknown => {
@@ -434,10 +537,17 @@ export function parsePart(
   }
   try {
     const templates = liquid.parse(source);
-    visit(templates, { bottom: shape(catalog.fields), locals: {} });
+    const initial = { bottom: shape(catalog.fields), locals: {} };
+    const before = issues.length;
+    while (analysis.changed && issues.length === before) {
+      analysis.changed = false;
+      visit(templates, initial);
+      analysis.firstPass = false;
+    }
     return templates;
   } catch (error) {
-    if (error instanceof LiquidError) {
+    if (error === exhausted) issue('too_large');
+    else if (error instanceof LiquidError) {
       const cause = error.originalError?.message ?? '';
       if (cause.startsWith('undefined filter: '))
         issue(
