@@ -62,33 +62,60 @@ function mapError(error: unknown): unknown {
   return error;
 }
 
-/**
- * A writer can be suspended outside Postgres when its job expires. Disconnect
- * the transaction on abort and revoke every query path (including prepared
- * Drizzle queries, emit and enqueue) before releasing the pool client.
- */
-async function transactionWork<T>(
-  client: PoolClient,
+/** The deadline covers every statement from BEGIN through COMMIT or ROLLBACK. */
+async function inTransaction<T>(
+  pool: { connect(): Promise<PoolClient> },
+  begin: string,
   signal: AbortSignal | undefined,
   work: (connection: PoolClient) => Promise<T>,
+  classify: (error: unknown) => unknown = (error) => error,
 ): Promise<T> {
-  if (!signal) return work(client);
-  signal.throwIfAborted();
-  const query = Proxy.revocable(client.query.bind(client), {});
-  const connection = Object.create(client, {
-    query: { value: query.proxy },
-  }) as PoolClient;
-  const stopped = Promise.withResolvers<never>();
+  signal?.throwIfAborted();
+  const client = await pool.connect();
+  let destroy = false;
+  // A handler can be suspended outside Postgres. Revoke its query paths
+  // (including prepared Drizzle queries, emit and enqueue) before release.
+  const query = signal && Proxy.revocable(client.query.bind(client), {});
+  const stopped = signal && Promise.withResolvers<never>();
   const abort = () => {
-    query.revoke();
-    stopped.reject(signal.reason);
+    query?.revoke();
+    stopped?.reject(signal?.reason);
   };
-  signal.addEventListener('abort', abort, { once: true });
+  const wait = <R>(pending: Promise<R>) =>
+    stopped ? Promise.race([pending, stopped.promise]) : pending;
+  signal?.addEventListener('abort', abort, { once: true });
   try {
-    return await Promise.race([work(connection), stopped.promise]);
+    signal?.throwIfAborted();
+    await wait(client.query(begin));
+    try {
+      signal?.throwIfAborted();
+      const connection = query
+        ? (Object.create(client, {
+            query: { value: query.proxy },
+          }) as PoolClient)
+        : client;
+      const result = await wait(work(connection));
+      query?.revoke();
+      signal?.throwIfAborted();
+      await wait(client.query('commit'));
+      return result;
+    } catch (error) {
+      query?.revoke();
+      // Never queue a rollback behind an interrupted statement. If COMMIT was
+      // already sent, losing its reply leaves the outcome unknown to the caller.
+      if (!signal?.aborted) {
+        try {
+          await wait(client.query('rollback'));
+        } catch {
+          destroy = true;
+        }
+      }
+      throw classify(error);
+    }
   } finally {
-    signal.removeEventListener('abort', abort);
-    query.revoke();
+    signal?.removeEventListener('abort', abort);
+    if (signal?.aborted) destroy = true;
+    client.release(destroy);
   }
 }
 
@@ -158,65 +185,39 @@ export async function runCommand<I, O, E extends { type: string }>(
   const eventSchema = (options.events ?? domainEventSchema) as z.ZodType<E>;
 
   // 5.
-  options.signal?.throwIfAborted();
-  const client = await pool.connect();
-  let destroy = false;
-  try {
-    options.signal?.throwIfAborted();
+  return inTransaction(
+    pool,
     // The state and history deletes in a wipe must see the same committed rows.
-    await client.query(
-      command.scope === 'org' && command.wipeIsolation
-        ? 'begin isolation level repeatable read'
-        : 'begin',
-    );
-    try {
-      const result = await transactionWork(
-        client,
-        options.signal,
-        async (connection) => {
-          await setSessionContext(connection, sessionContext(ctx, now));
-          const tx = commandTx(connection, command, handlerCtx, eventSchema);
+    command.scope === 'org' && command.wipeIsolation
+      ? 'begin isolation level repeatable read'
+      : 'begin',
+    options.signal,
+    async (connection) => {
+      await setSessionContext(connection, sessionContext(ctx, now));
+      const tx = commandTx(connection, command, handlerCtx, eventSchema);
 
-          // 6.
-          if (extensions.authorizeOverride?.(registered, ctx) !== true) {
-            await command.authorize(tx, handlerCtx, parsed.data);
-          }
-          const result = await command.handler(tx, handlerCtx, parsed.data);
-          await runPostHandlerHooks(connection, command.scope, tx, handlerCtx);
+      // 6.
+      if (extensions.authorizeOverride?.(registered, ctx) !== true) {
+        await command.authorize(tx, handlerCtx, parsed.data);
+      }
+      const result = await command.handler(tx, handlerCtx, parsed.data);
+      await runPostHandlerHooks(connection, command.scope, tx, handlerCtx);
 
-          // 7. Invariant 41: an org command that wrote must have emitted.
-          if (
-            command.scope === 'org' &&
-            !command.allowNoEvent &&
-            tx.emitted() === 0
-          ) {
-            const { rows } = await connection.query<{ wrote: boolean }>(
-              'select pg_current_xact_id_if_assigned() is not null as wrote',
-            );
-            if (rows[0]?.wrote === true) throw new CommandWithoutEventError();
-          }
-          return result;
-        },
-      );
-
-      // 8.
-      options.signal?.throwIfAborted();
-      await client.query('commit');
+      // 7. Invariant 41: an org command that wrote must have emitted.
+      if (
+        command.scope === 'org' &&
+        !command.allowNoEvent &&
+        tx.emitted() === 0
+      ) {
+        const { rows } = await connection.query<{ wrote: boolean }>(
+          'select pg_current_xact_id_if_assigned() is not null as wrote',
+        );
+        if (rows[0]?.wrote === true) throw new CommandWithoutEventError();
+      }
       return result;
-    } catch (error) {
-      // 9.
-      // A cancelled query might still be in flight. Discarding this connection
-      // rolls back the transaction without waiting behind that query.
-      if (options.signal?.aborted) destroy = true;
-      else
-        await client.query('rollback').catch(() => {
-          destroy = true;
-        });
-      throw mapError(error);
-    }
-  } finally {
-    client.release(destroy);
-  }
+    },
+    mapError,
+  );
 }
 
 type InternalTx<E extends { type: string }> = CommandTx<E> & {
@@ -339,42 +340,20 @@ export async function withReadTransaction<T>(
   fn: (db: NodePgDatabase<Schema>) => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
-  signal?.throwIfAborted();
-  const client = await pool.connect();
-  let destroy = false;
-  try {
-    signal?.throwIfAborted();
-    await client.query(
-      ctx.timeTravel === null
-        ? 'begin isolation level repeatable read'
-        : 'begin isolation level repeatable read, read only',
-    );
-    try {
-      const result = await transactionWork(
-        client,
-        signal,
-        async (connection) => {
-          await setSessionContext(
-            connection,
-            sessionContext(ctx, ctx.wallClock.now()),
-          );
-          return fn(drizzle({ client: connection, schema }));
-        },
+  return inTransaction(
+    pool,
+    ctx.timeTravel === null
+      ? 'begin isolation level repeatable read'
+      : 'begin isolation level repeatable read, read only',
+    signal,
+    async (connection) => {
+      await setSessionContext(
+        connection,
+        sessionContext(ctx, ctx.wallClock.now()),
       );
-      signal?.throwIfAborted();
-      await client.query('commit');
-      return result;
-    } catch (error) {
-      if (signal?.aborted) destroy = true;
-      else
-        await client.query('rollback').catch(() => {
-          destroy = true;
-        });
-      throw error;
-    }
-  } finally {
-    client.release(destroy);
-  }
+      return fn(drizzle({ client: connection, schema }));
+    },
+  );
 }
 
 export { CommandForbidden };
