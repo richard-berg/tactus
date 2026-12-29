@@ -71,6 +71,8 @@ export interface MappedSeason extends CreateSeasonInput {
 export interface SeasonCalendar {
   seasons: MappedSeason[];
   boardSeasons: Map<string, MappedSeason>;
+  /** Default season by Monday audition group title, including reviewed renames. */
+  auditionSeasons: Map<string, MappedSeason>;
 }
 
 /** A new board or event year can collide with an earlier saved edit.
@@ -101,6 +103,7 @@ export async function mapSeasons(
   input: StageInput,
   boards: RosterBoard[],
   sourceId: string,
+  auditionGroups: Iterable<string>,
 ): Promise<SeasonCalendar> {
   const calendar = { monthDay: '09-01' };
   const { monthDay } = input.decide(seasonStart, {
@@ -114,6 +117,15 @@ export async function mapSeasons(
   const labels = new Map(
     boards.map((board) => [board.year, board.seasonLabel]),
   );
+  const groupYears = new Map<string, number>();
+  for (const title of auditionGroups) {
+    const label = /(?:^|\D)(\d{4}-\d{2})(?!\d)/u.exec(title)?.[1];
+    if (!label) continue;
+    const year = Number(label.slice(0, 4));
+    if (year === 0 || year === 9999) continue;
+    groupYears.set(title, year);
+    if (!labels.has(year)) labels.set(year, label);
+  }
   const cg = input.sources.find((s) => s.connector === 'choirgenius');
   if (cg) {
     for await (const event of input.snapshot.read(
@@ -178,5 +190,10 @@ export async function mapSeasons(
     const season = seasons.get(board.year);
     if (season) boardSeasons.set(board.boardId, season);
   }
-  return { seasons: [...seasons.values()], boardSeasons };
+  const auditionSeasons = new Map<string, MappedSeason>();
+  for (const [title, year] of groupYears) {
+    const season = seasons.get(year);
+    if (season) auditionSeasons.set(title, season);
+  }
+  return { seasons: [...seasons.values()], boardSeasons, auditionSeasons };
 }

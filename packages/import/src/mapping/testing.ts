@@ -7,6 +7,8 @@ import {
   runCommand,
   setImportRunStatusCommand,
   updateOrgCommand,
+  updateOrgPersonCommand,
+  type UpdateOrgPersonInput,
   wipeOrgData,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
@@ -42,6 +44,7 @@ export async function peopleFixture(
   freshDb: FreshDb,
   workspaceId?: string,
   firstStartedAt = SYNTHETIC_NOW,
+  { stages = peopleStages, writers = peopleWriters } = {},
 ) {
   const clock = new FixedClock(SYNTHETIC_NOW);
   const id = () => uuidv7(clock);
@@ -107,7 +110,7 @@ export async function peopleFixture(
     store: createMemoryObjectStore(),
     ...timeContext(clock, null),
   };
-  const args = () => ({ orgId, runId, requestId, stages: peopleStages });
+  const args = () => ({ orgId, runId, requestId, stages });
   async function mappingPass() {
     const [run] = await asTenant(app, orgId, () =>
       db
@@ -120,7 +123,7 @@ export async function peopleFixture(
     return mappingId ? { mappingId } : {};
   }
   const imports = createImportRegistry({
-    stages: peopleStages,
+    stages,
     flags: importFlagsFromEnv({ TACTUS_MONDAY_IMPORT_ORGS: orgId }),
   });
   const ctx = {
@@ -144,6 +147,8 @@ export async function peopleFixture(
     ) => runMapping(deps, { ...args(), purpose, ...(await mappingPass()) }),
     updateOrg: (name: string, timeZone: string) =>
       runCommand(pool, ctx, updateOrgCommand, { name, timeZone }),
+    updatePerson: (input: UpdateOrgPersonInput) =>
+      runCommand(pool, ctx, updateOrgPersonCommand, input),
     beginCommit: () => runCommand(pool, ctx, commitImportRunCommand, { runId }),
     async nextRun(counts: ImportRunCounts) {
       await runCommand(
@@ -158,7 +163,7 @@ export async function peopleFixture(
     commit: (plan: MappingResult) =>
       commitPlan(deps, {
         ...args(),
-        writers: peopleWriters,
+        writers,
         plan,
         batchSize: 50,
       }),
