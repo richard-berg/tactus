@@ -22,6 +22,14 @@ export interface Field {
 
 export const labels = new Map<string, MessageDescriptor>(Object.entries(r));
 
+// A JSON Schema pattern can match a substring. HTML requires a whole-value
+// match. Keep any anchors in the schema and allow text around the match.
+export function inputPattern(pattern: string | undefined) {
+  if (pattern === undefined) return undefined;
+  const source = pattern.replace(/\/u$/u, '');
+  return '[\\s\\S]*(?:' + source + ')[\\s\\S]*';
+}
+
 export function variants(field: Field) {
   return (
     field.oneOf ??

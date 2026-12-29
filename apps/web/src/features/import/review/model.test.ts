@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import config from '../../../../vite.config.ts';
 import type { ReviewCluster, ReviewItem } from '../queries.ts';
-import { supported, type Field } from './fields.ts';
+import { inputPattern, supported, type Field } from './fields.ts';
 import {
   countsMatch,
   matchingClusters,
@@ -240,10 +240,32 @@ test('special cases route to people and unknown kinds have a generic home', () =
   expect(screenOf('future.kind')).toBe('values');
 });
 
-test('every generic editor has supported Zod-derived fields without exposing read-only kinds', () => {
+function reviewFields() {
   const raw: unknown = config.define?.['__TACTUS_REVIEW_FIELDS__'];
   if (typeof raw !== 'string') throw new Error('Missing review definitions');
-  const definitions = JSON.parse(raw) as Record<string, Field>;
+  return JSON.parse(raw) as Record<string, Field>;
+}
+
+test('whole-input validation preserves substring and anchored patterns from the generated schemas', () => {
+  const definitions = reviewFields();
+  function patternFor(kind: string, key: string) {
+    const pattern = inputPattern(definitions[kind]?.properties?.[key]?.pattern);
+    if (!pattern) throw new Error('Missing review field pattern');
+    return new RegExp('^(?:' + pattern + ')$', 'v');
+  }
+  const label = patternFor('rosters.partial_override', 'label');
+  expect('Partial').toMatch(label);
+  expect(' Part time ').toMatch(label);
+  expect('   ').not.toMatch(label);
+  expect('').not.toMatch(label);
+  const start = patternFor('structure.season_start', 'monthDay');
+  expect('09-01').toMatch(start);
+  expect('2026-09-01').not.toMatch(start);
+  expect('09-01 ').not.toMatch(start);
+});
+
+test('every generic editor has supported Zod-derived fields without exposing read-only kinds', () => {
+  const definitions = reviewFields();
   for (const [kind, field] of Object.entries(definitions)) {
     if (screenOf(kind) !== 'people') expect(supported(field), kind).toBe(true);
   }

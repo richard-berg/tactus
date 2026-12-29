@@ -1,10 +1,7 @@
-import { Temporal } from '@tactus/clock';
 import { importParentColor } from '@tactus/domain/import-wizard';
-import { FormattedMessage, useIntl } from 'react-intl';
-import { schedule } from '../../../schedule/messages.ts';
-import { formatPlainDate } from '../../../format/index.ts';
+import { FormattedMessage } from 'react-intl';
 import type { Decision, ReviewItem } from '../queries.ts';
-import { AlsoApplied, Data, useEditor } from './ReviewCard.tsx';
+import { AlsoApplied, Data, Period, useEditor } from './ReviewCard.tsx';
 import { ReviewItemEditor } from './ReviewItemEditor.tsx';
 import { r } from './messages.ts';
 
@@ -72,30 +69,6 @@ function SectionTree({ items }: { items: ReviewItem[] }) {
         {groups.get(undefined)?.map(leaf)}
       </ol>
     </section>
-  );
-}
-
-export function Period({
-  startsOn,
-  endsOn,
-}: {
-  startsOn: string;
-  endsOn: string;
-}) {
-  const { locale } = useIntl();
-  const format = (value: string) =>
-    formatPlainDate(Temporal.PlainDate.from(value), { locale });
-  return (
-    <Data>
-      {startsOn === endsOn ? (
-        format(startsOn)
-      ) : (
-        <FormattedMessage
-          {...schedule.period}
-          values={{ from: format(startsOn), to: format(endsOn) }}
-        />
-      )}
-    </Data>
   );
 }
 

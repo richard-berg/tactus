@@ -4,6 +4,7 @@ import { Button } from '../../../components/ui/button.tsx';
 import { inputClass } from '../Frame.tsx';
 import { r } from './messages.ts';
 import {
+  inputPattern,
   labels,
   optionName,
   newRow,
@@ -199,7 +200,7 @@ function Input({
             aria-label={intl.formatMessage(r.hex)}
             value={text}
             required={required}
-            pattern={field.pattern}
+            pattern={inputPattern(field.pattern)}
             onChange={(event) => {
               change(event.target.value.toLowerCase());
             }}
@@ -248,7 +249,7 @@ function Input({
         required={
           required && !field.anyOf?.some((option) => option.type === 'null')
         }
-        pattern={decimal?.pattern ?? field.pattern?.replace(/\/u$/u, '')}
+        pattern={inputPattern(decimal?.pattern ?? field.pattern)}
         onChange={(event) => {
           change(
             event.target.value === '' && decimal

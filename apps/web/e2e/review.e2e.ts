@@ -22,6 +22,7 @@ import {
   key,
   many,
   reviews,
+  rosterOverride,
 } from './fixtures/review.ts';
 
 const review = runPath + '/review/';
@@ -603,6 +604,56 @@ test('structure previews edits, shows season rejection inline and records a flag
   await inspect(page, 'flag');
 });
 
+test('a replayed season conflict shows the prior name and dates above an editable replacement', async ({
+  page,
+}) => {
+  const seasons = reviews().filter((item) => item.kind === 'structure.season');
+  const item = seasons[0];
+  if (item?.defaultValue.kind !== 'structure.season')
+    throw new Error('Missing season fixture');
+  item.blocking = true;
+  item.status = 'pending';
+  item.proposal = {
+    kind: 'structure.season',
+    value: {
+      name: 'Extended winter',
+      startsOn: '2025-01-02',
+      endsOn: '2026-01-15',
+    },
+  };
+  const state = await open(page, 'structure', seasons);
+  const season = card(page, 'Seasons').first();
+  await expect(season).toContainText(
+    'Your previous season “Extended winter” (Jan 2, 2025 – Jan 15, 2026) conflicts with another season.',
+  );
+  await expect(season.getByLabel('Name')).toHaveValue('Winter 2025');
+  await expect(season.getByLabel('Starts on')).toHaveValue('2025-01-01');
+  await expect(season.getByLabel('Ends on')).toHaveValue('2025-12-31');
+  await inspect(page, 'season-conflict');
+  state.holdMapping = true;
+  await season.getByLabel('Name').fill('Extended winter');
+  await button(season, 'Save decision').click();
+  await expect.poll(() => state.batches.length).toBe(1);
+  expect(state.batches[0]).toEqual([
+    {
+      reviewItemId: item.id,
+      value: {
+        kind: 'structure.season',
+        value: { ...item.defaultValue.value, name: 'Extended winter' },
+      },
+    },
+  ]);
+  item.blocking = false;
+  item.proposal = item.defaultValue;
+  state.holdMapping = false;
+  state.runs = [preview(state.reviews)];
+  await page.clock.fastForward(2100);
+  await expect(season).toContainText('Decided');
+  await expect(season).not.toContainText('conflicts with another season');
+  await expect(season.getByLabel('Name')).toHaveValue('Extended winter');
+  await inspect(page, 'season-resolved');
+});
+
 test('schedule shows assigned events, their new production after remapping, standalone totals and event roles', async ({
   page,
 }) => {
@@ -804,13 +855,14 @@ test('generic editors use schema widgets and replay shows stored choices and res
   await expect(card(page, 'Skipped entries').getByRole('button')).toHaveCount(
     0,
   );
-  const replay = card(page, 'Partial attendance override');
-  await expect(replay.getByRole('switch')).toBeChecked();
+  const replay = card(page, 'Performance roster override');
+  await expect(replay.getByRole('switch')).not.toBeChecked();
   await expect(replay.getByLabel('Label')).toHaveValue('Part time');
   await inspect(page, 'values');
   await button(replay, 'Reset to suggestion').click();
   await expect(replay).toContainText('Suggested');
-  await expect(replay.getByRole('switch')).not.toBeChecked();
+  await expect(replay.getByRole('switch')).toBeChecked();
+  await expect(replay.getByLabel('Label')).toHaveValue('Partial');
   expect(state.resets).toEqual([
     [
       state.reviews.find((item) => item.kind === 'rosters.partial_override')
@@ -818,6 +870,53 @@ test('generic editors use schema widgets and replay shows stored choices and res
     ],
   ]);
   await inspect(page, 'reset');
+});
+
+test('a roster override can save the default label and preserves spaces in a custom nonblank label', async ({
+  page,
+}) => {
+  const item = rosterOverride();
+  const state = await open(page, 'values', [item]);
+  await expand(page);
+  const rule = card(page, 'Performance roster override');
+  const enabled = rule.getByRole('switch');
+  const label = rule.getByLabel('Label');
+  const save = button(rule, 'Save decision');
+  await expect(rule).toContainText('their ChoirGenius forecast is 0');
+  await expect(label).toHaveValue('Partial');
+  await enabled.uncheck();
+  await save.click();
+  await expect(rule).toContainText('Decided');
+  expect(state.batches[0]).toEqual([
+    {
+      reviewItemId: item.id,
+      value: {
+        kind: 'rosters.partial_override',
+        value: { enabled: false, label: 'Partial' },
+      },
+    },
+  ]);
+  await inspect(page, 'roster-override');
+  await enabled.check();
+  await label.fill('   ');
+  await save.click();
+  await expect(rule.locator('input:invalid')).toHaveCount(1);
+  expect(state.batches).toHaveLength(1);
+  await label.fill(' Part time ');
+  await save.click();
+  await expect.poll(() => state.batches.length).toBe(2);
+  await expect(label).toBeEnabled();
+  await expect(label).toHaveValue(' Part time ');
+  expect(state.batches[1]).toEqual([
+    {
+      reviewItemId: item.id,
+      value: {
+        kind: 'rosters.partial_override',
+        value: { enabled: true, label: ' Part time ' },
+      },
+    },
+  ]);
+  await inspect(page, 'roster-custom');
 });
 
 test('a leave conflict explains how to keep the local setting and save a renamed attendance option and grid entry', async ({
@@ -875,14 +974,25 @@ test('a leave conflict explains how to keep the local setting and save a renamed
 test('unfamiliar kinds are read-only except for accepting the supplied default', async ({
   page,
 }) => {
-  const state = await open(page, 'values', [future()]);
+  const item = future();
+  const state = await open(page, 'values', [item]);
   const unknown = card(page, 'Other mapping');
   await expect(unknown).toContainText('New source');
+  await expect(unknown).toContainText('Saved mapping');
+  await expect(unknown.getByRole('textbox')).toHaveCount(0);
+  await expect(button(unknown, 'Accept suggestion')).toHaveCount(0);
+  await inspect(page, 'unknown-replay');
+  await button(unknown, 'Reset to suggestion').click();
   await expect(unknown).toContainText('New mapping');
   await expect(unknown.getByRole('textbox')).toHaveCount(0);
+  expect(state.resets).toEqual([[item.id]]);
+  expect(state.batches).toEqual([]);
   await inspect(page, 'unknown');
   await button(unknown, 'Accept suggestion').click();
   await expect(unknown).toContainText('Decided');
+  await expect(unknown).toBeFocused();
+  await expect(button(unknown, 'Accept suggestion')).toHaveCount(0);
+  await expect(button(unknown, 'Reset to suggestion')).toBeVisible();
   expect(state.batches[0]?.[0]?.value).toEqual({
     kind: 'future.import',
     value: 'New mapping',

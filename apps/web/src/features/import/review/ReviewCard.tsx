@@ -1,3 +1,4 @@
+import { Temporal } from '@tactus/clock';
 import {
   createContext,
   useContext,
@@ -5,7 +6,9 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { FormattedMessage } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
+import { formatPlainDate } from '../../../format/index.ts';
+import { schedule } from '../../../schedule/messages.ts';
 import { CommandButton } from '../../../time-travel/index.ts';
 import { CommandError } from '../Frame.tsx';
 import { m } from '../messages.ts';
@@ -31,6 +34,30 @@ export function useEditor() {
 
 export function Data({ children }: { children: ReactNode }) {
   return <bdi data-i18n-exempt>{children}</bdi>;
+}
+
+export function Period({
+  startsOn,
+  endsOn,
+}: {
+  startsOn: string;
+  endsOn: string;
+}) {
+  const { locale } = useIntl();
+  const format = (value: string) =>
+    formatPlainDate(Temporal.PlainDate.from(value), { locale });
+  return (
+    <Data>
+      {startsOn === endsOn ? (
+        format(startsOn)
+      ) : (
+        <FormattedMessage
+          {...schedule.period}
+          values={{ from: format(startsOn), to: format(endsOn) }}
+        />
+      )}
+    </Data>
+  );
 }
 
 export function Status({ item }: { item: ReviewItem }) {

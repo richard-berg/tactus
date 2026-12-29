@@ -146,6 +146,13 @@ const messages = defineMessages({
       'Check the season name and dates. Seasons must have unique names and cannot overlap.',
     description: 'Invalid season.',
   },
+  seasonConflict: {
+    id: 'import.review.season-conflict',
+    defaultMessage:
+      'Your previous season “{name}” ({dates}) conflicts with another season. Review the suggestion below and save a unique name and dates that don’t overlap.',
+    description:
+      'The saved season conflicts with the current calendar. The fields show the proposed replacement.',
+  },
   readonly: {
     id: 'import.review.readonly',
     defaultMessage: 'For information only',
@@ -501,8 +508,15 @@ const messages = defineMessages({
   },
   partialOverride: {
     id: 'import.review.partial-override',
-    defaultMessage: 'Partial attendance override',
-    description: 'Roster override option.',
+    defaultMessage: 'Performance roster override',
+    description: 'Override the production roster for individual performances.',
+  },
+  partialOverrideHelp: {
+    id: 'import.review.partial-override-help',
+    defaultMessage:
+      'Enter the exact Monday label for an on-roster status, including spaces. When this rule is enabled, singers with that label are off the roster only for performances in that production where their ChoirGenius forecast is 0.',
+    description:
+      'A forecast of zero overrides the matching roster status for one performance.',
   },
   rsvp: {
     id: 'import.review.rsvp',

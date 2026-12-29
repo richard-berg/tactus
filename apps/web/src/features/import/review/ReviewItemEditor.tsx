@@ -5,7 +5,7 @@ import type { Decision, ReviewItem } from '../queries.ts';
 import { supported, type Field } from './fields.ts';
 import { r } from './messages.ts';
 import { separator, writable } from './model.ts';
-import { Data, ReviewCard, useEditor } from './ReviewCard.tsx';
+import { Data, Period, ReviewCard, useEditor } from './ReviewCard.tsx';
 import { Widgets } from './Widgets.tsx';
 
 // Vite includes only the decision schemas generated from the API's Zod types.
@@ -16,8 +16,31 @@ const fields = new Map(
   ),
 );
 
-function Proposal({ proposal }: { proposal: ReviewItem['proposal'] }) {
+function Proposal({ item }: { item: ReviewItem }) {
+  const { proposal, defaultValue } = item;
   switch (proposal.kind) {
+    case 'structure.season': {
+      if (defaultValue.kind !== 'structure.season') return null;
+      const previous = proposal.value;
+      const suggestion = defaultValue.value;
+      if (
+        previous.name === suggestion.name &&
+        previous.startsOn === suggestion.startsOn &&
+        previous.endsOn === suggestion.endsOn
+      )
+        return null;
+      return (
+        <p className="text-warning">
+          <FormattedMessage
+            {...r.seasonConflict}
+            values={{
+              name: <Data>{previous.name}</Data>,
+              dates: <Period {...previous} />,
+            }}
+          />
+        </p>
+      );
+    }
     case 'structure.voice_part': {
       const { label, conflictingEdit, conflictingParts, conflictingParent } =
         proposal.value;
@@ -179,11 +202,15 @@ function Proposal({ proposal }: { proposal: ReviewItem['proposal'] }) {
           <Data>{proposal.value.title}</Data>
         </p>
       );
+    case 'rosters.partial_override':
+      return (
+        <p className="text-muted">
+          <FormattedMessage {...r.partialOverrideHelp} />
+        </p>
+      );
     case 'structure.ensemble':
-    case 'structure.season':
     case 'structure.season_start':
     case 'auditions.custom_fields':
-    case 'rosters.partial_override':
       return null;
     default:
       return (
@@ -196,17 +223,19 @@ function Proposal({ proposal }: { proposal: ReviewItem['proposal'] }) {
 
 export function ReviewItemEditor({ item }: { item: ReviewItem }) {
   const { locked, change, submit, drafts } = useEditor();
-  const selected = drafts.get(item) ?? item.decidedValue ?? item.defaultValue;
+  const { defaultValue } = item;
+  const selected = drafts.get(item) ?? item.decidedValue ?? defaultValue;
   const schema = fields.get(item.kind);
   const editable =
-    writable(selected) &&
+    writable(defaultValue) &&
+    defaultValue.kind === item.kind &&
     selected.kind === item.kind &&
     item.proposal.kind === item.kind;
   return (
     <ReviewCard item={item}>
-      <Proposal proposal={item.proposal} />
-      {item.defaultValue.kind === 'structure.voice_part' &&
-        item.defaultValue.value.action === 'none' &&
+      <Proposal item={item} />
+      {defaultValue.kind === 'structure.voice_part' &&
+        defaultValue.value.action === 'none' &&
         item.status === 'pending' && (
           <p className="text-warning">
             <FormattedMessage {...r.unparsed} />
@@ -221,15 +250,21 @@ export function ReviewItemEditor({ item }: { item: ReviewItem }) {
           <p>
             <Data>{JSON.stringify(selected.value)}</Data>
           </p>
-          <CommandButton
-            size="sm"
-            aria-disabled={locked}
-            onClick={() => {
-              submit([{ reviewItemId: item.id, value: selected }]);
-            }}
-          >
-            <FormattedMessage {...r.accept} />
-          </CommandButton>
+          {item.status !== 'decided' && (
+            <CommandButton
+              size="sm"
+              aria-disabled={locked}
+              onClick={(event) => {
+                if (locked) return;
+                event.currentTarget
+                  .closest('article')
+                  ?.focus({ preventScroll: true });
+                submit([{ reviewItemId: item.id, value: defaultValue }]);
+              }}
+            >
+              <FormattedMessage {...r.accept} />
+            </CommandButton>
+          )}
         </div>
       ) : (
         <form

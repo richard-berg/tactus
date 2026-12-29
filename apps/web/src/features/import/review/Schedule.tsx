@@ -3,9 +3,9 @@ import { FormattedMessage, type MessageDescriptor } from 'react-intl';
 import { Button } from '../../../components/ui/button.tsx';
 import { schedule } from '../../../schedule/messages.ts';
 import type { ReviewItem } from '../queries.ts';
-import { AlsoApplied, Data, Status } from './ReviewCard.tsx';
+import { AlsoApplied, Data, Period, Status } from './ReviewCard.tsx';
 import { ReviewItemEditor } from './ReviewItemEditor.tsx';
-import { Period, Swatch } from './Structure.tsx';
+import { Swatch } from './Structure.tsx';
 import { separator } from './model.ts';
 import { r } from './messages.ts';
 

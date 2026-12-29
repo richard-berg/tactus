@@ -82,15 +82,19 @@ const fields = {
   website: { action: 'field', label: 'Site' },
   heard_about: { action: 'drop' },
 } as const;
-const override = { enabled: false, label: 'Partial' };
 const skipped = { untracked: 2, cancelled: 1 };
 
+export function rosterOverride() {
+  const rule = { enabled: true, label: 'Partial' };
+  return item(25, 'rosters.partial_override', rule, rule);
+}
+
 export function reviews(): Item[] {
-  const edited = item(25, 'rosters.partial_override', override, override);
+  const edited = rosterOverride();
   edited.status = 'decided';
   edited.decidedValue = {
     kind: 'rosters.partial_override',
-    value: { enabled: true, label: 'Part time' },
+    value: { enabled: false, label: 'Part time' },
   };
   return [
     {
@@ -360,6 +364,9 @@ export function future(): Item {
     kind,
     proposal: { kind, value: 'New source' },
     defaultValue: { kind, value: 'New mapping' },
+    decidedValue: { kind, value: 'Saved mapping' },
+    status: 'decided',
+    changedSinceDecision: false,
   } as unknown as Item;
 }
 export function many(count: number): Item[] {
