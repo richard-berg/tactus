@@ -91,8 +91,17 @@ export function dashboardQuery(api: ApiClient, orgId: string, eventId: string) {
   });
 }
 
+// Match the editor mutations. An offline hint must not pause a refresh
+// after the API has accepted a change.
+const editorOptions = {
+  networkMode: 'always',
+  retry: false,
+  gcTime: 0,
+} as const;
+
 export function ensemblesQuery(api: ApiClient, orgId: string) {
   return queryOptions({
+    ...editorOptions,
     queryKey: orgQueryKey(orgId, 'ensembles'),
     queryFn: async ({ signal }) => {
       const { items } = await allPages<Schemas['AttendancePolicyEnsemble']>(
@@ -111,8 +120,6 @@ export function ensemblesQuery(api: ApiClient, orgId: string) {
           a.id.localeCompare(b.id),
       );
     },
-    gcTime: 0,
-    retry: false,
   });
 }
 
@@ -120,6 +127,7 @@ const policyPath =
   '/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy';
 export function policyQuery(api: ApiClient, orgId: string, ensembleId: string) {
   return queryOptions({
+    ...editorOptions,
     queryKey: orgQueryKey(orgId, 'attendance-policy', ensembleId),
     queryFn: async ({ signal }) =>
       result(
@@ -128,8 +136,6 @@ export function policyQuery(api: ApiClient, orgId: string, ensembleId: string) {
           signal,
         }),
       ).policy,
-    gcTime: 0,
-    retry: false,
   });
 }
 
@@ -149,6 +155,7 @@ export async function savePolicy(
 
 export function pipelineQuery(api: ApiClient, orgId: string) {
   return queryOptions({
+    ...editorOptions,
     queryKey: orgQueryKey(orgId, 'reports', 'pipeline'),
     queryFn: async ({ signal }) =>
       result(
@@ -157,8 +164,6 @@ export function pipelineQuery(api: ApiClient, orgId: string) {
           signal,
         }),
       ),
-    gcTime: 0,
-    retry: false,
   });
 }
 

@@ -32,8 +32,18 @@ import { Loading } from '../schedule/Events.tsx';
 function Step({ step }: { step: DebriefReport['absences'][number]['step'] }) {
   if (!step) return null;
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-2 rounded-md bg-accent/10 px-2 py-1 text-sm font-semibold text-accent">
-      <FormattedMessage {...m.step} values={{ position: step.position }} />
+    <span
+      className={
+        'inline-flex flex-wrap items-center gap-x-2 rounded-md px-2 py-1 text-sm font-semibold ' +
+        (step.isHighest
+          ? 'bg-warning/10 text-warning ring-1 ring-warning'
+          : 'bg-accent/10 text-accent')
+      }
+    >
+      <FormattedMessage
+        {...(step.isHighest ? m.highestStep : m.step)}
+        values={{ position: step.position }}
+      />
       <bdi data-i18n-exempt>{step.name}</bdi>
     </span>
   );

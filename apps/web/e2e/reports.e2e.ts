@@ -151,9 +151,14 @@ test('debrief follows event, section and policy data, renders guidance as text a
   const first = await before;
   expect(first.request().headers()['tactus-as-of']).toBe(snapshot);
   const initial = (await first.json()) as Debrief;
+  expect(initial.absences[0]?.step).toMatchObject({
+    position: 3,
+    isHighest: false,
+  });
   const list = main.locator('[aria-live=polite] li');
   await expect(list).toHaveCount(initial.production.atRisk.length);
   await expect(main).toContainText('Synthetic Tenor 4');
+  await expect(main).not.toContainText('Highest step');
   await page.getByLabel('At-risk threshold').fill('3.5');
   await page.getByLabel('Count projected absences').uncheck();
   const after = page.waitForResponse((response) => {
@@ -177,6 +182,37 @@ test('debrief follows event, section and policy data, renders guidance as text a
   await expect(main.locator('[aria-live=polite]')).not.toContainText(
     'Synthetic Tenor 4',
   );
+});
+
+test('the highest configured step has a visible label in absences, guidance and risk', async ({
+  page,
+}) => {
+  await signIn(page);
+  await asOf(page);
+  await page.route('**/reports/rehearsal-debrief?*', async (route) => {
+    const response = await route.fetch();
+    const report = (await response.json()) as Debrief;
+    // Model a three-step ladder without editing the shared policy.
+    for (const { step } of [...report.absences, ...report.production.atRisk]) {
+      if (step?.position === 3) step.isHighest = true;
+    }
+    for (const step of report.guidance) {
+      if (step.position === 3) step.isHighest = true;
+    }
+    await route.fulfill({ response, json: report });
+  });
+  await page.goto(appUrl(debrief + '?event=' + POLICY_EVENTS.atRisk.r4));
+  const highest = 'Highest step (3)';
+  await expect(section(page, 'Absences')).toContainText(highest);
+  await expect(section(page, 'Policy guidance')).toContainText(highest);
+  const risk = page.locator('main [aria-live=polite] li');
+  await expect(risk.filter({ hasText: 'Synthetic Tenor 1' })).toContainText(
+    highest,
+  );
+  await expect(risk.filter({ hasText: 'Synthetic Tenor 3' })).toContainText(
+    'Step 2',
+  );
+  await check(page, 'debrief-highest-step');
 });
 
 test('apply and reset discard risk drafts even when the report settings stay the same', async ({
@@ -321,6 +357,10 @@ test('pipeline installs and orders the live sections and becomes read-only in th
 }) => {
   await signIn(page);
   await page.goto(appUrl(pipeline));
+  await expect(button(page, 'Install presets')).toBeEnabled();
+  // Keep the API reachable while the OS reports offline, including during
+  // the reads that replace the initial list and confirm each reorder.
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
   const installed = page.waitForResponse('**/reports/pipeline/presets');
   await button(page, 'Install presets').click();
   const view = (await (await installed).json()) as Pipeline;
@@ -345,6 +385,7 @@ test('pipeline installs and orders the live sections and becomes read-only in th
   await expect(groups.nth(1).locator('h2 bdi')).toHaveText(first.name);
   await button(page, 'Move up · ' + first.name).click();
   await expect(groups.first().locator('h2 bdi')).toHaveText(first.name);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await asOf(page);
   const historical = page.waitForResponse('**/api/v1/orgs/*/reports/pipeline');
   await page.reload();
@@ -463,8 +504,14 @@ test('ensemble editor fills a local draft, marks the refused step and saves thro
   await button(page, 'Add step').click();
   await expect(steps).toHaveCount(5);
   await button(page, 'Remove step 5').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
   await save.click();
   await expect(page.locator('main')).toContainText('Attendance policy saved');
+  expect(requests.at(-1)).toBe('GET');
+  await expect(name).toHaveValue('Synthetic rolling policy');
+  await expect(steps.nth(1)).toHaveValue('3.25');
+  await expect(page.getByLabel('Window in days')).toHaveValue('90');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
   expect(requests.filter((method) => method === 'PUT')).toHaveLength(2);
   await page.reload();
   await expect(steps.nth(1)).toHaveValue('3.25');

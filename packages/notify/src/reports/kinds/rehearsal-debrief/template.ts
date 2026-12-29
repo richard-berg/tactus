@@ -184,11 +184,7 @@ export const catalog = defineCatalog('report:rehearsal_debrief', 1, [
   },
 ]);
 
-export function templateData(
-  report: RehearsalDebrief,
-  appUrl: string,
-  topStep: number,
-) {
+export function templateData(report: RehearsalDebrief, appUrl: string) {
   const { event, sections, production, tonight, scope } = report;
   const byId = new Map(sections.map((s) => [s.sectionId, s]));
   const ref = (p: PersonRef) => ({
@@ -203,7 +199,7 @@ export function templateData(
   ) => ({
     ...ref(p),
     step: p.step?.name ?? '',
-    top: p.step?.position === topStep,
+    top: p.step?.isHighest ?? false,
   });
   const cells = (counts: number[]) => counts.map((count) => ({ count }));
   const row = (sectionId: string | null, counts: number[]) => {

@@ -43,7 +43,7 @@ const registry = createReportKindRegistry([kind]);
 const eventId = events.marked.r2;
 const id = () => uuidv7(clock);
 
-async function seedWithLadder(freshDb: FreshDb) {
+async function seedWithLadder(freshDb: FreshDb, stepCount?: number) {
   const client = await freshDb.migrator();
   await seedPolicyScenarios(client);
   await asTenant(client, orgId, async () => {
@@ -54,7 +54,7 @@ async function seedWithLadder(freshDb: FreshDb) {
       .insert(schema.escalationLadder)
       .values({ ...ladder, id: ladderId, orgId, ensembleId: POLICY_ENSEMBLE });
     await db.insert(schema.escalationStep).values(
-      steps.map((s, i) => ({
+      steps.slice(0, stepCount).map((s, i) => ({
         ...s,
         id: id(),
         orgId,
@@ -215,7 +215,7 @@ dbTest(
         {
           orgPersonId: people.tenor1,
           pointsAfter: '4',
-          step: { position: 3, name: '4th absence' },
+          step: { position: 3, name: '4th absence', isHighest: false },
         },
       ]);
       expect(report?.hasUnmarked).toBe(false);
@@ -267,6 +267,40 @@ dbTest(
       ).toEqual(
         policy.people.filter((p) => p.atRisk).map((p) => p.orgPersonId),
       );
+    });
+  },
+);
+
+dbTest(
+  'only the configured highest step is highlighted in the debrief and email',
+  async ({ freshDb }) => {
+    await seedWithLadder(freshDb, 3);
+    const app = await freshDb.app();
+    await asTenant(app, orgId, async () => {
+      const tx = drizzle({ client: app });
+      const at = instant('2026-10-29T02:00Z');
+      const ctx = context(at);
+      const report = await buildRehearsalDebrief(tx, ctx, {
+        eventId: events.atRisk.r4,
+      });
+      const highest = { position: 3, isHighest: true };
+      expect(report).toMatchObject({
+        absences: [{ step: highest }],
+        guidance: [highest],
+        production: {
+          atRisk: [
+            { step: highest },
+            { step: { position: 2, isHighest: false } },
+            { step: null },
+          ],
+        },
+      });
+      const plan = await kind.plan(ctx, tx, kind.parameters.parse({}), at);
+      if (!plan.send) throw new Error('Expected plan');
+      expect(plan.data).toMatchObject({
+        absences: [{ top: true }],
+        atRisk: [{ top: true }, { top: false }, { top: false }],
+      });
     });
   },
 );

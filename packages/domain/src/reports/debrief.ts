@@ -6,7 +6,12 @@ const sectionId = PersonRef.shape.sectionId;
 const count = z.int().nonnegative();
 const counts = z.record(z.string(), count);
 const points = PolicyEvaluation.shape.people.element.shape.pointsTotal;
-const step = z.object({ position: z.int().positive(), name: z.string() });
+const step = z.object({
+  position: z.int().positive(),
+  name: z.string(),
+  /** The final step in the configured ladder, even when only some steps appear. */
+  isHighest: z.boolean().optional(),
+});
 
 export const RehearsalDebrief = z.object({
   asOf: z.iso.datetime(),

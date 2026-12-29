@@ -227,10 +227,12 @@ function summarize(
   const atRisk: RehearsalDebrief['production']['atRisk'] = [];
   const unexpectedMarks: RehearsalDebrief['unexpectedMarks'] = [];
   const absences: RehearsalDebrief['absences'] = [];
-  const steps = (policy.ladder?.steps ?? []).map(({ name, guidance }, i) => ({
+  const ladder = policy.ladder?.steps ?? [];
+  const steps = ladder.map(({ name, guidance }, i) => ({
     position: i + 1,
     name,
     guidance,
+    isHighest: i + 1 === ladder.length,
   }));
   const step = (position: number | null) =>
     position ? steps[position - 1] : null;
@@ -324,11 +326,11 @@ function summarize(
   };
 }
 
-export async function buildDebriefView(
+export async function buildRehearsalDebrief(
   tx: DbExecutor,
   ctx: Context,
   input: Input,
-) {
+): Promise<RehearsalDebrief | null> {
   const now = ctx.clock.now();
   const target = await resolveEvent(tx, ctx.orgId, now, input);
   if (!target) return null;
@@ -370,7 +372,7 @@ export async function buildDebriefView(
     target,
     ctx.locale ?? 'en',
   );
-  const report = RehearsalDebrief.parse({
+  return RehearsalDebrief.parse({
     asOf: now.toString(),
     event: {
       ...target,
@@ -386,13 +388,4 @@ export async function buildDebriefView(
       spanEnd: spanEnd.toString(),
     },
   });
-  return { report, topStep: policy.ladder?.steps.length ?? 0 };
-}
-
-export async function buildRehearsalDebrief(
-  tx: DbExecutor,
-  ctx: Context,
-  input: Input,
-): Promise<RehearsalDebrief | null> {
-  return (await buildDebriefView(tx, ctx, input))?.report ?? null;
 }

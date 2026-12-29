@@ -2661,6 +2661,9 @@
                     },
                     "name": {
                       "type": "string"
+                    },
+                    "isHighest": {
+                      "type": "boolean"
                     }
                   },
                   "required": ["position", "name"]
@@ -2689,6 +2692,9 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "isHighest": {
+                  "type": "boolean"
                 },
                 "guidance": {
                   "type": "string"
@@ -2857,6 +2863,9 @@
                         },
                         "name": {
                           "type": "string"
+                        },
+                        "isHighest": {
+                          "type": "boolean"
                         }
                       },
                       "required": ["position", "name"]

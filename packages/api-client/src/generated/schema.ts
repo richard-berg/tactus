@@ -1660,11 +1660,13 @@ export interface components {
         step: {
           position: number;
           name: string;
+          isHighest?: boolean;
         } | null;
       }[];
       guidance: {
         position: number;
         name: string;
+        isHighest?: boolean;
         guidance: string;
       }[];
       hasUnmarked: boolean;
@@ -1719,6 +1721,7 @@ export interface components {
           step: {
             position: number;
             name: string;
+            isHighest?: boolean;
           } | null;
         }[];
         atRiskThreshold: string | null;

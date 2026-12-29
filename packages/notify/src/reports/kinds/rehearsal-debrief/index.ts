@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { formatMessage } from '../../../templates/engine.ts';
 import type { ReportKind } from '../../registry.ts';
 import { canViewAttendanceReport } from '../attendance.ts';
-import { buildDebriefView } from './build.ts';
+import { buildRehearsalDebrief } from './build.ts';
 import { catalog, template, templateData } from './template.ts';
 export { buildRehearsalDebrief, InvalidDebriefEvent } from './build.ts';
 export { canViewAttendanceReport } from '../attendance.ts';
@@ -31,7 +31,7 @@ export const rehearsalDebriefReportKind: ReportKind<
     { eventTypeIds, lookbackHours, atRiskThreshold, countProjected },
     firesAt,
   ) {
-    const view = await buildDebriefView(tx, ctx, {
+    const report = await buildRehearsalDebrief(tx, ctx, {
       schedule: { eventTypeIds, lookbackHours, firesAt },
       override: {
         ...(atRiskThreshold !== undefined && { atRiskThreshold }),
@@ -40,8 +40,7 @@ export const rehearsalDebriefReportKind: ReportKind<
         }),
       },
     });
-    if (!view) return { send: false };
-    const { report, topStep } = view;
+    if (!report) return { send: false };
     return {
       send: true,
       subjectRef: { type: 'event', id: report.event.id },
@@ -52,7 +51,7 @@ export const rehearsalDebriefReportKind: ReportKind<
           absent: report.tonight.totals.absent ?? 0,
         }),
       },
-      data: templateData(report, ctx.appUrl, topStep),
+      data: templateData(report, ctx.appUrl),
     };
   },
 };

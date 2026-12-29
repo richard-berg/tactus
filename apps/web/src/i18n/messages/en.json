@@ -455,6 +455,10 @@
     "defaultMessage": "Policy guidance",
     "description": "Plain-text instructions for reached steps."
   },
+  "reports.highest-step": {
+    "defaultMessage": "Highest step ({position, number})",
+    "description": "Final step in the configured attendance policy ladder."
+  },
   "reports.info": {
     "defaultMessage": "For information",
     "description": "Group requiring no action."

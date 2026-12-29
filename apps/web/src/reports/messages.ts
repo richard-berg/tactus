@@ -189,6 +189,11 @@ const reportsMessages = defineMessages({
     defaultMessage: 'Step {position, number}',
     description: 'Position in the escalation ladder.',
   },
+  highestStep: {
+    id: 'reports.highest-step',
+    defaultMessage: 'Highest step ({position, number})',
+    description: 'Final step in the configured attendance policy ladder.',
+  },
   guidance: {
     id: 'reports.guidance',
     defaultMessage: 'Policy guidance',
