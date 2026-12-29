@@ -371,6 +371,114 @@
     "defaultMessage": "Some of what you entered isn’t valid.",
     "description": "API problem: input failed validation."
   },
+  "schedule.all-day": {
+    "defaultMessage": "All day",
+    "description": "Event without an hourly schedule."
+  },
+  "schedule.call": {
+    "defaultMessage": "Call {time}",
+    "description": "Time performers must arrive."
+  },
+  "schedule.changed": {
+    "defaultMessage": "Schedule changed {date}",
+    "description": "Last change to event timing."
+  },
+  "schedule.count": {
+    "defaultMessage": "{count, plural, one {# event} other {# events}}",
+    "description": "Events in this production, including cancellations."
+  },
+  "schedule.empty": {
+    "defaultMessage": "No seasons yet.",
+    "description": "Organization has no seasons."
+  },
+  "schedule.empty-events": {
+    "defaultMessage": "No events.",
+    "description": "Empty event list."
+  },
+  "schedule.empty-productions": {
+    "defaultMessage": "No productions this season.",
+    "description": "Season without productions."
+  },
+  "schedule.event": {
+    "defaultMessage": "Event",
+    "description": "Event page title."
+  },
+  "schedule.loading": {
+    "defaultMessage": "Loading schedule…",
+    "description": "Waiting for the schedule."
+  },
+  "schedule.other": {
+    "defaultMessage": "Other events",
+    "description": "Events without a production."
+  },
+  "schedule.past": {
+    "defaultMessage": "Past",
+    "description": "Events that have already started."
+  },
+  "schedule.performance": {
+    "defaultMessage": "Performance",
+    "description": "The production anchor."
+  },
+  "schedule.period": {
+    "defaultMessage": "{from} – {to}",
+    "description": "Range of dates or times."
+  },
+  "schedule.production": {
+    "defaultMessage": "Production",
+    "description": "Production link or page title."
+  },
+  "schedule.productions": {
+    "defaultMessage": "Productions",
+    "description": "Productions for this season."
+  },
+  "schedule.public": {
+    "defaultMessage": "{visible, select, true {Public} other {Organization only}}",
+    "description": "Event listing audience."
+  },
+  "schedule.season": {
+    "defaultMessage": "Season",
+    "description": "Season chooser."
+  },
+  "schedule.state": {
+    "defaultMessage": "{state, select, proposed {Proposed} polling {Polling} confirmed {Confirmed} completed {Completed} cancelled {Cancelled} other {Unknown}}",
+    "description": "Production state badge."
+  },
+  "schedule.status": {
+    "defaultMessage": "{status, select, tentative {Tentative} cancelled {Cancelled} other {Scheduled}}",
+    "description": "Event status."
+  },
+  "schedule.title": {
+    "defaultMessage": "Schedule",
+    "description": "Navigation and schedule heading."
+  },
+  "schedule.type": {
+    "defaultMessage": "Event type",
+    "description": "Event type and attendance weight."
+  },
+  "schedule.upcoming": {
+    "defaultMessage": "Upcoming",
+    "description": "Events that start after the displayed instant."
+  },
+  "schedule.viewer": {
+    "defaultMessage": "({time} your time)",
+    "description": "Additional time in the viewer’s zone."
+  },
+  "schedule.visibility": {
+    "defaultMessage": "Visibility",
+    "description": "Public listing status."
+  },
+  "schedule.weight": {
+    "defaultMessage": "Counts {weight}×",
+    "description": "Event attendance weight."
+  },
+  "schedule.when": {
+    "defaultMessage": "When",
+    "description": "Event date and time."
+  },
+  "schedule.where": {
+    "defaultMessage": "Location",
+    "description": "Event venue."
+  },
   "shell.admin": {
     "defaultMessage": "Administration",
     "description": "Group heading for administrative links."

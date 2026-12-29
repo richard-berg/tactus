@@ -1,5 +1,5 @@
 // Structure (domain model §2, #31): ensembles, sections, section assignments, and seasons. Input
-// contracts for the structure commands, and the one definition of "these local dates, as instants".
+// contracts for the structure commands, and season helpers from ./seasons.ts.
 // Every error message here is fixed text that never quotes the input.
 import { Temporal } from '@tactus/clock';
 import { z } from 'zod';
@@ -162,32 +162,4 @@ export const UpdateSeasonInput = patchOf('seasonId', {
 });
 export type UpdateSeasonInput = z.infer<typeof UpdateSeasonInput>;
 
-/**
- * A closed `[from, to)` range of instants. It's assignable to `InstantRange` from `@tactus/db`, which
- * this package can't import.
- */
-export interface ClosedInstantRange {
-  from: Temporal.Instant;
-  to: Temporal.Instant;
-}
-
-/**
- * An inclusive range of local dates, as instants in `timeZone`: from the start of `startsOn` to the
- * start of the day after `endsOn`, so `[from, to)`. A day that begins with a DST gap starts at its
- * first valid instant. The leave task and #35 reuse it for their own date ranges.
- */
-export function dateRangeToInstants(
-  range: { startsOn: Temporal.PlainDate; endsOn: Temporal.PlainDate },
-  timeZone: string,
-): ClosedInstantRange {
-  return {
-    from: range.startsOn.toZonedDateTime({ timeZone }).toInstant(),
-    to: range.endsOn.add({ days: 1 }).toZonedDateTime({ timeZone }).toInstant(),
-  };
-}
-
-/** A season's inclusive dates as instants in the org's time zone (X3). See `dateRangeToInstants()`. */
-export const seasonRange: (
-  season: { startsOn: Temporal.PlainDate; endsOn: Temporal.PlainDate },
-  timeZone: string,
-) => ClosedInstantRange = dateRangeToInstants;
+export * from './seasons.ts';
