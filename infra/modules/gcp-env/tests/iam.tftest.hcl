@@ -109,6 +109,57 @@ run "production_has_only_the_reviewed_grants" {
   }
 }
 
+run "staging_empty_r2_containers_leave_the_reviewed_grants_unchanged" {
+  command = plan
+
+  variables {
+    r2_secret_containers = true
+  }
+
+  assert {
+    condition = (
+      length(output.iam) == 21 && length(google_secret_manager_secret.app) == 12 &&
+      alltrue([for id in ["r2-api-access-key-id", "r2-api-secret-access-key", "r2-worker-access-key-id", "r2-worker-secret-access-key"] : (
+        google_secret_manager_secret.app[id].project == "tactus-staging-518404" &&
+        google_secret_manager_secret.app[id].secret_id == id &&
+        google_secret_manager_secret.app[id].labels == tomap({ tactus-env = "staging", tactus-purpose = "r2" }) &&
+        one(one(one(google_secret_manager_secret.app[id].replication).user_managed).replicas).location == "us-east1" &&
+        length(one(google_secret_manager_secret.app[id].replication).auto) == 0
+      )])
+    )
+    error_message = "Only the four labeled regional containers may be added, without granting access."
+  }
+}
+
+run "production_empty_r2_containers_leave_the_reviewed_grants_unchanged" {
+  command = plan
+
+  override_data {
+    target = data.google_project.env
+    values = { number = "222222222222" }
+  }
+
+  variables {
+    env                  = "production"
+    project_id           = "tactus-518404"
+    r2_secret_containers = true
+  }
+
+  assert {
+    condition = (
+      length(output.iam) == 21 && length(google_secret_manager_secret.app) == 12 &&
+      alltrue([for id in ["r2-api-access-key-id", "r2-api-secret-access-key", "r2-worker-access-key-id", "r2-worker-secret-access-key"] : (
+        google_secret_manager_secret.app[id].project == "tactus-518404" &&
+        google_secret_manager_secret.app[id].secret_id == id &&
+        google_secret_manager_secret.app[id].labels == tomap({ tactus-env = "production", tactus-purpose = "r2" }) &&
+        one(one(one(google_secret_manager_secret.app[id].replication).user_managed).replicas).location == "us-east1" &&
+        length(one(google_secret_manager_secret.app[id].replication).auto) == 0
+      )])
+    )
+    error_message = "Only the four labeled regional containers may be added, without granting access."
+  }
+}
+
 run "adding_project_wide_secret_access_for_the_api_fails_the_same_comparison" {
   command = plan
 
