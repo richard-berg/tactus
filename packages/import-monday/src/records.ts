@@ -132,6 +132,9 @@ export function readBoard(raw: Board, config: MondayConfig) {
   const auditions = new RegExp(config.auditionsBoardPattern, 'u').test(
     raw.name,
   );
+  // A roster may expose directory fields. Never guess when the same
+  // board could contain sensitive audition notes.
+  if (roster && auditions) throw new ImportError('unexpected_response');
   const seasonLabel = roster?.slice(1).filter(Boolean).join('-');
   const board: MondayBoard = {
     boardId: raw.id,

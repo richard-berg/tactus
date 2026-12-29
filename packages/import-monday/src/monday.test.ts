@@ -673,3 +673,106 @@ test('calendar-year seasons render as discoverable roster boards under the defau
   ).toEqual(['2026-26', '2027-27', '2028-28']);
   expect(roster).toHaveLength(org.rows.sectionAssignment.length);
 });
+
+function interruptedBody(code: string, marker: string) {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"data":'));
+      },
+      pull(controller) {
+        // The guarded response can fail after some bytes have been read.
+        controller.error(Object.assign(new Error(marker), { code }));
+      },
+    }),
+  );
+}
+
+test('mid-stream timeout and disconnect recover by replaying the same query', async () => {
+  const marker = canary('stream');
+  const f = fixture({
+    failures: [
+      interruptedBody('timeout', marker),
+      interruptedBody('connect_failed', marker),
+    ],
+  });
+  await mondayConnector.check(f.ctx);
+  expect(f.calls.map((c) => c.operationName)).toEqual([
+    'Check',
+    'Check',
+    'Check',
+  ]);
+  expectNoCanaries(f.logs.text(), [marker, f.token]);
+});
+
+test.each(['timeout', 'connect_failed'])(
+  'mid-stream %s shares the network and server retry budget',
+  async (code) => {
+    const marker = canary('stream');
+    const f = fixture({
+      failures: [
+        'network',
+        new Response(null, { status: 502 }),
+        interruptedBody(code, marker),
+      ],
+    });
+    const error: unknown = await f.snapshot().catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'unreachable', retryable: true });
+    expect(f.calls).toHaveLength(3);
+    expectNoCanaries([error, f.logs.text()], [marker, f.token]);
+  },
+);
+
+test('a mid-stream guard size violation stops immediately without leaking the body error', async () => {
+  const marker = canary('size');
+  const f = fixture({
+    failures: [interruptedBody('response_too_large', marker)],
+  });
+  const error: unknown = await f.snapshot().catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: 'too_large', retryable: false });
+  expect(f.calls).toHaveLength(1);
+  expectNoCanaries([error, f.logs.text()], [marker, f.token]);
+});
+
+test.each([401, 403, 502])(
+  'HTTP %i cancels the unread stream before returning or retrying',
+  async (status) => {
+    const marker = canary('discard');
+    let cancelled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled++;
+        return Promise.reject(new Error(marker));
+      },
+    });
+    const f = fixture({ failures: [new Response(body, { status })] });
+    const result: unknown = await mondayConnector
+      .check(f.ctx)
+      .catch((e: unknown) => e);
+    if (status === 502) expect(result).toBeUndefined();
+    else expect(result).toMatchObject({ code: 'auth_failed' });
+    expect(f.calls).toHaveLength(status === 502 ? 2 : 1);
+    expect(cancelled).toBe(1);
+    expectNoCanaries([result, f.logs.text()], [marker, f.token]);
+  },
+);
+
+test('invariant 10: a board matching both name patterns fails before notes can be treated as roster fields', async () => {
+  const note = canary('overlap');
+  const f = fixture();
+  const board = f.scenario.boards.at(-1);
+  const notes = board?.columns.find((c) => c.id === 'notes');
+  if (!board || !notes) throw new Error('Missing notes');
+  notes.type = 'status';
+  notes.settings_str = JSON.stringify({ labels: { 0: note } });
+  f.ctx.config.rosterBoardPattern = '^.*$';
+  f.ctx.config.columns.email = 'Notes';
+  const error: unknown = await f.snapshot().catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: 'unexpected_response' });
+  expect(
+    f.calls.some(
+      (c) => c.operationName === 'Items' && c.variables.board[0] === board.id,
+    ),
+  ).toBe(false);
+  expectNoCanaries([error, f.logs.text()], [note, f.token]);
+});
