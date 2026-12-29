@@ -4,9 +4,9 @@ This read-only Cantori connector is temporary ([ADR-024](../../docs/technical-de
 
 ## Deployment and configuration
 
-Set `TACTUS_MONDAY_IMPORT_ORGS` to the same comma-separated allowlist of org UUIDs for the API and worker. An empty or missing list disables Monday for everyone. `importFlagsFromEnv` validates UUIDs at composition time. The import commands check the org at source creation and run start. The worker checks again before accessing credentials or opening a connection. Unlisted orgs receive `connector_disabled`.
+Set `TACTUS_MONDAY_IMPORT_ORGS` to the same comma-separated allowlist of org UUIDs for the API and worker. An empty or missing list disables Monday for everyone. Both processes use `importFlagsFromEnv` at startup to validate the UUIDs before opening database connections. The import commands check the org at source creation and run start. The import handlers check again before accessing credentials or contacting Monday. Unlisted orgs receive `connector_disabled`.
 
-Only the [worker import composition root](../../apps/api/src/jobs/imports.ts) may import this package. `createWorkerImports(options, env)` supplies both connectors and the flag to the [import worker](../import/README.md). The [API registry](../import/src/api.ts) uses `MondayConfig` from `@tactus/domain`. These factories do not start jobs or provision secrets.
+The [API registry](../import/src/api.ts) uses `MondayConfig` from `@tactus/domain`. Only the [worker import composition root](../../apps/api/src/jobs/imports.ts) may import this package. Its `createWorkerImports(options, settings.importFlags)` factory supplies both connectors and the parsed flags to the [import worker](../import/README.md). The worker leaves these handlers unregistered pending the [credential store integration](../secrets/README.md) in #47. Setting the allowlist alone does not start import jobs or provision secrets.
 
 - Use `MondayConfig` with a numeric `workspaceId` string of 1–20 digits. Store the personal token separately as the sole `token` field in the source's SecretStore JSON. Never put a token in the config or job payload.
 - `rosterBoardPattern` defaults to `^Roster (\d{4})-(\d{2})$`. The captures form the season label, joined with a hyphen. `auditionsBoardPattern` defaults to `^Auditions$`. If a board matches both patterns, the fetch stops before reading its items to protect audition notes. Both match case-sensitively and are limited to 200 characters. Use simple captures and character classes. The validator disallows repeated groups, lookarounds and backreferences and bounds alternation and variable repetition.
@@ -19,7 +19,7 @@ The [queries](src/protocol.ts) use GraphQL variables over guarded JSON POSTs to 
 1. `Check` verifies both the current user and the requested workspace ID.
 2. `Boards` discovers workspace boards 50 at a time, including archived boards. It saves every board, even when neither name pattern matches.
 3. `Items` requests the first 200 items for each matching board. Both board queries explicitly use `state: all` because [the default is active](https://developer.monday.com/api-reference/reference/boards).
-4. `MoreItems` sends each opaque cursor to `next_items_page` until the cursor is null. A repeated cursor, a cursor containing the token, a duplicate item or a continuation past page 100 fails the import.
+4. `MoreItems` sends each opaque cursor to `next_items_page` until the cursor is null. A repeated cursor, a cursor containing the token, an item ID repeated anywhere in the fetch or a continuation past page 100 fails the import.
 
 Each query requests remaining complexity and reset time. Below one million points the next query waits until reset. [Rate limits](https://developer.monday.com/api-reference/docs/error-handling) allow three retries with waits capped at 60 seconds. Network failures, interrupted response bodies and server failures share two retries per query. A size limit violation stops the fetch immediately. Authentication failures stop immediately. A GraphQL error invalidates even partial data. Logs include only recognized error codes from Monday. Error messages and response bodies never enter diagnostics.
 
