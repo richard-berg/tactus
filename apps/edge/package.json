@@ -1,0 +1,15 @@
+{
+  "name": "@tactus/edge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "vitest run --config ../../vitest.config.ts"
+  },
+  "dependencies": {
+    "@tactus/domain": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

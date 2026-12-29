@@ -251,6 +251,39 @@ dbTest(
 );
 
 dbTest(
+  'preview and test send reject invalid Unicode or NUL produced by Liquid before sending',
+  async ({ freshDb }) => {
+    const { admin, events, logs, deps } = await setup(freshDb);
+    const gate = vi.spyOn(deps.orgMailer, 'send');
+    const secret = canary('source');
+    for (const [part, literal] of [
+      ['subject', '{{ "\\ud800" }}'],
+      ['body', '{{ "\\u0000" }}'],
+    ] as const) {
+      const draft = { ...render.template, [part]: secret + literal };
+      const { id } = MessageTemplate.parse(
+        await (await admin(list, post({ ...draft, name: part }))).json(),
+      );
+      for (const template of [draft, { id }]) {
+        for (const route of [preview, send]) {
+          const res = await admin(route, post({ ...render, template }));
+          expect(res.status).toBe(422);
+          const problem: unknown = await res.json();
+          expect(problem).toMatchObject({
+            type: problemTypeUri('command-rejected'),
+            code: 'invalid_template',
+            details: { issues: [{ part, code: 'syntax', line: 1, column: 1 }] },
+          });
+          expectNoCanaries([problem, logs.text()], [secret]);
+        }
+      }
+    }
+    expect(gate).not.toHaveBeenCalled();
+    expect(await events(ORG_A)).toEqual([]);
+  },
+);
+
+dbTest(
   'invalid envelope data and transport errors remain internal failures',
   async ({ freshDb }) => {
     const { app, db, deps, logs, events } = await setup(freshDb);

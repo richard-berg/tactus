@@ -31,7 +31,11 @@ import {
 } from '../permissions/schedule.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findEnsemble } from '../structure/shared.ts';
-import { findProduction, requireSeason } from './shared.ts';
+import {
+  findProduction,
+  lockReminderSchedule,
+  requireSeason,
+} from './shared.ts';
 
 const { production, productionSectionOverride } = schema;
 
@@ -174,6 +178,8 @@ export async function updateProduction(
   }
   const changed = PRODUCTION_FIELDS.filter((name) => names.has(name));
   if (changed.length === 0) return { changed };
+  if (names.has('ensemble_id'))
+    await lockReminderSchedule(tx, orgId, current.id, 'shared');
   await tx
     .update(production)
     .set(set)
@@ -215,6 +221,7 @@ export async function transitionProduction(
     eq(production.orgId, orgId),
     eq(production.id, input.productionId),
   );
+  await lockReminderSchedule(tx, orgId, input.productionId, 'shared');
   const [current] = await tx
     .select({ id: production.id, state: production.state })
     .from(production)

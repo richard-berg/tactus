@@ -9,7 +9,7 @@ import {
   type OrgStatus,
   type PolicyKind,
 } from '@tactus/domain';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, PoolClient } from 'pg';
 import type { DbExecutor } from './facts.ts';
@@ -164,6 +164,23 @@ export async function findOrgBySlug(
     .from(org)
     .where(eq(org.slug, slug));
   return row ? { ...row, status: row.status as OrgStatus } : null;
+}
+
+/**
+ * Shared by synthetic seeding, snapshot export and preview mail. An empty database qualifies
+ * only when the caller can see the whole global table. Unknown statuses and NULLs fail closed.
+ */
+export function syntheticOrgsOnly(): SQL<boolean> {
+  return sql<boolean>`(
+    not pg_catalog.row_security_active('public.org'::regclass)
+    and not exists (
+      select 1 from public.org
+      where (
+        pg_catalog.starts_with(slug::text collate "C", 'synthetic-')
+        and status::text collate "C" = 'evaluation'
+      ) is not true
+    )
+  )`;
 }
 
 /**
