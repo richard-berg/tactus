@@ -18,6 +18,7 @@ export type StoredDecision = Pick<
 export interface DecisionCollector {
   forStage(stage: Pick<MapStage, 'kinds'>): StageInput['decide'];
   savedDecision: NonNullable<StageInput['savedDecision']>;
+  wouldReopen: NonNullable<StageInput['wouldReopen']>;
   items(): MappingReviewItem[];
 }
 
@@ -29,6 +30,15 @@ function invalid(): never {
 
 function decisionKey(kind: string, subjectKey: string): string {
   return canonicalJson([kind, subjectKey]);
+}
+
+function requiresReview<P, V>(
+  kind: ReviewKind<P, V>,
+  decision: StoredDecision | undefined,
+) {
+  return (
+    decision !== undefined && kind.reopenOnChange?.(decision.value) === true
+  );
 }
 
 export function matchDecision<P, V>(
@@ -91,6 +101,12 @@ export function createDecisionCollector(
   }
 
   return {
+    wouldReopen(kind, key) {
+      return (
+        stored.size > 0 &&
+        requiresReview(kind, stored.get(decisionKey(kind.kind, key)))
+      );
+    },
     savedDecision(kind, key, subject) {
       const decision = stored.get(decisionKey(kind.kind, key));
       if (decision === undefined) return undefined;
@@ -150,9 +166,7 @@ export function createDecisionCollector(
           const blocking =
             opts.blocking ||
             opts.reopen === true ||
-            (!match.matched &&
-              previous !== undefined &&
-              kind.reopenOnChange?.(previous.value) === true);
+            (!match.matched && requiresReview(kind, previous));
 
           const item = MappingReviewItem.safeParse({
             kind: kind.kind,

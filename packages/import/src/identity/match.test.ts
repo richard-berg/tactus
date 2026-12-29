@@ -269,6 +269,88 @@ test('an unmatched row can link to an unrelated retained cluster with no previou
   expect(match([source, target], [link], existing).clusters).toHaveLength(2);
 });
 
+test('a new email match cannot silently replace a manual link after a cancelled preview or wipe', () => {
+  const source = candidate('a', {
+    displayName: 'Alex Example',
+    emails: [email],
+  });
+  const target = candidate('b', {
+    displayName: 'Blair Singer',
+    emails: ['b@example.test'],
+  });
+  const extra = candidate('c', { displayName: 'Casey Voice', emails: [email] });
+  const initial = match([source, target]);
+  const saved = manualLink(initial, source, target);
+  const rows = [extra, target, source];
+  const review = match(rows, [saved]);
+  expect(
+    review.items.find((item) => item.kind === 'identity.email_match'),
+  ).toMatchObject({
+    blocking: true,
+    status: 'pending',
+    defaultValue: 'different',
+  });
+  expect(review.clusterOf(source.key)).toBe(review.clusterOf(target.key));
+  expect(review.clusterOf(extra.key)).not.toBe(review.clusterOf(source.key));
+  for (const changed of [
+    [source, extra],
+    [source, { ...target, emails: ['new@example.test'] }, extra],
+    [{ ...source, displayName: 'Renamed Example' }, target, extra],
+  ]) {
+    const pending = match(changed, [saved]);
+    expect(
+      pending.items.find((item) => item.subjectKey === saved.subjectKey),
+    ).toMatchObject({
+      kind: 'identity.unmatched',
+      blocking: true,
+      status: 'pending',
+    });
+    expect(pending.clusterOf(source.key)?.keys).toEqual([source.key]);
+  }
+  const separate = answer(review.items, 'identity.email_match', 'different');
+  const retained = new Map([
+    [identityKey(source.key), 'approved'],
+    [identityKey(target.key), 'approved'],
+    [identityKey(extra.key), 'another'],
+  ]);
+  for (const refs of [new Map<string, string>(), retained]) {
+    const replay = match(rows.toReversed(), [saved, separate], refs);
+    expect(replay.items.filter((item) => item.status === 'pending')).toEqual(
+      [],
+    );
+    expect(replay.clusterOf(source.key)).toBe(replay.clusterOf(target.key));
+    expect(replay.clusterOf(extra.key)).not.toBe(replay.clusterOf(source.key));
+  }
+  const together = answer(review.items, 'identity.email_match', 'same');
+  const revised = match(rows, [saved, together]);
+  expect(revised.items.filter((item) => item.status === 'pending')).toEqual([]);
+  expect(revised.clusterOf(source.key)).toBe(revised.clusterOf(extra.key));
+  expect(revised.clusterOf(target.key)).not.toBe(revised.clusterOf(source.key));
+});
+
+test('roster continuity cannot absorb the source of a manual link without review', () => {
+  const source = candidate('a', {
+    exclusiveGroup: 'earlier',
+    continuityGroup: 'roster',
+  });
+  const target = candidate('b', { displayName: 'Blair Singer' });
+  const saved = manualLink(match([source, target]), source, target);
+  const extra = candidate('c', {
+    exclusiveGroup: 'later',
+    continuityGroup: 'roster',
+  });
+  const result = match([source, target, extra], [saved]);
+  expect(
+    result.items.find((item) => item.kind === 'identity.link'),
+  ).toMatchObject({
+    blocking: true,
+    status: 'pending',
+    defaultValue: 'different',
+  });
+  expect(result.clusterOf(source.key)).toBe(result.clusterOf(target.key));
+  expect(result.clusterOf(extra.key)).not.toBe(result.clusterOf(source.key));
+});
+
 test('picker cards follow profile name and contact precedence without changing a retained key', () => {
   const CG = candidate('c', {
     displayName: 'Choir Singer',
