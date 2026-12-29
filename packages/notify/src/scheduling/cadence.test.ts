@@ -11,8 +11,9 @@ function occurrences(
   after: string,
   upTo: string,
   weekdays = daily,
+  timeZone = 'America/New_York',
 ) {
-  return cadenceOccurrences({ time, weekdays }, 'America/New_York', {
+  return cadenceOccurrences({ time, weekdays }, timeZone, {
     after: Temporal.Instant.from(after),
     upTo: Temporal.Instant.from(upTo),
   }).map((v) => v.toString());
@@ -35,6 +36,26 @@ test('a gap moves forward and a fold resolves to its first occurrence', () => {
   expect(
     occurrences('01:30', '2026-11-01T04:00Z', '2026-11-02T05:00Z'),
   ).toEqual(['2026-11-01T05:30:00Z']);
+});
+test('a Saturday gap crossing midnight in Nuuk stays in the correct instant window', () => {
+  const saturday = (after: string, upTo: string) =>
+    occurrences('23:30', after, upTo, [6], 'America/Nuuk');
+  const shifted = '2026-03-29T01:30:00Z';
+  expect(saturday('2026-03-29T01:15Z', '2026-03-29T02:15Z')).toEqual([shifted]);
+  expect(saturday('2026-03-29T01:15Z', shifted)).toEqual([shifted]);
+  expect(saturday(shifted, '2026-03-29T02:15Z')).toEqual([]);
+});
+test('a skipped Friday in Apia counts once even when Saturday is also scheduled', () => {
+  for (const weekdays of [[5], [5, 6]])
+    expect(
+      occurrences(
+        '09:00',
+        '2011-12-29T15:00Z',
+        '2011-12-31T03:00Z',
+        weekdays,
+        'Pacific/Apia',
+      ),
+    ).toEqual(['2011-12-30T19:00:00Z']);
 });
 test('cadences reject invalid, empty, duplicate or unsorted weekdays and malformed local times', () => {
   for (const weekdays of [[], [0], [8], [1, 1], [3, 1]])
