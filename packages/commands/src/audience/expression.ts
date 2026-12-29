@@ -22,6 +22,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandRejected } from '../errors.ts';
+import { operatorOrCheck } from '../permissions/authorize.ts';
 import { manageDirectory } from '../permissions/directory.ts';
 import { tenantOf } from '../people/profile.ts';
 import { findGroup } from '../taxonomy/shared.ts';
@@ -51,7 +52,7 @@ export async function checkExpression(
   ctx: HandlerContext,
   groupId: string,
   input: unknown,
-): Promise<AudienceExpression> {
+): Promise<{ expression: AudienceExpression; duringDependents: string[] }> {
   const orgId = tenantOf(ctx);
   const parsed = parseAudienceExpression(input);
   if (!parsed.ok) throw invalidAudience(parsed.issues);
@@ -60,7 +61,11 @@ export async function checkExpression(
     const catalog = await loadAudienceCatalog(tx, { orgId, expr: expression });
     const issues = validateAudience(expression, catalog);
     if (issues.length > 0) throw invalidAudience(issues);
-    await assertAcyclicGroups(tx, ctx, { groupId, expression });
+    const { duringDependents } = await assertAcyclicGroups(tx, ctx, {
+      groupId,
+      expression,
+    });
+    return { expression, duringDependents };
   } catch (error) {
     if (error instanceof GroupCycleError) {
       throw new CommandRejected('group_cycle', {
@@ -71,13 +76,12 @@ export async function checkExpression(
     if (error instanceof AudienceError) throw invalidAudience([error]);
     throw error;
   }
-  return expression;
 }
 
 /**
  * Changes a group's expression, and with it the group's kind: `null` makes it manual and deletes
  * its materialized rows. Emits `group.expression_changed`. The same expression is a no-op. A manual
- * group that has ever had a member can't take one (`group_has_members`).
+ * group that has ever had a member or is referenced with `during` can't take one.
  */
 export async function setGroupExpression(
   tx: CommandTx,
@@ -119,7 +123,7 @@ export async function setGroupExpression(
       );
     await tx.update(personGroup).set({ kind, expression: null }).where(ofGroup);
   } else {
-    const expression = await checkExpression(
+    const { expression, duringDependents } = await checkExpression(
       tx,
       ctx,
       groupId,
@@ -140,6 +144,17 @@ export async function setGroupExpression(
         .limit(1);
       if (member) {
         throw new CommandRejected('group_has_members', { status: 409 });
+      }
+      if (duringDependents.length > 0) {
+        // Group IDs are directory data. Read and write are separate grants.
+        let groupIds = duringDependents;
+        await operatorOrCheck(tx, ctx, async (permissions) => {
+          if (!(await permissions.can('people:read'))) groupIds = [];
+        });
+        throw new CommandRejected('group_referenced_during', {
+          status: 409,
+          problemDetails: { groupIds },
+        });
       }
     }
     await tx.update(personGroup).set({ kind, expression }).where(ofGroup);
