@@ -47,6 +47,9 @@ export const REQUEST_BUILDERS: Readonly<
   listImportReviewItems: (id) => ({
     query: { cursor: id('importReviewItem') },
   }),
+  listImportReviewClusters: (id) => ({
+    query: { cursor: id('importReviewCluster') },
+  }),
   recordImportDecisions: (id) => ({
     body: {
       decisions: [

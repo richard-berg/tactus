@@ -13,6 +13,7 @@ import { resolvePeople } from './match.ts';
 
 export {
   identityKey,
+  isProfileEmail,
   normalizeEmail,
   normalizeName,
   PersonCandidate,
@@ -78,9 +79,11 @@ export function identityStage(
           }
         }
       }
+      const data = resolvePeople(candidates, existing, input);
       return {
         writes: [],
-        data: resolvePeople(candidates, existing, input),
+        reviewClusters: data.reviewClusters,
+        data,
       };
     },
   });

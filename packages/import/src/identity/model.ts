@@ -1,17 +1,20 @@
-import { ExternalKey, IsoDate } from '@tactus/domain';
+import {
+  ExternalKey,
+  ImportIdentityPreview,
+  ImportUnmatched,
+  IsoDate,
+  ProfileFields,
+} from '@tactus/domain';
 import { z } from 'zod';
 import { subjectKey } from '../framework/canonical.ts';
 import { ImportError } from '../framework/import-error.ts';
 
-export const PersonCandidate = z.strictObject({
+export const PersonCandidate = ImportIdentityPreview.extend({
   key: ExternalKey,
   exclusiveGroup: z.string().optional(),
   continuityGroup: z.string().optional(),
-  displayName: z.string().min(1),
   givenName: z.string().optional(),
   familyName: z.string().optional(),
-  emails: z.array(z.string()),
-  context: z.string().max(200),
   precedence: z.number().int(),
   /** Contact precedence can differ from the preferred source for names. */
   emailPrecedence: z.int().optional(),
@@ -27,12 +30,6 @@ export interface IdentityCluster {
   displayName: string;
   /** Name on the preferred contact row when it differs from the identity. */
   contactName?: string;
-  /** In contact order, for comparisons against reviewed dates in later stages. */
-  datedContacts?: readonly {
-    date: string;
-    displayName: string;
-    emails: readonly string[];
-  }[];
   emails: string[];
   /** Some addresses are absent from all identity proposals. */
   needsEmailPreview?: true;
@@ -52,6 +49,12 @@ export function identityKey(key: ExternalKey): string {
 export function normalizeEmail(raw: string): string | null {
   const address = raw.normalize('NFKC').trim().toLowerCase();
   return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u.test(address) ? address : null;
+}
+
+/** Matching accepts plausible addresses, including some that cannot become
+ * the person's profile address. Keep contact displays and writes in sync. */
+export function isProfileEmail(address: string) {
+  return ProfileFields.shape.email.safeParse(address).success;
 }
 
 export function normalizeName(
@@ -75,11 +78,7 @@ export function normalizeName(
 
 // Keep connector records, names used only for sorting, and other fields
 // out of the preview. Context is the provider's short source label.
-const side = PersonCandidate.pick({
-  displayName: true,
-  emails: true,
-  context: true,
-});
+const side = ImportIdentityPreview;
 const pair = z.strictObject({ left: side, right: side });
 const choice = z.enum(['same', 'different']);
 
@@ -104,6 +103,13 @@ export const link = {
     ]),
   }),
   value: choice,
+  valueFor(_fallback: unknown, proposal: unknown) {
+    return z
+      .object({ reason: z.literal('existing_entities') })
+      .safeParse(proposal).success
+      ? z.literal('different')
+      : choice;
+  },
 };
 const partitionValue = z.array(z.array(ExternalKey).min(1)).min(1);
 
@@ -135,6 +141,8 @@ export const partition = {
   kind: 'identity.partition',
   proposal: z.strictObject({
     members: z.array(side),
+    // Defaults group keys by proposed person and may change the order.
+    memberKeys: z.array(ExternalKey).optional(),
     /** Zero-based member positions, without exposing internal entity IDs. */
     linked: z.array(z.array(z.int().nonnegative()).min(2)).optional(),
   }),
@@ -156,8 +164,12 @@ export const partition = {
   },
 };
 export const unmatched = {
-  kind: 'identity.unmatched',
-  proposal: side,
-  value: z.enum(['create', 'skip']),
+  ...ImportUnmatched,
+  sourceIds(value: z.output<typeof ImportUnmatched.value>) {
+    return typeof value === 'string' ? [] : [value.clusterKey.sourceId];
+  },
+  reopenOnChange(value: unknown) {
+    return value !== 'create' && value !== 'skip';
+  },
 };
 export const kinds = [emailMatch, sharedEmail, link, partition, unmatched];

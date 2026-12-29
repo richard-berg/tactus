@@ -32,7 +32,11 @@ import { crossTenantCases, registry, runCase, type Tenant } from './harness.ts';
 import { importSourceBody, reportBody, reminderBody } from './requests.ts';
 
 type ImportTable =
-  'importProfile' | 'importSource' | 'importRun' | 'importReviewItem';
+  | 'importProfile'
+  | 'importSource'
+  | 'importRun'
+  | 'importReviewItem'
+  | 'importReviewCluster';
 type ExtraTable = ImportTable | 'reportSchedule' | 'reminderRule';
 
 function tenant(
@@ -155,6 +159,18 @@ async function seed(freshDb: FreshDb, positiveWrite?: string) {
         defaultValue: 'create',
         sortKey: '1',
         proposal: { displayName: 'Synthetic', emails: [], context: 'source' },
+      });
+      await sql.insert(schema.importReviewCluster).values({
+        orgId,
+        runId,
+        id: next('importReviewCluster'),
+        clusterRevision: 'b'.repeat(64),
+        preview: {
+          displayName: 'Synthetic',
+          emails: [],
+          context: 'source',
+          clusterKey: { sourceId, type: 'cg.account', id: '1' },
+        },
       });
     });
     return ids;

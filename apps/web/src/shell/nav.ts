@@ -1,3 +1,4 @@
+import { m as imports } from '../features/import/messages.ts';
 import { schedule } from '../schedule/messages.ts';
 import { people } from '../people/messages.ts';
 import type { Capability } from '@tactus/domain';
@@ -11,6 +12,7 @@ export interface NavItem {
   requires: Capability | null;
   group: 'main' | 'admin';
   order: number;
+  descendants?: boolean;
 }
 
 export const navItems: readonly NavItem[] = [
@@ -37,6 +39,15 @@ export const navItems: readonly NavItem[] = [
     requires: 'schedule:read',
     group: 'main',
     order: 20,
+  },
+  {
+    id: 'import',
+    to: '/o/$orgSlug/admin/import',
+    label: imports.title,
+    requires: 'admin:write',
+    group: 'admin',
+    order: 10,
+    descendants: true,
   },
 ];
 

@@ -5,6 +5,7 @@ import {
   ChoirGeniusConfig,
   ChoirGeniusCredentials,
   ChoirGeniusRecords,
+  sameChoirGeniusSite,
 } from './import-choirgenius.ts';
 
 const config = {
@@ -31,6 +32,20 @@ test('config accepts the tenant origin with an optional trailing slash', () => {
       baseUrl: 'https://example-choir.choirgenius.com/',
     }).success,
   ).toBe(true);
+});
+
+test('credential destinations compare the registered site regardless of history or trailing slash', () => {
+  expect(sameChoirGeniusSite(config, config)).toBe(true);
+  expect(
+    sameChoirGeniusSite(config, {
+      baseUrl: config.baseUrl + '/',
+      historyFrom: '2025-01-01',
+    }),
+  ).toBe(true);
+  expect(
+    sameChoirGeniusSite(config, { baseUrl: 'https://other.choirgenius.com' }),
+  ).toBe(false);
+  expect(sameChoirGeniusSite(config, {})).toBe(false);
 });
 
 test.each([

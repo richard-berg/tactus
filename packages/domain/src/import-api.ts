@@ -14,6 +14,7 @@ import {
   IMPORT_ERROR_CODES,
   IMPORT_RUN_MODES,
   IMPORT_RUN_STATUSES,
+  ImportClusterPreview,
   ImportRunCounts,
   ImportRunProgress,
   ResetImportDecisionsInput,
@@ -50,7 +51,13 @@ export const ImportCredentials = {
   }),
 } satisfies Record<ConnectorKind, z.ZodType>;
 export const ImportCredentialsBody = z.union([
-  ImportCredentials.choirgenius,
+  ImportCredentials.choirgenius.extend({
+    expectedBaseUrl: ChoirGeniusConfig.shape.baseUrl.optional().meta({
+      description:
+        'Reject the save if the source no longer points to this ChoirGenius site.',
+      writeOnly: true,
+    }),
+  }),
   ImportCredentials.monday,
 ]);
 
@@ -74,9 +81,12 @@ export const ImportRunsQuery = z.object({
   cursor: cursor.optional(),
   limit: z.coerce.number().int().min(1).max(50).default(50),
 });
-export const ImportReviewQuery = z.object({
+export const ImportReviewCluster = ImportClusterPreview.extend({ id });
+export const ImportReviewClustersQuery = z.object({
   cursor: cursor.optional(),
   limit: z.coerce.number().int().min(1).max(200).default(100),
+});
+export const ImportReviewQuery = ImportReviewClustersQuery.extend({
   kind: z.string().min(1).optional(),
   status: z.enum(REVIEW_ITEM_STATUSES).optional(),
 });

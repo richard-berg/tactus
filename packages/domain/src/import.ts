@@ -1,6 +1,7 @@
 // Import contracts (ADR-024, domain model §10).
 // The database mirrors the value lists in literal CHECK constraints.
 import { z } from 'zod';
+import { IMPORT_RUN_STATUSES, type ImportRunStatus } from './import-wizard.ts';
 
 export const CONNECTOR_KINDS = ['choirgenius', 'monday'] as const;
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
@@ -17,26 +18,13 @@ export const CONNECTION_STATUSES = [
 ] as const;
 export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number];
 
-export const IMPORT_RUN_STATUSES = [
-  'queued',
-  'fetching',
-  'mapping',
-  'awaiting_review',
-  'committing',
-  'committed',
-  'failed',
-  'cancelled',
-] as const;
-export type ImportRunStatus = (typeof IMPORT_RUN_STATUSES)[number];
-
-export const ACTIVE_RUN_STATUSES = [
-  'queued',
-  'fetching',
-  'mapping',
-  'awaiting_review',
-  'committing',
-] as const satisfies readonly ImportRunStatus[];
-export type ActiveRunStatus = (typeof ACTIVE_RUN_STATUSES)[number];
+export {
+  ACTIVE_RUN_STATUSES,
+  IMPORT_RUN_STATUSES,
+  canTransitionImportRun,
+  type ActiveRunStatus,
+  type ImportRunStatus,
+} from './import-wizard.ts';
 
 export const IMPORT_RUN_MODES = ['initial', 'replay'] as const;
 export type ImportRunMode = (typeof IMPORT_RUN_MODES)[number];
@@ -113,6 +101,11 @@ export const ExternalKey = z.strictObject({
     }),
 });
 export type ExternalKey = z.infer<typeof ExternalKey>;
+
+/** Equality for source-scoped identifiers in in-memory lookups. */
+export function externalKeyId(key: ExternalKey): string {
+  return JSON.stringify([key.sourceId.toLowerCase(), key.type, key.id]);
+}
 
 /**
  * Persisted progress uses the run status vocabulary for its phase.
@@ -191,6 +184,43 @@ export const ImportFingerprint = z
   .regex(/^[0-9a-f]{64}$/, { error: 'Invalid fingerprint' });
 export type ImportFingerprint = z.infer<typeof ImportFingerprint>;
 
+/** Personal fields permitted in an admin identity preview. */
+export const ImportIdentityPreview = z.strictObject({
+  displayName: z.string().min(1),
+  emails: z.array(z.string()),
+  context: z.string().max(200),
+});
+
+/** A target is the elected external key and the exact reviewed base cluster.
+ * The profile must never save a run-local row ID or personal display text. */
+const clusterTarget = z.strictObject({
+  clusterKey: ExternalKey,
+  clusterRevision: ImportFingerprint,
+});
+export const ImportClusterPreview = ImportIdentityPreview.extend(
+  clusterTarget.shape,
+);
+export type ImportClusterPreview = z.infer<typeof ImportClusterPreview>;
+export const ImportClusterLink = clusterTarget.extend({
+  action: z.literal('link'),
+});
+export const ImportUnmatched = {
+  kind: 'identity.unmatched',
+  proposal: ImportIdentityPreview.extend({
+    // Absent on previews saved before manual links were available.
+    clusterKey: ExternalKey.optional(),
+    conflict: z.boolean().optional(),
+  }),
+  value: z.union([z.enum(['create', 'skip']), ImportClusterLink]),
+} as const;
+
+/** Manual links terminate at an independent, included identity. */
+export function availableImportCluster(
+  choice: z.output<typeof ImportUnmatched.value> | undefined,
+): choice is 'create' | undefined {
+  return choice === undefined || choice === 'create';
+}
+
 const label = z
   .string()
   .trim()
@@ -261,21 +291,3 @@ export const ResetImportDecisionsInput = ImportRunInput.extend({
 export type ResetImportDecisionsInput = z.infer<
   typeof ResetImportDecisionsInput
 >;
-
-const transitions: Record<ImportRunStatus, readonly ImportRunStatus[]> = {
-  queued: ['fetching', 'cancelled'],
-  fetching: ['mapping', 'cancelled', 'failed'],
-  mapping: ['awaiting_review', 'cancelled', 'failed'],
-  awaiting_review: ['mapping', 'committing', 'cancelled'],
-  committing: ['committed', 'awaiting_review', 'failed'],
-  committed: [],
-  failed: [],
-  cancelled: [],
-};
-
-export function canTransitionImportRun(
-  from: ImportRunStatus,
-  to: ImportRunStatus,
-): boolean {
-  return transitions[from].includes(to);
-}

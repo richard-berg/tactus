@@ -8,6 +8,7 @@
 import type {
   ConnectionStatus,
   ConnectorKind,
+  ImportClusterPreview,
   ImportDecisionValue,
   ImportErrorCode,
   ImportReviewProposal,
@@ -267,6 +268,37 @@ export const importReviewItem = tenantTable(
     check(
       'import_review_item_fingerprint_check',
       sql`${t.fingerprint} ~ '^[0-9a-f]{64}$'`,
+    ),
+  ],
+);
+
+/** The current run's identity picker. Kept apart from actionable review
+ * items and counts, and replaced under the same run lock as the preview. */
+export const importReviewCluster = tenantTable(
+  'import_review_cluster',
+  {
+    runId: dataClass('directory', uuid('run_id').notNull()),
+    clusterRevision: dataClass('directory', text('cluster_revision').notNull()),
+    preview: dataClass(
+      'personal',
+      jsonb('preview')
+        .$type<Omit<ImportClusterPreview, 'clusterRevision'>>()
+        .notNull(),
+    ),
+  },
+  (t) => [
+    tenantForeignKey(t, {
+      columns: [t.runId],
+      foreignTable: importRun,
+    }),
+    tenantUniqueIndex(t, 'import_review_cluster_revision_idx').on(
+      t.runId,
+      t.clusterRevision,
+    ),
+    tenantIndex(t, 'import_review_cluster_page_idx').on(t.runId, t.id),
+    check(
+      'import_review_cluster_revision_check',
+      sql`${t.clusterRevision} ~ '^[0-9a-f]{64}$'`,
     ),
   ],
 );

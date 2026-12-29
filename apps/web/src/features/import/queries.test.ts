@@ -1,0 +1,53 @@
+import { createApiClient } from '@tactus/api-client';
+import { QueryClient } from '@tanstack/react-query';
+import { expect, test } from 'vitest';
+import { AccessDenied } from '../../org/queries.ts';
+import { profileQuery, runQuery, runsQuery, sourcesQuery } from './queries.ts';
+
+const orgId = '01920000-0000-7000-8000-000000005710';
+const runId = '01920000-0000-7000-8000-000000005711';
+const baseUrl = 'http://tactus.test';
+
+test('newest-first history includes a committed predecessor beyond the first cursor', async () => {
+  const calls: string[] = [];
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      calls.push(request.url);
+      const next = new URL(request.url).searchParams.has('cursor');
+      return Promise.resolve(
+        Response.json(
+          next
+            ? { items: [{ status: 'committed' }], nextCursor: null }
+            : { items: [{ status: 'failed' }], nextCursor: runId },
+        ),
+      );
+    },
+  });
+  const items = await new QueryClient().query(runsQuery(api, orgId));
+  const path = baseUrl + '/api/v1/orgs/' + orgId + '/imports/runs';
+  expect(calls).toEqual([path, path + '?cursor=' + runId]);
+  expect(items.map((item) => item.status)).toEqual(['failed', 'committed']);
+});
+
+test('missing profiles begin setup, foreign runs stay missing and forbidden queries reach the shell', async () => {
+  const client = new QueryClient();
+  const api = (status: number) =>
+    createApiClient({
+      baseUrl,
+      fetch: () => Promise.resolve(Response.json({ status }, { status })),
+    });
+  await expect(client.query(profileQuery(api(404), orgId))).resolves.toBeNull();
+  await expect(
+    client.query(runQuery(api(404), orgId, runId)),
+  ).resolves.toBeNull();
+  await expect(
+    client.query(runQuery(api(403), orgId, runId)),
+  ).rejects.toBeInstanceOf(AccessDenied);
+  await expect(
+    client.query(sourcesQuery(api(403), orgId)),
+  ).rejects.toBeInstanceOf(AccessDenied);
+  await expect(
+    client.query(runQuery(api(403), orgId, 'invalid')),
+  ).resolves.toBeNull();
+});

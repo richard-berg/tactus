@@ -105,6 +105,7 @@ All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-w
 | `POST /runs` | `startImportRun` | 201 with the new evaluation run |
 | `GET /runs/{runId}` | `getImportRun` | Status, progress, counts and error code |
 | `GET /runs/{runId}/review-items` | `listImportReviewItems` | Up to 200 proposals in sort order, filterable by `kind` and `status` |
+| `GET /runs/{runId}/review-clusters` | `listImportReviewClusters` | Up to 200 identity targets by UUID, using the same cursor convention |
 | `POST /runs/{runId}/decisions` | `recordImportDecisions` | 202 for 1–500 answers and a new mapping pass |
 | `POST /runs/{runId}/decisions/reset` | `resetImportDecisions` | 202 for resetting 1–500 choices and mapping again |
 | `POST /runs/{runId}/commit` | `commitImportRun` | 202 for a review with no pending items |
@@ -112,7 +113,9 @@ All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-w
 
 To [wipe and re-import](../../packages/import/README.md#wipe-and-re-import), send `mode: "replay"`, `wipe: true`, the exact org slug as `confirmSlug` and the usual `autoCommit` flag. A missing or incorrect slug returns `confirm_mismatch` (422). A live org or an org without a committed run returns `org_not_in_evaluation` or `nothing_to_replay` (409). Run details and summaries include `wipe` and `wipedAt`. A non-null `wipedAt` means the purge has committed, even if remapping requires another review.
 
-**Credentials are write-only.** Send `{ username, password }` for ChoirGenius or `{ token }` for Monday. The API passes the JSON directly to the [secret writer](../../packages/secrets/README.md). The command locks the source and checks that its ChoirGenius origin and prior credential reference still match the values observed before storage. A concurrent change to either rejects the save with `invalid_config` (422). Reload the source before retrying. No response contains a credential or reference. Only the worker receives a reader.
+**Credentials are write-only.** Send `{ username, password, expectedBaseUrl }` for ChoirGenius or `{ token }` for Monday. The wizard sends the ChoirGenius site shown on the credential form as `expectedBaseUrl`. Older callers can omit that field. If the source now points to a different origin, the API returns `source_changed` (409) before writing a secret or queuing a check. Reload the source and verify its site before retrying.
+
+Only the credentials go to the [secret writer](../../packages/secrets/README.md). The command locks the source and checks that its ChoirGenius origin and prior credential reference still match the values observed before storage. A concurrent change to either rejects the save with `invalid_config` (422). Reload the source before retrying. No response contains a credential or reference. Only the worker receives a reader.
 
 Source deletion checks the prior credential reference under the same lock. If an admin added or replaced credentials in the meantime, deletion returns `invalid_config` (422) and keeps the source. Reload before retrying.
 
@@ -126,7 +129,11 @@ Source labels and configuration text must use well-formed Unicode and exclude NU
 
 Use `limit` and the previous page's `nextCursor` UUID as `cursor`. A null cursor ends the list. A proposal, default or answer is tagged with its kind, for example `{ "kind": "identity.unmatched", "value": "skip" }` for a decision value. Send that value alongside `reviewItemId` in the `decisions` array. A changed fingerprint sets `changedSinceDecision` without applying the old answer. An invalid answer rejects the whole batch with `command-rejected`, code `invalid_value` and a zero-based `details.index`.
 
-The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, contact addresses, structure, taxonomy, schedule, auditions, rosters, RSVPs and attendance. In `identity.partition`, each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. Each external key in a partition or `attendance.unresolved_row` assignment must reference a source in the run’s org.
+The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, contact addresses, structure, taxonomy, schedule, auditions, rosters, RSVPs and attendance. In `identity.partition`, `proposal.value.memberKeys` follows the displayed member order. Each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. Each external key in a partition or `attendance.unresolved_row` assignment must reference a source in the run’s org.
+
+For `identity.unmatched`, choose `create`, `skip` or `{ action: "link", clusterKey, clusterRevision }`. Page through `review-clusters` and search locally so names and addresses never enter request URLs. A target exposes only its elected external key, revision, display name, normalized addresses and short source context, plus a pagination ID. Use the target’s key and revision together. The ID cannot receive a decision. Refetch after mapping. Missing or stale targets return 404. Duplicate answers, self-links, cycles and links to a person skipped or linked elsewhere in the batch return `invalid_value`. Different existing OrgPersons stay separate.
+
+The `schedule.production` proposal shows its original title and dates, reviewed season, source connector and assigned events in local schedule order. Each event has `date`, `title`, approved `type` and exact decimal `weight`. Excluded productions have an empty event list. Older previews can omit the new fields.
 
 Omit the three read-only proposals from decision submissions. The `people.emails` proposal shows addresses missing from identity reviews in contact order. Its `first` default identifies the address that will be imported. The `schedule.unplaced_events` proposal counts events left outside production windows. The `attendance.skipped` proposal counts marks on cancelled or untracked events.
 
