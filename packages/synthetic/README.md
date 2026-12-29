@@ -188,6 +188,14 @@ Concurrent commands wait for earlier orgs that supply shared people.
 Each org commits separately. A failure can leave completed orgs. A repeat with the same seed refuses duplicates.
 Start with a fresh database for a repeatable run.
 
+### Preview administrator logins
+
+Ordinary seeding leaves login addresses unset. Only on an isolated, disposable PR preview, run the [preview mail setup](../../apps/api/README.md#preview-mail-inactive) after migration, then seed and finish this separate step before starting the API. Use `--anchor now` when seeding so the administrators are active. No workflow runs this step.
+
+From a built workspace run `node packages/synthetic/dist/bin/preview-logins.js` with `TACTUS_ENV=preview`, `TACTUS_MAIL_PROVIDER=dev` and an explicit `DATABASE_URL` for `tactus_app`. Supply credentials through the environment. The step accepts no address input. It assigns an unverified `preview-admin-<person UUID>@example.test` login to each eligible administrator. Anyone who can reach the preview can use that identity through `/dev/mail`.
+
+The private command `synthetic.provision_preview_admins` runs as `system` with purpose `seed.preview_admins`. Before assigning a login, it matches each synthetic evaluation org, administrator, link and active, open org-wide grant to the original seed transaction and its audit trail. Each administrator must belong to just one org. Later edits to these rows, data-only restores, conflicting logins, operators, existing authentication records and missing preview setup cause refusal. All login changes commit together and appear in the global audit log. An immediate repeat before use makes no changes.
+
 ### Reusable load set
 
 `LOAD_SET` uses the reference shape and two past seasons. The active member counts are 30, 60, 100, 200, and 400.
@@ -226,7 +234,7 @@ Both are ordered lists (`src/pipeline.ts`).
 
 ## Determinism
 
-The plan is a pure function of the options. Randomness comes from the package's `sfc32` PRNG, seeded by `cyrb128`. A test scans the source for `Math.random`, `crypto`, `Date`, `Intl`, `toLocale*`, platform-dependent `Math` functions, `SystemClock` (except at the CLI entry point), `Temporal.Now`, and `sort()` with no comparator.
+The plan is a pure function of the options. Randomness comes from the package's `sfc32` PRNG, seeded by `cyrb128`. A test scans the source for `Math.random`, `crypto`, `Date`, `Intl`, `toLocale*`, platform-dependent `Math` functions, `SystemClock` (except at the two CLI entry points), `Temporal.Now`, and `sort()` with no comparator.
 
 **Two golden hashes** pin `generateOrg({ seed: 'golden' })`: one in `src/generate.test.ts` over the skeleton's rows (without the applicants), and one in `src/participation.test.ts` over the whole plan. If a change is meant to alter the rows, replace the hash with the one the failing test reports, and give the reason in the PR.
 

@@ -1,7 +1,8 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { withReadTransaction } from '@tactus/commands';
-import { activeAt, decodeInstant, schema } from '@tactus/db';
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { decodeInstant, schema } from '@tactus/db';
+import { previewAdminScope } from '@tactus/db/preview';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppEnv, RequestContext } from '../context.ts';
 import { databaseIsSyntheticOnly } from './guard.ts';
@@ -55,12 +56,7 @@ async function signInHints(
           .innerJoin(person, eq(person.id, orgPerson.personId))
           .where(
             and(
-              eq(role.orgId, orgId),
-              eq(role.role, 'org_admin'),
-              isNull(role.scopeGroupId),
-              isNull(role.productionId),
-              sql`upper_inf(${role.validDuring})`,
-              activeAt(role.validDuring, ctx.wallClock.now()),
+              previewAdminScope(orgId, ctx.wallClock.now()),
               isNotNull(person.loginEmail),
             ),
           )

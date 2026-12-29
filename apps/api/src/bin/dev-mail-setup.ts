@@ -1,6 +1,7 @@
 // The preview admin runs this separately after migrations, before seeding.
 import { SystemClock } from '@tactus/clock';
 import { ROLES, schema, sensitiveColumns, type DbExecutor } from '@tactus/db';
+import { previewMailTableIsReady } from '@tactus/db/preview';
 import {
   createLogger,
   redactionPolicy,
@@ -9,11 +10,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client } from 'pg';
-import {
-  lockSyntheticDatabase,
-  PreviewRefused,
-  tableIsReady,
-} from '../dev-mail/storage.ts';
+import { lockSyntheticDatabase, PreviewRefused } from '../dev-mail/storage.ts';
 import { databaseConnector, readDatabaseUrl } from './database.ts';
 
 interface Dependencies {
@@ -68,7 +65,7 @@ async function setup(db: DbExecutor): Promise<void> {
       grant select, insert, delete on table tactus_dev.dev_mail_message to tactus_app`);
   }
   // Refuse an existing foreign or malformed object without granting anything on it.
-  if (!(await tableIsReady(db, true))) throw new PreviewRefused();
+  if (!(await previewMailTableIsReady(db, true))) throw new PreviewRefused();
 }
 
 export async function runDevMailSetup({

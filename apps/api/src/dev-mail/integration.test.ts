@@ -22,6 +22,8 @@ import {
   withNow,
 } from '@tactus/test-db/fixtures';
 import { afterEach, expect, test, vi } from 'vitest';
+import { runPreviewLogins } from '../../../../packages/synthetic/src/bin/preview-logins.ts';
+import { main as runSeed } from '../../../../packages/synthetic/src/bin/seed.ts';
 import * as api from '../app.ts';
 import { databaseConnector } from '../bin/database.ts';
 import { runDevMailSetup } from '../bin/dev-mail-setup.ts';
@@ -80,6 +82,15 @@ function fixture(db: FreshDb, cluster: TestDbConfig) {
       connect: databaseConnector(logger),
     });
   const admin = () => databaseConnector(logger)(adminUrl.href);
+  const provision = (settings: Record<string, string | undefined> = {}) =>
+    runPreviewLogins({ ...env, ...settings }, clock, logger);
+  const seedPreview = (orgs = 1) =>
+    runSeed(
+      ['--seed', 'preview-sign-in', '--orgs', String(orgs)],
+      env,
+      clock,
+      logger,
+    );
   const provider = createDevMailProvider({
     config: parseAppConfig(env),
     pool: db.appPool(),
@@ -115,8 +126,122 @@ function fixture(db: FreshDb, cluster: TestDbConfig) {
       await running?.close();
     }
   };
-  return { clock, logs, provider, setup, admin, records, start, withApp };
+  return {
+    clock,
+    logs,
+    provider,
+    setup,
+    admin,
+    records,
+    start,
+    withApp,
+    provision,
+    seedPreview,
+  };
 }
+
+dbTest(
+  'explicit provisioning gives only a freshly seeded admin an audited, usable preview login',
+  async ({ freshDb, tactusTestDb }) => {
+    const f = fixture(freshDb, tactusTestDb);
+    expect(await f.setup()).toBe(0);
+    expect(await f.provision()).toBe(2);
+    expect(await f.seedPreview()).toBe(0);
+    const migrator = await freshDb.migrator();
+    const logins = async () =>
+      (
+        await migrator.query<{
+          id: string;
+          login_email: string;
+          email: string;
+          email_verified: boolean;
+        }>(
+          'select id, login_email, email, email_verified from person where login_email is not null',
+        )
+      ).rows;
+    expect(await logins()).toEqual([]);
+    for (const TACTUS_ENV of [
+      undefined,
+      'local',
+      'staging',
+      'production',
+      'Preview',
+      'preview ',
+    ]) {
+      expect(await f.provision({ TACTUS_ENV })).toBe(2);
+    }
+    for (const TACTUS_MAIL_PROVIDER of [undefined, 'smtp', 'ses', 'dev ']) {
+      expect(await f.provision({ TACTUS_MAIL_PROVIDER })).toBe(2);
+    }
+    for (const DATABASE_URL of [
+      undefined,
+      freshDb.url('worker'),
+      freshDb.url('app') + '?user=postgres',
+    ]) {
+      expect(await f.provision({ DATABASE_URL })).toBe(2);
+    }
+    expect(await logins()).toEqual([]);
+    expect(await f.provision()).toBe(0);
+    expect(await f.provision()).toBe(0);
+    const people = await logins();
+    expect(people).toHaveLength(1);
+    const admin = people[0];
+    if (!admin) throw new Error('Missing preview admin');
+    const email = `preview-admin-${admin.id}@example.test`;
+    expect(admin.login_email).toBe(email);
+    expect(admin.email).not.toBe(email);
+    expect(admin.email_verified).toBe(false);
+    expect(
+      (
+        await migrator.query(`
+    select row_id, actor_kind, db_role, changed_columns
+    from global_audit_log where actor_purpose = 'seed.preview_admins'
+    and table_name = 'person' and op = 'update'`)
+      ).rows,
+    ).toEqual([
+      {
+        row_id: admin.id,
+        actor_kind: 'system',
+        db_role: 'tactus_app',
+        changed_columns: ['login_email'],
+      },
+    ]);
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: SYNTHETIC_NOW.epochMilliseconds,
+    });
+    await f.withApp(async (app) => {
+      const hints = await (await app.request(PATH)).text();
+      expect(hints).toContain(email);
+      expect(hints).not.toContain(admin.email);
+      const env = { incoming: { socket: { remoteAddress: '203.0.113.2' } } };
+      const codePath = '/api/v1/auth/email-code';
+      const sent = await app.request(
+        jsonPost(codePath, { email }),
+        undefined,
+        env,
+      );
+      expect(sent.status).toBe(202);
+      const page = await (await app.request(PATH)).text();
+      const code = page.match(/<pre>Your sign-in code is (\d{6})\./)?.[1];
+      if (!code) throw new Error('Missing preview code');
+      const signedIn = await app.request(
+        jsonPost(codePath + '/verify', { email, code }),
+        undefined,
+        env,
+      );
+      expect(signedIn.status).toBe(200);
+      expect(await signedIn.json()).toMatchObject({ person: { id: admin.id } });
+    });
+    expect(await f.provision()).toBe(2);
+    expectNoCanaries(f.logs.records(), [
+      email,
+      admin.email,
+      tactusTestDb.app.password,
+    ]);
+  },
+  60000,
+);
 
 async function seed(db: FreshDb, live = false) {
   const migrator = await db.migrator();
@@ -141,6 +266,198 @@ async function seed(db: FreshDb, live = false) {
   );
   return migrator;
 }
+
+dbTest(
+  'provisioning refuses a synthetic-looking org without an authentic seed transaction',
+  async ({ freshDb, tactusTestDb }) => {
+    const f = fixture(freshDb, tactusTestDb);
+    expect(await f.setup()).toBe(0);
+    const migrator = await freshDb.migrator();
+    await seedTaxonomy(migrator);
+    await withNow(migrator, async () => {
+      await migrator.query('delete from platform_operator');
+      await migrator.query("update org set slug = 'synthetic-' || slug");
+    });
+    expect(await f.provision()).toBe(2);
+    expect(
+      (
+        await migrator.query(
+          'select 1 from person where login_email is not null',
+        )
+      ).rows,
+    ).toEqual([]);
+  },
+);
+
+async function seededAdmin(db: FreshDb) {
+  const migrator = await db.migrator();
+  const [org, second] = (
+    await migrator.query<{ id: string }>('select id from org order by id')
+  ).rows;
+  if (!org) throw new Error('Expected a seeded org');
+  const admin = await asTenant(
+    migrator,
+    org.id,
+    async () =>
+      (
+        await migrator.query<{ id: string }>(
+          `
+      select op.person_id as id from org_person op
+      join role_assignment r on r.org_id = op.org_id and r.org_person_id = op.id
+      where op.org_id = $1 and r.role = 'org_admin'`,
+          [org.id],
+        )
+      ).rows[0],
+  );
+  if (!admin) throw new Error('Expected a seeded administrator');
+  return { admin, second, migrator };
+}
+
+dbTest(
+  'an operator or a second org link blocks every login until resolved',
+  async ({ freshDb, tactusTestDb }) => {
+    const f = fixture(freshDb, tactusTestDb);
+    expect(await f.setup()).toBe(0);
+    expect(await f.seedPreview(2)).toBe(0);
+    const { admin, second, migrator } = await seededAdmin(freshDb);
+    if (!second) throw new Error('Expected two seeded orgs');
+    const count = async () =>
+      (
+        await migrator.query<{ n: number }>(
+          'select count(login_email)::int as n from person',
+        )
+      ).rows[0]?.n;
+    await withNow(migrator, () =>
+      migrator.query(
+        'insert into platform_operator (id, person_id, granted_at) values ($1,$2,$3)',
+        [
+          '01920000-0000-7000-8000-000000012498',
+          admin.id,
+          encodeInstant(SYNTHETIC_NOW),
+        ],
+      ),
+    );
+    expect(await f.provision()).toBe(2);
+    expect(await count()).toBe(0);
+    await withNow(migrator, () =>
+      migrator.query('delete from platform_operator where person_id = $1', [
+        admin.id,
+      ]),
+    );
+    const linked = await asTenant(migrator, second.id, () =>
+      migrator.query(
+        `update org_person set person_id = $1 where org_id = $2
+        and id = (select id from org_person where org_id = $2 and person_id is null limit 1)`,
+        [admin.id, second.id],
+      ),
+    );
+    expect(linked.rowCount).toBe(1);
+    expect(await f.provision()).toBe(2);
+    expect(await count()).toBe(0);
+    await asTenant(migrator, second.id, () =>
+      migrator.query(
+        'update org_person set person_id = null where org_id = $1 and person_id = $2',
+        [second.id, admin.id],
+      ),
+    );
+    expect(await f.provision()).toBe(0);
+    expect(await count()).toBe(2);
+  },
+  60000,
+);
+
+dbTest(
+  'provisioning refuses missing setup, conflicting identities and later edits without overwriting logins',
+  async ({ freshDb, tactusTestDb }) => {
+    const f = fixture(freshDb, tactusTestDb);
+    expect(await f.seedPreview()).toBe(0);
+    expect(await f.provision()).toBe(2);
+    expect(await f.setup()).toBe(0);
+    const { admin, migrator } = await seededAdmin(freshDb);
+    const other = (
+      await migrator.query<{ id: string }>(
+        'select id from person where id <> $1 limit 1',
+        [admin.id],
+      )
+    ).rows[0];
+    if (!other) throw new Error('Expected another seeded person');
+    const login = `preview-admin-${admin.id}@example.test`;
+    const marker = canary('prior-login') + '@example.test';
+    const setLogin = (id: string, value: string | null) =>
+      withNow(migrator, () =>
+        migrator.query('update person set login_email = $1 where id = $2', [
+          value,
+          id,
+        ]),
+      );
+    const logins = async () =>
+      (
+        await migrator.query<{ id: string; login_email: string }>(
+          'select id, login_email from person where login_email is not null',
+        )
+      ).rows;
+    await setLogin(other.id, login);
+    expect(await f.provision()).toBe(2);
+    expect(await logins()).toEqual([{ id: other.id, login_email: login }]);
+    await setLogin(other.id, null);
+    await withNow(migrator, () =>
+      migrator.query('update person set email = $1 where id = $2', [
+        login.toUpperCase(),
+        other.id,
+      ]),
+    );
+    expect(await f.provision()).toBe(2);
+    expect(await logins()).toEqual([]);
+    await withNow(migrator, () =>
+      migrator.query('update person set email = null where id = $1', [
+        other.id,
+      ]),
+    );
+    await setLogin(admin.id, marker);
+    expect(await f.provision()).toBe(2);
+    expect(await logins()).toEqual([{ id: admin.id, login_email: marker }]);
+    await setLogin(admin.id, null);
+    // Clearing a prior login doesn't turn a modified identity into a fresh seed.
+    expect(await f.provision()).toBe(2);
+    expect(await logins()).toEqual([]);
+    expectNoCanaries(f.logs.records(), [login, marker]);
+  },
+  60000,
+);
+
+dbTest(
+  'an extra admin granted after the seed refuses the entire provisioning transaction',
+  async ({ freshDb, tactusTestDb }) => {
+    const f = fixture(freshDb, tactusTestDb);
+    expect(await f.setup()).toBe(0);
+    expect(await f.seedPreview()).toBe(0);
+    const migrator = await freshDb.migrator();
+    const org = (await migrator.query<{ id: string }>('select id from org'))
+      .rows[0];
+    if (!org) throw new Error('Expected a seeded org');
+    const inserted = await asTenant(migrator, org.id, () =>
+      migrator.query(
+        `
+      insert into role_assignment (org_id,id,org_person_id,role,valid_during)
+      select op.org_id,'01920000-0000-7000-8000-000000012499',op.id,'org_admin',tstzrange($2,null)
+      from org_person op where op.org_id=$1 and op.person_id is not null
+        and not exists (select 1 from role_assignment r where r.org_id=$1 and r.org_person_id=op.id and r.role='org_admin')
+      limit 1`,
+        [org.id, encodeInstant(SYNTHETIC_NOW)],
+      ),
+    );
+    expect(inserted.rowCount).toBe(1);
+    expect(await f.provision()).toBe(2);
+    expect(
+      (
+        await migrator.query(
+          'select 1 from person where login_email is not null',
+        )
+      ).rows,
+    ).toEqual([]);
+  },
+  60000,
+);
 
 test('setup refuses non-preview or ambiguous configuration before connecting', async () => {
   const { logger, logs } = capture();
@@ -547,6 +864,7 @@ for (const unsafe of [
           ]);
         }
         expect(await f.records()).toHaveLength(1);
+        expect(await f.provision()).toBe(2);
         const refused = await app.request(PATH);
         expect(refused.status).toBe(404);
         expectNoCanaries(await refused.text(), [marker, LOGIN]);
