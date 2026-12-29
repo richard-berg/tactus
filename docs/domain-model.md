@@ -543,6 +543,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 What the old Cantori reports become: nags and welcome emails are ReminderRules (§11), and report emails are notifications in the Admin reports category. Report emails carry no member email addresses; names link to the app (interview, 2026-11-01).
 
 **Rules:**
+- `ImportSource.secret_ref` is an opaque `gsm:<id>` or `file:<id>` reference (#47). The ID is `tactus-<name>-<12 lowercase hex digits>`. Use [`parseSecretRef()`](../packages/secrets/README.md) before use. Keep the reference out of logs because the name can include org and source IDs.
 - `ExternalRef` is unique per `(org, source, external type, external ID)`. Re-imports and incremental refresh upsert through it.
 - **Fetched source data** is stored in object storage and parsed in the worker. An import commits only while the org's `status` is `evaluation` (interview, 2026-11-01).
 - Wipe-and-reimport is a wipe followed by replaying the import profile. It is allowed only while the org's `status` is `evaluation`.

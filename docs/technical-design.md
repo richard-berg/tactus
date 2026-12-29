@@ -798,6 +798,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - **Monday:** Cantori-only and disposable, since no other org will migrate from Monday. It uses a personal API token and is deleted after cutover.
     - **Interview (2026-11-01):** the per-org flag is the deployment setting `TACTUS_MONDAY_IMPORT_ORGS`. Boards are found by name pattern, then reviewed in the wizard.
   - **Stored credentials** go through a `SecretStore` adapter: GCP Secret Manager in the cloud, an encrypted local file for self-hosters. The database holds only a reference, and only the worker's service account can read the secret.
+    - **Import secrets (2026-12-29, #47).** [`@tactus/secrets`](../packages/secrets/README.md) separates the API writer (create and destroy) from the worker reader. Hosted deployments require separate identities and prefix-conditioned grants for `tactus-import-` secrets. The library takes an injected Secret Manager client and leaves the IAM grants and SDK setup to deployment work. Self-hosted files use AES-256-GCM bound to the secret ID. Access to both the files and shared key permits decryption, so the file adapter enforces the split only through the application interfaces.
   - **Stretch goal, after Phase 0:** incremental CG refresh of attendance and RSVPs into an evaluation org. Upsert-only, keyed by external ID.
 - **Default mappings** (each one can be changed in the wizard):
 
