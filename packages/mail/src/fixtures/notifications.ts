@@ -24,9 +24,10 @@ import {
   type PlannedEmail,
 } from '@tactus/notify';
 import { createLogger, redactionPolicy } from '@tactus/observability';
-import { captureLogs } from '@tactus/observability/testing';
+import { canary, captureLogs } from '@tactus/observability/testing';
 import type { FreshDb } from '@tactus/test-db';
 import {
+  asTenant,
   ORG_A,
   ORG_B,
   ORG_A_EVENTS,
@@ -36,6 +37,8 @@ import {
   ORG_A_PRODUCTIONS,
   ORG_B_PRODUCTIONS,
 } from '@tactus/test-db/fixtures';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { notificationSender, type OrgMailer } from '../index.ts';
 import { setupGate } from './evaluation.ts';
 
@@ -234,4 +237,50 @@ export async function setupNotifications(freshDb: FreshDb, orgId = ORG_A) {
     runInfo: run,
     workerLogs: capture,
   };
+}
+
+export async function plantReminderCanaries(
+  client: Awaited<ReturnType<FreshDb['migrator']>>,
+) {
+  const planted = {
+    audition: canary('audition'),
+    attendance: canary('attendance'),
+    rsvp: canary('rsvp'),
+    leave: canary('leave'),
+    person: canary('person'),
+    event: canary('event'),
+    production: canary('production'),
+  };
+  await asTenant(client, ORG_A, async () => {
+    const db = drizzle({ client });
+    const { audition, attendance, rsvp, leave, orgPerson, event, production } =
+      schema;
+    await db
+      .update(audition)
+      .set({ auditionNotes: planted.audition })
+      .where(eq(audition.orgId, ORG_A));
+    await db
+      .update(attendance)
+      .set({ attendanceNote: planted.attendance })
+      .where(eq(attendance.orgId, ORG_A));
+    await db
+      .update(rsvp)
+      .set({ note: planted.rsvp })
+      .where(eq(rsvp.orgId, ORG_A));
+    await db
+      .update(leave)
+      .set({ leaveReason: planted.leave })
+      .where(eq(leave.orgId, ORG_A));
+    for (const [table, note] of [
+      [orgPerson, planted.person],
+      [event, planted.event],
+      [production, planted.production],
+    ] as const) {
+      await db
+        .update(table)
+        .set({ custom: { note } })
+        .where(eq(table.orgId, ORG_A));
+    }
+  });
+  return Object.values(planted);
 }

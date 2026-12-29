@@ -1,10 +1,17 @@
 import type { components } from '@tactus/api-client';
-import { MessageTemplate, ReminderTrigger } from '@tactus/domain';
+import {
+  MessageTemplate,
+  ReminderRuleInput,
+  ReminderTrigger,
+} from '@tactus/domain';
 import { dbTest } from '@tactus/test-db';
 import {
   asTenant,
   ORG_A,
   ORG_B,
+  ORG_A_POSITIONS,
+  ORG_A_ENSEMBLES,
+  ORG_A_EVENT_TYPES,
   ORG_B_POSITIONS,
   ORG_B_EVENT_TYPES,
   ORG_B_ENSEMBLES,
@@ -219,6 +226,7 @@ dbTest(
             recipientCount: 0,
             suppressedLeave: 1,
             suppressedCap: 2,
+            suppressedEmpty: 0,
             noAddress: 0,
           },
         ],
@@ -228,5 +236,104 @@ dbTest(
     expect((await admin(path, remove)).status).toBe(204);
     expect((await admin(path)).status).toBe(404);
     expect((await deleteTemplate()).status).toBe(204);
+  },
+);
+
+dbTest(
+  'installReminderPreset requires comms:write, checks tenant IDs and installs editable rules and templates',
+  async ({ freshDb }) => {
+    await seedRosters(await seedOrgLogins(freshDb));
+    const { app } = setupWithDb(freshDb);
+    const admin = await orgRequest(app, { personId: ADMIN, orgId: ORG_A });
+    const member = await orgRequest(app, { personId: MEMBER, orgId: ORG_A });
+    const path = list + '/presets';
+    const nag = 'unanswered_rsvp_nag';
+    expect((await member(path, post({ preset: nag }))).status).toBe(403);
+    for (const [preset, overrides, status] of [
+      [nag, { replyToPositionId: ORG_B_POSITIONS.sectionLeader }, 404],
+      [nag, { contextEventTypeIds: [ORG_B_EVENT_TYPES.rehearsal] }, 404],
+      ['welcome_new', { ensembleId: ORG_B_ENSEMBLES.chorus }, 404],
+      ['welcome_new', { offsetMinutes: -259201 }, 422],
+      [nag, { offsetMinutes: 1 }, 422],
+      [nag, { cadence: { weekdays: [8], time: '07:30' } }, 422],
+    ] as const) {
+      expect((await admin(path, post({ preset, overrides }))).status).toBe(
+        status,
+      );
+    }
+    expect(await (await admin(templates)).json()).toEqual({ items: [] });
+    const cadence = { weekdays: [3], time: '18:15' };
+    for (const preset of [nag, 'welcome_new', 'welcome_returner']) {
+      const overrides = {
+        active: false,
+        replyToPositionId: ORG_A_POSITIONS.sectionLeader,
+        ...(preset === nag
+          ? { cadence, contextEventTypeIds: [ORG_A_EVENT_TYPES.rehearsal] }
+          : { ensembleId: ORG_A_ENSEMBLES.chorus, offsetMinutes: -2000 }),
+      };
+      const response = await admin(path, post({ preset, overrides }));
+      expect(response.status).toBe(201);
+      const { rule, template } = z
+        .object({
+          rule: ReminderRuleInput.extend({ id: z.uuid() }),
+          template: MessageTemplate,
+        })
+        .parse(await response.json());
+      expect(rule).toMatchObject({
+        templateId: template.id,
+        active: false,
+        replyToPositionId: overrides.replyToPositionId,
+        trigger:
+          preset === nag
+            ? {
+                kind: 'recurring',
+                cadence,
+                contextEventTypeIds: [ORG_A_EVENT_TYPES.rehearsal],
+              }
+            : {
+                kind: 'production_start_relative',
+                ensembleId: ORG_A_ENSEMBLES.chorus,
+                offsetMinutes: -2000,
+              },
+      });
+      const { id, ...input } = rule;
+      const rulePath = list + '/' + id;
+      const templatePath = templates + '/' + template.id;
+      expect(
+        (await admin(rulePath, post({ ...input, active: true }, 'PUT'))).status,
+      ).toBe(200);
+      if (preset === nag) {
+        const audience = {
+          version: 1,
+          root: {
+            kind: 'roster',
+            production: { kind: 'subject' },
+            state: { category: 'on_roster' },
+          },
+        };
+        const refused = await admin(
+          rulePath,
+          post({ ...input, audience }, 'PUT'),
+        );
+        expect(refused.status).toBe(422);
+        expect(await refused.json()).toMatchObject({
+          code: 'invalid_audience',
+          details: { issues: [{ code: 'subjectRefOutsideRule' }] },
+        });
+      }
+      expect(
+        (
+          await admin(
+            templatePath,
+            post(
+              { name: template.name, subject: 'Updated', body: 'Edited' },
+              'PUT',
+            ),
+          )
+        ).status,
+      ).toBe(200);
+      expect((await admin(rulePath, remove)).status).toBe(204);
+      expect((await admin(templatePath, remove)).status).toBe(204);
+    }
   },
 );

@@ -2451,6 +2451,16 @@
                     "required": ["weekdays", "time"],
                     "additionalProperties": false
                   },
+                  "contextEventTypeIds": {
+                    "type": ["array", "null"],
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "default": null
+                  },
                   "contextProduction": {
                     "oneOf": [
                       {
@@ -2568,6 +2578,50 @@
         "required": ["name", "trigger", "audience", "templateId", "id"],
         "additionalProperties": false
       },
+      "MessageTemplate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["event_relative", "production_start_relative", "recurring"]
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "body": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "catalogVersion": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "subject",
+          "body",
+          "id",
+          "catalogVersion",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
       "ReminderRuleInput": {
         "type": "object",
         "properties": {
@@ -2650,6 +2704,16 @@
                     },
                     "required": ["weekdays", "time"],
                     "additionalProperties": false
+                  },
+                  "contextEventTypeIds": {
+                    "type": ["array", "null"],
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "default": null
                   },
                   "contextProduction": {
                     "oneOf": [
@@ -2802,6 +2866,9 @@
           "suppressedCap": {
             "type": "integer"
           },
+          "suppressedEmpty": {
+            "type": "integer"
+          },
           "noAddress": {
             "type": "integer"
           }
@@ -2814,52 +2881,9 @@
           "recipientCount",
           "suppressedLeave",
           "suppressedCap",
+          "suppressedEmpty",
           "noAddress"
         ]
-      },
-      "MessageTemplate": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 120
-          },
-          "kind": {
-            "type": "string",
-            "enum": ["event_relative", "production_start_relative", "recurring"]
-          },
-          "subject": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500
-          },
-          "body": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "catalogVersion": {
-            "type": "integer",
-            "exclusiveMinimum": 0
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "name",
-          "kind",
-          "subject",
-          "body",
-          "id",
-          "catalogVersion",
-          "updatedAt"
-        ],
-        "additionalProperties": false
       },
       "MessageTemplateInput": {
         "type": "object",
@@ -2935,6 +2959,9 @@
                     },
                     "required": ["path", "type", "description"]
                   }
+                },
+                "skipRecipientIfEmpty": {
+                  "type": "boolean"
                 }
               },
               "required": ["path", "type", "description"]
@@ -5780,6 +5807,167 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PipelineView"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reminder-rules/presets": {
+      "post": {
+        "tags": ["notify"],
+        "operationId": "installReminderPreset",
+        "summary": "Install a reminder preset as an editable rule and template",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "preset": {
+                        "type": "string",
+                        "enum": ["unanswered_rsvp_nag"]
+                      },
+                      "overrides": {
+                        "type": "object",
+                        "properties": {
+                          "replyToPositionId": {
+                            "type": ["string", "null"],
+                            "format": "uuid"
+                          },
+                          "active": {
+                            "type": "boolean"
+                          },
+                          "cadence": {
+                            "type": "object",
+                            "properties": {
+                              "weekdays": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 7
+                                },
+                                "minItems": 1,
+                                "maxItems": 7
+                              },
+                              "time": {
+                                "type": "string",
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                              }
+                            },
+                            "required": ["weekdays", "time"],
+                            "additionalProperties": false
+                          },
+                          "contextEventTypeIds": {
+                            "type": ["array", "null"],
+                            "items": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "minItems": 1,
+                            "maxItems": 20
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["preset"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "preset": {
+                        "type": "string",
+                        "enum": ["welcome_new", "welcome_returner"]
+                      },
+                      "overrides": {
+                        "type": "object",
+                        "properties": {
+                          "replyToPositionId": {
+                            "type": ["string", "null"],
+                            "format": "uuid"
+                          },
+                          "active": {
+                            "type": "boolean"
+                          },
+                          "offsetMinutes": {
+                            "type": "integer",
+                            "minimum": -259200,
+                            "maximum": 43200
+                          },
+                          "ensembleId": {
+                            "type": ["string", "null"],
+                            "format": "uuid"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["preset"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Installed preset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rule": {
+                      "$ref": "#/components/schemas/ReminderRule"
+                    },
+                    "template": {
+                      "$ref": "#/components/schemas/MessageTemplate"
+                    }
+                  },
+                  "required": ["rule", "template"]
                 }
               }
             }

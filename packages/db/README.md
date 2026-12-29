@@ -725,7 +725,9 @@ The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign k
 The audited tenant tables `reminder_rule` and `reminder_run` (#69) hold directory data.
 A rule stores a typed trigger, audience, template, frequency cap and optional Reply-To position.
 Its revision prevents stale commits after editing. Each run records counts and one outcome per
-rule and occurrence key. The audited tenant table `reminder_skip` records a directory-class
+rule and occurrence key. The directory count `suppressed_empty` (#140) defaults to zero and
+counts recipients excluded because a required template list was empty.
+The audited tenant table `reminder_skip` records a directory-class
 occurrence key and missed instant for relative triggers. Wipes purge all three tables.
 Personal message data stays in `notification`.
 

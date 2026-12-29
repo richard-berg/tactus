@@ -4,6 +4,7 @@ import {
   createReminderRuleCommand,
   createReportScheduleCommand,
   cronHandlers,
+  installReminderPresetCommand,
   postgresError,
   recordAttendanceCommand,
   recordRsvpCommand,
@@ -59,6 +60,7 @@ const recurring: ReminderTrigger = {
   kind: 'recurring',
   cadence,
   contextProduction: null,
+  contextEventTypeIds: null,
 };
 const relative: ReminderTrigger = {
   kind: 'event_relative',
@@ -471,6 +473,42 @@ dbTest(
         asOf: Temporal.Instant.from(at).toString(),
         capturedAt: SYNTHETIC_NOW.toString(),
       });
+  },
+);
+
+dbTest(
+  'an off-cadence nag replay skips empty lists at the exact RSVP cutoff and reports only leave and cap',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    const ctx = context(ORG_A, SYNTHETIC_NOW);
+    const { rule } = await runCommand(
+      f.pool,
+      ctx,
+      installReminderPresetCommand,
+      {
+        preset: 'unanswered_rsvp_nag',
+        overrides: { contextEventTypeIds: [ORG_A_EVENT_TYPES.concert] },
+      },
+    );
+    const target = { kind: 'reminder_rule', id: rule.id };
+    // The linked member still has unanswered rehearsals but the concert is
+    // the only date in the filtered list. The alto hasn't replied to it.
+    await runCommand(f.pool, ctx, recordRsvpCommand, {
+      orgPersonId: ids[0],
+      eventId: ORG_A_EVENTS.winter.concert,
+      source: 'self',
+      value: 'yes',
+    });
+    const before = SYNTHETIC_NOW.subtract({ microseconds: 1 });
+    expect(await f.replay(target, before.toString())).toMatchObject({
+      recipientCount: 2,
+    });
+    const at = await f.replay(target, SYNTHETIC_NOW.toString());
+    expect(at).toMatchObject({ recipientCount: 1, noAddress: 0 });
+    expect(at['suppressed']).toEqual({ leave: 0, cap: 0 });
+    expect(
+      (await f.captured()).find((row) => row['id'] === at.capturedMailIds[0]),
+    ).toMatchObject({ intended_recipients: ['alto@example.test'] });
   },
 );
 

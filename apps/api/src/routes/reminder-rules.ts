@@ -1,6 +1,7 @@
 import { z, type OpenAPIHono } from '@hono/zod-openapi';
 import {
   createReminderRuleCommand,
+  installReminderPresetCommand,
   deleteReminderRuleCommand,
   updateReminderRuleCommand,
   CommandNotFound,
@@ -8,6 +9,7 @@ import {
   type CommandTx,
 } from '@tactus/commands';
 import {
+  InstallReminderPresetInput,
   NOTIFICATION_SUBJECTS,
   REMINDER_OUTCOMES,
   ReminderRuleInput,
@@ -17,6 +19,7 @@ import { commandContext, type AppEnv } from '../context.ts';
 import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
 import { problemResponses } from '../problems.ts';
+import { template, show as showTemplate } from './message-templates.ts';
 
 const input = z
   .strictObject(ReminderRuleInput.shape)
@@ -36,6 +39,7 @@ const run = z
     recipientCount: z.int(),
     suppressedLeave: z.int(),
     suppressedCap: z.int(),
+    suppressedEmpty: z.int(),
     noAddress: z.int(),
   })
   .openapi('ReminderRun');
@@ -47,6 +51,24 @@ function json<T extends z.ZodType>(schema: T) {
   return { 'application/json': { schema } };
 }
 const body = { required: true, content: json(input) };
+const install = createOrgRoute({
+  method: 'post',
+  path: `${path}/presets`,
+  tags,
+  operationId: 'installReminderPreset',
+  summary: 'Install a reminder preset as an editable rule and template',
+  request: {
+    params: OrgParams,
+    body: { required: true, content: json(InstallReminderPresetInput) },
+  },
+  responses: {
+    201: {
+      description: 'Installed preset.',
+      content: json(z.object({ rule, template })),
+    },
+    ...problemResponses,
+  },
+});
 const list = createOrgRoute({
   method: 'get',
   path,
@@ -147,6 +169,21 @@ async function writeContext(c: Context<AppEnv>) {
 }
 
 export function registerReminderRules(app: OpenAPIHono<AppEnv>) {
+  app.openapi(install, async (c) => {
+    const result = await runCommand(
+      c.var.pool,
+      await writeContext(c),
+      installReminderPresetCommand,
+      c.req.valid('json'),
+    );
+    return c.json(
+      {
+        rule: show.parse(result.rule),
+        template: showTemplate(result.template),
+      },
+      201,
+    );
+  });
   app.openapi(list, async (c) => {
     const { org } = requireOrg(c);
     const rows = await orgRead(c, 'comms:read', (db) =>

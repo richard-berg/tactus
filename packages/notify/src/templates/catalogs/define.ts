@@ -8,6 +8,7 @@ export interface MergeField {
   path: string;
   type: 'string' | 'instant' | 'number' | 'boolean' | 'list';
   item?: readonly MergeField[];
+  skipRecipientIfEmpty?: boolean;
   dataClass: 'directory' | 'personal';
   sources: readonly { table: PgTable; column: string }[];
   description: string;
@@ -42,6 +43,7 @@ function checkFields(fields: readonly MergeField[], prefix = ''): void {
         (p) => p.startsWith(path + '.') || path.startsWith(p + '.'),
       ) ||
       !['directory', 'personal'].includes(field.dataClass) ||
+      (field.skipRecipientIfEmpty && field.type !== 'list') ||
       (field.type === 'list') !== Boolean(field.item)
     )
       reject();
@@ -104,6 +106,18 @@ class Namespace extends Map<string, unknown> {
       ),
     );
   }
+}
+
+export function hasEmptyList(
+  paths: ReadonlySet<string>,
+  raw: unknown,
+): boolean {
+  for (const path of paths) {
+    let value = raw;
+    for (const key of path.split('.')) value = own(value, key);
+    if (!Array.isArray(value) || !value.length) return true;
+  }
+  return false;
 }
 
 export function project(

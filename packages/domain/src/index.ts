@@ -12,6 +12,7 @@ export * from './import.ts';
 export * from './import-choirgenius.ts';
 export * from './leave.ts';
 export * from './notifications.ts';
+export * from './reminders/presets.ts';
 export * from './people/index.ts';
 export * from './permissions.ts';
 export * from './rosters.ts';

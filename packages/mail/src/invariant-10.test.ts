@@ -14,7 +14,10 @@ import { commitPlannedEmails } from '@tactus/notify';
 import { AppError } from '@tactus/observability';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { setupNotifications } from './fixtures/notifications.ts';
+import {
+  setupNotifications,
+  plantReminderCanaries,
+} from './fixtures/notifications.ts';
 import {
   asTenant,
   ORG_A,
@@ -499,53 +502,7 @@ dbTest(
     const reports = await setupReports(fixture);
     await seedLeave(client);
     await seedAuditions(client);
-    const planted = {
-      audition: canary('audition'),
-      attendance: canary('attendance'),
-      rsvp: canary('rsvp'),
-      leave: canary('leave'),
-      person: canary('person'),
-      event: canary('event'),
-      production: canary('production'),
-    };
-    await asTenant(client, ORG_A, async () => {
-      const db = drizzle({ client });
-      const {
-        audition,
-        attendance,
-        rsvp,
-        leave,
-        orgPerson,
-        event,
-        production,
-      } = schema;
-      await db
-        .update(audition)
-        .set({ auditionNotes: planted.audition })
-        .where(eq(audition.orgId, ORG_A));
-      await db
-        .update(attendance)
-        .set({ attendanceNote: planted.attendance })
-        .where(eq(attendance.orgId, ORG_A));
-      await db
-        .update(rsvp)
-        .set({ note: planted.rsvp })
-        .where(eq(rsvp.orgId, ORG_A));
-      await db
-        .update(leave)
-        .set({ leaveReason: planted.leave })
-        .where(eq(leave.orgId, ORG_A));
-      for (const [table, note] of [
-        [orgPerson, planted.person],
-        [event, planted.event],
-        [production, planted.production],
-      ] as const) {
-        await db
-          .update(table)
-          .set({ custom: { note } })
-          .where(eq(table.orgId, ORG_A));
-      }
-    });
+    const planted = await plantReminderCanaries(client);
     await runCommand(pool, ctx, installPipelinePresetsCommand, {});
     const view = await withReadTransaction(pool, ctx, (tx) =>
       buildPipelineView(tx, ctx),
@@ -613,7 +570,7 @@ dbTest(
         reports.capture.text(),
         logs.text(),
       ],
-      Object.values(planted),
+      planted,
     );
   },
 );

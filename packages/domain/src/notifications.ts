@@ -134,20 +134,23 @@ export const ReminderCategory = z
   .enum(NOTIFICATION_CATEGORIES)
   .exclude(['account_security']);
 export const ReminderUrgency = z.enum(['normal', 'low']);
+export const ReminderEventTypeIds = z.array(z.uuid()).min(1).max(20).nullable();
+export const ProductionOffsetMinutes = z.int().min(-259_200).max(43_200);
 export const ReminderTrigger = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('event_relative'),
     offsetMinutes: z.int().min(-43_200).max(43_200),
-    eventTypeIds: z.array(z.uuid()).min(1).max(20).nullable(),
+    eventTypeIds: ReminderEventTypeIds,
   }),
   z.strictObject({
     kind: z.literal('production_start_relative'),
-    offsetMinutes: z.int().min(-259_200).max(43_200),
+    offsetMinutes: ProductionOffsetMinutes,
     ensembleId: z.uuid().nullable(),
   }),
   z.strictObject({
     kind: z.literal('recurring'),
     cadence: WeeklyCadence,
+    contextEventTypeIds: ReminderEventTypeIds.default(null),
     contextProduction: prodRefWithoutSubjectSchema.nullable(),
   }),
 ]);
