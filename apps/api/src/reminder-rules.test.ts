@@ -59,6 +59,51 @@ test('recurring reminders accept only production references that need no subject
 });
 
 dbTest(
+  'the client can omit defaults on create and update and receives a complete recurring rule',
+  async ({ freshDb }) => {
+    type Rule = components['schemas']['ReminderRule'];
+    type Recurring = Extract<Rule['trigger'], { kind: 'recurring' }>;
+    expectTypeOf<Rule>().toEqualTypeOf<Required<Rule>>();
+    expectTypeOf<Recurring['contextEventTypeIds']>().toEqualTypeOf<
+      string[] | null
+    >();
+    await seedRosters(await seedOrgLogins(freshDb));
+    const { app } = setupWithDb(freshDb);
+    const admin = await orgRequest(app, { personId: ADMIN, orgId: ORG_A });
+    const template = {
+      name: 'Weekly',
+      kind: 'recurring',
+      subject: 'Reminder',
+      body: 'Example',
+    };
+    const saved = MessageTemplate.parse(
+      await (await admin(templates, post(template))).json(),
+    );
+    const input = {
+      name: 'Weekly',
+      templateId: saved.id,
+      trigger: {
+        kind: 'recurring',
+        cadence: { weekdays: [2], time: '07:30' },
+        contextProduction: null,
+      },
+      audience: {
+        version: 1,
+        root: { kind: 'people', ids: [MEMBER_ORG_PERSON] },
+      },
+    } satisfies components['schemas']['ReminderRuleInput'];
+    const created = await admin(list, post(input));
+    expect(created.status).toBe(201);
+    const row: unknown = await created.json();
+    const { id } = z.object({ id: z.uuid() }).parse(row);
+    expect(row).toEqual({ id, ...ReminderRuleInput.parse(input) });
+    const updated = await admin(list + '/' + id, post(input, 'PUT'));
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toEqual(row);
+  },
+);
+
+dbTest(
   'reminder CRUD, cursor ties, guarded deletion, reference isolation and validation pointers',
   async ({ freshDb }) => {
     const db = await seedOrgLogins(freshDb);

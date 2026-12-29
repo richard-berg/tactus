@@ -6,6 +6,7 @@ export {
 } from './config.ts';
 export { createMailProvider } from './create.ts';
 export { buildMime } from './mime.ts';
+export { prepareMail } from './provider.ts';
 export { OutboundMailSchema } from './schema.ts';
 export { createSesMailProvider, sesNames } from './ses.ts';
 export { createSmtpMailProvider, type SmtpMailProvider } from './smtp.ts';
