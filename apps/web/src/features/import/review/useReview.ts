@@ -92,6 +92,7 @@ export function useReview(runId: string) {
 
   function submit(input: Answer[] | string, mode: SaveMode = 'decision') {
     const before = list.data?.items;
+    const displayedRevision = list.data?.reviewRevision;
     if (locked || !before) return;
     const total = typeof input === 'string' ? 1 : input.length;
     if (!total) return;
@@ -162,6 +163,10 @@ export function useReview(runId: string) {
           const { items, reviewRevision: expectedReviewRevision } = rows;
           if (
             !expectedReviewRevision ||
+            // Grid answers store just the cluster key. A remap after checking
+            // the directory can redirect that key without changing the row.
+            (remaining.some((answer) => answer.gridRevision !== undefined) &&
+              expectedReviewRevision !== displayedRevision) ||
             !stillCurrent(intended, before, items, mode, targets)
           ) {
             setProgress({ done, total, stale: true });

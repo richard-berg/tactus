@@ -557,6 +557,42 @@ test('a reopened ambiguous grid row rejects a changed directory target before sa
   await inspect(page, 'grid-stale-directory');
 });
 
+test('a remap after directory validation cannot redirect a grid assignment', async ({
+  page,
+}) => {
+  const { grid, row } = gridFixture();
+  grid.blocking = true;
+  grid.status = 'pending';
+  row.resolution = 'no_account';
+  row.matches = [];
+  const state = await open(page, 'people', [grid]);
+  state.clusters = clusters(3);
+  const target = state.clusters[1];
+  if (!target) throw new Error('Missing directory target');
+  const record = card(page, 'Grid rows');
+  await button(record, 'Search all people').click();
+  const assign = record.getByRole('button', {
+    name: /Assign to Singer Example 1/,
+  });
+  await expect(assign).toBeEnabled();
+  const reads = state.clusterReads;
+  await page.route(
+    '**/review-items?**',
+    (route) => {
+      expect(state.clusterReads).toBeGreaterThan(reads);
+      target.clusterRevision = 'b'.repeat(64);
+      target.displayName = 'River Example';
+      state.reviewPass++;
+      return route.fallback();
+    },
+    { times: 1 },
+  );
+  await assign.click();
+  await expectStaleItem(page);
+  expect(state.commands).toEqual([]);
+  expect(state.batches).toEqual([]);
+});
+
 test('a conflicting grid row linked to an account stays restricted to that person or drop', async ({
   page,
 }) => {
