@@ -5,6 +5,15 @@ import { SystemClock } from '@tactus/clock';
 import { schema, sensitiveColumns } from '@tactus/db';
 import { redactionPolicy } from '@tactus/observability';
 import { createAppLogger } from './logging.ts';
+import { createGuardedClient } from '@tactus/http-guard';
+import {
+  createMailProvider,
+  createOrgMailer,
+  notificationSender,
+  parseMailConfig,
+  MailConfigError,
+  MailSendError,
+} from '@tactus/mail';
 
 async function main(): Promise<void> {
   // Finish instrumentation before loading Graphile and the job registry.
@@ -15,17 +24,48 @@ async function main(): Promise<void> {
     clock,
     policy: redactionPolicy(sensitiveColumns(schema)),
   });
-  process.exitCode = await runWorker({
-    env: process.env,
-    args: process.argv.slice(2),
-    clock,
-    log,
-    reportFailure: reportWorkerFailure,
-    signals: process,
-    taskHandlers,
-    cronHandlers,
+  // A worker with no email jobs needs no mail configuration or SMTP connections.
+  let provider: ReturnType<typeof createMailProvider> | undefined;
+  const sendNotification = notificationSender({
+    async send(tx, ctx, mail) {
+      if (!provider) {
+        const guarded = createGuardedClient({
+          timeoutMs: 15000,
+          maxResponseBytes: 1048576,
+          maxRedirects: 0,
+          userAgent: 'Tactus Mail',
+        });
+        try {
+          provider = createMailProvider(parseMailConfig(process.env), {
+            clock,
+            logger: log,
+            fetch: (request) => guarded.fetch(request),
+          });
+        } catch (error) {
+          if (error instanceof MailConfigError)
+            throw new MailSendError('config');
+          throw error;
+        }
+      }
+      return createOrgMailer({ provider, logger: log }).send(tx, ctx, mail);
+    },
   });
-  await flushWorkerReports();
+  try {
+    process.exitCode = await runWorker({
+      sendNotification,
+      env: process.env,
+      args: process.argv.slice(2),
+      clock,
+      log,
+      reportFailure: reportWorkerFailure,
+      signals: process,
+      taskHandlers,
+      cronHandlers,
+    });
+  } finally {
+    provider?.close?.();
+    await flushWorkerReports();
+  }
 }
 
 await main();

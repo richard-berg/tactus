@@ -98,3 +98,48 @@ linkify-it, mdurl, punycode.js and uc.micro. The API's existing
 intl-messageformat (BSD-3-Clause) provides ICU plural and argument formatting.
 These packages use the workspace release-age policy and require no additional
 build-script permissions.
+
+## Plan and commit
+
+Plan in a tenant read transaction. A source resolves recipients and builds
+one `PlannedEmail` per person. Each item has a source kind and ID, category,
+urgency, optional event or production reference, a plain inbox title (up to
+200 characters) and summary (up to 500), and a rendered message. Set
+`mail: null` for recipients with no address. They still get the inbox item.
+
+Pass a `NotifyConfig` with the application origin and an allowed sender
+domain from `TACTUS_MAIL_FROM_DOMAINS` to `senderIdentity`. Use a personal
+project domain for testbeds. A position supplies up to five normalized,
+distinct addresses active at the planning instant. Null means no Reply-To.
+Use `buildOutboundMail({ orgId, category, sender, to, rendered })` to create
+a transactional message for one recipient. The transport assigns Message-ID.
+
+Production uses `noTokenMinter`. Replays use `inertTokenMinter` and capture
+the plan directly, without committing it. Phase 0 requests no tokens.
+`channelsFor` selects email for every category. Preferences, unsubscribe
+and open tracking (#88) must ship before go-live. While any are missing,
+`liveMailReadiness()` blocks go-live and all live notification deliveries
+except `account_security`.
+
+In the source's authorized command, call
+`commitPlannedEmails(tx, ctx, { origin, originId, runId }, planned)`.
+It processes recipients in ID order. Each new inbox row stores the rendered
+message unchanged. Each addressed recipient also gets a queued delivery
+and a job. Reusing a run ID skips existing recipients. The rows, job and
+`notifications.committed` counts share the caller's transaction.
+
+## Delivery
+
+Only `job.notify.deliver_email` may send or fail a delivery. The worker locks
+the queued row, checks live readiness and calls `OrgMailer`. In evaluation,
+only allowlisted addresses reach the provider. Other recipients get a
+`captured` delivery linked to the outbox row. A successful provider call
+records `sent`, both provider and message IDs, and the wall-clock instant.
+The worker ignores completed deliveries. Held and bounced states await
+later channel and feedback processing.
+
+Retryable provider failures roll back the entire send and Graphile retries
+with backoff, up to five attempts. The worker records the queue's attempt
+number on completion. Other errors and exhausted retries become `failed`
+with fixed codes. Delivery is **at least once**. If a provider accepts the
+message and the database commit fails, the retry may send another copy.

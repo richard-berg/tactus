@@ -1,3 +1,4 @@
 {
+  "notify.fromName": "{org} via Tactus",
   "event_count": "{name}, you have {count, plural, one {# event} other {# events}}."
 }

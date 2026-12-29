@@ -1,4 +1,9 @@
-import { ORG_A } from '@tactus/test-db/fixtures';
+import { schema, sensitiveColumns, uuidv7 } from '@tactus/db';
+import { TEMPLATE_KINDS } from '@tactus/domain';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { setupNotifications } from './fixtures/notifications.ts';
+import { asTenant, ORG_A, ORG_B } from '@tactus/test-db/fixtures';
 import { dbTest } from '@tactus/test-db';
 import { setupGate } from './fixtures/evaluation.ts';
 // Invariant 10 for the mail transports (#66): what a message carries reaches no log line and no
@@ -267,5 +272,83 @@ dbTest(
     ]);
     expectNoCanaries(rows, [c.toName, c.tag]);
     expectNoCanaries(logs.text(), canaries);
+  },
+);
+
+// The gate depends on commands, which depend on observability. Keep this
+// scenario with the other mail sinks to avoid reversing that dependency.
+dbTest(
+  'invariant 10: notification email, stored inbox and delivery, capture, provider and logs omit sensitive columns',
+  async ({ freshDb }) => {
+    for (const orgId of [ORG_A, ORG_B]) {
+      const {
+        plan,
+        commit,
+        attempt,
+        jobs,
+        read,
+        provider,
+        client,
+        ctx,
+        captured,
+        logs,
+        workerLogs,
+      } = await setupNotifications(freshDb, orgId);
+      const db = drizzle({ client });
+      const planted: string[] = [];
+      const tables = [schema.orgPerson, schema.event, schema.production];
+      expect(
+        sensitiveColumns({
+          orgPerson: schema.orgPerson,
+          event: schema.event,
+          production: schema.production,
+        }).map((c) => c.name),
+      ).toEqual(['custom', 'custom', 'custom']);
+      await asTenant(client, orgId, async () => {
+        for (const table of tables) {
+          const secret = canary('custom');
+          planted.push(secret);
+          const source = await db
+            .update(table)
+            .set({ custom: { note: secret } })
+            .where(eq(table.orgId, orgId))
+            .returning({ custom: table.custom });
+          expect(source.length).toBeGreaterThan(0);
+          for (const row of source)
+            expect(row.custom).toEqual({ note: secret });
+        }
+      });
+      for (const kind of TEMPLATE_KINDS) {
+        const item = await plan(0, 'account_security', kind);
+        expect(item.mail?.text).toContain('Lin');
+        expect(item.mail?.text).toContain('Synthetic');
+        await commit([item], false, uuidv7(ctx.clock));
+      }
+      for (const job of await jobs()) await attempt(job);
+      const rows = await read();
+      const captures = await captured(orgId);
+      expect(rows.notifications).toHaveLength(TEMPLATE_KINDS.length);
+      expect(rows.deliveries.map((d) => d.status)).toEqual(
+        TEMPLATE_KINDS.map(() => (orgId === ORG_A ? 'captured' : 'sent')),
+      );
+      expect(captures).toHaveLength(
+        orgId === ORG_A ? TEMPLATE_KINDS.length : 0,
+      );
+      expect(provider.sent).toHaveLength(
+        orgId === ORG_B ? TEMPLATE_KINDS.length : 0,
+      );
+      expect(workerLogs.records()).toHaveLength(TEMPLATE_KINDS.length);
+      expect(logs.records()).toHaveLength(TEMPLATE_KINDS.length);
+      expectNoCanaries(
+        [
+          rows,
+          captures,
+          provider.sent.map((s) => s.mail),
+          workerLogs.text(),
+          logs.text(),
+        ],
+        planted,
+      );
+    }
   },
 );

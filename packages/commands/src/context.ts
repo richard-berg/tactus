@@ -1,5 +1,6 @@
 import type { Clock, Temporal, TimeContext } from '@tactus/clock';
 import type { Actor } from '@tactus/db';
+import type { NotificationSender } from './notify/delivery.ts';
 import type { EventSource } from '@tactus/domain';
 
 export interface CommandContext extends TimeContext {
@@ -19,4 +20,6 @@ export interface HandlerContext extends Omit<
   /** A `FixedClock` at `now`, so `clock.now()` and `uuidv7(clock)` agree with `tactus.now`. */
   readonly clock: Clock;
   readonly now: Temporal.Instant;
+  /** Only job runners inject this. Never populated from the job payload. */
+  readonly job?: { attempt: number; sendNotification?: NotificationSender };
 }

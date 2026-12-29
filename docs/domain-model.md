@@ -560,6 +560,8 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 
 ## 11. Notifications (ADR-026)
 
+**Built (2026-12-29, #68).** `notification` records a source as `origin` (report or reminder), `origin_id` (schedule or rule) and `run_id`. The unique key `(org_id, run_id, recipient_org_person_id)` enforces one inbox item per person per run. The rendered `email` is stored at commit and is null when there is no address. `notification_delivery` records the result per channel. Inbox state (`read_at`, `done_at`, `archived_at`) and `opened_at` await #88.
+
 **Built (2026-12-29, #67).** The org-scoped `message_template` stores a unique name, kind, subject, Markdown body, catalog version and update instant. The version 1 catalogs cover `event_relative`, `production_start_relative` and `recurring`. [Catalog tests](../packages/notify/src/templates/catalogs/catalogs.test.ts) enforce invariant 21 on every field, including list items.
 
 | Entity | Scope | Key fields |
@@ -667,6 +669,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
    - 2026-12-27 (#39) added `packages/audience/src/compiler-fuzz.test.ts` for statement shape, parameter binding and parser robustness. In the same directory, `equivalence.test.ts` compares results with an independent in-memory evaluator for two synthetic organizations and checks hostile literals, tenant isolation, complements and error redaction.
 10. `sensitive` values never appear in logs, Sentry events, emails, or push payloads (enforced with a redaction test over fixtures).
     - The harness (2026-10-23, #23) is `canary()`, `expectNoCanaries()`, and `captureLogs()` from `@tactus/observability/testing`. [`packages/observability/src/invariant-10.test.ts`](../packages/observability/src/invariant-10.test.ts) plants a canary in every `sensitive` column of the synthetic fixture schema and of the production schema, logs it in every row and error shape, including real Drizzle and Postgres errors, and checks that no canary reaches the output.
+    - [Notification email](../packages/mail/src/invariant-10.test.ts) (#68) checks every merge catalog through the stored inbox, evaluation capture, recording provider, delivery rows and logs.
     - Each sink adds its own scenario to that test: logs (#23, done), Sentry (#50, done), mail (#66, #68), and push (#88). See [the package README](../packages/observability/README.md#adding-a-sink-to-the-invariant-10-test).
     - `AppError` (2026-11, #104) is covered by [`packages/observability/src/invariant-10-app-error.test.ts`](../packages/observability/src/invariant-10-app-error.test.ts): canaries in `details` and in `cause`, including real Drizzle and pg errors, never reach the logs. The mail transports' scenario (2026-11, #66) is [`packages/mail/src/invariant-10.test.ts`](../packages/mail/src/invariant-10.test.ts): what a message carries reaches no log line or error, whatever the server replies. An `AppError` thrown from an API route logs only its `errorName` ([`apps/api/src/app-error.test.ts`](../apps/api/src/app-error.test.ts)).
     - Hosted deployments (#123) extend this check to request, database and provider logs. Before #83 use synthetic canaries to verify that credentials, SQL parameters and failed row values stay out of diagnostics, including during emergency access and a restore drill. Record coverage gaps and resolve them with the operator. See [runtime checks](../infra/README.md#before-rollout-and-real-imports).
@@ -688,6 +691,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.
 21. No message template can reference a `sensitive` field. [Catalog sources](../packages/notify/src/templates/catalogs/catalogs.test.ts), [projection and rendering](../packages/notify/src/templates/engine.test.ts), [save-time validation](../packages/commands/src/notify/message-template.test.ts).
 22. A reminder rule never messages a person on approved leave on the day it fires, never lists an event their leave marked, and never messages the same person twice in one run (wording updated in the interview, 2026-11-01).
+    - The [notification schema](../packages/test-db/src/notifications.test.ts) and [commit tests](../packages/mail/src/notifications.test.ts) cover duplicate recipients and repeated runs (#68). Leave filtering belongs to the reminder planner.
 23. Push is never delivered during a person's quiet hours unless the notification is urgent.
 24. An EngagementService's event belongs to the engagement's production.
 25. An UploadLink accepts exactly one upload, before it expires, for its one engagement and purpose.

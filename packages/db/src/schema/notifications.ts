@@ -1,8 +1,29 @@
-import type { TemplateKind } from '@tactus/domain';
+import type {
+  Channel,
+  DeliveryErrorKind,
+  DeliveryStatus,
+  MailErrorCode,
+  NotificationCategory,
+  NotificationInbox,
+  NotificationOrigin,
+  NotificationSubject,
+  OutboundMail,
+  TemplateKind,
+  Urgency,
+} from '@tactus/domain';
 import { sql } from 'drizzle-orm';
-import { check, integer, text } from 'drizzle-orm/pg-core';
-import { dataClass, tenantTable, tenantUniqueIndex } from '../conventions.ts';
+import { check, integer, jsonb, text, uuid } from 'drizzle-orm/pg-core';
+import {
+  dataClass,
+  tenantForeignKey,
+  tenantIndex,
+  tenantTable,
+  tenantUniqueIndex,
+} from '../conventions.ts';
 import { instant } from '../temporal.ts';
+
+import { capturedMail } from './evaluation.ts';
+import { orgPerson } from './people.ts';
 
 // Only org-authored Markdown templates. Recipient data is applied at render time.
 export const messageTemplate = tenantTable(
@@ -35,5 +56,147 @@ export const messageTemplate = tenantTable(
     ),
     check('message_template_body_check', sql`char_length(${t.body}) <= 20000`),
     check('message_template_version_check', sql`${t.catalogVersion} > 0`),
+  ],
+);
+
+// CHECK literals mirror @tactus/domain. See test-db/src/notifications.test.ts.
+export const notification = tenantTable(
+  'notification',
+  {
+    recipientOrgPersonId: dataClass(
+      'directory',
+      uuid('recipient_org_person_id').notNull(),
+    ),
+    category: dataClass(
+      'directory',
+      text('category').$type<NotificationCategory>().notNull(),
+    ),
+    urgency: dataClass('directory', text('urgency').$type<Urgency>().notNull()),
+    origin: dataClass(
+      'directory',
+      text('origin').$type<NotificationOrigin>().notNull(),
+    ),
+    originId: dataClass('directory', uuid('origin_id').notNull()),
+    runId: dataClass('directory', uuid('run_id').notNull()),
+    subjectType: dataClass(
+      'directory',
+      text('subject_type').$type<NotificationSubject>(),
+    ),
+    subjectId: dataClass('directory', uuid('subject_id')),
+    payload: dataClass(
+      'personal',
+      jsonb('payload').$type<NotificationInbox>().notNull(),
+    ),
+    email: dataClass('personal', jsonb('email').$type<OutboundMail>()),
+    createdAt: dataClass('directory', instant('created_at').notNull()),
+    readAt: dataClass('directory', instant('read_at')),
+    doneAt: dataClass('directory', instant('done_at')),
+    archivedAt: dataClass('directory', instant('archived_at')),
+  },
+  (t) => [
+    tenantForeignKey(t, {
+      columns: [t.recipientOrgPersonId],
+      foreignTable: orgPerson,
+    }),
+    tenantUniqueIndex(t, 'notification_run_recipient_uq').on(
+      t.runId,
+      t.recipientOrgPersonId,
+    ),
+    tenantIndex(t, 'notification_cap_idx').on(
+      t.originId,
+      t.recipientOrgPersonId,
+      t.createdAt,
+    ),
+    // NOTIFICATION_CATEGORIES, URGENCIES, NOTIFICATION_ORIGINS, NOTIFICATION_SUBJECTS.
+    check(
+      'notification_category_check',
+      sql`${t.category} in ('schedule_changes', 'reminders', 'mentions_comments', 'bulletins', 'tasks', 'admin_reports', 'account_security')`,
+    ),
+    check(
+      'notification_urgency_check',
+      sql`${t.urgency} in ('urgent', 'normal', 'low')`,
+    ),
+    check(
+      'notification_origin_check',
+      sql`${t.origin} in ('report', 'reminder')`,
+    ),
+    check(
+      'notification_subject_type_check',
+      sql`${t.subjectType} in ('event','production')`,
+    ),
+    check(
+      'notification_subject_check',
+      sql`(${t.subjectType} is null) = (${t.subjectId} is null)`,
+    ),
+    check(
+      'notification_payload_check',
+      sql`jsonb_typeof(${t.payload}) = 'object'
+      and ${t.payload} ?& array['title','summary']
+      and ${t.payload} - 'title' - 'summary' = '{}'::jsonb
+      and jsonb_typeof(${t.payload}->'title') = 'string'
+      and jsonb_typeof(${t.payload}->'summary') = 'string'
+      and char_length(${t.payload}->>'title') <= 200
+      and char_length(${t.payload}->>'summary') <= 500`,
+    ),
+  ],
+);
+
+export const notificationDelivery = tenantTable(
+  'notification_delivery',
+  {
+    notificationId: dataClass('directory', uuid('notification_id').notNull()),
+    channel: dataClass('directory', text('channel').$type<Channel>().notNull()),
+    status: dataClass(
+      'directory',
+      text('status').$type<DeliveryStatus>().notNull(),
+    ),
+    toAddress: dataClass('personal', text('to_address')),
+    attempts: dataClass('directory', integer('attempts').notNull().default(0)),
+    errorKind: dataClass(
+      'directory',
+      text('error_kind').$type<DeliveryErrorKind>(),
+    ),
+    errorCode: dataClass(
+      'directory',
+      text('error_code').$type<MailErrorCode>(),
+    ),
+    providerMessageId: dataClass('directory', text('provider_message_id')),
+    messageId: dataClass('directory', text('message_id')),
+    capturedMailId: dataClass('directory', uuid('captured_mail_id')),
+    sentAt: dataClass('directory', instant('sent_at')),
+    openedAt: dataClass('directory', instant('opened_at')),
+    updatedAt: dataClass('directory', instant('updated_at').notNull()),
+  },
+  (t) => [
+    tenantForeignKey(t, {
+      columns: [t.notificationId],
+      foreignTable: notification,
+    }),
+    tenantForeignKey(t, {
+      columns: [t.capturedMailId],
+      foreignTable: capturedMail,
+    }),
+    tenantUniqueIndex(t, 'notification_delivery_channel_uq').on(
+      t.notificationId,
+      t.channel,
+    ),
+    // CHANNELS, DELIVERY_STATUSES, DELIVERY_ERROR_KINDS, MAIL_ERROR_CODES.
+    check(
+      'notification_delivery_channel_check',
+      sql`${t.channel} in ('push','email','digest')`,
+    ),
+    check(
+      'notification_delivery_status_check',
+      sql`${t.status} in ('queued','held','sent','captured','bounced','failed')`,
+    ),
+    check(
+      'notification_delivery_error_kind_check',
+      sql`${t.errorKind} in ('provider_retryable','provider_rejected','gate_error','live_not_ready')`,
+    ),
+    check(
+      'notification_delivery_error_code_check',
+      sql`${t.errorCode} in ('invalid_message','rejected','throttled','unavailable','auth_failed','config')`,
+    ),
+    check('notification_delivery_attempts_check', sql`${t.attempts} >= 0`),
   ],
 );

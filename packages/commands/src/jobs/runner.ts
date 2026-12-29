@@ -2,7 +2,7 @@
 // ADR-005). In apps/api, only the worker may import it: what it runs, it runs as a system actor.
 import { timeContext, Temporal, type Clock } from '@tactus/clock';
 import { SYSTEM_PURPOSE_PATTERN, uuidv7, WORKER_SCHEMA } from '@tactus/db';
-import { EVENT_SOURCES } from '@tactus/domain';
+import { deliverEmailTask, EVENT_SOURCES } from '@tactus/domain';
 import { graphileLogFactory, type Logger } from '@tactus/observability';
 import {
   Logger as GraphileLogger,
@@ -16,6 +16,7 @@ import {
   CommandMisuseError,
   CommandRejected,
 } from '../errors.ts';
+import type { NotificationSender } from '../notify/delivery.ts';
 import { runCommand } from '../run.ts';
 import { systemActor } from '../system.ts';
 import {
@@ -77,6 +78,7 @@ const cronSchema = z.object({
 });
 
 export interface JobRunnerOptions {
+  sendNotification?: NotificationSender;
   /** A `tactus_app` pool, for the commands jobs run. */
   pool: Pool;
   clock: Clock;
@@ -145,7 +147,17 @@ export function createJobRunner(options: JobRunnerOptions) {
           },
           command,
           input,
-          events === undefined ? {} : { events },
+          {
+            ...(events && { events }),
+            ...(task === deliverEmailTask.name && {
+              job: {
+                attempt: attempts,
+                ...(options.sendNotification && {
+                  sendNotification: options.sendNotification,
+                }),
+              },
+            }),
+          },
         );
       },
     };
