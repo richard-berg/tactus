@@ -100,14 +100,10 @@ export async function configureAttendancePolicy(
 ): Promise<{ ladderId: string; changed: boolean }> {
   const orgId = tenantOf(ctx);
   const { ensembleId, ...policy } = input;
-  const thisEnsemble = and(
-    eq(ensemble.orgId, orgId),
-    eq(ensemble.id, ensembleId),
-  );
   const [found] = await tx
     .select({ id: ensemble.id })
     .from(ensemble)
-    .where(thisEnsemble);
+    .where(and(eq(ensemble.orgId, orgId), eq(ensemble.id, ensembleId)));
   if (!found) throw new CommandNotFound();
   if (policy.scope === 'rolling_window' && policy.windowDays === null) {
     refuse('window_days_required');
@@ -123,18 +119,16 @@ export async function configureAttendancePolicy(
     }
   });
 
-  // A no-op is found before the lock, which would count as a write (invariant 41).
-  const unlocked = await getAttendancePolicy(tx, ensembleId);
-  if (unlocked && isSamePolicy(unlocked, policy)) {
-    return { ladderId: unlocked.id, changed: false };
-  }
-  // Locked, so two configures of one ensemble run one after the other; then read again.
-  await tx
-    .select({ id: ensemble.id })
-    .from(ensemble)
-    .where(thisEnsemble)
-    .for('no key update');
+  // Serialize even the first configure. The next statement sees the previous commit,
+  // and an identical policy takes no row lock or transaction ID (invariant 41).
+  const key = `tactus.attendance_policy:${orgId.toLowerCase()}:${found.id}`;
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`,
+  );
   const current = await getAttendancePolicy(tx, ensembleId);
+  if (current && isSamePolicy(current, policy)) {
+    return { ladderId: current.id, changed: false };
+  }
   const ladderId = current?.id ?? uuidv7(ctx.clock);
   const values = {
     name: policy.name,
