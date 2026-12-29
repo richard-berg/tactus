@@ -14,6 +14,7 @@ import {
 import { AppError } from '@tactus/observability';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { formatMessage, type RenderedMessage } from '../templates/engine.ts';
+import { checkedNotificationMail } from './mail.ts';
 
 export interface PlannedEmail {
   orgPersonId: string;
@@ -110,7 +111,7 @@ export function buildOutboundMail({
   to: MailAddress;
   rendered: RenderedMessage;
 }): OutboundMail {
-  return {
+  return checkedNotificationMail(orgId, category, {
     origin: { kind: 'org', orgId },
     stream: 'transactional',
     from: sender.from,
@@ -121,7 +122,7 @@ export function buildOutboundMail({
     html: rendered.html,
     headers: { 'Auto-Submitted': 'auto-generated' },
     tags: { category },
-  };
+  });
 }
 
 // Phase 0. #88 introduces preferences, mandatory categories, quiet hours and digests.

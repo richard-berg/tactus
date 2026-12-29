@@ -1,5 +1,7 @@
 import { schema, sensitiveColumns, uuidv7 } from '@tactus/db';
 import { TEMPLATE_KINDS } from '@tactus/domain';
+import { commitPlannedEmails } from '@tactus/notify';
+import { AppError } from '@tactus/observability';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { setupNotifications } from './fixtures/notifications.ts';
@@ -277,6 +279,57 @@ dbTest(
 
 // The gate depends on commands, which depend on observability. Keep this
 // scenario with the other mail sinks to avoid reversing that dependency.
+dbTest(
+  'invariant 10: unexpected notification fields reject the entire batch before its first write',
+  async ({ freshDb }) => {
+    const {
+      plan,
+      run,
+      ctx,
+      runInfo,
+      read,
+      jobs,
+      captured,
+      provider,
+      logs,
+      workerLogs,
+    } = await setupNotifications(freshDb);
+    const first = await plan(0);
+    const second = await plan(1);
+    const mail = second.mail;
+    if (!mail) throw new Error('Missing synthetic email');
+    const privateNote = canary('private-note');
+    const source = { address: 'member@example.org', privateNote };
+    // Catch inside the command so a rollback cannot hide a write for the valid first item.
+    await run(async (tx) => {
+      for (const invalid of [
+        { ...mail, to: [source] },
+        { ...mail, from: source },
+        { ...mail, replyTo: [source] },
+        { ...mail, [privateNote]: privateNote },
+        { ...mail, headers: { ...mail.headers, [privateNote]: privateNote } },
+      ]) {
+        const error: unknown = await commitPlannedEmails(tx, ctx, runInfo, [
+          first,
+          { ...second, mail: invalid },
+        ]).catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(AppError);
+        expect(error).toMatchObject({ message: 'Invalid notification plan' });
+        expectNoCanaries(error, [privateNote]);
+      }
+    });
+    expect(await read()).toEqual({
+      notifications: [],
+      deliveries: [],
+      events: [],
+    });
+    expect(await jobs()).toEqual([]);
+    expect(await captured()).toEqual([]);
+    expect(provider.sent).toEqual([]);
+    expectNoCanaries([logs.text(), workerLogs.text()], [privateNote]);
+  },
+);
+
 dbTest(
   'invariant 10: notification email, stored inbox and delivery, capture, provider and logs omit sensitive columns',
   async ({ freshDb }) => {

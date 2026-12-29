@@ -8,6 +8,7 @@ import {
   type NotificationOrigin,
 } from '@tactus/domain';
 import { AppError } from '@tactus/observability';
+import { checkedNotificationMail } from './mail.ts';
 import { channelsFor, type PlannedEmail } from './plan.ts';
 
 interface Run {
@@ -26,22 +27,22 @@ interface CommitTx extends Pick<DbExecutor, 'insert'> {
   ): Promise<void>;
 }
 
-function validate(orgId: string, run: Run, plan: PlannedEmail) {
-  const { mail } = plan;
+function validate(orgId: string, run: Run, plan: PlannedEmail): PlannedEmail {
+  const inbox = NotificationInbox.safeParse(plan.inbox);
   if (
     plan.origin !== run.origin ||
     plan.originId !== run.originId ||
-    !NotificationInbox.safeParse(plan.inbox).success ||
-    (mail !== null &&
-      (mail.origin.kind !== 'org' ||
-        mail.origin.orgId !== orgId ||
-        mail.to.length !== 1 ||
-        mail.cc !== undefined ||
-        mail.bcc !== undefined ||
-        mail.tags?.['category'] !== plan.category ||
-        mail.headers?.['Auto-Submitted'] !== 'auto-generated'))
+    !inbox.success
   )
     throw new AppError('Invalid notification plan');
+  return {
+    ...plan,
+    inbox: inbox.data,
+    mail:
+      plan.mail === null
+        ? null
+        : checkedNotificationMail(orgId, plan.category, plan.mail),
+  };
 }
 
 export async function commitPlannedEmails(
@@ -58,10 +59,10 @@ export async function commitPlannedEmails(
   const notificationIds: string[] = [];
   const deliveryIds: string[] = [];
   const { notification: n, notificationDelivery: d } = schema;
-  for (const item of planned) validate(orgId, run, item);
-  for (const item of planned.toSorted((a, b) =>
-    a.orgPersonId.localeCompare(b.orgPersonId),
-  )) {
+  // Keep parsed snapshots of both JSON columns before the first write or await.
+  const items = planned.map((item) => validate(orgId, run, item));
+  items.sort((a, b) => a.orgPersonId.localeCompare(b.orgPersonId));
+  for (const item of items) {
     const { orgPersonId, category, urgency, subjectRef, inbox, mail } = item;
     const [row] = await tx
       .insert(n)
