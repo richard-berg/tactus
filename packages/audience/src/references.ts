@@ -1,5 +1,10 @@
 import { Temporal } from '@tactus/clock';
-import { IanaTimeZone, type ProdRef, type SeasonRef } from '@tactus/domain';
+import {
+  IanaTimeZone,
+  seasonTimeline,
+  type ProdRef,
+  type SeasonRef,
+} from '@tactus/domain';
 import { AudienceError, type AudienceContext } from './types.ts';
 
 export function checkTimeZone(ctx: AudienceContext): void {
@@ -81,14 +86,10 @@ export function resolveSeasonRef(
     return ref.id;
   }
   checkTimeZone(ctx);
-  const today = ctx.now.toZonedDateTimeISO(ctx.catalog.timeZone).toPlainDate();
-  const list = [...ctx.catalog.seasons].sort(
-    (a, b) =>
-      Temporal.PlainDate.compare(a.startsOn, b.startsOn) ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
-  const k = list.findLastIndex(
-    (s) => Temporal.PlainDate.compare(s.startsOn, today) <= 0,
+  const { ordered: list, currentIndex: k } = seasonTimeline(
+    ctx.catalog.seasons,
+    ctx.now,
+    ctx.catalog.timeZone,
   );
   const index =
     ref.kind === 'previous' ? k - ref.n : ref.kind === 'next' ? k + 1 : k;
