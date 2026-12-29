@@ -1,6 +1,84 @@
 import { defineMessages } from 'react-intl';
 
 export const messages = defineMessages({
+  passkeys: {
+    id: 'auth.passkeys',
+    defaultMessage: 'Passkeys',
+    description: 'Account menu link and page heading.',
+  },
+  usePasskey: {
+    id: 'auth.use-passkey',
+    defaultMessage: 'Sign in with a passkey',
+    description: 'Start sign-in without entering an email address.',
+  },
+  passkeyHint: {
+    id: 'auth.passkey-hint',
+    defaultMessage:
+      'Use your device’s screen lock or a security key to sign in without an email code.',
+    description: 'Passkey explanation.',
+  },
+  empty: {
+    id: 'auth.empty',
+    defaultMessage: 'You haven’t added any passkeys yet.',
+    description: 'Empty passkey list.',
+  },
+  unnamed: {
+    id: 'auth.unnamed',
+    defaultMessage: 'Unnamed passkey',
+    description: 'Fallback name for a passkey.',
+  },
+  label: {
+    id: 'auth.label',
+    defaultMessage: 'Passkey name (optional)',
+    description: 'Label for an optional passkey name.',
+  },
+  add: {
+    id: 'auth.add',
+    defaultMessage: 'Add a passkey',
+    description: 'Register a new passkey.',
+  },
+  remove: {
+    id: 'auth.remove',
+    defaultMessage: 'Remove',
+    description: 'Remove a passkey.',
+  },
+  cancel: {
+    id: 'auth.cancel',
+    defaultMessage: 'Cancel',
+    description: 'Keep this passkey.',
+  },
+  confirm: {
+    id: 'auth.confirm',
+    defaultMessage: 'Remove this passkey?',
+    description: 'Passkey removal dialog heading.',
+  },
+  confirmHint: {
+    id: 'auth.confirm-hint',
+    defaultMessage:
+      'You won’t be able to sign in with this passkey. You can still use an email code.',
+    description: 'Effect of passkey removal.',
+  },
+  unavailable: {
+    id: 'auth.unavailable',
+    defaultMessage:
+      'This browser can’t add passkeys. Try another browser or device.',
+    description: 'Passkeys are unsupported.',
+  },
+  failed: {
+    id: 'auth.failed',
+    defaultMessage: 'Your device couldn’t use this passkey. Please try again.',
+    description: 'Browser passkey error.',
+  },
+  loading: {
+    id: 'auth.loading',
+    defaultMessage: 'Loading passkeys…',
+    description: 'Loading state.',
+  },
+  home: {
+    id: 'auth.home',
+    defaultMessage: 'Back to Tactus',
+    description: 'Return to the home screen.',
+  },
   title: {
     id: 'auth.title',
     defaultMessage: 'Sign in',

@@ -22,7 +22,12 @@ import { csrf } from './csrf.ts';
 import { securityHeaders } from './security-headers.ts';
 import { createAuth } from './auth/auth.ts';
 import { sessionMiddleware } from './auth/middleware.ts';
-import { limitSignIn } from './auth/limits.ts';
+import {
+  registerPasskeys,
+  startPasskeySignIn,
+  finishPasskeySignIn,
+} from './routes/passkeys.ts';
+import { limitSignIn, type AuthLimit } from './auth/limits.ts';
 import {
   createPostgresRateLimiter,
   rateLimitSecret,
@@ -46,6 +51,7 @@ import {
   type ProblemSlug,
 } from './problems.ts';
 import { registerOrgs } from './routes/orgs.ts';
+import { registerSchedule } from './routes/schedule.ts';
 import { registerPeople } from './routes/people.ts';
 import { registerEvaluation } from './routes/evaluation.ts';
 import { orgContext } from './org.ts';
@@ -112,12 +118,14 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   app.use(accessLog);
   const session = sessionMiddleware(auth);
   app.use((c, next) => {
-    // Both operations are anonymous. Even a returning browser must pass
+    // Sign-in operations are anonymous. Even a returning browser must pass
     // the limiter before any lookup, including an existing session.
     if (
       c.req.method === 'POST' &&
       (c.req.path === requestEmailCode.path ||
-        c.req.path === verifyEmailCode.path)
+        c.req.path === verifyEmailCode.path ||
+        c.req.path === startPasskeySignIn.path ||
+        c.req.path === finishPasskeySignIn.path)
     )
       return next();
     return session(c, next);
@@ -155,7 +163,7 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
   });
   registerHealth(app);
   const secret = rateLimitSecret(deps.auth.secret);
-  registerAuth(app, auth, (c, policy, email) =>
+  const authLimit: AuthLimit = (c, policy, email) =>
     limitSignIn(
       c,
       createPostgresRateLimiter({
@@ -167,10 +175,12 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
       deps.auth.clientIpHeader,
       policy,
       email,
-    ),
-  );
+    );
+  registerAuth(app, auth, authLimit);
+  registerPasskeys(app, auth, authLimit);
   registerOrgs(app);
   registerPeople(app);
+  registerSchedule(app);
   registerEvaluation(app);
 
   app.get('/api/v1/openapi.json', (c) => c.json(openApiDocument(app)));

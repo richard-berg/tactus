@@ -8,6 +8,7 @@ export { audienceMember, audienceRefresh } from './audience.ts';
 export { auditLog, globalAuditLog } from './audit.ts';
 export {
   authAccount,
+  authPasskey,
   authSession,
   authVerification,
   rateLimitBucket,
@@ -15,6 +16,7 @@ export {
 export { customFieldDef } from './custom-fields.ts';
 export { domainEvent } from './domain-event.ts';
 export { capturedMail, mailAllowlistEntry } from './evaluation.ts';
+export { messageTemplate } from './notifications.ts';
 export {
   org,
   orgPerson,

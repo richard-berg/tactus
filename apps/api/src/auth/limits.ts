@@ -56,8 +56,8 @@ function clientIp(c: Context<AppEnv>, header?: string) {
 
 export type AuthLimit = (
   c: Context<AppEnv>,
-  policy: typeof authLimits.requestEmailCode,
-  email: string,
+  policy: { ip: RateLimitPolicy; address?: RateLimitPolicy },
+  email?: string,
 ) => ReturnType<typeof limitSignIn>;
 
 export async function limitSignIn(
@@ -65,13 +65,16 @@ export async function limitSignIn(
   limiter: RateLimiter,
   header: string | undefined,
   policy: { ip: RateLimitPolicy; address?: RateLimitPolicy },
-  email: string,
+  email?: string,
 ) {
   // Charge the IP first to bound bucket creation for arbitrary email inputs.
   const checks: [RateLimitPolicy, string][] = [
     [policy.ip, clientIp(c, header)],
   ];
-  if (policy.address) checks.push([policy.address, email]);
+  if (policy.address) {
+    if (!email) throw new Error('missing address for rate limit');
+    checks.push([policy.address, email]);
+  }
   for (const [rule, subject] of checks) {
     const decision = await limiter.consume(rule, subject);
     if (decision.allowed) continue;

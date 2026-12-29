@@ -442,7 +442,7 @@ The tenant tables `mail_allowlist_entry` and `captured_mail` have forced RLS and
 
 The global `rate_limit_bucket` table holds a unique personal key (policy name plus HMAC), a `numeric(12,4)` token balance and a wall-clock `updated_at`. Its audit triggers record the pseudonymous key. The limiter never sends an email or IP address to Postgres.
 
-`person.login_email` is a nullable, unique login address. `person.email` is shared contact data. The [global authentication tables](src/schema/auth.ts) hold provider links (`auth_account`), active tokens (`auth_session`) and expiring proof records (`auth_verification`). Each table has a global audit trigger. See [the authentication model](../../docs/domain-model.md#1-people-and-orgs) for the write limits.
+`person.login_email` is a nullable, unique login address. `person.email` is shared contact data. The [global authentication tables](src/schema/auth.ts) hold discoverable passkeys for individual people (`auth_passkey`), provider links (`auth_account`), active tokens (`auth_session`) and expiring proof records (`auth_verification`). Each table has a global audit trigger. See [the authentication model](../../docs/domain-model.md#1-people-and-orgs) for the write limits.
 
 The people-and-orgs core ([domain model §1](../../docs/domain-model.md#1-people-and-orgs), #30) is declared in [`src/schema/people.ts`](src/schema/people.ts). Its value lists and Zod contracts (`ORG_STATUSES`, `HOME_REGIONS`, `ABSENCE_ROUNDING`, `SHARED_PROFILE_FIELDS`, `OrgSlug`, `IanaTimeZone`, `LocaleTag`, `PostalAddress`, `ProfileFields`, `ProfileFieldsPatch`) are in `@tactus/domain`; the commands that write them are in [`@tactus/commands`](../commands/README.md#people-and-orgs).
 
@@ -714,3 +714,10 @@ customIndex(t, 'org_person'),
 The six tenant tables in `src/schema/import.ts` use forced RLS, tenant foreign keys and audit triggers. Each org has at most one `import_profile`, one `import_source` per connector and one active `import_run`. The partial unique index releases the slot on commit, cancellation or failure.
 
 `import_decision` keeps saved choices by profile, kind and subject. The command layer replaces `import_review_item` rows and run counts together. A unique `external_ref` maps a source, external type and external ID to an entity within the org. The writer checks that polymorphic target. Subject keys, proposals and external IDs are personal data. Store only an opaque credential reference and keep source snapshots outside Postgres. See the [import engine](../import/README.md) for replay and batch semantics.
+
+## Notifications
+
+`message_template` (#67) holds org-authored Liquid source, its trigger kind
+and catalog version, and the last update instant. Names are unique within an
+org. All columns are directory data. Merge data exists only at render time.
+The evaluation wipe purges templates.

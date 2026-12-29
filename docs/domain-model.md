@@ -74,6 +74,8 @@ A person can have a unique, normalized `login_email` for sign-in. A null value m
 
 **Built (2026-12-28, #142).** Each global `rate_limit_bucket` stores a unique personal key made from the policy name and a keyed hash of the subject. The ID, token balance and wall-clock update time are directory data. Changes appear in the global audit log with the anonymous actor and request ID.
 
+**Built (2026-12-29, #141).** Each global `auth_passkey` belongs to a person and stores a unique credential ID, public key, signature counter, device metadata and creation time (directory). Its optional name is personal. The plugin also uses `auth_verification` for single-use WebAuthn challenges.
+
 `auth_account` records provider links. Both provider and account identifiers are personal. `auth_session` holds a sensitive token and expiry for one person. `auth_verification` holds a personal identifier, a sensitive code hash with its attempt count and an expiry. On first verification, remove only that person's links and previous sessions, then verify and issue the new session atomically.
 
 | Entity | Scope | Key fields | Notes |
@@ -556,6 +558,8 @@ What the old Cantori reports become: nags and welcome emails are ReminderRules (
 
 ## 11. Notifications (ADR-026)
 
+**Built (2026-12-29, #67).** The org-scoped `message_template` stores a unique name, kind, subject, Markdown body, catalog version and update instant. The version 1 catalogs cover `event_relative`, `production_start_relative` and `recurring`. [Catalog tests](../packages/notify/src/templates/catalogs/catalogs.test.ts) enforce invariant 21 on every field, including list items.
+
 | Entity | Scope | Key fields |
 |---|---|---|
 | **NotificationSettings** | Global (person) | digest time, quiet hours (start/end, in the display zone) |
@@ -680,7 +684,7 @@ Org settings gain a currency and payment instructions (Venmo, Zelle, and cheque 
 18. Every EventSeries is bounded, and none of its generated occurrences falls on a BlackoutDate unless that date was explicitly added.
 19. Attendance can't be recorded for a cancelled event. Tests: [`packages/test-db/src/attendance.test.ts`](../packages/test-db/src/attendance.test.ts) and [`packages/commands/src/attendance/attendance.test.ts`](../packages/commands/src/attendance/attendance.test.ts).
 20. ICS feeds never include `sensitive` values, and a revoked feed token returns 404.
-21. No message template can reference a `sensitive` field.
+21. No message template can reference a `sensitive` field. [Catalog sources](../packages/notify/src/templates/catalogs/catalogs.test.ts), [projection and rendering](../packages/notify/src/templates/engine.test.ts), [save-time validation](../packages/commands/src/notify/message-template.test.ts).
 22. A reminder rule never messages a person on approved leave on the day it fires, never lists an event their leave marked, and never messages the same person twice in one run (wording updated in the interview, 2026-11-01).
 23. Push is never delivered during a person's quiet hours unless the notification is urgent.
 24. An EngagementService's event belongs to the engagement's production.

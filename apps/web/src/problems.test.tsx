@@ -8,6 +8,7 @@ import { problemMessage } from './problems.ts';
 
 // Every slug in apps/api/src/problems.ts.
 const SLUGS = [
+  'passkey-failed',
   'malformed-request',
   'forbidden',
   'not-found',

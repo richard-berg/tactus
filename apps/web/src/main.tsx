@@ -111,6 +111,7 @@ context.api.use({
       response.status === 401 ||
       (response.ok &&
         (schemaPath === '/api/v1/auth/email-code/verify' ||
+          schemaPath === '/api/v1/auth/passkey/verify' ||
           (schemaPath === '/api/v1/session' && request.method === 'DELETE')))
     )
       timeTravel.reset();
