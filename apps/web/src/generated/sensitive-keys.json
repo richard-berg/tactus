@@ -1,0 +1,10 @@
+[
+  { "key": "attendanceNote", "name": "attendance_note" },
+  { "key": "auditionNotes", "name": "audition_notes" },
+  { "key": "custom", "name": "custom" },
+  { "key": "leaveReason", "name": "leave_reason" },
+  { "key": "newRow", "name": "new_row" },
+  { "key": "oldRow", "name": "old_row" },
+  { "key": "token", "name": "token" },
+  { "key": "value", "name": "value" }
+]

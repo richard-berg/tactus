@@ -5,7 +5,8 @@ import { SPA_HEADERS } from './security-headers.ts';
 import { pseudoMessages } from './pseudo-plugin.ts';
 
 const API_ORIGIN = process.env['TACTUS_API_ORIGIN'] ?? 'http://127.0.0.1:8080';
-const proxy = { '/api': API_ORIGIN };
+// Only the Worker handles envelopes. Dev and preview have no ingest route.
+const proxy = { '^/api(?!/_sentry(?:[/?]|$))': API_ORIGIN };
 
 export default defineConfig({
   plugins: [

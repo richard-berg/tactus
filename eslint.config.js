@@ -184,6 +184,11 @@ export const hardRules = defineConfig(
     rules: { 'tactus/no-system-clock': 'off' },
   },
   {
+    // S4, #148 and #147. Only the operator's HTTPS API and ingest endpoints, no redirects.
+    files: ['apps/edge/src/proxy.ts', 'apps/edge/src/sentry-tunnel.ts'],
+    rules: { 'tactus/no-raw-http': 'off' },
+  },
+  {
     // SSRF is a server-side risk; browser and native code only call our own API. transport.ts is
     // the guarded client's connection to undici.
     files: [
