@@ -314,6 +314,12 @@ export async function runMapping(
           return decisions.savedDecision(kind, key, subject);
         },
 
+        wouldReopen(kind, key) {
+          if (!active || !stage.kinds.includes(kind))
+            throw new ImportError('internal');
+          return decisions.wouldReopen(kind, key);
+        },
+
         decide(kind, options) {
           if (!active) throw new ImportError('internal');
 

@@ -88,6 +88,10 @@ export interface StageInput {
     subject: unknown,
   ): V | undefined;
 
+  /** Would discarding this answer require review, even if its facts changed?
+   * This check never returns a stale answer. */
+  wouldReopen?<P, V>(kind: ReviewKind<P, V>, subjectKey: string): boolean;
+
   prior<T>(stage: string, schema?: z.ZodType<T>): T;
 
   refs: ExternalRefLookup;
