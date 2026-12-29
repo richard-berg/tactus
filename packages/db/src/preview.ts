@@ -4,6 +4,14 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { activeAt, type DbExecutor } from './facts.ts';
 import { roleAssignment as role } from './schema/index.ts';
 
+/** Preview credentials must never grant platform access, including when RLS hides an operator. */
+export async function previewHasNoOperators(db: DbExecutor): Promise<boolean> {
+  const { rows } = await db.execute(sql`
+    select not pg_catalog.row_security_active('public.platform_operator'::regclass)
+      and not exists (select 1 from public.platform_operator) as allowed`);
+  return rows.length === 1 && rows[0]?.['allowed'] === true;
+}
+
 /** The same active, open, org-wide assignment is required for provisioning and for hints. */
 export function previewAdminScope(orgId: string, at: Temporal.Instant) {
   return and(

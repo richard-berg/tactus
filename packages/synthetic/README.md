@@ -194,7 +194,9 @@ Ordinary seeding leaves login addresses unset. Only on an isolated, disposable P
 
 From a built workspace run `node packages/synthetic/dist/bin/preview-logins.js` with `TACTUS_ENV=preview`, `TACTUS_MAIL_PROVIDER=dev` and an explicit `DATABASE_URL` for `tactus_app`. Supply credentials through the environment. The step accepts no address input. It assigns an unverified `preview-admin-<person UUID>@example.test` login to each eligible administrator. Anyone who can reach the preview can use that identity through `/dev/mail`.
 
-The private command `synthetic.provision_preview_admins` runs as `system` with purpose `seed.preview_admins`. Before assigning a login, it matches each synthetic evaluation org, administrator, link and active, open org-wide grant to the original seed transaction and its audit trail. Each administrator must belong to just one org. Later edits to these rows, data-only restores, conflicting logins, operators, existing authentication records and missing preview setup cause refusal. All login changes commit together and appear in the global audit log. An immediate repeat before use makes no changes.
+The private command `synthetic.provision_preview_admins` runs as `system` with purpose `seed.preview_admins`. Before assigning a new login, it matches each synthetic evaluation org, administrator, link and active, open org-wide grant to the original seed transaction and its audit trail. Each administrator must belong to just one org. Edits to those rows before provisioning, data-only restores, conflicting logins, operators, existing authentication records and missing preview setup cause refusal. All login changes commit together and appear in the global audit log.
+
+If all expected login addresses already match before first use, a successful repeat with `provisioned` equal to zero means only that the command wrote no logins. The command cannot establish whether someone edited a person's profile after provisioning.
 
 ### Reusable load set
 

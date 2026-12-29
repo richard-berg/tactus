@@ -5,7 +5,7 @@ import { previewAdminScope } from '@tactus/db/preview';
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppEnv, RequestContext } from '../context.ts';
-import { databaseIsSyntheticOnly } from './guard.ts';
+import { previewTargetIsSafe } from './guard.ts';
 import { newestFirst } from './provider.ts';
 import {
   PreviewRefused,
@@ -45,7 +45,7 @@ async function signInHints(
       { ...ctx, orgId, actor: { kind: 'anonymous' } },
       async (db) => {
         // Every tenant read checks the same snapshot as its hint query.
-        if (!(await databaseIsSyntheticOnly(db))) throw new PreviewRefused();
+        if (!(await previewTargetIsSafe(db))) throw new PreviewRefused();
         return db
           .select({ email: person.loginEmail })
           .from(role)

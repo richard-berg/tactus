@@ -9,7 +9,11 @@ import {
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
 import { checkRolePosture, schema, uuidv7 } from '@tactus/db';
-import { previewAdminScope, previewMailTableIsReady } from '@tactus/db/preview';
+import {
+  previewAdminScope,
+  previewHasNoOperators,
+  previewMailTableIsReady,
+} from '@tactus/db/preview';
 import { ProfileFields } from '@tactus/domain';
 import {
   createLogger,
@@ -111,15 +115,15 @@ const provision = defineCommand({
     await tx.execute(sql`lock table public.person in exclusive mode`);
     await tx.execute(sql`lock table public.org_person, public.role_assignment,
       public.auth_session, public.auth_account, public.auth_passkey, public.auth_verification in share mode`);
+    if (!(await previewHasNoOperators(tx))) throw new SeedRefused();
     const { rows } = await tx.execute(sql`
-      select not exists (select 1 from public.platform_operator)
-         and not exists (select 1 from public.auth_account)
+      select not exists (select 1 from public.auth_account)
          and not exists (select 1 from public.auth_session)
          and not exists (select 1 from public.auth_passkey)
          and not exists (select 1 from public.auth_verification)
          and not exists (select 1 from pg_catalog.pg_class
            where relnamespace = 'public'::regnamespace and relname in
-           ('person','person_org_link','platform_operator','auth_account','auth_session','auth_passkey','auth_verification')
+           ('person','person_org_link','auth_account','auth_session','auth_passkey','auth_verification')
            and pg_catalog.row_security_active(oid)) as safe,
          (select count(login_email)::int from public.person) as logins`);
     const state = rows[0];
@@ -142,7 +146,8 @@ const provision = defineCommand({
         else throw new SeedRefused();
       }
     }
-    // An exact repeat before first use is a no-op. Never adopt a partial setup.
+    // Matching logins need no writes. They cannot establish that profiles
+    // have stayed unchanged since provisioning. Never adopt a partial setup.
     if (state['logins'] !== existing || (existing && targets.length))
       throw new SeedRefused();
     for (const { id, loginEmail } of targets) {

@@ -9,7 +9,7 @@ import {
   checkDatabase,
   SeedRefused,
 } from '../../../../packages/synthetic/src/bin/guard.ts';
-import { databaseIsSyntheticOnly } from './guard.ts';
+import { databaseIsSyntheticOnly, previewTargetIsSafe } from './guard.ts';
 
 async function expectAgreement(db: DbExecutor, allowed: boolean) {
   expect(await databaseIsSyntheticOnly(db)).toBe(allowed);
@@ -24,22 +24,40 @@ for (const [name, slugA, liveB, allowed] of [
   ['one live synthetic org', 'synthetic-a', true, false],
   ['a non-synthetic slug and a live org', 'org-a', true, false],
 ] as const) {
-  dbTest(`preview and seed guards agree on ${name}`, async ({ freshDb }) => {
-    const migrator = await freshDb.migrator();
-    if (slugA !== null) {
-      await seedOrgs(migrator, { live: liveB ? [ORG_B] : [] });
-      await withNow(migrator, () =>
-        migrator.query(
-          'update public.org set slug = case id when $1 then $2 else $3 end',
-          [ORG_A, slugA, 'synthetic-b'],
-        ),
-      );
-    }
-    await expectAgreement(drizzle(await freshDb.app()), allowed);
-    // Preview setup also checks the data with a schema-owning connection.
-    expect(await databaseIsSyntheticOnly(drizzle(migrator))).toBe(allowed);
-  });
+  dbTest(
+    `preview and seed org predicates agree on ${name}`,
+    async ({ freshDb }) => {
+      const migrator = await freshDb.migrator();
+      if (slugA !== null) {
+        await seedOrgs(migrator, { live: liveB ? [ORG_B] : [] });
+        await withNow(migrator, () =>
+          migrator.query(
+            'update public.org set slug = case id when $1 then $2 else $3 end',
+            [ORG_A, slugA, 'synthetic-b'],
+          ),
+        );
+      }
+      await expectAgreement(drizzle(await freshDb.app()), allowed);
+      // Preview setup also checks the data with a schema-owning connection.
+      expect(await databaseIsSyntheticOnly(drizzle(migrator))).toBe(allowed);
+    },
+  );
 }
+
+dbTest(
+  'a platform operator without a login still blocks preview mail on a seedable database',
+  async ({ freshDb }) => {
+    const migrator = await freshDb.migrator();
+    await seedOrgs(migrator);
+    await withNow(migrator, () =>
+      migrator.query("update public.org set slug = 'synthetic-' || slug"),
+    );
+    const app = drizzle(await freshDb.app());
+    await expectAgreement(app, true);
+    expect(await previewTargetIsSafe(app)).toBe(false);
+    expect(await previewTargetIsSafe(drizzle(migrator))).toBe(false);
+  },
+);
 
 dbTest(
   'neither guard accepts rows hidden by RLS as an empty database',

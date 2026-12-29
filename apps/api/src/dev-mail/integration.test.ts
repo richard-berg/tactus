@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { FixedClock } from '@tactus/clock';
-import { encodeInstant } from '@tactus/db';
+import { encodeInstant, grantPlatformOperator } from '@tactus/db';
 import type { OutboundMail } from '@tactus/mail';
 import { createLogger, redactionPolicy } from '@tactus/observability';
 import {
@@ -33,6 +33,7 @@ import { startApi } from '../main.ts';
 import { openApiDocument } from '../openapi.ts';
 import * as server from '../server.ts';
 import { createDevMailProvider } from './provider.ts';
+import { PreviewRefused, withPreviewMail } from './storage.ts';
 
 const LOGIN = 'admin@synthetic-a.example.test';
 const PATH = '/dev/mail';
@@ -91,12 +92,11 @@ function fixture(db: FreshDb, cluster: TestDbConfig) {
       clock,
       logger,
     );
-  const provider = createDevMailProvider({
+  const preview = {
     config: parseAppConfig(env),
     pool: db.appPool(),
-    clock,
-    logger,
-  });
+  };
+  const provider = createDevMailProvider({ ...preview, clock, logger });
   const records = async () => {
     const app = await db.app();
     return (
@@ -129,6 +129,7 @@ function fixture(db: FreshDb, cluster: TestDbConfig) {
   return {
     clock,
     logs,
+    preview,
     provider,
     setup,
     admin,
@@ -243,15 +244,21 @@ dbTest(
   60000,
 );
 
-async function seed(db: FreshDb, live = false) {
+async function seed(
+  db: FreshDb,
+  state: 'safe' | 'non-synthetic' | 'live' | 'platform operator' = 'safe',
+) {
   const migrator = await db.migrator();
   await seedTaxonomy(migrator);
-  if (live) await seedOrgs(migrator, { live: [ORG_B] });
+  if (state === 'live') await seedOrgs(migrator, { live: [ORG_B] });
   await withNow(migrator, async () => {
-    await migrator.query(
-      "update public.org set slug = case id when $1 then 'synthetic-a' else 'synthetic-b' end",
-      [ORG_A],
-    );
+    // The general product fixture includes an operator. Previews must have none.
+    await migrator.query('delete from public.platform_operator');
+    if (state !== 'non-synthetic')
+      await migrator.query(
+        "update public.org set slug = case id when $1 then 'synthetic-a' else 'synthetic-b' end",
+        [ORG_A],
+      );
     // Login is explicitly provisioned and deliberately differs from the contact address.
     await migrator.query(
       'update public.person set login_email = case id when $1 then $2 else $3 end where id in ($1, $4)',
@@ -264,6 +271,12 @@ async function seed(db: FreshDb, live = false) {
       [PERSON_UNLINKED, ORG_A, ORG_A_PEOPLE[1]?.id],
     ),
   );
+  if (state === 'platform operator')
+    await grantPlatformOperator(
+      migrator,
+      new FixedClock(SYNTHETIC_NOW),
+      PERSON_LINKED,
+    );
   return migrator;
 }
 
@@ -327,16 +340,7 @@ dbTest(
           'select count(login_email)::int as n from person',
         )
       ).rows[0]?.n;
-    await withNow(migrator, () =>
-      migrator.query(
-        'insert into platform_operator (id, person_id, granted_at) values ($1,$2,$3)',
-        [
-          '01920000-0000-7000-8000-000000012498',
-          admin.id,
-          encodeInstant(SYNTHETIC_NOW),
-        ],
-      ),
-    );
+    await grantPlatformOperator(migrator, f.clock, admin.id);
     expect(await f.provision()).toBe(2);
     expect(await count()).toBe(0);
     await withNow(migrator, () =>
@@ -535,13 +539,12 @@ dbTest(
   },
 );
 
-for (const state of ['non-synthetic', 'live']) {
+for (const state of ['non-synthetic', 'live', 'platform operator'] as const) {
   dbTest(
     `preview setup refuses a ${state} target before creating anything`,
     async ({ freshDb, tactusTestDb }) => {
       const f = fixture(freshDb, tactusTestDb);
-      if (state === 'non-synthetic') await seedOrgs(await freshDb.migrator());
-      else await seed(freshDb, true);
+      await seed(freshDb, state);
       expect(await f.setup()).toBe(2);
       expect(
         (
@@ -557,6 +560,7 @@ for (const state of ['non-synthetic', 'live']) {
 for (const state of [
   'non-synthetic',
   'live',
+  'platform operator',
   'missing',
   'bad column',
   'missing constraint',
@@ -568,9 +572,12 @@ for (const state of [
     async ({ freshDb, tactusTestDb }) => {
       const f = fixture(freshDb, tactusTestDb);
       if (state !== 'missing') expect(await f.setup()).toBe(0);
-      if (state === 'non-synthetic' || state === 'live') {
-        if (state === 'non-synthetic') await seedOrgs(await freshDb.migrator());
-        else await seed(freshDb, true);
+      if (
+        state === 'non-synthetic' ||
+        state === 'live' ||
+        state === 'platform operator'
+      ) {
+        await seed(freshDb, state);
       } else if (state !== 'missing' && state !== 'non-fixture sender') {
         const admin = await f.admin();
         try {
@@ -818,6 +825,8 @@ dbTest(
 for (const unsafe of [
   'new org',
   'live status',
+  'platform operator',
+  'hidden platform operator',
   'public read grant',
   'hidden orgs',
 ]) {
@@ -832,10 +841,30 @@ for (const unsafe of [
       await f.withApp(async (app) => {
         expect(await (await app.request(PATH)).text()).toContain(marker);
         const migrator = await freshDb.migrator();
-        if (unsafe === 'new org') await seedOrgs(migrator);
-        else if (unsafe === 'live status')
+        if (unsafe === 'new org') await seed(freshDb, 'non-synthetic');
+        else if (unsafe === 'live status') {
           await seedOrgs(migrator, { live: [ORG_B] });
-        else if (unsafe === 'hidden orgs')
+          await withNow(migrator, () =>
+            migrator.query('delete from public.platform_operator'),
+          );
+        } else if (
+          unsafe === 'platform operator' ||
+          unsafe === 'hidden platform operator'
+        ) {
+          await grantPlatformOperator(migrator, f.clock, PERSON_LINKED);
+          if (unsafe === 'hidden platform operator') {
+            await migrator.query(
+              'alter table public.platform_operator enable row level security',
+            );
+            expect(
+              (
+                await (
+                  await freshDb.app()
+                ).query('select 1 from public.platform_operator')
+              ).rows,
+            ).toEqual([]);
+          }
+        } else if (unsafe === 'hidden orgs')
           await migrator.query(
             'alter table public.org enable row level security',
           );
@@ -873,6 +902,26 @@ for (const unsafe of [
     },
   );
 }
+
+dbTest(
+  'a platform grant during a guarded operation prevents releasing its result',
+  async ({ freshDb, tactusTestDb }) => {
+    const f = fixture(freshDb, tactusTestDb);
+    expect(await f.setup()).toBe(0);
+    const migrator = await seed(freshDb);
+    await expect(
+      withPreviewMail(f.preview, 'read', async () => {
+        // This is a separate committed transaction, after the initial guard.
+        await grantPlatformOperator(migrator, f.clock, PERSON_UNLINKED);
+        return 'withheld';
+      }),
+    ).rejects.toBeInstanceOf(PreviewRefused);
+    expect(
+      (await migrator.query('select person_id from public.platform_operator'))
+        .rows,
+    ).toEqual([{ person_id: PERSON_UNLINKED }]);
+  },
+);
 
 dbTest(
   'retention keeps the latest 200 messages and the page shows 50, including tied instants',

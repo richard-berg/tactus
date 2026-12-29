@@ -10,7 +10,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client } from 'pg';
-import { lockSyntheticDatabase, PreviewRefused } from '../dev-mail/storage.ts';
+import { withSafePreviewTarget, PreviewRefused } from '../dev-mail/storage.ts';
 import { databaseConnector, readDatabaseUrl } from './database.ts';
 
 interface Dependencies {
@@ -36,8 +36,6 @@ function adminUrl(env: Dependencies['env']): string | undefined {
 }
 
 async function setup(db: DbExecutor): Promise<void> {
-  await db.execute(sql`set local search_path = pg_catalog`);
-  await lockSyntheticDatabase(db);
   const { rows } = await db.execute(sql`
     select to_regclass('tactus_dev.dev_mail_message') is null as missing`);
   if (rows[0]?.['missing'] === true) {
@@ -86,9 +84,15 @@ export async function runDevMailSetup({
     if (!url) throw new PreviewRefused();
     const client = await connect(url);
     try {
-      await drizzle(client).transaction(setup, {
-        isolationLevel: 'read committed',
-      });
+      await drizzle(client).transaction(
+        async (db) => {
+          await db.execute(sql`set local search_path = pg_catalog`);
+          return withSafePreviewTarget(db, setup);
+        },
+        {
+          isolationLevel: 'read committed',
+        },
+      );
     } finally {
       await client.end();
     }
