@@ -1,6 +1,7 @@
 import { FixedClock, Temporal } from '@tactus/clock';
 import { schema } from '@tactus/db';
 import {
+  PIPELINE_PRESETS,
   parseAudienceExpression,
   RSVP_VALUES,
   type Expr,
@@ -22,7 +23,6 @@ import {
   peopleIds,
 } from './fixtures/membership.ts';
 import { noteCanaries, seedParticipation } from './fixtures/participation.ts';
-import { pipelinePresets } from './fixtures/pipeline.ts';
 
 const clock = new FixedClock(EVAL_NOW);
 const now = clock.now();
@@ -516,13 +516,13 @@ describe('production and event audiences', () => {
       const { app } = await seeded(freshDb);
       await asTenant(app, ORG_A, async () => {
         const members: Record<string, string[]> = {
-          nextUndecided: expected(1, 5, 6),
+          next_undecided: expected(1, 5, 6),
           returners: expected(2, 8),
-          joiningAuditionees: expected(3),
-          uncommittedAuditionees: expected(4, 5),
+          joining_auditionees: expected(3),
+          uncommitted_auditionees: expected(4, 5),
           departures: expected(0, 7),
         };
-        for (const [name, expr] of Object.entries(pipelinePresets)) {
+        for (const { key: name, expression: expr } of PIPELINE_PRESETS) {
           expect(parseAudienceExpression(expr).ok).toBe(true);
           const catalog = await loadAudienceCatalog(app, {
             orgId: ORG_A,

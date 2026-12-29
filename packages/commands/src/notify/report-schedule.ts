@@ -23,6 +23,7 @@ import {
   hasLoginAccess,
 } from '../permissions/index.ts';
 import { administerOrg } from '../permissions/directory.ts';
+import { findEnsemble } from '../structure/shared.ts';
 import { isUniqueViolation } from '../pg-error.ts';
 
 const { reportSchedule: s, reportRun: r, position, orgPerson } = schema;
@@ -118,6 +119,23 @@ async function validate(
         })),
       },
     });
+  const refs = kind.parameterReferences?.(parsed.data);
+  if (refs?.ensembleId) await findEnsemble(tx, orgId, refs.ensembleId);
+  if (refs?.eventTypeIds?.length) {
+    // Check the whole list in one query. UUID spelling and duplicates do not change membership.
+    const ids = new Set(refs.eventTypeIds.map((id) => id.toLowerCase()));
+    const { eventType } = schema;
+    const found = await tx
+      .select({ id: eventType.id })
+      .from(eventType)
+      .where(
+        and(
+          eq(eventType.orgId, orgId),
+          sql`${eventType.id} = any(${sql.param([...ids])}::uuid[])`,
+        ),
+      );
+    if (found.length !== ids.size) throw new CommandNotFound();
+  }
   const parameters = z.record(z.string(), z.unknown()).parse(parsed.data);
   const recipients: ReportRecipient[] = [];
   async function requirePosition(id: string) {

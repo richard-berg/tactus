@@ -125,6 +125,28 @@ interface RequestContext extends TimeContext {
 
 A missing or foreign event, or no default event, returns 404. A cancelled, standalone or non-tracking event returns 422 at `/query/eventId`.
 
+## Next-production pipeline
+
+All three operations under `/api/v1/orgs/{orgId}/reports/pipeline` return
+a `PipelineView` with nullable current and next production summaries,
+ordered sections and live members sorted by family and given names.
+
+- `GET` (`getPipelineView`) accepts optional `ensembleId` and honors
+  `Tactus-As-Of`. It requires current org-wide `rosters:read` and
+  `auditions:read`. Member section IDs use the next production when
+  available, falling back to the current production.
+- `POST /presets` (`installPipelinePresets`) accepts `{}` for all five
+  presets or `{"keys":["returners"]}` to select specific presets. Installed
+  keys are skipped.
+- `PUT /sections` (`setPipelineSections`) replaces the list with up to 20
+  entries in `sections`, each containing a `groupId` and an `emphasis` of
+  `action` or `info`. An empty array clears the list.
+
+Both writes require `admin:write` and return 409 during time travel.
+Missing and foreign ensemble or group IDs return 404. Schedule creation
+and replacement also return 404 for unknown or foreign pipeline ensemble
+IDs and pre-rehearsal event type IDs.
+
 ## Time travel
 
 A signed-in person with current org-wide `admin:read` can send `Tactus-As-Of: 2026-03-03T19:00:00-05:00` on an org operation. The client keeps the instant per tab. [`parseAsOf()`](src/time-travel.ts) accepts RFC 3339 with seconds and a UTC designator or numeric offset, up to 64 characters, from 1970 through now. It truncates to microseconds. The authorized response echoes `encodeInstant()` UTC text such as `2026-03-04 00:00:00.000000+00` and sets `Cache-Control: private, no-store`. Keep sending the RFC 3339 value on subsequent requests. The response uses PostgreSQL timestamp syntax and cannot be sent back verbatim. Every API response varies on this header.

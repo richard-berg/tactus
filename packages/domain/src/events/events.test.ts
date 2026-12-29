@@ -295,6 +295,8 @@ describe('the product event union', () => {
         ensembleId: ID,
         stepCount: 4,
       },
+      'pipeline.presets_installed': { keys: ['returners'], groupIds: [ID] },
+      'pipeline.sections_changed': { groupIds: [ID] },
       'roster_state_def.defined': {
         rosterStateDefId: ID,
         name: 'Partial',

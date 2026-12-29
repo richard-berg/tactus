@@ -22,3 +22,4 @@ export * from './mail.ts';
 export * from './tasks.ts';
 export * from './scheduling.ts';
 export * from './reports/pre-rehearsal.ts';
+export * from './reports/pipeline.ts';

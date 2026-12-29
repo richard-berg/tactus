@@ -15,6 +15,7 @@ import {
   inertTokenMinter,
   planReportRun,
   preRehearsalReportKind,
+  pipelineReportKind,
   type ReportScheduleRow,
 } from '@tactus/notify';
 import { rsvpListReportKind } from '@tactus/notify/testing';
@@ -57,6 +58,7 @@ export async function setupReports(
     [
       kind,
       preRehearsalReportKind,
+      pipelineReportKind,
       {
         ...kind,
         kind: 'silent',

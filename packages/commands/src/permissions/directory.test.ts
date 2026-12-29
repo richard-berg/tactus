@@ -155,12 +155,14 @@ test('every product command has its expected capability and target or an explici
     });
   for (const [type, [authorize]] of Object.entries(participationCases))
     expect(registered(type), type).toMatchObject({ authorize });
-  const reportSchedules = [
+  const reportConfiguration = [
     'report_schedule.create',
     'report_schedule.update',
     'report_schedule.delete',
+    'pipeline.install_presets',
+    'pipeline.set_sections',
   ];
-  for (const type of reportSchedules)
+  for (const type of reportConfiguration)
     expect(registered(type), type).toMatchObject({
       authorize: administerOrg,
       scope: 'org',
@@ -217,7 +219,7 @@ test('every product command has its expected capability and target or an explici
       ...Object.keys(participationCases),
       ...accountPolicies,
       ...templates,
-      ...reportSchedules,
+      ...reportConfiguration,
       ...anonymousPlatform,
       ...Object.keys(systemOnly),
     ].sort(),

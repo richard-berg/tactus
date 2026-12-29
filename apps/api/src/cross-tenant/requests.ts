@@ -11,6 +11,10 @@ export const REQUEST_BUILDERS: Readonly<
   Record<string, RequestBuilder<keyof typeof schema>>
 > = {
   listPeople: () => ({ query: { limit: '5' } }),
+  installPipelinePresets: () => ({ body: {} }),
+  setPipelineSections: (ids) => ({
+    body: { sections: [{ groupId: ids('personGroup'), emphasis: 'action' }] },
+  }),
   createReportSchedule: (ids) => ({
     body: reportBody(ids('position'), 'Second'),
   }),

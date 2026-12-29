@@ -412,3 +412,18 @@ See [notification delivery](../notify/README.md#plan-and-commit).
 ## Extension points
 
 [`src/internal.ts`](src/internal.ts) holds the pre-connect checks, the authorization override, the `CommandTx` operations, and the post-handler hooks (run per org that got events; #40's refresh trigger). #114 registers the `system` opt-in ([`src/system-purposes.ts`](src/system-purposes.ts)) and `enqueue()` ([`src/jobs.ts`](src/jobs.ts)) there, and `run.ts` loads both. The package root doesn't export it, and a structure test fails if anything outside `packages/commands/src/` imports it.
+
+### Pipeline sections (#65)
+
+`pipeline.install_presets` requires `admin:write`. Pass an optional `keys`
+array to select among the [five presets](../notify/README.md#next-production-pipeline-65).
+Missing keys append in preset order through `createGroup`, including expression
+validation and refresh. A name collision rejects the whole batch with
+`name_taken` and the key. Exceeding 20 sections rejects with `too_many_sections`.
+A real install emits `pipeline.presets_installed` with the new keys and group IDs.
+
+`pipeline.set_sections` requires the same grant. Pass zero to 20 ordered
+`{groupId, emphasis}` entries. Duplicate IDs give `duplicate_group`, missing
+or foreign IDs give 404. Kept groups retain their preset keys. Removing a
+section leaves the group intact. A change emits `pipeline.sections_changed`
+with the new ordered group IDs. Both commands skip unchanged configurations.

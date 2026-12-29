@@ -29,6 +29,7 @@ export async function canViewPreRehearsal(
 export const preRehearsalReportKind: ReportKind<z.infer<typeof parameters>> = {
   kind: 'pre_rehearsal',
   parameters,
+  parameterReferences: ({ eventTypeIds }) => ({ eventTypeIds }),
   urgency: 'normal',
   catalog,
   template,

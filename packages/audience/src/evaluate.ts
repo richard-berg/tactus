@@ -31,6 +31,8 @@ export interface EvaluationContext {
   orgId: string;
   now: Temporal.Instant;
   subject?: { productionId: string };
+  /** Override only the default for relative references in a live report. */
+  defaultEnsembleId?: string;
 }
 
 export type AudienceCatalogReader = Pick<DbExecutor, 'select'>;
@@ -80,10 +82,10 @@ function parse(input: unknown): AudienceExpression {
 
 export async function loadAudienceCatalog(
   client: ClientBase | AudienceCatalogReader,
-  args: { orgId: string; expr: AudienceExpression },
+  args: { orgId: string; expr?: AudienceExpression },
 ): Promise<AudienceCatalog> {
   await assertTenant(client, args.orgId);
-  const expression = parse(args.expr);
+  const roots = args.expr === undefined ? [] : [parse(args.expr)];
   const db: AudienceCatalogReader =
     'select' in client ? client : database(client);
   const tenant = sql`${args.orgId}::uuid`;
@@ -122,7 +124,7 @@ export async function loadAudienceCatalog(
   const fields = new Set<string>();
   const eventIds = new Set<string>();
   const groups: AudienceCatalog['groups'][number][] = [];
-  let pending = [expression];
+  let pending = roots;
   let total = 0;
   while (pending.length) {
     const ids = new Set<string>();
@@ -327,6 +329,7 @@ async function evaluate(
   orgPersonId?: string,
 ): Promise<string[]> {
   const catalog = await loadAudienceCatalog(client, { orgId: ctx.orgId, expr });
+  if (ctx.defaultEnsembleId) catalog.defaultEnsembleId = ctx.defaultEnsembleId;
   const resolved = resolveAudience(expr, {
     catalog,
     now: ctx.now,

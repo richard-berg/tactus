@@ -15,6 +15,7 @@ import {
   type EventOf,
 } from './define.ts';
 import { peopleEvents } from './people.ts';
+import { reportEvents } from './reports.ts';
 import { rosterEvents } from './rosters.ts';
 import { scheduleEvents } from './schedule.ts';
 import { structureEvents } from './structure.ts';
@@ -32,6 +33,7 @@ export * from './leave.ts';
 export * from './notifications.ts';
 export { assertPayloadShape, directoryText } from './payload.ts';
 export * from './people.ts';
+export * from './reports.ts';
 export * from './rosters.ts';
 export * from './schedule.ts';
 export * from './structure.ts';
@@ -49,6 +51,7 @@ const definitions = [
   ...taxonomyEvents,
   ...attendanceEvents,
   ...attendancePolicyEvents,
+  ...reportEvents,
   ...rosterEvents,
   ...auditionEvents,
   ...importEvents,

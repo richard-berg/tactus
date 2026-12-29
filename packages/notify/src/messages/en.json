@@ -13,5 +13,18 @@
   "pre.not_marked": "Not marked",
   "pre.partial": "Partial",
   "pre.virtual": "Virtual",
-  "pre.total": "Total"
+  "pre.total": "Total",
+  "pipeline.next_undecided": "Undecided for the next production",
+  "pipeline.returners": "Returning for the next production",
+  "pipeline.joining_auditionees": "Auditionees joining next",
+  "pipeline.uncommitted_auditionees": "Auditionees not yet committed",
+  "pipeline.departures": "Not continuing to the next production",
+  "pipeline.title": "Looking ahead to {next}",
+  "pipeline.subject": "Looking ahead to {next} (as of {date})",
+  "pipeline.summary": "Current production: {current}",
+  "pipeline.first": "First event",
+  "pipeline.performance": "Performance",
+  "pipeline.action": "Action needed",
+  "pipeline.current": "Current",
+  "pipeline.next": "Next"
 }

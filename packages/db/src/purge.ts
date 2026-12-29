@@ -19,6 +19,7 @@ export const WIPE_POLICY: Policy = {
   notification: 'purge',
   notification_delivery: 'purge',
   report_schedule: 'purge',
+  pipeline_section: 'purge',
   report_run: 'purge',
   import_profile: 'keep',
   import_source: 'keep',

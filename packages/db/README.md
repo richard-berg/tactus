@@ -733,3 +733,9 @@ by origin, recipient and creation time. `notification_delivery` has one row
 per notification and channel, a personal normalized destination, directory
 outcome codes and an optional tenant foreign key to `captured_mail`.
 The evaluation wipe purges both tables.
+
+`pipeline_section` (#65) stores ordered report sections with directory-class
+group ID, sort order, emphasis and optional preset key. Unique indexes
+scope group, order and non-null key to the tenant. The composite foreign
+key cascades group deletion to the section. The table has forced RLS and
+the standard audit triggers.

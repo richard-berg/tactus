@@ -56,3 +56,4 @@ export {
   importReviewItem,
   externalRef,
 } from './import.ts';
+export { pipelineSection } from './reports.ts';

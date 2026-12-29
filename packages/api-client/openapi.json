@@ -1352,6 +1352,135 @@
           }
         },
         "required": ["asOf", "event", "sections", "rows", "totals", "lists"]
+      },
+      "PipelineView": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "firstEventStartsAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "performanceStartsAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "seasonId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "firstEventStartsAt",
+              "performanceStartsAt",
+              "seasonId"
+            ]
+          },
+          "next": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "firstEventStartsAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "performanceStartsAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "seasonId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "firstEventStartsAt",
+              "performanceStartsAt",
+              "seasonId"
+            ]
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "groupId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "emphasis": {
+                  "type": "string",
+                  "enum": ["action", "info"]
+                },
+                "presetKey": {
+                  "type": ["string", "null"],
+                  "enum": [
+                    "next_undecided",
+                    "returners",
+                    "joining_auditionees",
+                    "uncommitted_auditionees",
+                    "departures",
+                    null
+                  ]
+                },
+                "members": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "orgPersonId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "displayName": {
+                        "type": "string"
+                      },
+                      "sectionId": {
+                        "type": ["string", "null"],
+                        "format": "uuid"
+                      }
+                    },
+                    "required": ["orgPersonId", "displayName", "sectionId"]
+                  }
+                }
+              },
+              "required": [
+                "groupId",
+                "name",
+                "emphasis",
+                "presetKey",
+                "members"
+              ]
+            }
+          }
+        },
+        "required": ["asOf", "current", "next", "sections"]
       }
     }
   },
@@ -3296,6 +3425,236 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PreRehearsalDashboard"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/pipeline": {
+      "get": {
+        "tags": ["reports"],
+        "operationId": "getPipelineView",
+        "summary": "Read the next-production pipeline",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "ensembleId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Productions and ordered live audiences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineView"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/pipeline/presets": {
+      "post": {
+        "tags": ["reports"],
+        "operationId": "installPipelinePresets",
+        "summary": "Append missing pipeline presets",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "keys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "next_undecided",
+                        "returners",
+                        "joining_auditionees",
+                        "uncommitted_auditionees",
+                        "departures"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Productions and ordered live audiences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineView"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/reports/pipeline/sections": {
+      "put": {
+        "tags": ["reports"],
+        "operationId": "setPipelineSections",
+        "summary": "Replace the ordered pipeline sections",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sections": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "groupId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "emphasis": {
+                          "type": "string",
+                          "enum": ["action", "info"]
+                        }
+                      },
+                      "required": ["groupId", "emphasis"],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 20
+                  }
+                },
+                "required": ["sections"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Productions and ordered live audiences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineView"
                 }
               }
             }
