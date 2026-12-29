@@ -1,5 +1,9 @@
 import type { components } from '@tactus/api-client';
-import { queryOptions, type QueryClient } from '@tanstack/react-query';
+import {
+  queryOptions,
+  type QueryClient,
+  type QueryFilters,
+} from '@tanstack/react-query';
 import { isProblem, type ApiClient } from '../app/health.ts';
 import {
   StaleTimeTravelResponse,
@@ -34,22 +38,25 @@ function failed(error: unknown): never {
 // The default focus handler shares in-flight requests. A policy can change
 // while a response is pending, so replace those requests after checking the
 // session and leave the normal focus handler to refresh other queries.
-const accessOptions = {
+export const orgAccessOptions = {
   meta: { orgAccess: true },
-  refetchOnMount: false,
   refetchOnWindowFocus: false,
   retry: false,
   networkMode: 'always',
 } as const;
 
+// The route guard already fetched the list and membership before mount.
+const guardOptions = { ...orgAccessOptions, refetchOnMount: false } as const;
+
 export function refreshOrgAccess(client: QueryClient) {
-  return client.refetchQueries(
-    {
-      type: 'active',
-      predicate: (query) => query.meta?.['orgAccess'] === true,
-    },
-    { cancelRefetch: true },
-  );
+  const activeAccess: QueryFilters = {
+    type: 'active',
+    predicate: (query) => query.meta?.['orgAccess'] === true,
+  };
+  // cancelRefetch alone joins a pending initial load with no cached data.
+  // Abort synchronously and let existing waiters follow the replacement.
+  void client.cancelQueries(activeAccess, { silent: true });
+  return client.refetchQueries(activeAccess);
 }
 
 export function orgsQuery(api: ApiClient) {
@@ -62,7 +69,7 @@ export function orgsQuery(api: ApiClient) {
     },
     // The route guard populates this query. Both the picker and the open
     // switcher observe it so a later policy change removes stale links.
-    ...accessOptions,
+    ...guardOptions,
   });
 }
 
@@ -96,6 +103,6 @@ export function membershipQuery(api: ApiClient, orgId: string) {
       if (!data || data.org.id !== orgId) failed(error);
       return data;
     },
-    ...accessOptions,
+    ...guardOptions,
   });
 }

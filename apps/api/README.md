@@ -64,6 +64,8 @@ Expired challenges cannot be used. A bounded cleanup job for abandoned challenge
 
 Verify with `email` and a six-digit `code`. A new code replaces the old one. The code expires after ten minutes or five wrong attempts. Success and session lookup return the person and session. The signed `__Host-tactus_session` cookie lasts 30 days, uses Secure, HttpOnly and SameSite=Lax, and has path `/` and no Domain. Local HTTP uses `tactus_session` without Secure. Sign-out returns 204 even without a session.
 
+The adapter stores email codes under a keyed identifier derived from the normalized login. Apply migration `0089_first_verification_audit` before switching all API instances to this format. Avoid running mixed versions or secrets. Users with an outstanding code must request another after the switch or after rotating `TACTUS_AUTH_SECRET`. The new adapter ignores legacy identifiers. Updating or deleting those rows would copy the original address into a new audit snapshot, so this change leaves them and existing audit history untouched. Keep the migration in place and fix forward. Reverting the adapter would resume writing plaintext identifiers and could accept an unexpired legacy code.
+
 For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person with a login and pass the app and person ID to [`sessionCookieFor(app, personId)`](src/fixtures/auth.ts). Use its return value as the Cookie header. The fixture never registers an HTTP sign-in shortcut.
 
 ## The worker
@@ -139,7 +141,7 @@ After session lookup, [`orgContext`](src/org.ts) requires a signed-in person (40
 
 Use `requireOrg(c)` for a context with `org`, `orgPersonId` and `permissions` present. [`ctx.permissions`](src/permissions.ts) implements `can`, `assert`, `orgCapabilities` and `isSelf`. Each uncached check uses a short tenant transaction, the wall clock and the live scope resolver. Only this request shares answers. A missing or foreign target raises 404 on assertion. A visible target without the grant raises 403.
 
-For a read, `orgRead(c, capability, fn)` checks the org-wide capability and runs the callback in a tenant read transaction using the request's domain clock. Pass `null` for a read open to anyone with login access. Include explicit org filters in queries. For a write, call `runCommand` with the session actor and org from the request. The command's `authorize` step checks permissions independently inside its own transaction.
+For a read, `orgRead(c, capability, fn)` checks the org-wide capability and runs the callback in a tenant read transaction using the request's domain clock. For a scoped read, pass the target as the fourth argument. Its wall-clock permission check shares the callback's database snapshot so a concurrent event move cannot change the production between authorization and lookup. Pass `null` for a read open to anyone with login access. Include explicit org filters in queries. For a write, call `runCommand` with the session actor and org from the request. The command's `authorize` step checks permissions independently inside its own transaction.
 
 ```ts
 // Read handler

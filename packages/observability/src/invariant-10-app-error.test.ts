@@ -90,13 +90,13 @@ function rawText(value: unknown): string {
   });
 }
 
-async function failure(query: PromiseLike<unknown>): Promise<unknown> {
+async function failure(query: PromiseLike<unknown>): Promise<Error> {
   try {
     await query;
   } catch (error) {
-    return error;
+    if (error instanceof Error) return error;
   }
-  throw new Error('expected the insert to fail');
+  throw new Error('expected the insert to fail with an Error');
 }
 
 test('invariant 10: AppError details and causes never leak sensitive values', () => {
@@ -187,7 +187,7 @@ dbTest(
 
     // Positive control: both real errors echo the canary.
     expect(viaDrizzle).toBeInstanceOf(DrizzleQueryError);
-    expect((viaDrizzle as DrizzleQueryError).message).toContain(privateNote);
+    expect(viaDrizzle.message).toContain(privateNote);
     expect(viaPg).toMatchObject({
       code: '23502',
       detail: expect.stringContaining(privateNote) as unknown,

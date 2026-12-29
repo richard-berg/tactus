@@ -118,7 +118,10 @@ interface Flow {
   readonly kind: 'issue' | 'verify';
   readonly person: Login;
   readonly email: string;
-  readonly identifier: string;
+  // Better Auth identifies codes by address. Only its in-memory calls see
+  // that identifier. All storage operations use the keyed identifier.
+  readonly pluginIdentifier: string;
+  readonly storedIdentifier: string;
   readonly lockIdentifier: string;
   active: boolean;
   latest: Verification | undefined;
@@ -249,10 +252,10 @@ function accountRow(row: Link) {
   };
 }
 
-function verificationRow(row: Verification) {
+function verificationRow(row: Verification, identifier = row.identifier) {
   return {
     id: row.id,
-    identifier: row.identifier,
+    identifier,
     value: row.value,
     expiresAt: row.expiresAt.toString(),
     ...dates(row),
@@ -347,7 +350,7 @@ function storage(
   function identifier(value: string): Flow {
     const state = flow();
     check(
-      value === state.identifier ||
+      value === state.pluginIdentifier ||
         (state.kind === 'verify' &&
           !state.person.emailVerified &&
           state.resolved &&
@@ -417,9 +420,12 @@ function storage(
       return verificationRow(row);
     }
     const state = identifier(key);
-    const row = await db().latest(key);
-    if (key === state.identifier) state.latest = row;
-    return row ? verificationRow(row) : null;
+    const otp = key === state.pluginIdentifier;
+    const row = await db().latest(
+      otp ? state.storedIdentifier : state.lockIdentifier,
+    );
+    if (otp) state.latest = row;
+    return row ? verificationRow(row, key) : null;
   }
 
   async function readSession(where: readonly Where[], join: Read['join']) {
@@ -569,7 +575,7 @@ function storage(
     if (state.kind === 'issue') {
       check(!state.createdCode);
       check(/^[^:]+:0$/.test(value.value));
-      await store.deleteVerifications(state.identifier);
+      await store.deleteVerifications(state.storedIdentifier);
       state.createdCode = true;
     } else {
       const consumed = required(state.consumed);
@@ -585,17 +591,18 @@ function storage(
           value.createdAt.equals(consumed.createdAt) &&
           value.expiresAt.equals(consumed.expiresAt),
       );
-      check((await store.latest(state.identifier)) === undefined);
+      check((await store.latest(state.storedIdentifier)) === undefined);
       state.restored = true;
     }
 
     const row = required(
       await store.createVerification({
         ...value,
+        identifier: state.storedIdentifier,
         id: uuidv7(deps.clock),
       }),
     );
-    return verificationRow(row);
+    return verificationRow(row, state.pluginIdentifier);
   }
 
   function create<T extends Record<string, unknown>>(
@@ -756,7 +763,7 @@ function storage(
         }
 
         check(state.kind === 'issue' && !state.createdCode);
-        await db().deleteVerifications(key);
+        await db().deleteVerifications(state.storedIdentifier);
         return;
       }
 
@@ -790,9 +797,10 @@ function storage(
           check(
             state.kind === 'issue' &&
               !state.createdCode &&
-              clause(where, 'identifier') === state.identifier,
+              clause(where, 'identifier') === state.pluginIdentifier,
           );
-          return (await db().deleteVerifications(state.identifier)).length;
+          return (await db().deleteVerifications(state.storedIdentifier))
+            .length;
         }
 
         check(
@@ -800,7 +808,7 @@ function storage(
         );
         const latest = required(state.latest);
         const identifier =
-          'kind' in state ? state.identifier : latest.identifier;
+          'kind' in state ? state.pluginIdentifier : latest.identifier;
         check(
           clause(where.slice(0, 1), 'identifier') === identifier &&
             clause(where.slice(1, 2), 'id', 'ne') === latest.id,
@@ -808,7 +816,8 @@ function storage(
         const cutoff = instant(clause(where.slice(2), 'createdAt', 'lte'));
         check(cutoff.equals(latest.createdAt));
 
-        return (await db().deleteOlder(identifier, latest.id, cutoff)).length;
+        return (await db().deleteOlder(latest.identifier, latest.id, cutoff))
+          .length;
       }
 
       case 'passkey':
@@ -826,7 +835,8 @@ function storage(
     const latest = required(state.latest);
     check(
       (!('kind' in state) ||
-        (state.kind === 'verify' && latest.identifier === state.identifier)) &&
+        (state.kind === 'verify' &&
+          latest.identifier === state.storedIdentifier)) &&
         state.consumed === undefined &&
         clause(input.where, 'id') === latest.id,
     );
@@ -834,7 +844,10 @@ function storage(
     const row = await db().consume(latest.identifier, latest.id);
     if (!row) return null;
     state.consumed = row;
-    return verificationRow(row);
+    return verificationRow(
+      row,
+      'kind' in state ? state.pluginIdentifier : row.identifier,
+    );
   }
 
   function unsupported(input: { model: string }): Promise<never> {
@@ -1132,7 +1145,8 @@ export function createAuthAdapter<A extends AuthInstance>(
         person,
         email,
         kind: request.kind,
-        identifier: deps.signInIdentifier(email),
+        pluginIdentifier: `sign-in-otp-${email}`,
+        storedIdentifier: deps.signInIdentifier(email),
         lockIdentifier: `revoke-unproven-account-access:${person.id}`,
         active: true,
         latest: undefined,
@@ -1179,7 +1193,7 @@ export function createAuthAdapter<A extends AuthInstance>(
               error instanceof APIError &&
               error.body?.code === 'OTP_EXPIRED'
             ) {
-              await store.deleteVerifications(state.identifier);
+              await store.deleteVerifications(state.storedIdentifier);
             }
 
             // Better Auth has already restored a wrong guess with its

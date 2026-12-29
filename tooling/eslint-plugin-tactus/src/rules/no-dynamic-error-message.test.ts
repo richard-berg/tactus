@@ -2,6 +2,7 @@
 import { runRule } from '../rule-tester.ts';
 import rule from './no-dynamic-error-message.ts';
 
+const generic = { messageId: 'generic' };
 const dynamic = { messageId: 'dynamic' };
 const noConstructor = { messageId: 'noConstructor' };
 
@@ -24,7 +25,14 @@ runRule('no-dynamic-error-message', rule, {
     "const A = 'a'; new Error(cond ? A : `b`);",
     // No message, or options after it.
     'new Error();',
-    "new Error('x', { cause });",
+    "new Error('x', {});",
+    // Metadata, fixed replacements and the assign target are unrestricted.
+    "Object.assign(new Error('x'), { email }, { message: 'fixed' });",
+    'Object.assign({ message: email }, { stack: `static` });',
+    "const M = 'x'; get().message = cond ? M : 'fixed'; err.stack = M;",
+    'err.details = { value, input, message, text, data };',
+    "new AppError('x', { details: { email, privateNote, orgPersonId } });",
+    "new OtherError('x', { details: { value } });",
     // AggregateError's and SuppressedError's messages are later arguments.
     "new AggregateError(errs, 'x');",
     'new AggregateError(errs);',
@@ -44,7 +52,7 @@ runRule('no-dynamic-error-message', rule, {
     "class FooError extends AggregateError { constructor(errs: Error[]) { super(errs, 'x'); } }",
     "class FooError extends ns.BaseError { constructor() { super('x'); } }",
     // AppError and its direct subclasses: message types are checked by Message<M>.
-    'class AppError<M extends string = never> extends Error { constructor(message: Message<M>, options: O = {}) { super(message, options); } }',
+    'class AppError<M extends string = never> extends Error { constructor(message: Message<M>, options: O = {}) { super(message); } }',
     "class ImportRowError extends AppError<'a' | 'b'> {}",
     "class ImportRowError extends AppError<'a'> { constructor(m: 'a') { super(m); } }",
     // An abstract base can't be constructed; its subclasses are checked.
@@ -59,6 +67,33 @@ runRule('no-dynamic-error-message', rule, {
     'throw error;',
   ],
   invalid: [
+    {
+      code: "Object.assign(new Error('x'), { message: email });",
+      errors: [dynamic],
+    },
+    {
+      code: 'Object.assign(err, { stack: `at ${email}` });',
+      errors: [dynamic],
+    },
+    {
+      code: "Object.assign(target(), { message }, extra, { ['stack']: stack }, { message: f() } as const);",
+      errors: [dynamic, dynamic, dynamic],
+    },
+    { code: 'err.message = `member ${email}`;', errors: [dynamic] },
+    { code: 'get().nested.stack = err.stack;', errors: [dynamic] },
+    { code: "const key = 'message'; get()[key] = input;", errors: [dynamic] },
+    {
+      code: "new AppError('x', { details: { value: email, input: email, 'message': email, ['text']: email, data: email } });",
+      errors: [generic, generic, generic, generic, generic],
+    },
+    {
+      code: "new AppError('x', { details: { value, input, message, text, data } });",
+      errors: [generic, generic, generic, generic, generic],
+    },
+    {
+      code: "class FooError extends AppError<'x'> { constructor(m: 'x') { super(m, { details: { input } }); } }",
+      errors: [{ messageId: 'generic' }],
+    },
     // Interpolation and concatenation.
     { code: 'new Error(`a ${b}`);', errors: [{ ...dynamic, column: 11 }] },
     { code: "new Error('a ' + b);", errors: [{ ...dynamic, column: 11 }] },
