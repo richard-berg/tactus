@@ -4,4 +4,6 @@ export const PARAM_RESOURCES = {
   mailAllowlistEntryId: 'mailAllowlistEntry',
   capturedMailId: 'capturedMail',
   originId: 'capturedMail',
+  sourceId: 'importSource',
+  runId: 'importRun',
 } as const;

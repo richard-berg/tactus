@@ -9,6 +9,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./api": {
+      "@tactus/source": "./src/api.ts",
+      "types": "./dist/api.d.ts",
+      "default": "./dist/api.js"
+    },
     "./testing": {
       "@tactus/source": "./src/framework/testing.ts",
       "types": "./dist/framework/testing.d.ts",

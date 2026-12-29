@@ -121,6 +121,9 @@ export const partition = {
   kind: 'identity.partition',
   proposal: z.strictObject({ members: z.array(side) }),
   value: partitionValue,
+  sourceIds(value: z.output<typeof partitionValue>) {
+    return value.flatMap((part) => part.map((key) => key.sourceId));
+  },
   valueFor(defaultValue: unknown) {
     const expected = partitionValue.safeParse(defaultValue);
     return partitionValue.refine((answer) => {

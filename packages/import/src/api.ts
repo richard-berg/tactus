@@ -1,0 +1,57 @@
+// API and worker share task definitions and schemas, never worker capabilities.
+// Keep the request entry point independent of connector code and system actors.
+import { defineTask, type ImportRegistry } from '@tactus/commands';
+import { ChoirGeniusConfig, type ConnectorKind } from '@tactus/domain';
+import { z } from 'zod';
+import type { MapStage } from './framework/stage.ts';
+import { kinds as identityKinds } from './identity/model.ts';
+
+export const check = defineTask('import.check_source', { sourceId: z.uuid() });
+export const fetchTask = defineTask('import.fetch', { runId: z.uuid() });
+export const map = defineTask('import.map', { runId: z.uuid() });
+export const commit = defineTask('import.commit', { runId: z.uuid() });
+export const cleanup = defineTask('import.cleanup', { runId: z.uuid() });
+
+export function importFlagsFromEnv(env: NodeJS.ProcessEnv) {
+  const allowed = new Set(
+    z.array(z.uuid().toLowerCase()).parse(
+      env.TACTUS_MONDAY_IMPORT_ORGS?.trim()
+        .split(/[\s,]+/)
+        .filter(Boolean) ?? [],
+    ),
+  );
+  return {
+    connectorEnabled(orgId: string, kind: ConnectorKind) {
+      return kind === 'choirgenius' || allowed.has(orgId.toLowerCase());
+    },
+  };
+}
+
+export interface ImportApiRegistration {
+  connectors?: readonly { kind: ConnectorKind; configSchema: z.ZodType }[];
+  stages: readonly Pick<MapStage, 'kinds'>[];
+  flags: Pick<ImportRegistry, 'connectorEnabled'>;
+}
+
+export function defaultImportRegistration(
+  flags = importFlagsFromEnv({}),
+): ImportApiRegistration {
+  return { stages: [{ kinds: identityKinds }], flags };
+}
+
+export function importSchemaRegistry({
+  connectors = [{ kind: 'choirgenius', configSchema: ChoirGeniusConfig }],
+  stages,
+  flags,
+}: ImportApiRegistration): ImportRegistry {
+  return {
+    tasks: { check, fetch: fetchTask, map, commit, cleanup },
+    connectorEnabled: (orgId, kind) => flags.connectorEnabled(orgId, kind),
+    configurations: new Map(connectors.map((c) => [c.kind, c.configSchema])),
+    decisions: new Map(
+      stages.flatMap((stage) =>
+        stage.kinds.map((k) => [k.kind, k.valueFor ?? k.value] as const),
+      ),
+    ),
+  };
+}

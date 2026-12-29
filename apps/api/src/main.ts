@@ -4,6 +4,11 @@ import * as Sentry from '@sentry/node';
 import { SystemClock, type Clock } from '@tactus/clock';
 import { checkRolePosture, schema, sensitiveColumns } from '@tactus/db';
 import { createGuardedClient } from '@tactus/http-guard';
+import {
+  defaultImportRegistration,
+  importFlagsFromEnv,
+} from '@tactus/import/api';
+import { secretWriterFromEnv } from '@tactus/secrets';
 import { createMailProvider, platformOnly } from '@tactus/mail';
 import { redactionPolicy, type Logger } from '@tactus/observability';
 import { createSentryReporter } from '@tactus/observability/sentry';
@@ -19,6 +24,21 @@ import {
 } from './server.ts';
 
 type Env = Record<string, string | undefined>;
+
+export function createApiImports(env: Env) {
+  let imports;
+  try {
+    imports = defaultImportRegistration(importFlagsFromEnv(env));
+  } catch {
+    throw new ConfigError('TACTUS_MONDAY_IMPORT_ORGS');
+  }
+  if (env.TACTUS_SECRET_STORE === undefined) return { imports };
+  try {
+    return { imports, secretWriter: secretWriterFromEnv(env) };
+  } catch {
+    throw new ConfigError('TACTUS_SECRET_STORE');
+  }
+}
 
 export async function startApi(
   env: Env,
@@ -47,6 +67,7 @@ export async function startApi(
   let listening = false;
   try {
     const config = parseAppConfig(env);
+    const imports = createApiImports(env);
     pool = new Pool({ connectionString: config.databaseUrl });
 
     pool.on('connect', (client) => {
@@ -87,6 +108,7 @@ export async function startApi(
       mail: platformOnly(mail),
       appOrigin: config.appOrigin,
       auth: config.auth,
+      ...imports,
       ...(Sentry.isInitialized()
         ? { errorReporter: createSentryReporter() }
         : {}),

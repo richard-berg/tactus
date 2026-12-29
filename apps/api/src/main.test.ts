@@ -6,7 +6,27 @@ import * as database from '@tactus/db';
 import { dbTest } from '@tactus/test-db';
 import { expect, test, vi } from 'vitest';
 import { FIXED_INSTANT } from './fixtures/app.ts';
-import { startApi } from './main.ts';
+import { createApiImports, startApi } from './main.ts';
+import { ORG_A, ORG_B } from '@tactus/test-db/fixtures';
+
+test('the API configures import flags and exposes only the local credential writer', () => {
+  expect(createApiImports({})).not.toHaveProperty('secretWriter');
+  const { imports, secretWriter } = createApiImports({
+    TACTUS_MONDAY_IMPORT_ORGS: ORG_A,
+    TACTUS_SECRET_STORE: 'file',
+    TACTUS_SECRETS_DIR: 'unused-synthetic-secrets',
+    TACTUS_SECRETS_KEY: randomBytes(32).toString('base64url'),
+  });
+  expect(imports.flags.connectorEnabled(ORG_A, 'monday')).toBe(true);
+  expect(imports.flags.connectorEnabled(ORG_B, 'monday')).toBe(false);
+  expect(Object.keys(secretWriter ?? {}).sort()).toEqual(['destroy', 'put']);
+  for (const key of ['TACTUS_MONDAY_IMPORT_ORGS', 'TACTUS_SECRET_STORE']) {
+    const value = canary('invalid-setting');
+    expect(() => createApiImports({ [key]: value })).toThrow(
+      'invalid configuration',
+    );
+  }
+});
 
 test('invalid configuration logs one safe fatal record before listening', async () => {
   const clock = new FixedClock(Temporal.Instant.from(FIXED_INSTANT));

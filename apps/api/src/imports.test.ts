@@ -1,0 +1,974 @@
+import { z } from 'zod';
+import { createJobRunner } from '@tactus/commands/jobs';
+import { schema, uuidv7 } from '@tactus/db';
+import {
+  ChoirGeniusConfig,
+  ChoirGeniusCredentials,
+  ImportCredentials,
+} from '@tactus/domain';
+import {
+  defaultImportRegistration,
+  importFlagsFromEnv,
+  type ImportApiRegistration,
+} from '@tactus/import/api';
+import { createImportWorker } from '@tactus/import/jobs';
+import {
+  fakeJobConnector,
+  fakeJobStage,
+  fakeWriter,
+} from '@tactus/import/testing';
+import { createMemoryObjectStore } from '@tactus/object-store/testing';
+import { canary, expectNoCanaries } from '@tactus/observability/testing';
+import { createMemorySecrets } from '@tactus/secrets/testing';
+import { dbTest, type FreshDb } from '@tactus/test-db';
+import {
+  asTenant,
+  createSyntheticTables,
+  ORG_A,
+  ORG_B,
+  seedOrgs,
+  SYNTHETIC_ACTOR,
+  SYNTHETIC_NOW,
+  syntheticPerson,
+} from '@tactus/test-db/fixtures';
+import { and, eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { runOnce } from 'graphile-worker';
+import { afterEach, expect, test, vi } from 'vitest';
+import { importSourceBody, REQUEST_BUILDERS } from './cross-tenant/requests.ts';
+import { setup, setupWithDb, VALID_ID } from './fixtures/app.ts';
+import { ADMIN, MEMBER, orgRequest, seedOrgLogins } from './fixtures/org.ts';
+import {
+  AS_OF_HEADER,
+  openApiDocument,
+  ORG_PATH_PREFIX,
+  specOperations,
+} from './openapi.ts';
+import { ProblemSchema, problemTypeUri } from './problems.ts';
+
+const profile = { preset: 'generic' };
+const initial = { mode: 'initial', autoCommit: false };
+const password = canary('import-password');
+const token = canary('import-token');
+const credentials = { username: canary('import-user'), password };
+const prefix = ORG_PATH_PREFIX + 'imports/';
+const at = '2021-01-01T00:00:00Z';
+const synthetic = {
+  id: '1',
+  name: 'Synthetic Person',
+  email: 'synthetic@example.test',
+};
+const imports = {
+  connectors: [
+    {
+      ...fakeJobConnector({
+        password,
+        data: { people: [synthetic], things: [{ id: '1', label: 'Example' }] },
+      }),
+      configSchema: ChoirGeniusConfig,
+      credentialsSchema: ChoirGeniusCredentials,
+    },
+  ],
+  stages: [fakeJobStage],
+  flags: importFlagsFromEnv({}),
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function fixture(
+  freshDb: FreshDb,
+  registration = defaultImportRegistration(),
+) {
+  const db = await seedOrgLogins(freshDb);
+  vi.useFakeTimers({ toFake: ['Date'], now: SYNTHETIC_NOW.epochMilliseconds });
+  const secrets = createMemorySecrets();
+  const errors: unknown[] = [];
+  const refs: string[] = [];
+  const put = secrets.writer.put.bind(secrets.writer);
+  const store = vi
+    .spyOn(secrets.writer, 'put')
+    .mockImplementation(async (input) => {
+      const ref = await put(input);
+      refs.push(ref);
+      return ref;
+    });
+  const f = setupWithDb(freshDb, undefined, undefined, {
+    secretWriter: secrets.writer,
+    imports: registration,
+    captureRequests: true,
+    errorReporter: {
+      capture: (error) => {
+        errors.push(error);
+      },
+    },
+  });
+  const admin = await orgRequest(f.app, { personId: ADMIN, orgId: ORG_A });
+  const sql = drizzle({ client: db });
+  const tenant = <T>(fn: () => Promise<T>) => asTenant(db, ORG_A, fn);
+
+  async function send<T = unknown>(
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    status = 200,
+  ): Promise<T> {
+    const response = await admin('imports/' + path, {
+      method,
+      ...(body === undefined
+        ? {}
+        : {
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
+    });
+    const text = await response.text();
+    expectNoCanaries(
+      [text, [...response.headers], f.logs.text(), errors],
+      [password, credentials.username, token, ...refs],
+    );
+    expect(response.status, method + ' ' + path).toBe(status);
+    return (text ? JSON.parse(text) : null) as T;
+  }
+
+  async function createSource() {
+    await send('profile', 'PUT', profile);
+    const { id } = await send<{ id: string }>(
+      'sources',
+      'POST',
+      importSourceBody,
+      201,
+    );
+    return id;
+  }
+
+  const save = (sourceId: string, status = 204) =>
+    send('sources/' + sourceId + '/credentials', 'PUT', credentials, status);
+  const start = () => send<{ id: string }>('runs', 'POST', initial, 201);
+  return {
+    ...f,
+    db,
+    sql,
+    tenant,
+    secrets,
+    store,
+    refs,
+    errors,
+    admin,
+    send,
+    createSource,
+    save,
+    start,
+  };
+}
+
+test('production and fixture contracts expose only their registered review kinds and write-only credentials', () => {
+  const doc = openApiDocument(setup().app);
+  expect(JSON.stringify(doc)).not.toMatch(/fake\.|secret[Rr]ef|secret_ref/);
+  for (const key of ['ImportReviewProposal', 'ImportDecisionValue']) {
+    expect(doc.components?.schemas?.[key]).toMatchObject({
+      discriminator: {
+        propertyName: 'kind',
+        mapping: {
+          'identity.unmatched':
+            '#/components/schemas/' + key + '.identity.unmatched',
+        },
+      },
+    });
+    expect(doc.components?.schemas?.[key]).toHaveProperty('oneOf');
+  }
+  const route = doc.paths?.[prefix + 'sources/{sourceId}/credentials']?.put;
+  const secret = { writeOnly: true, format: 'password' };
+  expect(route?.requestBody).toMatchObject({
+    content: {
+      'application/json': {
+        schema: {
+          anyOf: [
+            { properties: { username: secret, password: secret } },
+            { properties: { token: secret } },
+          ],
+        },
+      },
+    },
+  });
+});
+
+dbTest(
+  'all 17 import operations enforce sessions, live admin grants and time travel',
+  async ({ freshDb }) => {
+    const { app, admin, store, send, createSource, save, start } =
+      await fixture(freshDb);
+    const member = await orgRequest(app, { personId: MEMBER, orgId: ORG_A });
+    const sourceId = await createSource();
+    await save(sourceId);
+    const { id: runId } = await start();
+    const routes = [...specOperations(openApiDocument(app))].filter(
+      ({ path }) => path.startsWith(prefix),
+    );
+    expect(routes).toHaveLength(17);
+    for (const { method, path, op } of routes) {
+      expect(op.tags).toEqual(['imports']);
+      const url = path
+        .slice(ORG_PATH_PREFIX.length)
+        .replace('{sourceId}', sourceId)
+        .replace('{runId}', runId);
+      const body = REQUEST_BUILDERS[op.operationId ?? '']?.(
+        () => VALID_ID,
+      ).body;
+      const init = {
+        method: method.toUpperCase(),
+        headers: {
+          'Content-Type': 'application/json',
+          'Sec-Fetch-Site': 'same-origin',
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      };
+      const anonymous = await app.request(
+        '/api/v1/orgs/' + ORG_A + '/' + url,
+        init,
+      );
+      expect(anonymous.status, op.operationId).toBe(401);
+      const denied = await member(url, init);
+      expect(denied.status, op.operationId).toBe(403);
+      expect(await denied.json()).toMatchObject({
+        type: problemTypeUri('forbidden'),
+        detail: 'You do not have permission to do this.',
+      });
+      const past = await admin(url, {
+        ...init,
+        headers: { ...init.headers, [AS_OF_HEADER]: at },
+      });
+      if (method === 'get') expect(past.status, op.operationId).toBe(200);
+      else {
+        expect(past.status, op.operationId).toBe(409);
+        expect(await past.json()).toMatchObject({
+          type: problemTypeUri('time-travel-read-only'),
+        });
+      }
+    }
+    expect(store).toHaveBeenCalledTimes(1);
+    expect(await send('runs/' + runId)).toMatchObject({ status: 'queued' });
+  },
+);
+
+dbTest(
+  'the HTTP wizard checks, maps, reviews, remaps, resets and commits via the real job queue',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb, imports);
+    const { app, db, sql, tenant, pool, clock, logger, secrets, send } = f;
+    const spec = JSON.stringify(openApiDocument(app));
+    expect(spec).toContain('fake.identity');
+    expect(spec).not.toContain('identity.unmatched');
+    await createSyntheticTables(db);
+    await tenant(() =>
+      sql.insert(syntheticPerson).values({
+        id: SYNTHETIC_ACTOR,
+        displayName: synthetic.name,
+        email: synthetic.email,
+      }),
+    );
+    const handlers = createImportWorker({
+      ...imports,
+      pool,
+      clock,
+      logger,
+      objects: createMemoryObjectStore(),
+      writers: [fakeWriter],
+      secrets: secrets.reader,
+      http: () => ({
+        fetch: () => Promise.reject(new Error('Unexpected network call')),
+      }),
+    });
+    const workerPool = freshDb.workerPool();
+    const runner = createJobRunner({
+      pool,
+      clock,
+      log: logger,
+      taskHandlers: handlers,
+      cronHandlers: [],
+    });
+    const drain = async () => {
+      for (let step = 0; step < 8; step++) {
+        await db.query(
+          "update graphile_worker._private_jobs set run_at=now()-interval '1 second'",
+        );
+        await runOnce({
+          ...runner.options,
+          pgPool: workerPool,
+          noHandleSignals: true,
+        });
+        if (
+          !(
+            await db.query(
+              "select 1 from graphile_worker.jobs where task_identifier like 'import.%'",
+            )
+          ).rows.length
+        )
+          return;
+      }
+      throw new Error('Import queue did not drain');
+    };
+    await send('profile', 'GET', undefined, 404);
+    const sourceId = await f.createSource();
+    expect(await send('profile')).toMatchObject(profile);
+    await f.save(sourceId);
+    await send('sources/' + sourceId + '/check', 'POST', undefined, 202);
+    await drain();
+    expect(await send('sources')).toMatchObject({
+      items: [{ id: sourceId, connectionStatus: 'ok' }],
+    });
+    const started = await f.start();
+    expect(started).toMatchObject({
+      status: 'queued',
+      ...initial,
+      progress: { phase: 'queued', done: 0 },
+    });
+    const run = 'runs/' + started.id;
+    const review = run + '/review-items';
+    const decisions = run + '/decisions';
+    await drain();
+    expect(await send(run)).toMatchObject({ status: 'awaiting_review' });
+    type Item = { id: string; kind: string; status: string };
+    const { items } = await send<{ items: Item[] }>(review);
+    expect(items).toMatchObject([
+      { kind: 'fake.identity', status: 'pending' },
+      { kind: 'fake.classification', status: 'defaulted' },
+    ]);
+    const answers = items.map(({ id, kind }) => ({
+      reviewItemId: id,
+      value: { kind, value: true },
+    }));
+    const invalid = await send(
+      decisions,
+      'POST',
+      {
+        decisions: [
+          answers[0],
+          {
+            ...answers[1],
+            value: { kind: 'fake.classification', value: 'invalid' },
+          },
+        ],
+      },
+      422,
+    );
+    expect(invalid).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'invalid_value',
+      details: { index: 1 },
+    });
+    expect(
+      await tenant(() =>
+        sql
+          .select()
+          .from(schema.importDecision)
+          .where(eq(schema.importDecision.orgId, ORG_A)),
+      ),
+    ).toEqual([]);
+    expect(await send(review)).toEqual({ items, nextCursor: null });
+    const [first] = answers;
+    if (!first) throw new Error('Missing review item');
+    const submit = () => send(decisions, 'POST', { decisions: [first] }, 202);
+    await submit();
+    await drain();
+    expect(await send(review + '?status=decided')).toMatchObject({
+      items: [{ decidedValue: first.value }],
+    });
+    await send(
+      decisions + '/reset',
+      'POST',
+      { reviewItemIds: [first.reviewItemId] },
+      202,
+    );
+    await drain();
+    expect(await send(review + '?status=pending')).toMatchObject({
+      items: [{ id: first.reviewItemId }],
+    });
+    await submit();
+    await drain();
+    expect(await send(run)).toMatchObject({
+      status: 'awaiting_review',
+      counts: { reviews: { 'fake.identity': { pending: 0 } } },
+    });
+    expect(await send(review + '?status=pending')).toEqual({
+      items: [],
+      nextCursor: null,
+    });
+    await send(run + '/commit', 'POST', undefined, 202);
+    await drain();
+    expect(await send(run)).toMatchObject({
+      status: 'committed',
+      finishedAt: SYNTHETIC_NOW.toString(),
+      counts: { entities: { synthetic_parent: { created: 2 } } },
+    });
+    expect(
+      await tenant(() =>
+        sql
+          .select()
+          .from(schema.externalRef)
+          .where(eq(schema.externalRef.orgId, ORG_A)),
+      ),
+    ).toHaveLength(4);
+  },
+);
+
+dbTest(
+  'invariant 55: credentials are write-only and each committed replacement or deletion destroys the previous secret',
+  async ({ freshDb }) => {
+    const { send, save, store, refs, secrets, createSource } =
+      await fixture(freshDb);
+    const id = await createSource();
+    const source = 'sources/' + id;
+    const expected = {
+      ...importSourceBody,
+      id,
+      connectorEnabled: true,
+      hasCredentials: false,
+      connectionStatus: 'untested',
+      connectionCheckedAt: null,
+      lastFetchedAt: null,
+    };
+    expect(await send('sources')).toEqual({ items: [expected] });
+    await send(source + '/credentials', 'PUT', { token }, 422);
+    await send(
+      source + '/credentials',
+      'PUT',
+      { ...credentials, [token]: password },
+      422,
+    );
+    await send('sources/' + VALID_ID + '/credentials', 'PUT', credentials, 404);
+    expect(store).not.toHaveBeenCalled();
+    await save(id);
+    expect(store).toHaveBeenCalledWith({
+      orgId: ORG_A,
+      name: 'import-' + id,
+      value: JSON.stringify(credentials),
+    });
+    await save(id);
+    expect(new Set(refs).size).toBe(2);
+    expect(secrets.size()).toBe(1);
+    const [first, second] = refs;
+    if (!first || !second) throw new Error('Missing synthetic secrets');
+    await expect(secrets.reader.get(first)).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    await expect(secrets.reader.get(second)).resolves.toBe(
+      JSON.stringify(credentials),
+    );
+    expect(await send('sources')).toEqual({
+      items: [{ ...expected, hasCredentials: true }],
+    });
+    expect(await send(source, 'PATCH', { label: 'Updated' })).toEqual({
+      ...expected,
+      label: 'Updated',
+      hasCredentials: true,
+    });
+    await send(source, 'DELETE', undefined, 204);
+    expect(secrets.size()).toBe(0);
+  },
+);
+
+dbTest(
+  'a grant revoked during put rolls back the reference change and destroys only the new secret',
+  async ({ freshDb }) => {
+    const { db, save, refs, secrets, createSource, sql, tenant } =
+      await fixture(freshDb);
+    const id = await createSource();
+    await save(id);
+    const put = secrets.writer.put.bind(secrets.writer);
+    secrets.writer.put = async (input) => {
+      const result = await put(input);
+      // The second, transactional authorization check must still take effect.
+      await tenant(() =>
+        db.query(
+          "update role_assignment set valid_during=tstzrange(lower(valid_during),public.tactus_now(),'[)') where org_id=$1 and role='org_admin'",
+          [ORG_A],
+        ),
+      );
+      return result;
+    };
+    expect(await save(id, 403)).toMatchObject({
+      type: problemTypeUri('forbidden'),
+    });
+    expect(secrets.size()).toBe(1);
+    expect(new Set(refs).size).toBe(2);
+    const [old, current] = refs;
+    if (!old || !current) throw new Error('Missing synthetic secrets');
+    await expect(secrets.reader.get(current)).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    await expect(secrets.reader.get(old)).resolves.toBe(
+      JSON.stringify(credentials),
+    );
+    const source = schema.importSource;
+    const rows = await tenant(() =>
+      sql
+        .select({ ref: source.secretRef })
+        .from(source)
+        .where(and(eq(source.orgId, ORG_A), eq(source.id, id))),
+    );
+    expect(rows).toEqual([{ ref: old }]);
+  },
+);
+
+dbTest(
+  'invariant 10: provider failures cannot expose a credential or reference to a problem, log or reporter',
+  async ({ freshDb }) => {
+    const { save, send, refs, errors, createSource, secrets, logs, store } =
+      await fixture(freshDb);
+    const id = await createSource();
+    store.mockRejectedValueOnce(
+      new Error('Synthetic failure', { cause: credentials }),
+    );
+    await save(id, 500);
+    expect(errors).toHaveLength(1);
+    expect(secrets.size()).toBe(0);
+    await save(id);
+    secrets.writer.destroy = (ref) =>
+      Promise.reject(
+        new Error('Synthetic failure', { cause: { ref, password } }),
+      );
+    await save(id);
+    await send('sources/' + id, 'DELETE', undefined, 204);
+    expect(
+      logs
+        .records()
+        .filter((record) => (record as { level: string }).level === 'warn'),
+    ).toMatchObject([
+      { msg: 'import credential cleanup failed' },
+      { msg: 'import credential cleanup failed' },
+    ]);
+    expectNoCanaries(
+      [logs.text(), errors],
+      [...refs, password, 'import-' + id],
+    );
+  },
+);
+
+dbTest(
+  'Monday flags use the selected org and require a token instead of ChoirGenius credentials',
+  async ({ freshDb }) => {
+    const registration: ImportApiRegistration = {
+      ...imports,
+      connectors: [
+        ...imports.connectors,
+        {
+          kind: 'monday',
+          configSchema: z.strictObject({ workspaceId: z.string() }),
+        },
+      ],
+      flags: importFlagsFromEnv({ TACTUS_MONDAY_IMPORT_ORGS: ORG_A }),
+    };
+    const { app, createSource, send, store, refs, secrets } = await fixture(
+      freshDb,
+      registration,
+    );
+    const other = await orgRequest(app, { personId: ADMIN, orgId: ORG_B });
+    const list = (enabled: boolean) => ({
+      items: [
+        { connector: 'choirgenius', enabled: true },
+        { connector: 'monday', enabled },
+      ],
+    });
+    expect(await send('connectors')).toEqual(list(true));
+    expect(await (await other('imports/connectors')).json()).toEqual(
+      list(false),
+    );
+    const id = await createSource();
+    const config = { workspaceId: '1' };
+    const monday = await send<{ id: string }>(
+      'sources',
+      'POST',
+      { label: 'Synthetic Monday', connector: 'monday', config },
+      201,
+    );
+    const target = 'sources/' + monday.id + '/credentials';
+    for (const input of [
+      credentials,
+      { token: '' },
+      { token: token + ' ' },
+      { token: token.repeat(150) },
+    ])
+      await send(target, 'PUT', input, 422);
+    await send(target, 'PUT', { token }, 204);
+    expect(store).toHaveBeenCalledExactlyOnceWith({
+      orgId: ORG_A,
+      name: 'import-' + monday.id,
+      value: JSON.stringify({ token }),
+    });
+    expect(secrets.size()).toBe(1);
+    expect(refs).toHaveLength(1);
+    expect(await send('sources')).toMatchObject({
+      items: [
+        { hasCredentials: false },
+        { hasCredentials: true, connectorEnabled: true },
+      ],
+    });
+    for (const invalid of [
+      config,
+      { ...importSourceBody.config, [token]: password },
+    ]) {
+      for (const problem of [
+        await send(
+          'sources',
+          'POST',
+          { ...importSourceBody, config: invalid },
+          422,
+        ),
+        await send('sources/' + id, 'PATCH', { config: invalid }, 422),
+      ]) {
+        const { type, errors } = ProblemSchema.parse(problem);
+        expect(type).toBe(problemTypeUri('validation-failed'));
+        expect(errors?.[0]?.pointer).toMatch(/^\/body\/config(?:\/|$)/);
+      }
+    }
+  },
+);
+
+test('credential lengths and whitespace follow the write-only contract', () => {
+  const cg = ImportCredentials.choirgenius;
+  expect(
+    cg.safeParse({ username: 'u'.repeat(254), password: 'p'.repeat(1024) })
+      .success,
+  ).toBe(true);
+  for (const invalid of [
+    { username: '' },
+    { username: 'u'.repeat(255) },
+    { password: '' },
+    { password: 'p'.repeat(1025) },
+  ])
+    expect(cg.safeParse({ ...credentials, ...invalid }).success).toBe(false);
+  expect(
+    ImportCredentials.monday.safeParse({ token: 'x'.repeat(4096) }).success,
+  ).toBe(true);
+  for (const value of ['', 'a\tb', 'a b', 'x'.repeat(4097)])
+    expect(ImportCredentials.monday.safeParse({ token: value }).success).toBe(
+      false,
+    );
+});
+
+async function seedReview(
+  f: Awaited<ReturnType<typeof fixture>>,
+  count: number,
+) {
+  const sourceId = await f.createSource();
+  await f.save(sourceId);
+  const { id: runId } = await f.start();
+  const orgId = ORG_A;
+  const secret = canary('subject-key');
+  const rows: (typeof schema.importReviewItem.$inferInsert)[] = Array.from(
+    { length: count },
+    (_, i) => ({
+      orgId,
+      runId,
+      id: uuidv7(f.clock),
+      subjectKey: secret + String(i),
+      kind: i % 2 === 0 ? 'fake.identity' : 'fake.classification',
+      fingerprint: 'b'.repeat(64),
+      blocking: i % 3 === 0,
+      status: i % 3 === 0 ? 'pending' : 'defaulted',
+      proposal:
+        i % 2 === 0
+          ? { name: synthetic.name, email: synthetic.email }
+          : { label: 'Synthetic' },
+      defaultValue: true,
+      // Descending insertion order with a tie on each pair.
+      sortKey: String(count - Math.floor(i / 2)).padStart(4, '0'),
+    }),
+  );
+  await f.tenant(async () => {
+    const run = schema.importRun;
+    await f.sql
+      .update(run)
+      .set({ status: 'awaiting_review' })
+      .where(and(eq(run.orgId, orgId), eq(run.id, runId)));
+    await f.sql.insert(schema.importReviewItem).values(rows);
+    const [first] = rows;
+    if (!first) throw new Error('Missing review item');
+    const [profile] = await f.sql
+      .select({ id: schema.importProfile.id })
+      .from(schema.importProfile)
+      .where(eq(schema.importProfile.orgId, orgId));
+    if (!profile) throw new Error('Missing import profile');
+    await f.sql.insert(schema.importDecision).values({
+      orgId,
+      id: uuidv7(f.clock),
+      profileId: profile.id,
+      kind: first.kind,
+      subjectKey: first.subjectKey,
+      fingerprint: 'a'.repeat(64),
+      value: false,
+    });
+  });
+  return { sourceId, runId, rows, secret };
+}
+
+dbTest(
+  'invariant 2: partition answers must refer to sources in the run’s org',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const { sourceId, runId, rows } = await seedReview(f, 1);
+    const other = await orgRequest(f.app, { personId: ADMIN, orgId: ORG_B });
+    const request = (method: string, body: unknown) => ({
+      method,
+      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    expect(
+      (await other('imports/profile', request('PUT', profile))).status,
+    ).toBe(200);
+    const foreign = await other(
+      'imports/sources',
+      request('POST', importSourceBody),
+    );
+    expect(foreign.status).toBe(201);
+    const { id } = z.object({ id: z.uuid() }).parse(await foreign.json());
+    const value = (sourceId: string) => [
+      [{ sourceId, type: 'fake.person', id: '1' }],
+    ];
+    const kind = 'identity.partition';
+    const item = schema.importReviewItem;
+    await f.tenant(() =>
+      f.sql
+        .update(item)
+        .set({
+          kind,
+          defaultValue: value(sourceId),
+          proposal: {
+            members: [
+              { displayName: 'Synthetic', emails: [], context: 'source' },
+            ],
+          },
+        })
+        .where(and(eq(item.orgId, ORG_A), eq(item.runId, runId))),
+    );
+    const submit = (target: string, status: number) =>
+      f.send(
+        'runs/' + runId + '/decisions',
+        'POST',
+        {
+          decisions: [
+            {
+              reviewItemId: rows[0]?.id,
+              value: { kind, value: value(target) },
+            },
+          ],
+        },
+        status,
+      );
+    expect(await submit(id, 404)).toMatchObject({
+      type: problemTypeUri('not-found'),
+    });
+    await submit(VALID_ID, 404);
+    await submit(sourceId, 202);
+  },
+);
+
+dbTest(
+  '1,000 review items page by sort key and ID, filter independently and distinguish changed proposals',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb, imports);
+    const { rows, runId, secret } = await seedReview(f, 1000);
+    const path = 'runs/' + runId + '/review-items';
+    const expected = [...rows].sort(
+      (a, b) => a.sortKey.localeCompare(b.sortKey) || a.id.localeCompare(b.id),
+    );
+    type Page = {
+      items: { id: string; changedSinceDecision: boolean }[];
+      nextCursor: string | null;
+    };
+    const items: Page['items'] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 5; i++) {
+      const page: Page = await f.send(
+        path + '?limit=200' + (cursor ? '&cursor=' + cursor : ''),
+      );
+      expectNoCanaries(page, [secret]);
+      expect(page.items).toHaveLength(200);
+      items.push(...page.items);
+      cursor = page.nextCursor;
+    }
+    expect(cursor).toBeNull();
+    expect(items.map((row) => row.id)).toEqual(expected.map((row) => row.id));
+    const changed = items.filter((row) => row.changedSinceDecision);
+    expect(changed.map((row) => row.id)).toEqual([rows[0]?.id]);
+    expect(changed[0]).not.toHaveProperty('decidedValue');
+    for (const filter of [
+      'kind=fake.identity',
+      'status=pending',
+      'kind=fake.identity&status=pending',
+    ]) {
+      const page = await f.send<Page>(path + '?limit=200&' + filter);
+      expect(page.items.map((row) => row.id)).toEqual(
+        expected
+          .filter(
+            (row) =>
+              (!filter.includes('kind=') || row.kind === 'fake.identity') &&
+              (!filter.includes('status=') || row.status === 'pending'),
+          )
+          .slice(0, 200)
+          .map((row) => row.id),
+      );
+    }
+    await f.send(path + '?limit=201', 'GET', undefined, 422);
+    await f.send(path + '?kind=identity.unmatched', 'GET', undefined, 422);
+    await f.send(path + '?cursor=invalid', 'GET', undefined, 422);
+    await f.send(path + '?cursor=' + VALID_ID, 'GET', undefined, 404);
+    await f.send('runs/' + VALID_ID + '/review-items', 'GET', undefined, 404);
+    const { importReviewItem: item } = schema;
+    await f.tenant(() =>
+      f.sql
+        .update(item)
+        .set({ proposal: { label: 'Synthetic', extra: password } })
+        .where(and(eq(item.orgId, ORG_A), eq(item.runId, runId))),
+    );
+    await f.send(path, 'GET', undefined, 500);
+  },
+);
+
+dbTest(
+  'run pages use a tenant-scoped UUIDv7 cursor, including tied start times',
+  async ({ freshDb }) => {
+    const { send, start, save, createSource } = await fixture(freshDb);
+    await save(await createSource());
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { id } = await start();
+      ids.push(id);
+      await send('runs/' + id + '/cancel', 'POST', undefined, 202);
+    }
+    type Page = { items: { id: string }[]; nextCursor: string | null };
+    const first = await send<Page>('runs?limit=2');
+    expect(first.nextCursor).toBe(first.items[1]?.id);
+    const last = await send<Page>(
+      'runs?limit=2&cursor=' + String(first.nextCursor),
+    );
+    expect(last.nextCursor).toBeNull();
+    expect([...first.items, ...last.items].map((r) => r.id)).toEqual(
+      ids.sort().reverse(),
+    );
+    expect(first.items[0]).not.toHaveProperty('progress');
+    await send('runs?limit=51', 'GET', undefined, 422);
+    await send('runs?cursor=invalid', 'GET', undefined, 422);
+    await send('runs?cursor=' + VALID_ID, 'GET', undefined, 404);
+  },
+);
+
+dbTest(
+  'rejected batches distinguish a missing item from an invalid choice and enforce both size limits',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb, imports);
+    const { runId, rows } = await seedReview(f, 1);
+    const path = 'runs/' + runId + '/decisions';
+    const reviewItemId = rows[0]?.id;
+    const wrong = {
+      reviewItemId,
+      value: { kind: 'fake.classification', value: true },
+    };
+    const problem = await f.send(path, 'POST', { decisions: [wrong] }, 422);
+    expect(problem).toMatchObject({
+      type: problemTypeUri('command-rejected'),
+      code: 'invalid_value',
+      details: { index: 0 },
+    });
+    for (const count of [0, 501]) {
+      await f.send(
+        path,
+        'POST',
+        { decisions: Array.from({ length: count }, () => wrong) },
+        422,
+      );
+      await f.send(
+        path + '/reset',
+        'POST',
+        { reviewItemIds: Array.from({ length: count }, () => reviewItemId) },
+        422,
+      );
+    }
+    await f.send(
+      path,
+      'POST',
+      { decisions: [{ ...wrong, reviewItemId: VALID_ID }] },
+      404,
+    );
+    await f.send(path + '/reset', 'POST', { reviewItemIds: [VALID_ID] }, 404);
+    await f.send('runs/' + runId + '/cancel', 'POST', undefined, 202);
+    await f.send(path + '/reset', 'POST', { reviewItemIds: [VALID_ID] }, 404);
+  },
+);
+
+for (const code of [
+  'profile_missing',
+  'no_sources',
+  'org_not_in_evaluation',
+  'source_exists',
+  'connector_disabled',
+  'credentials_missing',
+  'source_has_refs',
+  'invalid_config',
+  'run_active',
+  'run_not_reviewable',
+  'run_not_cancellable',
+  'review_pending',
+]) {
+  dbTest('import command rejection ' + code, async ({ freshDb }) => {
+    const f = await fixture(freshDb, imports);
+    const { db, sql, tenant, send, save, start } = f;
+    const reject = async (path: string, method: string, body?: unknown) => {
+      expect(
+        await send(path, method, body, code === 'invalid_config' ? 422 : 409),
+      ).toMatchObject({ type: problemTypeUri('command-rejected'), code });
+    };
+    if (code === 'profile_missing')
+      return reject('sources', 'POST', importSourceBody);
+    if (code === 'no_sources') return reject('runs', 'POST', initial);
+    if (code === 'org_not_in_evaluation') {
+      await seedOrgs(db, { live: [ORG_A] });
+      return reject('runs', 'POST', initial);
+    }
+    if (code === 'review_pending') {
+      const { runId } = await seedReview(f, 1);
+      return reject('runs/' + runId + '/commit', 'POST');
+    }
+    const sourceId = await f.createSource();
+    if (code === 'source_exists')
+      return reject('sources', 'POST', importSourceBody);
+    if (code === 'connector_disabled')
+      return reject('sources', 'POST', {
+        connector: 'monday',
+        config: {},
+        label: 'Synthetic',
+      });
+    if (code === 'credentials_missing')
+      return reject('sources/' + sourceId + '/check', 'POST');
+    if (code === 'source_has_refs') {
+      await tenant(() =>
+        sql.insert(schema.externalRef).values({
+          orgId: ORG_A,
+          id: uuidv7(f.clock),
+          sourceId,
+          externalType: 'fake.person',
+          externalId: '1',
+          entityType: 'org_person',
+          entityId: VALID_ID,
+        }),
+      );
+      return reject('sources/' + sourceId, 'DELETE');
+    }
+    await save(sourceId);
+    if (code === 'invalid_config')
+      return reject('sources/' + sourceId, 'PATCH', {
+        config: {
+          ...importSourceBody.config,
+          baseUrl: 'https://elsewhere.choirgenius.com',
+        },
+      });
+    const { id } = await start();
+    if (code === 'run_active') return reject('runs', 'POST', initial);
+    if (code === 'run_not_reviewable')
+      return reject('runs/' + id + '/commit', 'POST');
+    await send('runs/' + id + '/cancel', 'POST', undefined, 202);
+    return reject('runs/' + id + '/cancel', 'POST');
+  });
+}

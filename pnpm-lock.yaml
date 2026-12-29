@@ -247,12 +247,18 @@ importers:
       '@tactus/http-guard':
         specifier: workspace:*
         version: link:../../packages/http-guard
+      '@tactus/import':
+        specifier: workspace:*
+        version: link:../../packages/import
       '@tactus/mail':
         specifier: workspace:*
         version: link:../../packages/mail
       '@tactus/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@tactus/secrets':
+        specifier: workspace:*
+        version: link:../../packages/secrets
       better-auth:
         specifier: ^1.7.31
         version: 1.7.31(@opentelemetry/api@1.9.1)(drizzle-orm@0.45.4(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(kysely@0.29.10)(pg@8.23.1))(pg@8.23.1)
@@ -281,6 +287,9 @@ importers:
       '@tactus/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
+      '@tactus/object-store':
+        specifier: workspace:*
+        version: link:../../packages/object-store
       '@tactus/synthetic':
         specifier: workspace:*
         version: link:../../packages/synthetic

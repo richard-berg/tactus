@@ -20,6 +20,7 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `GET /api/v1/orgs/{orgId}/me` | Yes (`getMyOrgMembership`) | My OrgPerson ID, display name, org summary and sorted org-wide capabilities |
 | `GET /api/v1/orgs/{orgId}/people` | Yes (`listPeople`) | Directory with active sections |
 | `GET /api/v1/orgs/{orgId}/people/{orgPersonId}` | Yes (`getPerson`) | Profile, section history, current groups and positions |
+| `/api/v1/orgs/{orgId}/imports/…` | Yes | [Import wizard](#import-wizard) |
 | Anything else | No | A 404 `not-found` problem, for any method. There's no 405. |
 
 The app serves the full `/api/v1` path itself, so local, self-host, preview, and production URLs match. The spec has no `servers` entry; a client's `baseUrl` is just the origin.
@@ -50,6 +51,36 @@ Only the four auth and session operations expose Better Auth. Send JSON with `em
 Verify with `email` and a six-digit `code`. A new code replaces the old one. The code expires after ten minutes or five wrong attempts. Success and session lookup return the person and session. The signed `__Host-tactus_session` cookie lasts 30 days, uses Secure, HttpOnly and SameSite=Lax, and has path `/` and no Domain. Local HTTP uses `tactus_session` without Secure. Sign-out returns 204 even without a session.
 
 For in-process tests, call `setupWithDb(freshDb)`, provision a synthetic person with a login and pass the app and person ID to [`sessionCookieFor(app, personId)`](src/fixtures/auth.ts). Use its return value as the Cookie header. The fixture never registers an HTTP sign-in shortcut.
+
+## Import wizard
+
+All paths below start at `/api/v1/orgs/{orgId}/imports`. Reads require the org-wide `admin:read` grant. Writes require `admin:write` and run as the session actor. Time travel permits reads and blocks changes. Connector requests run in worker jobs. Poll a running import every two seconds.
+
+| Method and path | Operation | Result |
+|---|---|---|
+| `GET /profile` | `getImportProfile` | Profile ID and preset, or 404 |
+| `PUT /profile` | `putImportProfile` | Saved profile |
+| `GET /connectors` | `listImportConnectors` | Connector flags for the current org |
+| `GET /sources` | `listImportSources` | Configuration, connection status and `hasCredentials` |
+| `POST /sources` | `createImportSource` | 201 with the configured source |
+| `PATCH /sources/{sourceId}` | `updateImportSource` | Source after editing its label or configuration |
+| `PUT /sources/{sourceId}/credentials` | `putImportSourceCredentials` | 204 after replacing credentials and queuing a check |
+| `POST /sources/{sourceId}/check` | `checkImportSource` | 202 for another check |
+| `DELETE /sources/{sourceId}` | `deleteImportSource` | 204 after removing the source |
+| `GET /runs` | `listImportRuns` | Newest first, up to 50 per page |
+| `POST /runs` | `startImportRun` | 201 with the new evaluation run |
+| `GET /runs/{runId}` | `getImportRun` | Status, progress, counts and error code |
+| `GET /runs/{runId}/review-items` | `listImportReviewItems` | Up to 200 proposals in sort order, filterable by `kind` and `status` |
+| `POST /runs/{runId}/decisions` | `recordImportDecisions` | 202 for 1–500 answers and a new mapping pass |
+| `POST /runs/{runId}/decisions/reset` | `resetImportDecisions` | 202 for resetting 1–500 choices and mapping again |
+| `POST /runs/{runId}/commit` | `commitImportRun` | 202 for a review with no pending items |
+| `POST /runs/{runId}/cancel` | `cancelImportRun` | 202 before commit begins |
+
+**Credentials are write-only.** Send `{ username, password }` for ChoirGenius or `{ token }` for Monday. The API passes the JSON directly to the [secret writer](../../packages/secrets/README.md). It saves only the new reference through a command. After commit it destroys the replaced or deleted secret. On command failure it destroys the new secret. Cleanup failures produce a fixed warning. No response contains a credential or reference. Only the worker receives a reader.
+
+For local storage configure `TACTUS_SECRET_STORE=file`, `TACTUS_SECRETS_DIR` and `TACTUS_SECRETS_KEY` as described in the secret store guide. With no store configured, credential writes fail closed. Hosted Secret Manager client wiring remains separate. `TACTUS_MONDAY_IMPORT_ORGS` is a comma-separated list of org UUIDs. The flag indicates eligibility. Source creation also requires a registered connector. Pass the matching schemas through `createApp({ …, imports, secretWriter })` and the corresponding implementations to the import worker.
+
+Use `limit` and the previous page's `nextCursor` UUID as `cursor`. A null cursor ends the list. A proposal, default or answer is tagged with its kind, for example `{ "kind": "identity.unmatched", "value": "skip" }` for a decision value. Send that value alongside `reviewItemId` in the `decisions` array. A changed fingerprint sets `changedSinceDecision` without applying the old answer. An invalid answer rejects the whole batch with `command-rejected`, code `invalid_value` and a zero-based `details.index`.
 
 ## The worker
 

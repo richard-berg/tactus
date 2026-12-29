@@ -199,11 +199,11 @@ export const StartImportRunInput = z.strictObject({
 export type StartImportRunInput = z.infer<typeof StartImportRunInput>;
 export const ImportRunInput = z.strictObject({ runId });
 export type ImportRunInput = z.infer<typeof ImportRunInput>;
+export function importDecisionBatch<T extends z.ZodType>(value: T) {
+  return z.array(z.strictObject({ reviewItemId, value })).min(1).max(500);
+}
 export const RecordImportDecisionsInput = ImportRunInput.extend({
-  decisions: z
-    .array(z.strictObject({ reviewItemId, value: ImportJson }))
-    .min(1)
-    .max(500),
+  decisions: importDecisionBatch(ImportJson),
 });
 export type RecordImportDecisionsInput = z.infer<
   typeof RecordImportDecisionsInput
