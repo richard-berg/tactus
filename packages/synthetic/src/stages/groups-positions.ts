@@ -105,11 +105,16 @@ export const groupsPositionsStage: GenerationStage = {
     }
 
     const sang = new Set(memberships.map((m) => m.orgPersonId));
-    // Members outside the regular voice sections, including staff and any cover pool.
+    // Current members outside the regular voice sections, including any cover pool.
     const staff = [
       ...new Set(
         rows.roleAssignment
-          .filter((r) => r.role === 'member' && !sang.has(r.orgPersonId))
+          .filter(
+            (r) =>
+              r.role === 'member' &&
+              r.validDuring.to === null &&
+              !sang.has(r.orgPersonId),
+          )
           .map((r) => r.orgPersonId),
       ),
     ];
