@@ -31,13 +31,12 @@ export async function lockDefaultEnsemble(
   );
 }
 
-/** Clears the org's default, if it's not `except`, and returns the cleared ensemble's ID. */
+/** The caller holds the default lock from before its first read through both writes. */
 async function clearDefault(
   tx: CommandTx,
   orgId: string,
   except?: string,
 ): Promise<string | null> {
-  await lockDefaultEnsemble(tx, orgId, 'exclusive');
   const [current] = await tx
     .select({ id: ensemble.id })
     .from(ensemble)
@@ -63,6 +62,8 @@ export async function createEnsemble(
 ): Promise<{ ensembleId: string }> {
   const orgId = tenantOf(ctx);
   const ensembleId = uuidv7(ctx.clock);
+  // Even a non-default request must first determine whether it is the org's first ensemble.
+  await lockDefaultEnsemble(tx, orgId, 'exclusive');
   const [existing] = await tx
     .select({ id: ensemble.id })
     .from(ensemble)
@@ -106,6 +107,9 @@ export async function updateEnsemble(
   input: UpdateEnsembleInput,
 ): Promise<{ changed: EnsembleField[] }> {
   const orgId = tenantOf(ctx);
+  // Wait before deciding whether a switch to this ensemble is still needed.
+  if (input.isDefault === true)
+    await lockDefaultEnsemble(tx, orgId, 'exclusive');
   const where = and(
     eq(ensemble.orgId, orgId),
     eq(ensemble.id, input.ensembleId),
