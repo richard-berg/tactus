@@ -26,6 +26,11 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `GET /api/v1/orgs/{orgId}/me` | Yes (`getMyOrgMembership`) | My OrgPerson ID, display name, org summary and sorted org-wide capabilities |
 | `GET /api/v1/orgs/{orgId}/people` | Yes (`listPeople`) | Directory with active sections |
 | `GET /api/v1/orgs/{orgId}/people/{orgPersonId}` | Yes (`getPerson`) | Profile, section history, current groups and positions |
+| `GET /api/v1/orgs/{orgId}/seasons` | Yes (`listSeasons`) | Seasons with inclusive local dates |
+| `GET /api/v1/orgs/{orgId}/productions` | Yes (`listProductions`) | Production summaries, optionally filtered by `seasonId` |
+| `GET /api/v1/orgs/{orgId}/productions/{productionId}` | Yes (`getProduction`) | Production with events ordered by start and ID |
+| `GET /api/v1/orgs/{orgId}/events` | Yes (`listEvents`) | Events overlapping a time window |
+| `GET /api/v1/orgs/{orgId}/events/{eventId}` | Yes (`getEvent`) | Event, parent production and last schedule change |
 | Anything else | No | A 404 `not-found` problem, for any method. There's no 405. |
 
 The app serves the full `/api/v1` path itself, so local, self-host, preview, and production URLs match. The spec has no `servers` entry; a client's `baseUrl` is just the origin.
@@ -166,13 +171,17 @@ Use the target rules in [domain model §5](../../docs/domain-model.md#5-groups-p
 1. Take one `asOf = ctx.clock.now()` for a browsing response. Include its RFC 3339 string in the body. Select current facts with `activeAt(validDuring, asOf)` and apply `timeTravelFilter(table, ctx.timeTravel)` to RSVP and attendance reads. Definitions retain their current names and colors. Authorization always uses wall time.
 2. Omit history starting after `asOf`. An end after that instant appears as `to: null`. A fact ending exactly at the instant is historical, and one starting there is current.
 3. Use [PageQuery, pageSchema and page](src/pagination.ts) for `?cursor=&limit=`. The limit defaults to 100 and accepts 1–500. In the current org, read up to `limit + 1` rows in ascending UUIDv7 ID order strictly after the decoded cursor. Return `{ items, nextCursor, asOf }`. The opaque cursor encodes the last returned UUID in base64url, or is null on the last page. An invalid cursor yields 422 at `/query/cursor`. Clients load each page sequentially and sort locally.
-4. Select explicit columns. Declare their sources beside the [response schema](src/routes/people.ts) and check every mapping against `dataClassOf` in the [schema test](src/people.test.ts). Exclude sensitive columns. Until per-field visibility exists, only `admin:read` holders receive personal columns, grouped under `personal`. Everyone else receives `personal: null`.
+4. Select explicit columns. Declare their sources beside the [response schema](src/routes/people.ts) and check every mapping against `dataClassOf` in the [schema test](src/fields.test.ts). Exclude sensitive columns. Until per-field visibility exists, only `admin:read` holders receive personal columns, grouped under `personal`. Everyone else receives `personal: null`.
 5. Return the uniform 404 for foreign resource IDs in paths and queries. Missing capabilities yield 403 `forbidden`.
 6. Register each resource parameter in [PARAM_RESOURCES](src/cross-tenant/resources.ts) and each query or body builder in [REQUEST_BUILDERS](src/cross-tenant/requests.ts).
 
 Both people reads require `people:read`. Callers with `admin:read` can browse everyone. For other callers, compile the org’s current `directory_listing` audience inside the read transaction and apply it before pagination and profile lookup. A missing or unresolvable binding lists nobody. An unlisted person returns the uniform 404. A group-scoped grant covers the directory, while an individual profile also requires the grant on that person (invariant 52). A listed person outside that scope returns 403.
 
 The first directory page also includes `sectionOptions` so a parent with no direct assignments remains selectable. Each option carries `matchingSectionIds` from the canonical `sectionSubtree()` query. These are directory-visible definitions, ordered by default ensemble first, then ensemble name and section sort order. The web client nests children under their parents. Profiles use the org’s copy of the fields and never expose the linked account ID.
+
+All [schedule reads](src/routes/schedule.ts) require `schedule:read`. The production span includes cancelled events. The performance anchor excludes them. A production without events has no span or anchor. Schedule definitions stay current during time travel.
+
+`listEvents` requires RFC 3339 `from` and `to` instants. Its half-open window must be positive and at most 400 days long. An event ending at `from` or starting at `to` falls outside the window. Use `standalone=true` to exclude events that belong to a production.
 
 ## Request IDs
 

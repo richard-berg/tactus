@@ -1,5 +1,10 @@
-import { describe, expect, test } from 'vitest';
-import { requestedLocale, resolveLocale, textDirection } from './locale.ts';
+import { describe, expect, test, vi } from 'vitest';
+import {
+  requestedLocale,
+  resolveLocale,
+  resolveTimeZone,
+  textDirection,
+} from './locale.ts';
 
 const supported = ['en', 'de', 'fr'];
 
@@ -38,6 +43,20 @@ describe('resolveLocale', () => {
       'en',
     );
   });
+});
+
+test('an explicit display zone overrides the device zone', () => {
+  const options = Intl.DateTimeFormat().resolvedOptions();
+  const device = vi
+    .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    .mockReturnValue({ ...options, timeZone: 'America/New_York' });
+  try {
+    expect(resolveTimeZone('Europe/London')).toBe('Europe/London');
+    expect(resolveTimeZone(null)).toBe('America/New_York');
+    expect(resolveTimeZone()).toBe('America/New_York');
+  } finally {
+    device.mockRestore();
+  }
 });
 
 describe('?locale=', () => {

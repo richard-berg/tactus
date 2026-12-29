@@ -9,6 +9,7 @@ import { isProblem } from '../app/health.ts';
 import { ProblemNotice } from '../components/ProblemNotice.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { formatInstant } from '../format/index.ts';
+import { resolveTimeZone } from '../i18n/locale.ts';
 import { PageHeading } from '../shell/PageHeading.tsx';
 import { messages } from './messages.ts';
 import { cancelled } from './passkey-prompt.ts';
@@ -40,7 +41,7 @@ function KeyLabel({ item }: { item: Key }) {
       >
         {formatInstant(Temporal.Instant.from(item.createdAt), {
           locale,
-          timeZone: session?.person.timeZone ?? 'UTC',
+          timeZone: resolveTimeZone(session?.person.timeZone),
           style: 'date',
         })}
       </time>
