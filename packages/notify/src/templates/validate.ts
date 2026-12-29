@@ -1,9 +1,14 @@
 import {
+  BreakTag,
+  CaseTag,
+  ContinueTag,
   EchoTag,
   ForTag,
+  IfTag,
   Output,
   LiquidError,
   TypeGuards,
+  UnlessTag,
   Value,
   evalQuotedToken,
   toValueSync,
@@ -36,6 +41,14 @@ interface Shape {
   // default runs. In contrast, first/last can return a missing item.
   presence?: 'present' | 'empty' | 'nil' | 'false' | 'maybe';
   mixedRecord?: boolean;
+}
+
+// Liquid stores assign/capture bindings in ctx.bottom(). Only loop
+// iterators and forloop shadow those bindings in a nested scope.
+interface Scope {
+  bottom: Shape;
+  locals: Shape;
+  loopExits?: Shape[];
 }
 
 function shape(fields: readonly MergeField[]): Shape {
@@ -152,14 +165,9 @@ export function parsePart(
     });
   }
 
-  // Liquid stores assign and capture bindings in ctx.bottom(), including
-  // reassignments inside loops. A loop's iterator and forloop temporarily
-  // shadow those bindings. Strict rendering still rejects unexecuted writes.
-  const bottom = shape(catalog.fields);
-
   // Inspect Liquid's static-analysis arguments directly. globalVariableSegmentsSync()
   // drops local aliases and loop variables, and flattens a dynamic root like [key].
-  function inspect(token: Token, scope: Shape): Shape {
+  function inspect(token: Token, scope: Scope): Shape {
     if (TypeGuards.isRangeToken(token)) {
       inspect(token.lhs, scope);
       inspect(token.rhs, scope);
@@ -184,13 +192,14 @@ export function parsePart(
       return {};
     }
     const root = path[0];
-    const local = typeof root === 'string' && scope.properties?.has(root);
-    const result = lookup(local ? scope : bottom, path);
+    const local =
+      typeof root === 'string' && scope.locals.properties?.has(root);
+    const result = lookup(local ? scope.locals : scope.bottom, path);
     if (!result) issue('unknown_field', token, path.join('.'));
     return result ?? {};
   }
 
-  function expression(value: Value, scope: Shape, node: Template): Shape {
+  function expression(value: Value, scope: Scope, node: Template): Shape {
     const types = value.initial.postfix.map((token) => inspect(token, scope));
     let result: Shape = types.length === 1 ? (types[0] ?? {}) : {};
     const objectIssue = (token = value.initial.postfix[0]) => {
@@ -307,7 +316,14 @@ export function parsePart(
     return result;
   }
 
-  function visit(nodes: Template[], scope: Shape) {
+  function visit(nodes: Template[], incoming: Scope): Shape | undefined {
+    // Assignments replace top-level bindings, so sibling branches can
+    // share nested catalog shapes but must have separate binding maps.
+    const scope: Scope = {
+      ...incoming,
+      bottom: { properties: new Map(incoming.bottom.properties) },
+    };
+    let fallsThrough = true;
     for (const node of nodes) {
       let value: Shape | undefined;
       for (const arg of node.arguments?.() ?? []) {
@@ -317,14 +333,28 @@ export function parsePart(
             : inspect(arg, scope);
         value ??= type;
       }
-      if (node instanceof ForTag) {
+      let outcomes: Shape[] | undefined;
+      if (
+        node instanceof IfTag ||
+        node instanceof UnlessTag ||
+        node instanceof CaseTag
+      ) {
+        outcomes = [];
+        for (const branch of node.branches) {
+          const end = visit(branch.templates, scope);
+          if (end) outcomes.push(end);
+        }
+        // An omitted else leaves the incoming bindings unchanged.
+        const otherwise = visit(node.elseTemplates ?? [], scope);
+        if (otherwise) outcomes.push(otherwise);
+      } else if (node instanceof ForTag) {
         if (
           Object.hasOwn(Object.prototype, node.variable) ||
           node.variable === 'prototype'
         )
           issue('unknown_field', node.token, node.variable);
         if (!value?.item) issue('unknown_field', node.collection);
-        const locals = new Map(scope.properties);
+        const locals = new Map(scope.locals.properties);
         locals.set(node.variable, value?.item ?? {});
         locals.set('forloop', {
           properties: new Map(
@@ -339,10 +369,41 @@ export function parsePart(
             ].map((name) => [name, {}]),
           ),
         });
-        visit(node.templates, { properties: locals });
-        visit(node.elseTemplates, scope);
+        outcomes = [];
+        const body = visit(node.templates, {
+          bottom: scope.bottom,
+          locals: { properties: locals },
+          loopExits: outcomes,
+        });
+        if (body) outcomes.push(body);
+        // Without an explicit else the renderer checks any skipped writes
+        // when the collection is empty, as for post-loop aliases.
+        if (node.elseTemplates.length) {
+          const otherwise = visit(node.elseTemplates, scope);
+          if (otherwise) outcomes.push(otherwise);
+        }
+      } else if (
+        scope.loopExits &&
+        (node instanceof BreakTag || node instanceof ContinueTag)
+      ) {
+        // An early exit can determine the final iteration's bindings but
+        // cannot reach later reads within this iteration.
+        scope.loopExits.push({ properties: new Map(scope.bottom.properties) });
+        outcomes = [];
       } else if (node.children) {
-        visit(toValueSync<Template[]>(node.children(false, true)), scope);
+        const end = visit(
+          toValueSync<Template[]>(node.children(false, true)),
+          scope,
+        );
+        outcomes = end ? [end] : [];
+      }
+      if (outcomes) {
+        if (outcomes.length) scope.bottom = outcomes.reduce(sharedShape);
+        else {
+          // Continue validating source even when execution has left the block.
+          fallsThrough = false;
+          delete scope.loopExits;
+        }
       }
       for (const local of (node as Template).localScope?.() ?? []) {
         if (
@@ -350,8 +411,8 @@ export function parsePart(
           local.content === 'prototype'
         )
           issue('unknown_field', local, local.content);
-        bottom.properties ??= new Map();
-        bottom.properties.set(local.content, value ?? {});
+        scope.bottom.properties ??= new Map();
+        scope.bottom.properties.set(local.content, value ?? {});
       }
       // Liquid charges filters and ranges, but its default emitter does not
       // charge static text inside loops and captures against memoryLimit.
@@ -364,6 +425,7 @@ export function parsePart(
         };
       }
     }
+    return fallsThrough ? scope.bottom : undefined;
   }
 
   if (source.length > PARSE_LIMIT) {
@@ -372,7 +434,7 @@ export function parsePart(
   }
   try {
     const templates = liquid.parse(source);
-    visit(templates, {});
+    visit(templates, { bottom: shape(catalog.fields), locals: {} });
     return templates;
   } catch (error) {
     if (error instanceof LiquidError) {

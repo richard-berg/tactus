@@ -758,3 +758,119 @@ test('default on lists checks shared fields through indexing, loops and filters'
   ])
     expect(issues(body)[0]?.code, body).toBe('unknown_field');
 });
+
+test.each([
+  ['if recipient.first_name == "Jo"', 'endif'],
+  ['unless recipient.first_name != "Jo"', 'endunless'],
+  ['case recipient.first_name %}{% when "Jo"', 'endcase'],
+])(
+  'sibling branches of %s start from the same bindings',
+  async (start, end) => {
+    const prefix =
+      '{% assign who = recipient %}{% ' +
+      start +
+      ' %}{% assign who = org %}{{ who.name }}{% else %}';
+    const suffix = '{% ' + end + ' %}';
+    const t = compile(prefix + '{{ who.first_name }}' + suffix);
+    for (const [name, expected] of [
+      ['Jo', 'Choir'],
+      ['Lin', 'Lin'],
+    ] as const)
+      expect(
+        (
+          await renderTemplate(
+            t,
+            { ...person(name), org: { name: 'Choir' } },
+            opts,
+          )
+        ).text,
+      ).toBe(expected);
+    expect(issues(prefix + '{{ who.name }}' + suffix)).toMatchObject([
+      { code: 'unknown_field', path: 'who.name' },
+    ]);
+  },
+);
+
+test('conditional assignments retain only shared fields after the branches meet', async () => {
+  const condition = '{% if recipient.first_name == "Jo" %}';
+  const choose =
+    condition +
+    '{% assign e = production.first_event %}{% elsif recipient.first_name == "Lin" %}' +
+    '{% assign e = production.performance %}{% else %}{% assign e = production.events[0] %}{% endif %}';
+  const data = {
+    production: {
+      first_event: { title: 'First' },
+      performance: { title: 'Concert' },
+      events: [{ title: 'Event', url: 'page' }],
+    },
+  };
+  const t = compile(choose + '{{ e.title }}');
+  for (const [name, expected] of [
+    ['Jo', 'First'],
+    ['Lin', 'Concert'],
+    ['Sam', 'Event'],
+  ] as const)
+    expect(
+      (await renderTemplate(t, { ...data, ...person(name) }, opts)).text,
+    ).toBe(expected);
+  expect(issues(choose + '{{ e.url }}')[0]?.code).toBe('unknown_field');
+  const partial =
+    '{% assign who = recipient %}' +
+    condition +
+    '{% assign who = org %}{% endif %}';
+  for (const field of ['who.name', 'who.first_name'])
+    expect(issues(partial + '{{ ' + field + ' }}')[0]?.code).toBe(
+      'unknown_field',
+    );
+  expect(
+    issues(
+      condition +
+        '{% assign x = recipient %}{% else %}{% capture x %}Text{% endcapture %}{% endif %}{{ x }}',
+    )[0]?.code,
+  ).toBe('unknown_field');
+});
+
+test('loop else uses the incoming bindings and merges its assignments with the body', async () => {
+  const choose =
+    '{% assign who = recipient %}{% for e in production.events %}' +
+    '{% assign who = e %}{% else %}{{ who.first_name }} {% assign who = production.first_event %}{% endfor %}';
+  const t = compile(choose + '{{ who.title }}');
+  for (const events of [[], [{ title: 'Show', url: 'page' }]]) {
+    const data = {
+      ...person('Lin'),
+      production: { events, first_event: { title: 'Summary' } },
+    };
+    expect((await renderTemplate(t, data, opts)).text).toBe(
+      events.length ? 'Show' : 'Lin Summary',
+    );
+  }
+  expect(issues(choose + '{{ who.url }}')[0]?.code).toBe('unknown_field');
+  expect(issues(choose.replace('who.first_name', 'who.url'))[0]?.code).toBe(
+    'unknown_field',
+  );
+});
+
+test.each(['break', 'continue'])(
+  '%s skips sibling reads and preserves the exiting bindings',
+  async (tag) => {
+    const loop =
+      '{% for e in production.events %}{% assign who = recipient %}' +
+      '{% if e.title == "Show" %}{% assign who = org %}{% ' +
+      tag +
+      ' %}{% endif %}{{ who.first_name }}{% endfor %}';
+    const t = compile(loop);
+    for (const title of ['Show', 'Other']) {
+      const data = {
+        ...person('Lin'),
+        org: { name: 'Choir' },
+        production: { events: [{ title }] },
+      };
+      expect((await renderTemplate(t, data, opts)).text).toBe(
+        title === 'Show' ? '' : 'Lin',
+      );
+    }
+    expect(issues(loop + '{{ who.first_name }}')[0]?.code).toBe(
+      'unknown_field',
+    );
+  },
+);
