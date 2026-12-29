@@ -47,12 +47,14 @@ import {
   SYNTHETIC_POLICY_EVENTS,
   withNow,
 } from '@tactus/test-db/fixtures';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Client, Pool } from 'pg';
 import { describe, expect, test, vi } from 'vitest';
 import type { CommandContext } from '../context.ts';
+import { defineCommand } from '../define.ts';
 import {
   CommandForbidden,
   CommandNotFound,
@@ -1007,6 +1009,81 @@ describe('attendance_policy.configure', () => {
       );
     },
   );
+
+  for (const op of ['insert', 'update'] as const) {
+    dbTest(
+      `concurrent identical policies ${op} the ladder and emit only once`,
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        if (op === 'update') {
+          await configure(pool, { name: 'Synthetic previous', steps: [] });
+        }
+        const audit = () =>
+          query(
+            migrator,
+            `select table_name, op from audit_log
+             where table_name in ('escalation_ladder', 'escalation_step')
+             order by xact_id, xact_seq`,
+          );
+        const priorEvents = (await events(migrator)).length;
+        const priorWrites = (await audit()).length;
+        const written = Promise.withResolvers<undefined>();
+        const first = defineCommand({
+          ...configureAttendancePolicyCommand,
+          async handler(tx, ctx, input) {
+            const result = await configureAttendancePolicyCommand.handler(
+              tx,
+              ctx,
+              input,
+            );
+            written.resolve(undefined);
+            // Keep the write uncommitted until Postgres sees the second configure waiting.
+            const waiters = async () => {
+              const { rows } = await tx.execute(sql`
+                select 1 from pg_locks
+                where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+              `);
+              return rows;
+            };
+            await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+            return result;
+          },
+        });
+        const input = { ...CANTORI, ensembleId: POLICY_ENSEMBLE };
+        // Equivalent UUID spellings must also serialize.
+        const secondId =
+          op === 'insert' ? POLICY_ENSEMBLE : POLICY_ENSEMBLE.toUpperCase();
+        const [applied, repeated] = await Promise.all([
+          runCommand(pool, inOrg(), first, input),
+          written.promise.then(() => configure(pool, {}, secondId)),
+        ]);
+        expect(applied.changed).toBe(true);
+        const { ladderId } = applied;
+        expect(repeated).toEqual({ ladderId, changed: false });
+        const stored = await withReadTransaction(pool, inOrg(), (db) =>
+          getAttendancePolicy(db, POLICY_ENSEMBLE),
+        );
+        expect(stored).toEqual({ ...input, id: ladderId });
+        expect((await events(migrator)).slice(priorEvents)).toEqual([
+          {
+            type: 'attendance_policy.configured',
+            payload: {
+              ladderId,
+              ensembleId: POLICY_ENSEMBLE,
+              stepCount: CANTORI.steps.length,
+            },
+          },
+        ]);
+        expect((await audit()).slice(priorWrites)).toEqual([
+          { table_name: 'escalation_ladder', op },
+          ...CANTORI.steps.map(() => ({
+            table_name: 'escalation_step',
+            op: 'insert',
+          })),
+        ]);
+      },
+    );
+  }
 
   dbTest(
     'concurrent first configures run one after the other',
