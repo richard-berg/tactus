@@ -7,6 +7,8 @@ import { orgQueryKey, useCan, useOrg } from '../org/index.ts';
 import { reports as m } from '../reports/messages.ts';
 import {
   pipelineQuery,
+  pipelineSectionsOperation,
+  ReportError,
   updatePipeline,
   type PipelineView,
 } from '../reports/queries.ts';
@@ -99,6 +101,7 @@ export function Pipeline() {
   const admin = useCan('admin:write');
   const { data, error } = useQuery(pipelineQuery(api, org.id));
   const write = useMutation({
+    networkMode: 'always',
     gcTime: 0,
     mutationFn: (next: 'install' | Sections) =>
       updatePipeline(api, org.id, next),
@@ -107,6 +110,33 @@ export function Pipeline() {
         queryKey: orgQueryKey(org.id, 'reports', 'pipeline'),
       }),
   });
+  const failure = error ?? write.error;
+  if (
+    failure instanceof ReportError &&
+    failure.problem?.type.endsWith('/command-rejected') &&
+    failure.problem.code === 'invalid_audience'
+  )
+    return (
+      <div className="grid max-w-3xl gap-5">
+        <PageHeading org={org.name} />
+        <p className={panel} role="alert">
+          {admin ? (
+            <FormattedMessage
+              {...m.pipelineInvalid}
+              values={{
+                operation: (
+                  <code data-i18n-exempt className="wrap-anywhere">
+                    {pipelineSectionsOperation}
+                  </code>
+                ),
+              }}
+            />
+          ) : (
+            <FormattedMessage {...m.pipelineInvalidAsk} />
+          )}
+        </p>
+      </div>
+    );
   if (error) return <PageError error={error} />;
   if (!data) return <Loading />;
   const { sections } = data;

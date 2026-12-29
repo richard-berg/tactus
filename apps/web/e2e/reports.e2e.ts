@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import type { components } from '@tactus/api-client';
 import { ATTENDANCE_POLICY_PRESETS } from '@tactus/domain/attendance-policy-settings';
 import {
@@ -9,11 +9,15 @@ import {
 } from '@tactus/test-db/fixtures';
 import {
   appUrl,
+  denyAccess,
   expect,
   expectAccessible,
   expectNoHorizontalScroll,
   expectNoUnlocalizedText,
+  holdReplies,
   pseudoUrl,
+  refocusWindow,
+  setCapabilities,
   test,
 } from './fixtures.ts';
 import { MEMBER, reportCanaries } from './seed.ts';
@@ -223,6 +227,58 @@ test('apply and reset discard risk drafts even when the report settings stay the
   await expectPolicy();
 });
 
+test('a second focus replaces a pending debrief after a manager loses only the selected production', async ({
+  page,
+  problems,
+}) => {
+  await signIn(page);
+  const me = '**/api/v1/orgs/*/me';
+  await page.route(me, async (route) => {
+    const response = await route.fetch();
+    const membership =
+      (await response.json()) as components['schemas']['OrgMembership'];
+    await route.fulfill({
+      response,
+      json: { ...membership, capabilities: [], productionAttendance: true },
+    });
+  });
+  await page.goto(appUrl(selected));
+  await expect(section(page, 'Flagged attendance')).toContainText(
+    'Synthetic Soprano 1',
+  );
+  const detail = '**/api/v1/orgs/*/reports/rehearsal-debrief?*';
+  const release = await holdReplies(page, [detail]);
+  try {
+    // Another production remains available under the same membership.
+    await page.route('**/reports/attendance-events?*', async (route) => {
+      const response = await route.fetch();
+      const choices =
+        (await response.json()) as components['schemas']['AttendanceReportEventsPage'];
+      await route.fulfill({
+        response,
+        json: {
+          ...choices,
+          items: choices.items.filter(
+            (item) => item.id === POLICY_EVENTS.atRisk.r4,
+          ),
+        },
+      });
+    });
+    await denyAccess(page, problems, detail);
+    const membership = page.waitForResponse(me);
+    const recheck = page.waitForResponse(detail);
+    await refocusWindow(page);
+    expect((await membership).status()).toBe(200);
+    expect((await recheck).status()).toBe(403);
+    await expect(page.locator('h1')).toHaveText(
+      "You don't have access to this page",
+    );
+  } finally {
+    release();
+  }
+  await expect(page.locator('main')).not.toContainText('Synthetic Soprano 1');
+});
+
 test('pre-rehearsal shows the API status counts, names and section colors', async ({
   page,
 }) => {
@@ -297,6 +353,78 @@ test('pipeline installs and orders the live sections and becomes read-only in th
   await expect(button(page, 'Move down · ' + first.name)).toBeDisabled();
 });
 
+test('invalid pipeline groups explain how to repair the section list without resetting it or queueing writes', async ({
+  page,
+  problems,
+}) => {
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of (422|409) /,
+  );
+  await signIn(page);
+  const read = '**/api/v1/orgs/*/reports/pipeline';
+  const writes: string[] = [];
+  async function reject(route: Route) {
+    const method = route.request().method();
+    if (method !== 'GET') writes.push(method);
+    const status = method === 'PUT' ? 422 : 409;
+    await route.fulfill({
+      status,
+      contentType: 'application/problem+json',
+      json: {
+        type: 'https://jointactus.com/problems/command-rejected',
+        title: 'Command rejected',
+        status,
+        instance: 'urn:uuid:01920000-0000-7000-8000-000000001370',
+        code: 'invalid_audience',
+      },
+    });
+  }
+  const view: Pipeline = {
+    asOf: snapshot,
+    current: null,
+    next: null,
+    sections: [
+      '01920000-0000-7000-8000-000000001371',
+      '01920000-0000-7000-8000-000000001372',
+    ].map((groupId, index) => ({
+      groupId,
+      name: 'Synthetic group ' + String(index + 1),
+      emphasis: 'info',
+      presetKey: null,
+      members: [],
+    })),
+  };
+  await page.route(read, (route) => route.fulfill({ json: view }));
+  await page.route(read + '/presets', reject);
+  await page.route(read + '/sections', reject);
+  const alert = page.locator('main').getByRole('alert');
+  const remedy = 'PUT /api/v1/orgs/{orgId}/reports/pipeline/sections';
+  for (const action of ['Install presets', 'Move down · Synthetic group 1']) {
+    await page.goto(appUrl(pipeline));
+    await expect(button(page, action)).toBeEnabled();
+    // Report offline to TanStack while leaving the fixture API reachable.
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await button(page, action).click();
+    await expect(alert).toContainText(remedy);
+    await expect(alert).toContainText(
+      'replace the section list with valid groups',
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  }
+  await page.route(read, reject);
+  await page.goto(appUrl(pipeline));
+  await expect(alert).toContainText(remedy);
+  await expect(button(page, 'Install presets')).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  await page.goto(pseudoUrl(pipeline));
+  await expect(alert).toBeVisible();
+  await expectNoUnlocalizedText(page);
+  await setCapabilities(page, ['rosters:read', 'auditions:read']);
+  await page.goto(appUrl(pipeline));
+  await expect(alert).toContainText('Ask an administrator');
+  expect(writes).toEqual(['POST', 'PUT']);
+});
+
 test('ensemble editor fills a local draft, marks the refused step and saves through the API', async ({
   page,
   problems,
@@ -352,12 +480,27 @@ test('ensemble editor fills a local draft, marks the refused step and saves thro
   ).toBeVisible();
   for (const label of ['Use the Cantori preset', 'Add step', 'Save policy'])
     await expect(button(page, label)).toBeDisabled();
+  // An offline hint must never postpone a forced historical submission
+  // until after the operator exits time travel.
+  const forced = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/attendance-policy') &&
+      response.request().method() === 'PUT',
+  );
   await page.locator('main form').evaluate((form) => {
+    window.dispatchEvent(new Event('offline'));
     (form as HTMLFormElement).requestSubmit();
   });
+  const refusal = await forced;
+  expect(refusal.status()).toBe(409);
+  expect(refusal.request().headers()['tactus-as-of']).toBe(snapshot);
   await expect(page.getByRole('alert')).toContainText(
     'You can’t make changes while viewing the past',
   );
+  await button(page, 'Exit').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(save).toBeEnabled();
+  expect(requests.filter((method) => method === 'PUT')).toHaveLength(3);
 });
 
 test('member navigation and direct report addresses both honor access', async ({
@@ -402,7 +545,7 @@ test('report and policy pages localize and reflow', async ({ page }) => {
 test('empty states offer a next action', async ({ page }) => {
   await signIn(page);
   await page.route('**/reports/attendance-events?*', (route) =>
-    route.fulfill({ json: { items: [] } }),
+    route.fulfill({ json: { items: [], nextCursor: null, asOf: snapshot } }),
   );
   await page.goto(appUrl(debrief));
   await expect(page.locator('main')).toContainText('No counted events');

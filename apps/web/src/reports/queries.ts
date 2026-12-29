@@ -1,7 +1,9 @@
 import type { components, Problem } from '@tactus/api-client';
+import { Temporal } from '@tactus/clock';
 import { queryOptions } from '@tanstack/react-query';
 import { isProblem, type ApiClient } from '../app/health.ts';
-import { orgQueryKey } from '../org/index.ts';
+import { allPages } from '../app/pagination.ts';
+import { orgAccessOptions, orgQueryKey } from '../org/queries.ts';
 
 type Schemas = components['schemas'];
 export type EventChoice = Schemas['AttendanceReportEvent'];
@@ -27,18 +29,32 @@ function result<T>({ data, error }: { data?: T; error?: unknown }): T {
   return data;
 }
 
+// A manager can lose one production while retaining the same membership
+// and report navigation. Replace pending reads of both choices and reports.
+const attendanceOptions = { ...orgAccessOptions, gcTime: 0 } as const;
+
 export function choicesQuery(api: ApiClient, orgId: string, period: Period) {
   return queryOptions({
+    ...attendanceOptions,
     queryKey: orgQueryKey(orgId, 'reports', 'events', period),
-    queryFn: async ({ signal }) =>
-      result(
-        await api.GET('/api/v1/orgs/{orgId}/reports/attendance-events', {
-          params: { path: { orgId }, query: { period } },
-          signal,
-        }),
-      ).items,
-    gcTime: 0,
-    retry: false,
+    queryFn: async ({ signal }) => {
+      const { items } = await allPages<EventChoice>(async (cursor) =>
+        result(
+          await api.GET('/api/v1/orgs/{orgId}/reports/attendance-events', {
+            params: { path: { orgId }, query: { period, ...cursor } },
+            signal,
+          }),
+        ),
+      );
+      // Match each report's default event, including its ID tie-breaker.
+      return items.sort((a, b) =>
+        period === 'past'
+          ? Temporal.Instant.compare(b.endsAt, a.endsAt) ||
+            b.id.localeCompare(a.id)
+          : Temporal.Instant.compare(a.startsAt, b.startsAt) ||
+            a.id.localeCompare(b.id),
+      );
+    },
   });
 }
 
@@ -49,6 +65,7 @@ export function debriefQuery(
   overrides: Overrides,
 ) {
   return queryOptions({
+    ...attendanceOptions,
     queryKey: orgQueryKey(orgId, 'reports', 'debrief', eventId, overrides),
     queryFn: async ({ signal }) =>
       result(
@@ -57,13 +74,12 @@ export function debriefQuery(
           signal,
         }),
       ),
-    gcTime: 0,
-    retry: false,
   });
 }
 
 export function dashboardQuery(api: ApiClient, orgId: string, eventId: string) {
   return queryOptions({
+    ...attendanceOptions,
     queryKey: orgQueryKey(orgId, 'reports', 'pre-rehearsal', eventId),
     queryFn: async ({ signal }) =>
       result(
@@ -72,21 +88,29 @@ export function dashboardQuery(api: ApiClient, orgId: string, eventId: string) {
           signal,
         }),
       ),
-    gcTime: 0,
-    retry: false,
   });
 }
 
 export function ensemblesQuery(api: ApiClient, orgId: string) {
   return queryOptions({
     queryKey: orgQueryKey(orgId, 'ensembles'),
-    queryFn: async ({ signal }) =>
-      result(
-        await api.GET('/api/v1/orgs/{orgId}/ensembles', {
-          params: { path: { orgId } },
-          signal,
-        }),
-      ).items,
+    queryFn: async ({ signal }) => {
+      const { items } = await allPages<Schemas['AttendancePolicyEnsemble']>(
+        async (query) =>
+          result(
+            await api.GET('/api/v1/orgs/{orgId}/ensembles', {
+              params: { path: { orgId }, query },
+              signal,
+            }),
+          ),
+      );
+      return items.sort(
+        (a, b) =>
+          Number(b.isDefault) - Number(a.isDefault) ||
+          a.name.localeCompare(b.name) ||
+          a.id.localeCompare(b.id),
+      );
+    },
     gcTime: 0,
     retry: false,
   });
@@ -138,6 +162,9 @@ export function pipelineQuery(api: ApiClient, orgId: string) {
   });
 }
 
+const pipelineSectionsPath = '/api/v1/orgs/{orgId}/reports/pipeline/sections';
+export const pipelineSectionsOperation = 'PUT ' + pipelineSectionsPath;
+
 export async function updatePipeline(
   api: ApiClient,
   orgId: string,
@@ -153,7 +180,7 @@ export async function updatePipeline(
     );
   const sections = next.map(({ groupId, emphasis }) => ({ groupId, emphasis }));
   return result(
-    await api.PUT('/api/v1/orgs/{orgId}/reports/pipeline/sections', {
+    await api.PUT(pipelineSectionsPath, {
       params,
       body: { sections },
     }),

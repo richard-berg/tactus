@@ -2125,6 +2125,25 @@
         },
         "required": ["asOf", "event", "sections", "rows", "totals", "lists"]
       },
+      "AttendanceReportEventsPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendanceReportEvent"
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["items", "nextCursor", "asOf"]
+      },
       "AttendanceReportEvent": {
         "type": "object",
         "properties": {
@@ -2139,6 +2158,10 @@
             "type": "string",
             "format": "date-time"
           },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "timeZone": {
             "type": "string"
           },
@@ -2146,7 +2169,49 @@
             "type": "string"
           }
         },
-        "required": ["id", "title", "startsAt", "timeZone", "productionName"]
+        "required": [
+          "id",
+          "title",
+          "startsAt",
+          "endsAt",
+          "timeZone",
+          "productionName"
+        ]
+      },
+      "AttendancePolicyEnsemblesPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttendancePolicyEnsemble"
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["items", "nextCursor", "asOf"]
+      },
+      "AttendancePolicyEnsemble": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id", "name", "isDefault"]
       },
       "AttendancePolicy": {
         "type": "object",
@@ -5542,7 +5607,7 @@
       "get": {
         "tags": ["reports"],
         "operationId": "listAttendanceReportEvents",
-        "summary": "List counted events readable by the attendance team, in report order",
+        "summary": "List counted events readable by the attendance team",
         "x-tactus-org-scoped": true,
         "parameters": [
           {
@@ -5560,6 +5625,27 @@
           {
             "schema": {
               "type": "string",
+              "description": "Opaque cursor from the previous page."
+            },
+            "required": false,
+            "description": "Opaque cursor from the previous page.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["past", "upcoming"]
             },
             "required": false,
@@ -5569,20 +5655,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Event choices, with the default first. Upcoming includes in-progress events.",
+            "description": "Event choices in ID order. Defaults to past events. Upcoming includes in-progress events.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/AttendanceReportEvent"
-                      }
-                    }
-                  },
-                  "required": ["items"]
+                  "$ref": "#/components/schemas/AttendanceReportEventsPage"
                 }
               }
             }
@@ -5614,7 +5691,7 @@
       "get": {
         "operationId": "listAttendancePolicyEnsembles",
         "tags": ["attendance"],
-        "summary": "List ensembles for policy configuration, default first",
+        "summary": "List ensembles for policy configuration",
         "x-tactus-org-scoped": true,
         "parameters": [
           {
@@ -5628,34 +5705,36 @@
             "required": true,
             "name": "orgId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor from the previous page."
+            },
+            "required": false,
+            "description": "Opaque cursor from the previous page.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Ensembles in the current organization.",
+            "description": "Ensembles in the current organization, in ID order.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "name": {
-                            "type": "string"
-                          }
-                        },
-                        "required": ["id", "name"]
-                      }
-                    }
-                  },
-                  "required": ["items"]
+                  "$ref": "#/components/schemas/AttendancePolicyEnsemblesPage"
                 }
               }
             }

@@ -9,11 +9,11 @@ import {
   type DbExecutor,
 } from '@tactus/db';
 import {
-  addDecimals,
   AttendancePolicyInput,
   AttendancePolicyOverride,
   compareDecimals,
   MAX_ESCALATION_STEPS,
+  normalizeAttendancePolicy,
   type AttendancePolicy,
   type PolicyEvaluation,
 } from '@tactus/domain';
@@ -51,18 +51,14 @@ function isSamePolicy(
   stored: AttendancePolicy,
   policy: AttendancePolicyInput,
 ): boolean {
-  const number = (value: string | null) =>
-    value === null ? null : addDecimals(value, '0');
-  return isDeepStrictEqual(stored, {
-    ...policy,
-    id: stored.id,
-    ensembleId: stored.ensembleId,
-    atRiskThreshold: number(policy.atRiskThreshold),
-    steps: policy.steps.map((step) => ({
-      ...step,
-      threshold: addDecimals(step.threshold, '0'),
-    })),
-  });
+  return isDeepStrictEqual(
+    stored,
+    normalizeAttendancePolicy({
+      ...policy,
+      id: stored.id,
+      ensembleId: stored.ensembleId,
+    }),
+  );
 }
 
 /**

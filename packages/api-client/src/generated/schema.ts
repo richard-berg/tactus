@@ -510,7 +510,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List counted events readable by the attendance team, in report order */
+    /** List counted events readable by the attendance team */
     get: operations['listAttendanceReportEvents'];
     put?: never;
     post?: never;
@@ -527,7 +527,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List ensembles for policy configuration, default first */
+    /** List ensembles for policy configuration */
     get: operations['listAttendancePolicyEnsembles'];
     put?: never;
     post?: never;
@@ -1414,14 +1414,34 @@ export interface components {
         }[];
       };
     };
+    AttendanceReportEventsPage: {
+      items: components['schemas']['AttendanceReportEvent'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+    };
     AttendanceReportEvent: {
       /** Format: uuid */
       id: string;
       title: string;
       /** Format: date-time */
       startsAt: string;
+      /** Format: date-time */
+      endsAt: string;
       timeZone: string;
       productionName: string;
+    };
+    AttendancePolicyEnsemblesPage: {
+      items: components['schemas']['AttendancePolicyEnsemble'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+    };
+    AttendancePolicyEnsemble: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      isDefault: boolean;
     };
     AttendancePolicy: {
       /** Format: uuid */
@@ -3376,6 +3396,9 @@ export interface operations {
   listAttendanceReportEvents: {
     parameters: {
       query?: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
         period?: 'past' | 'upcoming';
       };
       header?: {
@@ -3389,15 +3412,13 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Event choices, with the default first. Upcoming includes in-progress events. */
+      /** @description Event choices in ID order. Defaults to past events. Upcoming includes in-progress events. */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            items: components['schemas']['AttendanceReportEvent'][];
-          };
+          'application/json': components['schemas']['AttendanceReportEventsPage'];
         };
       };
       /** @description Client error */
@@ -3422,7 +3443,11 @@ export interface operations {
   };
   listAttendancePolicyEnsembles: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
+      };
       header?: {
         /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
         'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
@@ -3434,19 +3459,13 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Ensembles in the current organization. */
+      /** @description Ensembles in the current organization, in ID order. */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': {
-            items: {
-              /** Format: uuid */
-              id: string;
-              name: string;
-            }[];
-          };
+          'application/json': components['schemas']['AttendancePolicyEnsemblesPage'];
         };
       };
       /** @description Client error */

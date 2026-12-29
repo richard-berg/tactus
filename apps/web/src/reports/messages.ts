@@ -329,6 +329,18 @@ const reportsMessages = defineMessages({
       'No sections yet. Ask an administrator to install the pipeline presets.',
     description: 'Empty pipeline for a reader.',
   },
+  pipelineInvalid: {
+    id: 'reports.pipeline-invalid',
+    defaultMessage:
+      'A pipeline group can no longer be evaluated. Use {operation} to replace the section list with valid groups, then reload this page.',
+    description: 'An administrator can repair the pipeline through the API.',
+  },
+  pipelineInvalidAsk: {
+    id: 'reports.pipeline-invalid-ask',
+    defaultMessage:
+      'A pipeline group can no longer be evaluated. Ask an administrator to replace the affected sections with valid groups through the API.',
+    description: 'How a reader can get help with an invalid pipeline group.',
+  },
   install: {
     id: 'reports.install',
     defaultMessage: 'Install presets',

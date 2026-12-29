@@ -7,7 +7,7 @@
 // a caller's column expression passed as `at` can't be captured by an inner alias.
 import type { TimeTravel } from '@tactus/clock';
 import {
-  addDecimals,
+  normalizeAttendancePolicy,
   type AbsenceRounding,
   type AttendancePolicy,
   type EscalationScope,
@@ -239,9 +239,6 @@ export function policyScores(opts: Parameters<typeof policyFacts>[0]): SQL {
       or (pf_fact.expected and pf_fact.phase = 'past'))`;
 }
 
-/** `'3.00'` as `'3'`, so a stored threshold reads back as it was written. */
-const normalized = (value: string) => addDecimals(value, '0');
-
 /** The ensemble's ladder in the current tenant with its steps, or null. */
 export async function getAttendancePolicy(
   db: DbExecutor,
@@ -281,27 +278,24 @@ export async function getAttendancePolicy(
     .orderBy(asc(escalationStep.position));
   const ladder = rows[0]?.ladder;
   if (!ladder) return null;
-  return {
+  return normalizeAttendancePolicy({
     id: ladder.id,
     ensembleId: ladder.ensembleId,
     name: ladder.name,
     scope: ladder.scope as EscalationScope,
     windowDays: ladder.windowDays,
-    atRiskThreshold:
-      ladder.atRiskThreshold === null
-        ? null
-        : normalized(ladder.atRiskThreshold),
+    atRiskThreshold: ladder.atRiskThreshold,
     atRiskCountsProjected: ladder.atRiskCountsProjected,
     steps: rows.flatMap(({ step }) =>
       step === null
         ? []
         : [
             {
-              threshold: normalized(step.threshold),
+              threshold: step.threshold,
               name: step.name,
               guidance: step.guidance,
             },
           ],
     ),
-  };
+  });
 }

@@ -86,7 +86,9 @@ The latest season to start in the organization’s zone stays selected through g
 | `/o/$orgSlug/reports/pipeline` | Both `rosters:read` and `auditions:read` on the org | Compare the current and next productions. Admins with `admin:write` can install missing presets and move groups up or down. |
 | `/o/$orgSlug/settings/attendance-policy` | `admin:write` on the org | Choose an ensemble, set the scope and at-risk settings and edit up to ten steps. The Cantori preset fills a draft. Save policy applies it. |
 
-Both attendance reports accept `?event=<UUID>` and show the event’s local date and time. The picker lists counted events within the viewer’s production access. Group-scoped attendance readers can see every section. The browser presents server counts and exact point strings. Reports exclude email addresses, notes and reasons for leave. Guidance appears as plain text.
+Both attendance reports accept `?event=<UUID>` and show the event’s local date and time. The picker loads all pages of authorized counted events, showing the most recently ended first for debriefs and the earliest start first for upcoming events. Refocusing the window rechecks access to both the picker and the selected event. Group-scoped attendance readers can see every section. The browser presents server counts and exact point strings. Reports exclude email addresses, notes and reasons for leave. Guidance appears as plain text.
+
+If a saved pipeline group becomes invalid, the page explains how an administrator can [replace the section list](../api/README.md#next-production-pipeline) with valid groups. The app leaves the saved list intact. Pipeline and policy writes are never queued for replay on reconnect.
 
 Time travel refetches each view. The policy editor and pipeline actions become read-only. The editor hides a ladder before its first recorded configuration and shows its current definition thereafter. Historical debriefs always apply the current policy to the attendance visible at the selected instant. The [Playwright cases](e2e/reports.e2e.ts) capture desktop and mobile screenshots for all four pages and a rejected ladder step.
 

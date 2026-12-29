@@ -1,10 +1,11 @@
-import { timeContext } from '@tactus/clock';
+import { Temporal, timeContext } from '@tactus/clock';
 import { grantRoleCommand, runCommand } from '@tactus/commands';
 import { uuidv7 } from '@tactus/db';
 import { ATTENDANCE_POLICY_PRESETS, AttendancePolicy } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   ORG_A,
+  ORG_A_ENSEMBLES,
   ORG_A_EVENTS,
   ORG_B_ENSEMBLES,
   POLICY_ENSEMBLE,
@@ -24,6 +25,8 @@ import {
   seedOrgLogins,
 } from './fixtures/org.ts';
 import { problemTypeUri } from './problems.ts';
+import { AttendanceReportEventsPage } from './routes/attendance-events.ts';
+import { AttendancePolicyEnsemblesPage } from './routes/attendance-policy.ts';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -66,11 +69,15 @@ dbTest(
     const { admin } = await setup(freshDb);
     const picker = await admin(ensembles);
     expect(picker.status).toBe(200);
-    const { items } = (await picker.json()) as { items: unknown[] };
+    const { items } = AttendancePolicyEnsemblesPage.parse(await picker.json());
     expect(items).toContainEqual({
       id: POLICY_ENSEMBLE,
       name: 'Synthetic Policy Ensemble',
+      isDefault: false,
     });
+    expect(
+      items.filter((item) => item.isDefault).map((item) => item.id),
+    ).toEqual([ORG_A_ENSEMBLES.chorus]);
     expect(await (await admin(policy)).json()).toEqual({ policy: null });
     const response = await admin(policy, put(preset));
     expect(response.status).toBe(200);
@@ -79,6 +86,19 @@ dbTest(
       ...preset,
       ensembleId: POLICY_ENSEMBLE,
     });
+    const equivalent = await admin(
+      policy,
+      put({
+        ...preset,
+        atRiskThreshold: '0003.00',
+        steps: preset.steps.map((step) => ({
+          ...step,
+          threshold: step.threshold + '.00',
+        })),
+      }),
+    );
+    expect(equivalent.status).toBe(200);
+    expect(await equivalent.json()).toEqual({ policy: saved });
     expect(await (await admin(policy, { headers: before })).json()).toEqual({
       policy: null,
     });
@@ -105,6 +125,33 @@ dbTest(
     expect(
       await (await admin(debrief, { headers: before })).json(),
     ).toMatchObject({ production: { atRiskThreshold: '3' } });
+  },
+);
+
+dbTest(
+  'new and changed policy responses normalize fractional thresholds exactly as GET does',
+  async ({ freshDb }) => {
+    const { admin } = await setup(freshDb);
+    for (const atRiskThreshold of ['0003.50', null]) {
+      const step = preset.steps[0];
+      const response = await admin(
+        policy,
+        put({
+          ...preset,
+          atRiskThreshold,
+          steps: [{ ...step, threshold: '0000.10' }],
+        }),
+      );
+      expect(response.status).toBe(200);
+      const saved: unknown = await response.json();
+      expect(saved).toMatchObject({
+        policy: {
+          atRiskThreshold: atRiskThreshold === null ? null : '3.5',
+          steps: [{ ...step, threshold: '0.1' }],
+        },
+      });
+      expect(await (await admin(policy)).json()).toEqual(saved);
+    }
   },
 );
 
@@ -174,13 +221,75 @@ dbTest(
 );
 
 dbTest(
-  'picker order follows the report clock and the wall-clock production grant never becomes org access',
+  'both pickers page by UUID in this org at the requested instant and reject invalid cursors and limits',
+  async ({ freshDb }) => {
+    const { admin } = await setup(freshDb);
+    // The first marked rehearsal ends exactly at this instant.
+    const asOf = '2026-10-09T02:00:00Z';
+    for (const [path, schema, ids] of [
+      [
+        ensembles,
+        AttendancePolicyEnsemblesPage,
+        [...Object.values(ORG_A_ENSEMBLES), POLICY_ENSEMBLE],
+      ],
+      [
+        events,
+        AttendanceReportEventsPage,
+        [
+          ...Object.values(ORG_A_EVENTS.spring),
+          POLICY_EVENTS.lateFree.r1,
+          POLICY_EVENTS.retreat.r1,
+          POLICY_EVENTS.atRisk.r1,
+          POLICY_EVENTS.marked.r1,
+        ],
+      ],
+    ] as const) {
+      const query = new URLSearchParams({ limit: '2' });
+      for (let offset = 0; offset < ids.length; offset += 2) {
+        const response = await admin(path + '?' + query.toString(), {
+          headers: { 'Tactus-As-Of': asOf },
+        });
+        expect(response.status).toBe(200);
+        const result = schema.parse(await response.json());
+        expect(result.asOf).toBe(asOf);
+        const expected = ids.slice(offset, offset + 2);
+        expect(result.items.map((row) => row.id)).toEqual(expected);
+        if (offset + 2 < ids.length) {
+          const cursor = Buffer.from(expected[1] ?? '').toString('base64url');
+          expect(result.nextCursor).toBe(cursor);
+          query.set('cursor', cursor);
+        } else expect(result.nextCursor).toBeNull();
+      }
+      for (const [name, value] of [
+        ['cursor', 'bad'],
+        ['limit', '0'],
+        ['limit', '501'],
+      ] as const) {
+        const response = await admin(path + '?' + name + '=' + value);
+        expect(response.status).toBe(422);
+        expect(await response.json()).toMatchObject({
+          type: problemTypeUri('validation-failed'),
+          errors: [{ pointer: '/query/' + name }],
+        });
+      }
+    }
+  },
+);
+
+dbTest(
+  'picker eligibility follows the report clock and the wall-clock production grant never becomes org access',
   async ({ freshDb }) => {
     const { admin, member, pool, clock } = await setup(freshDb);
     const recent = await admin(events);
     expect(recent.status).toBe(200);
-    const { items } = (await recent.json()) as { items: { id: string }[] };
-    expect(items[0]?.id).toBe(POLICY_EVENTS.atRisk.r4);
+    const { items, asOf } = AttendanceReportEventsPage.parse(
+      await recent.json(),
+    );
+    expect(asOf).toBe(SYNTHETIC_NOW.toString());
+    const latest = (rows: typeof items) =>
+      rows.toSorted((a, b) => Temporal.Instant.compare(b.endsAt, a.endsAt))[0]
+        ?.id;
+    expect(latest(items)).toBe(POLICY_EVENTS.atRisk.r4);
     for (const id of [
       ORG_A_EVENTS.social,
       ORG_A_EVENTS.winter.cancelledRehearsal,
@@ -192,7 +301,7 @@ dbTest(
       headers: { 'Tactus-As-Of': '2026-10-09T03:00:00Z' },
     });
     expect(
-      ((await previous.json()) as { items: { id: string }[] }).items[0]?.id,
+      latest(AttendanceReportEventsPage.parse(await previous.json()).items),
     ).toBe(POLICY_EVENTS.marked.r1);
     await runCommand(
       pool,
@@ -218,12 +327,12 @@ dbTest(
     expect(membership.capabilities).not.toContain('attendance:read');
     expect((await member(policy)).status).toBe(403);
     for (const [suffix, ids] of [
-      ['', [POLICY_EVENTS.marked.r2, POLICY_EVENTS.marked.r1]],
+      ['', [POLICY_EVENTS.marked.r1, POLICY_EVENTS.marked.r2]],
       ['?period=upcoming', [POLICY_EVENTS.marked.now, POLICY_EVENTS.marked.f1]],
     ] as const) {
       const response = await member(events + suffix);
       expect(response.status).toBe(200);
-      const scoped = (await response.json()) as { items: { id: string }[] };
+      const scoped = AttendanceReportEventsPage.parse(await response.json());
       expect(scoped.items.map((item) => item.id)).toEqual(ids);
     }
     const report = 'reports/rehearsal-debrief?eventId=';

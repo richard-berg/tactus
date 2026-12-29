@@ -141,6 +141,8 @@ function Editor({ ensembleId }: { ensembleId: string }) {
   const [preset, showPreset] = useState(false);
   const [checked, check] = useState(false);
   const write = useMutation({
+    // Never queue a historical request for replay after the user returns to live data.
+    networkMode: 'always',
     mutationFn: (input: PolicyInput) =>
       savePolicy(api, org.id, ensembleId, input),
     onSuccess: async () => {

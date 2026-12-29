@@ -123,6 +123,23 @@ export const AttendancePolicy = z.object({
 });
 export type AttendancePolicy = z.infer<typeof AttendancePolicy>;
 
+/** Use the same exact decimal representation for saved policies and comparisons. */
+export function normalizeAttendancePolicy(
+  policy: AttendancePolicy,
+): AttendancePolicy {
+  return {
+    ...policy,
+    atRiskThreshold:
+      policy.atRiskThreshold === null
+        ? null
+        : addDecimals(policy.atRiskThreshold, '0'),
+    steps: policy.steps.map((step) => ({
+      ...step,
+      threshold: addDecimals(step.threshold, '0'),
+    })),
+  };
+}
+
 /** What a report schedule may override for one evaluation (R4). */
 export const AttendancePolicyOverride = z.object({
   atRiskThreshold: Threshold.nullable().optional(),

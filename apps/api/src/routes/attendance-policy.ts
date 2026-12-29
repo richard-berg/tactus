@@ -5,11 +5,17 @@ import {
   runCommand,
 } from '@tactus/commands';
 import { getAttendancePolicy, schema } from '@tactus/db';
-import { AttendancePolicy, AttendancePolicyInput } from '@tactus/domain';
-import { and, desc, eq } from 'drizzle-orm';
+import {
+  AttendancePolicy,
+  AttendancePolicyInput,
+  normalizeAttendancePolicy,
+} from '@tactus/domain';
+import { and, eq, gt } from 'drizzle-orm';
 import { commandContext, type AppEnv } from '../context.ts';
+import { field } from '../fields.ts';
 import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
+import { PageQuery, page, pageSchema } from '../pagination.ts';
 import { problemResponses } from '../problems.ts';
 
 const { ensemble } = schema;
@@ -27,16 +33,26 @@ function responses<T extends z.ZodType>(schema: T, description: string) {
 }
 
 // The picker includes ensembles with no productions and no ladder yet.
+export const AttendancePolicyEnsemblesPage = pageSchema(
+  z
+    .object({
+      id: field(z.uuid(), ensemble.id),
+      name: field(z.string(), ensemble.name),
+      isDefault: field(z.boolean(), ensemble.isDefault),
+    })
+    .openapi('AttendancePolicyEnsemble'),
+).openapi('AttendancePolicyEnsemblesPage');
+
 const list = createOrgRoute({
   method: 'get',
   path: `${ORG_PATH_PREFIX}ensembles`,
   operationId: 'listAttendancePolicyEnsembles',
   tags,
-  summary: 'List ensembles for policy configuration, default first',
-  request: { params: OrgParams },
+  summary: 'List ensembles for policy configuration',
+  request: { params: OrgParams, query: PageQuery },
   responses: responses(
-    z.object({ items: z.array(z.object({ id: z.uuid(), name: z.string() })) }),
-    'Ensembles in the current organization.',
+    AttendancePolicyEnsemblesPage,
+    'Ensembles in the current organization, in ID order.',
   ),
 });
 
@@ -77,15 +93,27 @@ const put = createOrgRoute({
 
 export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
   app.openapi(list, async (c) => {
-    const { org } = requireOrg(c);
-    const items = await orgRead(c, 'admin:write', (db) =>
-      db
-        .select({ id: ensemble.id, name: ensemble.name })
+    const { org, clock } = requireOrg(c);
+    const { cursor, limit } = c.req.valid('query');
+    const result = await orgRead(c, 'admin:write', async (db) => {
+      const rows = await db
+        .select({
+          id: ensemble.id,
+          name: ensemble.name,
+          isDefault: ensemble.isDefault,
+        })
         .from(ensemble)
-        .where(eq(ensemble.orgId, org.id))
-        .orderBy(desc(ensemble.isDefault), ensemble.name, ensemble.id),
-    );
-    return c.json({ items }, 200);
+        .where(
+          and(
+            eq(ensemble.orgId, org.id),
+            cursor ? gt(ensemble.id, cursor) : undefined,
+          ),
+        )
+        .orderBy(ensemble.id)
+        .limit(limit + 1);
+      return page(rows, limit, clock.now().toString());
+    });
+    return c.json(AttendancePolicyEnsemblesPage.parse(result), 200);
   });
 
   app.openapi(get, async (c) => {
@@ -117,11 +145,11 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
     // could return a different admin's concurrent replacement.
     return c.json(
       {
-        policy: {
+        policy: normalizeAttendancePolicy({
           ...input,
           id: ladderId,
           ensembleId: ensembleId.toLowerCase(),
-        },
+        }),
       },
       200,
     );
