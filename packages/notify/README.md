@@ -249,13 +249,19 @@ preset family copies staff. The live readiness check still applies.
   reminder per person per six days. Override `cadence` to change the schedule.
   The audience is the current production roster with an unanswered upcoming
   RSVP. The recurring catalog's `recipient.unanswered_events` lists future
-  non-cancelled events in that production in start order, filtered by
-  `contextEventTypeIds` (all types by default). The recipient must be on the
-  effective roster at event start with neither a visible RSVP nor an
-  attendance mark at the fire instant. Leave marks count as answers.
+  events in that production in start order, filtered by `contextEventTypeIds`
+  (all types by default). It excludes cancelled events and events whose
+  effective invitation mode is `calendar_only`. The event's override takes
+  precedence over the production's override, then the event type's default.
+  Calendar-only events remain in `context_production.events`. The recipient
+  must be on the effective roster at event start with neither a visible RSVP
+  nor an attendance mark at the fire instant. Leave marks count as answers.
   The list supplies `title`, `starts_at`, `time_zone` and the event page `url`.
-  A template referencing this list skips recipients with an empty list
-  (`skipRecipientIfEmpty`). Runs expose the count as `suppressedEmpty`.
+  When a template uses this list, the planner skips recipients whose lists
+  are empty (`skipRecipientIfEmpty`) and increments `suppressedEmpty` for
+  each one. For example, an unanswered concert can put a singer in the
+  audience, but a rehearsal-only reminder skips them if all their unanswered
+  rehearsals are calendar-only.
 - `welcome_new` and `welcome_returner` fire 14 days before a production's first
   non-cancelled event in the default ensemble. Override `offsetMinutes` or
   `ensembleId` to change these defaults. Both audiences require an on-roster

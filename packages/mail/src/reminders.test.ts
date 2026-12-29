@@ -13,6 +13,8 @@ import {
   transitionProductionCommand,
   updateEnsembleCommand,
   updateEventCommand,
+  updateEventTypeCommand,
+  updateProductionCommand,
   withReadTransaction,
   type CommandDefinition,
 } from '@tactus/commands';
@@ -341,6 +343,10 @@ dbTest(
     await seedLeave(f.client);
     const [lin, alto] = ORG_A_PEOPLE;
     if (!lin || !alto) throw new Error('Missing recipients');
+    await runCommand(f.pool, f.ctx, updateEventCommand, {
+      eventId: ORG_A_EVENTS.winter.rehearsal4,
+      invitationModeOverride: 'calendar_only',
+    });
     // The RSVP, real mark and leave mark were all recorded after this clock reading.
     const at = instant('2026-10-20T12:00:00Z');
     const preview = (orgPersonId: string, pinned: boolean) => {
@@ -367,6 +373,10 @@ dbTest(
     const past = await preview(lin.id, true);
     expect(past.subject).toContain('Synthetic rehearsal 2');
     expect(past.text).toContain('Synthetic rehearsal 2');
+    for (const message of [live, past]) {
+      expect(message.subject).toContain('Synthetic rehearsal 4');
+      expect(message.text).not.toContain('Synthetic rehearsal 4');
+    }
     expect((await preview(alto.id, false)).text).not.toContain(
       'Synthetic rehearsal 1',
     );
@@ -1063,6 +1073,101 @@ dbTest(
     expect((await f.read()).notifications).toHaveLength(1);
     expect(await f.jobs()).toHaveLength(1);
     expect((await replay(rule, t)).planned).toHaveLength(1);
+  },
+);
+
+dbTest(
+  'invariant 22: the RSVP nag excludes calendar-only dates using event, production and type precedence',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { tick, replay } = await setup(f);
+    const { winter } = ORG_A_EVENTS;
+    const { rule } = await runCommand(
+      f.pool,
+      f.ctx,
+      installReminderPresetCommand,
+      {
+        preset: 'unanswered_rsvp_nag',
+      },
+    );
+    const checkLinks = async (eventIds: string[]) => {
+      const { planned } = await replay(rule, tuesday);
+      expect(planned.map((item) => item.orgPersonId)).toEqual(ids.slice(0, 2));
+      for (const item of planned)
+        expect(item.mail?.html?.match(/href="[^"]+"/gu)).toEqual(
+          eventIds.map(
+            (id) => 'href="https://app.example.org/o/org-a/events/' + id + '"',
+          ),
+        );
+    };
+    await runCommand(f.pool, f.ctx, updateEventTypeCommand, {
+      eventTypeId: ORG_A_EVENT_TYPES.social,
+      defaultInvitationMode: 'calendar_only',
+    });
+    await runCommand(f.pool, f.ctx, updateEventCommand, {
+      eventId: winter.rehearsal4,
+      invitationModeOverride: 'calendar_only',
+    });
+    await checkLinks([winter.retreat, winter.concert]);
+
+    // The production reopens the workshop. Rehearsal 4 keeps its own override.
+    const productionId = ORG_A_PRODUCTIONS.winter;
+    await runCommand(f.pool, f.ctx, updateProductionCommand, {
+      productionId,
+      invitationModeOverride: 'rsvp',
+    });
+    await checkLinks([winter.retreat, winter.allDay, winter.concert]);
+
+    await runCommand(f.pool, f.ctx, updateProductionCommand, {
+      productionId,
+      invitationModeOverride: 'calendar_only',
+    });
+    await runCommand(f.pool, f.ctx, updateEventCommand, {
+      eventId: winter.concert,
+      invitationModeOverride: 'may_apply',
+    });
+    await checkLinks([winter.concert]);
+    await tick(tuesday);
+    const { notifications } = await f.read();
+    expect(notifications).toHaveLength(2);
+    for (const row of notifications) {
+      expect(row.email?.text).toContain('Synthetic concert');
+      expect(row.email?.text).not.toContain('Synthetic retreat');
+    }
+  },
+);
+
+dbTest(
+  'invariant 22: a calendar-only rehearsal list counts each eligible singer as suppressed and sends nothing',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { tick, replay, readRuns } = await setup(f);
+    // The unanswered concert keeps both singers in the production-wide audience.
+    // The template asks only for rehearsals, all calendar-only.
+    const rehearsal = ORG_A_EVENT_TYPES.rehearsal;
+    await runCommand(f.pool, f.ctx, updateEventTypeCommand, {
+      eventTypeId: rehearsal,
+      defaultInvitationMode: 'calendar_only',
+    });
+    const { rule } = await runCommand(
+      f.pool,
+      f.ctx,
+      installReminderPresetCommand,
+      {
+        preset: 'unanswered_rsvp_nag',
+        overrides: { contextEventTypeIds: [rehearsal] },
+      },
+    );
+    expect(await replay(rule, tuesday)).toMatchObject({
+      planned: [],
+      suppressed: { empty: 2, leave: 0, cap: 0 },
+    });
+    await tick(tuesday);
+    expect(await readRuns()).toMatchObject([
+      { outcome: 'nothing_to_send', recipientCount: 0, suppressedEmpty: 2 },
+    ]);
+    expect(await f.read()).toMatchObject({ notifications: [], deliveries: [] });
+    expect(await f.jobs()).toEqual([]);
   },
 );
 
