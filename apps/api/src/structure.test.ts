@@ -84,10 +84,11 @@ describe('module-level state', () => {
       .filter(({ text }) => /new\s+SystemClock\b/.test(text))
       .map(({ file }) => file);
     // instrument.ts runs before main.ts, and logs its own fatal record (#50).
-    // The standalone migration job (#45) injects its clock into runMigrate and the logger.
+    // Each standalone database CLI (#45, #48, #49) is also a composition root.
     expect(found.sort()).toEqual([
       'bin/db-bootstrap.ts',
       'bin/migrate.ts',
+      'bin/verify-restore.ts',
       'instrument.ts',
       'main.ts',
       'worker.ts',
