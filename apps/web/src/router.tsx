@@ -17,6 +17,10 @@ import { Schedule } from './routes/Schedule.tsx';
 import { ProductionPage } from './routes/ProductionPage.tsx';
 import { EventPage } from './routes/EventPage.tsx';
 import { schedule } from './schedule/messages.ts';
+import { allowlist, outbox } from './evaluation/messages.ts';
+import { outboxSearch } from './evaluation/queries.ts';
+import { Allowlist } from './routes/Allowlist.tsx';
+import { CapturedMessage, Outbox } from './routes/Outbox.tsx';
 import { People } from './routes/People.tsx';
 import { PersonPage } from './routes/PersonPage.tsx';
 import { people } from './people/messages.ts';
@@ -200,6 +204,29 @@ const eventRoute = createRoute({
   staticData: { title: schedule.event },
 });
 
+const outboxRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'admin/evaluation/outbox',
+  validateSearch: outboxSearch,
+  beforeLoad: requireCapability('admin:read'),
+  component: Outbox,
+  staticData: { title: outbox.title },
+});
+const capturedMessageRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'admin/evaluation/outbox/$capturedMailId',
+  beforeLoad: requireCapability('admin:read'),
+  component: CapturedMessage,
+  staticData: { title: outbox.message },
+});
+const allowlistRoute = createRoute({
+  getParentRoute: () => pages,
+  path: 'admin/evaluation/allowlist',
+  beforeLoad: requireCapability('admin:read'),
+  component: Allowlist,
+  staticData: { title: allowlist.title },
+});
+
 // The separate Playwright bundle exercises guards and the original #70 health probe.
 const e2e = pseudoMessages !== null;
 const healthRoutes = e2e
@@ -267,6 +294,9 @@ export const routeTree = rootRoute.addChildren([
         scheduleRoute,
         productionRoute,
         eventRoute,
+        outboxRoute,
+        capturedMessageRoute,
+        allowlistRoute,
         ...guardRoutes,
       ]),
     ]),

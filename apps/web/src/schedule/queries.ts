@@ -16,7 +16,7 @@ function failed(status: number): never {
 }
 
 type Page<T> = { items: T[]; nextCursor: string | null; asOf: string };
-async function allPages<T>(
+export async function allPages<T>(
   get: (params: { cursor?: string }) => Promise<Page<T>>,
 ) {
   const first = await get({});

@@ -1,0 +1,232 @@
+import { createApiClient } from '@tactus/api-client';
+import { Temporal } from '@tactus/clock';
+import { ORG_A, ORG_B } from '@tactus/test-db/fixtures';
+import { QueryClient } from '@tanstack/react-query';
+import { type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { IntlProvider } from 'react-intl';
+import { expect, test } from 'vitest';
+import { OrgContext } from '../org/index.ts';
+import { AccessDenied } from '../org/queries.ts';
+import { navItems, visibleNavItems } from '../shell/nav.ts';
+import { Message } from './Mail.tsx';
+import { ReplayResult } from './Replay.tsx';
+import {
+  captureQuery,
+  outboxQuery,
+  outboxSearch,
+  subjectsQuery,
+  targetsQuery,
+  type Capture,
+} from './queries.ts';
+
+const id = '01920000-0000-7000-8000-000000000136';
+const baseUrl = 'https://tactus.test';
+const at = Temporal.Instant.from('2026-11-01T04:30:00Z');
+
+function render(node: ReactNode) {
+  const membership = {
+    org: {
+      id: ORG_A,
+      name: 'Synthetic',
+      slug: 'synthetic',
+      locale: 'en-US',
+      timeZone: 'America/New_York',
+      status: 'evaluation',
+    },
+    orgPersonId: id,
+    displayName: 'Synthetic Admin',
+    capabilities: ['admin:read'],
+  } as const;
+  return renderToStaticMarkup(
+    <IntlProvider locale="en">
+      <OrgContext
+        value={{
+          membership: {
+            ...membership,
+            capabilities: [...membership.capabilities],
+          },
+          capabilities: new Set(membership.capabilities),
+        }}
+      >
+        {node}
+      </OrgContext>
+    </IntlProvider>,
+  );
+}
+
+test('captured addresses, subjects, headers, links and both body parts are inert text', () => {
+  const capture: Capture = {
+    orgId: ORG_A,
+    id,
+    origin: 'report',
+    originId: null,
+    subject: '<strong>Report</strong>',
+    capturedAt: at.toString(),
+    asOf: at.toString(),
+    reason: 'replay',
+    intendedRecipients: ['a@cantori.example'],
+    replyTo: [],
+    fromHeader: '<b>Sender</b>',
+    headers: { 'X-Example': '<svg/>' },
+    textBody: 'https://cantori.example/path',
+    htmlBody:
+      '<img src=https://tracker.example/p.gif><script>window.tracked=true</script>',
+    idempotencyKey: null,
+  };
+  const html = render(<Message mail={capture} />);
+  expect(html).toContain('Replay as of <time');
+  expect(html).toContain('Nov 1, 2026, 12:30 AM');
+  expect(html).toContain(
+    '&lt;img src=https://tracker.example/p.gif&gt;&lt;script&gt;',
+  );
+  expect(html).toContain('&lt;strong&gt;Report');
+  expect(html).toContain('&lt;svg/&gt;');
+  expect(html).toContain('&lt;b&gt;Sender');
+  expect(html).toContain('https://cantori.example/path');
+  expect(html).not.toMatch(/<(?:a|img|script|strong|svg|b)\b|<details open/);
+  expect(
+    render(<Message mail={{ ...capture, htmlBody: null }} />),
+  ).not.toContain('<details');
+});
+
+test('empty replay explains nonzero exclusions and omits zero counts', () => {
+  const html = render(
+    <ReplayResult
+      close={() => undefined}
+      result={{
+        target: { id, kind: 'reminder_rule' },
+        asOf: at.toString(),
+        recipientCount: 0,
+        capturedMailIds: [],
+        outcome: 'nothing_to_send',
+        suppressed: { leave: 2, cap: 0 },
+        noAddress: 1,
+      }}
+    />,
+  );
+  expect(html).toContain('Nothing would have been sent.');
+  expect(html).toContain('2 recipients were on leave.');
+  expect(html).toContain('1 recipient had no email address.');
+  expect(html).not.toMatch(/reminder limit|Show them/);
+});
+
+test('URL filters accept only the public enums and UUIDs, and separate cache entries by tenant', () => {
+  const valid = { origin: 'report', reason: 'replay', originId: id };
+  const filters = outboxSearch({ ...valid, limit: 1, cursor: 'x' });
+  expect(filters).toEqual(valid);
+  expect(
+    outboxSearch({ origin: 'bad', reason: ['replay'], originId: 'not-an-id' }),
+  ).toEqual({});
+  const api = createApiClient({ baseUrl });
+  for (const org of [ORG_A, ORG_B]) {
+    expect(outboxQuery(api, org, filters).queryKey).toEqual([
+      'org',
+      org,
+      'evaluation',
+      'outbox',
+      valid,
+    ]);
+  }
+});
+
+test('a missing capture and a denied capture take different routes', async () => {
+  const request = (status: number) =>
+    new QueryClient().query(
+      captureQuery(
+        createApiClient({
+          baseUrl,
+          fetch: () => Promise.resolve(Response.json({}, { status })),
+        }),
+        ORG_A,
+        id,
+      ),
+    );
+  await expect(request(403)).rejects.toBeInstanceOf(AccessDenied);
+  await expect(request(404)).resolves.toBeNull();
+});
+
+test('the event picker centers a 400 day window on the replay and follows cursors in both pickers', async () => {
+  const seen: URL[] = [];
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      const url = new URL(request.url);
+      seen.push(url);
+      const next = url.searchParams.has('cursor');
+      const startsAt = next ? '2026-10-25T04:30:00Z' : at.toString();
+      return Promise.resolve(
+        Response.json({
+          items: [
+            { id: next ? ORG_A : ORG_B, title: 'Test', name: 'Test', startsAt },
+          ],
+          nextCursor: next ? null : 'next',
+          asOf: at.toString(),
+        }),
+      );
+    },
+  });
+  const client = new QueryClient();
+  const events = await client.query(subjectsQuery(api, ORG_A, 'event', at));
+  expect(events.map((item) => item.id)).toEqual([ORG_A, ORG_B]);
+  const from = '2026-04-15T04:30:00Z';
+  const to = '2027-05-20T04:30:00Z';
+  expect(
+    await client.query(subjectsQuery(api, ORG_A, 'production', at)),
+  ).toHaveLength(2);
+  expect(seen.map((url) => Object.fromEntries(url.searchParams))).toEqual([
+    { from, to },
+    { from, to, cursor: 'next' },
+    {},
+    { cursor: 'next' },
+  ]);
+  expect(seen.map((url) => url.pathname.split('/').at(-1))).toEqual([
+    'events',
+    'events',
+    'productions',
+    'productions',
+  ]);
+});
+
+test('reminder subjects follow the trigger and inactive rules remain available', async () => {
+  const api = createApiClient({
+    baseUrl,
+    fetch: () =>
+      Promise.resolve(
+        Response.json({
+          items: [
+            'event_relative',
+            'production_start_relative',
+            'recurring',
+          ].map((kind) => ({
+            id,
+            name: kind,
+            active: false,
+            trigger: { kind },
+          })),
+        }),
+      ),
+  });
+  const rules = await new QueryClient().query(
+    targetsQuery(api, ORG_A, 'reminder_rule'),
+  );
+  expect(rules.map((item) => item.subject)).toEqual([
+    'event',
+    'production',
+    null,
+  ]);
+  expect(rules.every((item) => !item.active)).toBe(true);
+});
+
+test('every evaluation destination requires admin read access', () => {
+  const entries = navItems.filter((item) =>
+    item.to.includes('/admin/evaluation/'),
+  );
+  expect(entries).toHaveLength(3);
+  expect(
+    entries.every(
+      (item) => item.group === 'admin' && item.requires === 'admin:read',
+    ),
+  ).toBe(true);
+  expect(visibleNavItems(entries, () => false)).toEqual([]);
+});

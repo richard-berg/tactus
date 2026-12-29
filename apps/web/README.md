@@ -59,6 +59,18 @@ Only replay is exempt because it carries its own instant in the command body. Ad
 
 Import the hooks and controls from `src/time-travel/index.ts`. Use `useAsOfClock()` to render data relative to now. Keep session expiry, timers and picker limits on the wall clock from `useClock()`. Every command control must use `useReadOnly()` and every command button must use `CommandButton`, which disables the action and explains why. The API still checks permissions at wall time and rejects writes during time travel.
 
+## Evaluation mail
+
+The Administration links require `admin:read`. The API enforces access on every request. Personal data is discarded when these screens close.
+
+| Path under `/o/$orgSlug/admin/evaluation/` | What an admin can do |
+|---|---|
+| `outbox` | Browse captures newest first, filter by origin, and load older pages. The outbox includes captures made after the tab’s selected time. |
+| `outbox/$capturedMailId` | Inspect the sender, intended recipients, headers, origin and body. Links stay plain text. The collapsed HTML source disclosure shows escaped text only. |
+| `allowlist` | See which addresses can receive mail during evaluation. With `admin:write`, add an address and optional note or confirm removal. Time travel disables edits. The list has no effect in a live organization. |
+
+**Replay a run** on the outbox requires `admin:write`. Select a report schedule or reminder rule, including an inactive one. For a relative rule, choose a production or an event within 200 days of the selected instant. The picker uses the organization’s time zone and starts at the tab’s selected instant when time traveling. Replay carries its own time in the request body. All output stays in the outbox, including for live organizations. **Show them** filters by the target ID and replay reason, so it includes earlier replays of the same target.
+
 ## People
 
 The [directory](../../docs/screenshots/people/people-1280-light.png) at `/o/$orgSlug/people` and [profile](../../docs/screenshots/people/person-1280-light.png) at `/o/$orgSlug/people/$orgPersonId` require `people:read`. See the [mobile directory](../../docs/screenshots/people/people-390-dark.png) and [mobile profile](../../docs/screenshots/people/person-390-dark.png) in dark mode.
@@ -117,6 +129,8 @@ Import `test` from `e2e/fixtures.ts`:
 - Every test fails on a CSP violation, console error, or uncaught exception. A test that causes one on purpose adds a pattern to `problems.expected`.
 - `expectAccessible(page, name)` runs axe (WCAG 2.0 to 2.2, A and AA) and saves `test-results/screenshots/<name>-<project>.png`.
 - `expectNoUnlocalizedText(page)` and `expectNoHorizontalScroll(page)`.
+
+The [evaluation suite](e2e/evaluation.e2e.ts) uses Chorale’s gate capture with synthetic tracking markup, reminder rules and a pre-rehearsal report. Its allowlisted test copy goes only to the disposable Mailpit server. A separate Synthetic Live administrator exercises the full allowlist and the live notices.
 
 CI's `e2e` job uploads `test-results/` as an artifact.
 

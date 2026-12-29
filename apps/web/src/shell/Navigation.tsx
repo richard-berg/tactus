@@ -1,4 +1,4 @@
-import { Link } from '@tanstack/react-router';
+import { Link, useParams } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { Button } from '../components/ui/button.tsx';
@@ -10,6 +10,7 @@ export function Navigation() {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const org = useOrg();
+  const { capturedMailId } = useParams({ strict: false });
   const intl = useIntl();
   const capabilities = useOrgCapabilities();
   const items = visibleNavItems(navItems, (capability) =>
@@ -24,11 +25,16 @@ export function Navigation() {
   }
 
   function link(item: NavItem) {
+    // A message has no destination until the admin selects one.
+    if (item.id === 'captured-message' && !capturedMailId) return null;
     return (
       <Link
         key={item.id}
         to={item.to}
-        params={{ orgSlug: org.slug }}
+        params={{
+          orgSlug: org.slug,
+          ...(capturedMailId && { capturedMailId }),
+        }}
         activeOptions={{ exact: true, includeSearch: false }}
         onClick={close}
         className="flex min-h-(--tactus-min-target) items-center rounded-md px-4 py-2 text-sm font-medium hover:bg-surface aria-[current=page]:bg-accent/10 aria-[current=page]:text-accent"

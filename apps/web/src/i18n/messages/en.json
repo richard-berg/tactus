@@ -123,6 +123,298 @@
     "defaultMessage": "Something went wrong. Reload the page to try again.",
     "description": "A page failed to render."
   },
+  "evaluation.allowlist.add": {
+    "defaultMessage": "Add address",
+    "description": "Allow mail to this address."
+  },
+  "evaluation.allowlist.added": {
+    "defaultMessage": "Added {instant}",
+    "description": "When an address was added to the allowlist."
+  },
+  "evaluation.allowlist.address": {
+    "defaultMessage": "Email address",
+    "description": "Address to allow during evaluation."
+  },
+  "evaluation.allowlist.already": {
+    "defaultMessage": "Already on the allowlist",
+    "description": "An add request returned the existing entry."
+  },
+  "evaluation.allowlist.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Keep the allowlist entry."
+  },
+  "evaluation.allowlist.confirm": {
+    "defaultMessage": "Remove this address?",
+    "description": "Confirm removal from the mail allowlist."
+  },
+  "evaluation.allowlist.empty": {
+    "defaultMessage": "No addresses on the allowlist.",
+    "description": "Empty allowlist."
+  },
+  "evaluation.allowlist.full": {
+    "defaultMessage": "The allowlist is full (50 addresses)",
+    "description": "The server refused a new allowlist entry."
+  },
+  "evaluation.allowlist.hint": {
+    "defaultMessage": "During evaluation, only these addresses receive mail. Other messages stay in the captured outbox.",
+    "description": "Effect of editing the evaluation allowlist."
+  },
+  "evaluation.allowlist.invalid": {
+    "defaultMessage": "Enter a valid email address.",
+    "description": "The server rejected the email address."
+  },
+  "evaluation.allowlist.live": {
+    "defaultMessage": "This org is live; the allowlist has no effect.",
+    "description": "Live organizations send mail without consulting the evaluation allowlist."
+  },
+  "evaluation.allowlist.note": {
+    "defaultMessage": "Note (optional)",
+    "description": "Allowlist address note, up to 200 characters."
+  },
+  "evaluation.allowlist.remove": {
+    "defaultMessage": "Remove",
+    "description": "Open the removal confirmation or confirm removal."
+  },
+  "evaluation.allowlist.title": {
+    "defaultMessage": "Mail allowlist",
+    "description": "Navigation entry and heading for evaluation mail recipients."
+  },
+  "evaluation.outbox.all": {
+    "defaultMessage": "All origins",
+    "description": "Unfiltered origin selector."
+  },
+  "evaluation.outbox.back": {
+    "defaultMessage": "Back to outbox",
+    "description": "Return from a message to the outbox."
+  },
+  "evaluation.outbox.blocked": {
+    "defaultMessage": "Not allowlisted",
+    "description": "Badge for mail to recipients outside the allowlist."
+  },
+  "evaluation.outbox.captured": {
+    "defaultMessage": "Captured",
+    "description": "Time at which the mail was captured, in the organization’s zone."
+  },
+  "evaluation.outbox.clear": {
+    "defaultMessage": "Clear filters",
+    "description": "Return to all captured mail."
+  },
+  "evaluation.outbox.count": {
+    "defaultMessage": "Recipients",
+    "description": "Number of intended recipients."
+  },
+  "evaluation.outbox.empty": {
+    "defaultMessage": "No captured messages yet.",
+    "description": "Empty evaluation outbox."
+  },
+  "evaluation.outbox.filtered": {
+    "defaultMessage": "No messages match these filters.",
+    "description": "Empty filtered outbox."
+  },
+  "evaluation.outbox.from": {
+    "defaultMessage": "From",
+    "description": "Sender recorded on the message."
+  },
+  "evaluation.outbox.headers": {
+    "defaultMessage": "Headers",
+    "description": "Additional mail header names and values."
+  },
+  "evaluation.outbox.hint": {
+    "defaultMessage": "Review mail held during evaluation and messages from replays. No messages are sent from this outbox.",
+    "description": "Why messages appear in the evaluation outbox."
+  },
+  "evaluation.outbox.list": {
+    "defaultMessage": "Mailing list",
+    "description": "A mailing list generated this mail."
+  },
+  "evaluation.outbox.live": {
+    "defaultMessage": "This org is live. Only replays are captured.",
+    "description": "Empty outbox for a live organization."
+  },
+  "evaluation.outbox.loading": {
+    "defaultMessage": "Loading…",
+    "description": "Loading evaluation data."
+  },
+  "evaluation.outbox.message": {
+    "defaultMessage": "Captured message",
+    "description": "Captured mail detail heading and navigation entry."
+  },
+  "evaluation.outbox.more": {
+    "defaultMessage": "Load more",
+    "description": "Fetch the next cursor page of older captured mail."
+  },
+  "evaluation.outbox.no-subject": {
+    "defaultMessage": "(No subject)",
+    "description": "Link to captured mail with a blank subject."
+  },
+  "evaluation.outbox.none": {
+    "defaultMessage": "None",
+    "description": "Empty header list, address list or origin ID."
+  },
+  "evaluation.outbox.notice": {
+    "defaultMessage": "Links in captured mail aren't clickable here.",
+    "description": "Safety note for plain text and source."
+  },
+  "evaluation.outbox.notification": {
+    "defaultMessage": "Notification",
+    "description": "A notification generated this mail."
+  },
+  "evaluation.outbox.origin": {
+    "defaultMessage": "Origin",
+    "description": "Message source filter and column."
+  },
+  "evaluation.outbox.origin-id": {
+    "defaultMessage": "Origin ID",
+    "description": "Identifier of the source of a capture."
+  },
+  "evaluation.outbox.reason": {
+    "defaultMessage": "Reason",
+    "description": "Why this email was captured."
+  },
+  "evaluation.outbox.recipients": {
+    "defaultMessage": "Intended recipients",
+    "description": "Delivery addresses held by the evaluation gate."
+  },
+  "evaluation.outbox.reminder": {
+    "defaultMessage": "Reminder",
+    "description": "A reminder generated this mail."
+  },
+  "evaluation.outbox.replay": {
+    "defaultMessage": "Replay as of {instant}",
+    "description": "Badge for replay output with its pretend time."
+  },
+  "evaluation.outbox.replays": {
+    "defaultMessage": "Replays",
+    "description": "Filter for replayed messages."
+  },
+  "evaluation.outbox.reply": {
+    "defaultMessage": "Reply-To",
+    "description": "Reply addresses on this email."
+  },
+  "evaluation.outbox.report": {
+    "defaultMessage": "Report",
+    "description": "A report generated this mail."
+  },
+  "evaluation.outbox.source": {
+    "defaultMessage": "HTML source",
+    "description": "Show the captured markup as text."
+  },
+  "evaluation.outbox.subject": {
+    "defaultMessage": "Subject",
+    "description": "Subject line of the email."
+  },
+  "evaluation.outbox.text": {
+    "defaultMessage": "Text body",
+    "description": "Plain text part of a captured message."
+  },
+  "evaluation.outbox.title": {
+    "defaultMessage": "Captured outbox",
+    "description": "Administrative navigation entry and captured mail list heading."
+  },
+  "evaluation.outbox.travel": {
+    "defaultMessage": "The outbox shows all captures, even while you’re viewing the past.",
+    "description": "Explain why the outbox includes messages newer than the chosen time."
+  },
+  "evaluation.replay.cap": {
+    "defaultMessage": "{count, plural, one {# recipient reached the reminder limit.} other {# recipients reached the reminder limit.}}",
+    "description": "Recipients excluded due to the reminder cap."
+  },
+  "evaluation.replay.captured": {
+    "defaultMessage": "{count, plural, one {# message captured} other {# messages captured}}",
+    "description": "Number of messages saved by a replay."
+  },
+  "evaluation.replay.choose": {
+    "defaultMessage": "Choose a target",
+    "description": "No replay target selected."
+  },
+  "evaluation.replay.choose-subject": {
+    "defaultMessage": "Choose a subject",
+    "description": "No reminder subject selected."
+  },
+  "evaluation.replay.close": {
+    "defaultMessage": "Close",
+    "description": "Close the replay dialog."
+  },
+  "evaluation.replay.empty": {
+    "defaultMessage": "No targets available",
+    "description": "There are no schedules or rules of this kind."
+  },
+  "evaluation.replay.event": {
+    "defaultMessage": "Event",
+    "description": "Subject of an event-relative reminder."
+  },
+  "evaluation.replay.event-label": {
+    "defaultMessage": "{title} · {instant}",
+    "description": "Identify an event by title and date in the organization’s zone."
+  },
+  "evaluation.replay.hint": {
+    "defaultMessage": "Use the current schedule or rule at a past time. All resulting mail stays in the outbox.",
+    "description": "Describe replay and reassure the administrator about delivery."
+  },
+  "evaluation.replay.inactive": {
+    "defaultMessage": "{name} (inactive)",
+    "description": "An inactive target that can still be replayed."
+  },
+  "evaluation.replay.kind": {
+    "defaultMessage": "Kind",
+    "description": "Choose which type of scheduled run to replay."
+  },
+  "evaluation.replay.leave": {
+    "defaultMessage": "{count, plural, one {# recipient was on leave.} other {# recipients were on leave.}}",
+    "description": "Recipients excluded due to leave."
+  },
+  "evaluation.replay.no-address": {
+    "defaultMessage": "{count, plural, one {# recipient had no email address.} other {# recipients had no email address.}}",
+    "description": "Missing addresses for the replay."
+  },
+  "evaluation.replay.no-subjects": {
+    "defaultMessage": "No matching subjects",
+    "description": "No events or productions available for the rule."
+  },
+  "evaluation.replay.none": {
+    "defaultMessage": "Nothing would have been sent.",
+    "description": "No messages resulted from replay."
+  },
+  "evaluation.replay.open": {
+    "defaultMessage": "Replay a run",
+    "description": "Open the replay dialog and label it."
+  },
+  "evaluation.replay.production": {
+    "defaultMessage": "Production",
+    "description": "Subject of a production-relative reminder."
+  },
+  "evaluation.replay.reminder": {
+    "defaultMessage": "Reminder rule",
+    "description": "Choose a reminder as the replay target."
+  },
+  "evaluation.replay.report": {
+    "defaultMessage": "Report schedule",
+    "description": "Choose a scheduled report as the replay target."
+  },
+  "evaluation.replay.show": {
+    "defaultMessage": "Show them",
+    "description": "Open captures for this replay target."
+  },
+  "evaluation.replay.subject-not-allowed": {
+    "defaultMessage": "This reminder doesn’t take a subject.",
+    "description": "A recurring reminder cannot take a subject."
+  },
+  "evaluation.replay.subject-required": {
+    "defaultMessage": "Choose an event or a production for this reminder.",
+    "description": "A relative reminder requires a subject."
+  },
+  "evaluation.replay.subject-type-mismatch": {
+    "defaultMessage": "Choose the right type of subject for this reminder.",
+    "description": "The subject type does not match the reminder trigger."
+  },
+  "evaluation.replay.submit": {
+    "defaultMessage": "Replay",
+    "description": "Run the selected report or reminder at the chosen instant."
+  },
+  "evaluation.replay.target": {
+    "defaultMessage": "Target",
+    "description": "Choose the specific schedule or rule."
+  },
   "home.checking": {
     "defaultMessage": "Checking the server…",
     "description": "Shown while asking whether the server is up."

@@ -1,0 +1,274 @@
+import type { components } from '@tactus/api-client';
+import { Temporal } from '@tactus/clock';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
+import { FormattedMessage, useIntl } from 'react-intl';
+import { useApi, useClock } from '../app/context.ts';
+import { Button } from '../components/ui/button.tsx';
+import { formatInstant } from '../format/index.ts';
+import { orgQueryKey, useOrg } from '../org/index.ts';
+import { AsOfPicker, useTimeTravel } from '../time-travel/index.ts';
+import { replay } from './messages.ts';
+import {
+  EvaluationError,
+  subjectsQuery,
+  targetsQuery,
+  type Result,
+  type Target,
+} from './queries.ts';
+import { Dialog, Failure, fieldClass } from './shared.tsx';
+
+export function Replay() {
+  const [open, setOpen] = useState(false);
+  function close() {
+    setOpen(false);
+  }
+  return (
+    <>
+      <Button
+        aria-haspopup="dialog"
+        onClick={() => {
+          setOpen(true);
+        }}
+      >
+        <FormattedMessage {...replay.open} />
+      </Button>
+      {open && (
+        <Dialog title={replay.open} onClose={close}>
+          <ReplayForm close={close} />
+          <form method="dialog" className="flex justify-end">
+            <Button type="submit" variant="outline">
+              <FormattedMessage {...replay.close} />
+            </Button>
+          </form>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function ReplayForm({ close }: { close: () => void }) {
+  const api = useApi();
+  const clock = useClock();
+  const { asOf } = useTimeTravel();
+  const { id: orgId, timeZone } = useOrg();
+  const client = useQueryClient();
+  const intl = useIntl();
+  const [kind, setKind] = useState<Target['kind']>('report_schedule');
+  const [id, setId] = useState('');
+  const [subjectId, setSubjectId] = useState('');
+  const [instant, setInstant] = useState(() => asOf ?? clock.now());
+  const run = useMutation({
+    gcTime: 0,
+    networkMode: 'always',
+    mutationFn: async (body: components['schemas']['ReplayRequest']) => {
+      const { data, error } = await api.POST('/api/v1/orgs/{orgId}/replays', {
+        params: { path: { orgId } },
+        body,
+      });
+      if (!data) throw new EvaluationError(error);
+      return data;
+    },
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: orgQueryKey(orgId, 'evaluation') }),
+  });
+  const targets = useQuery(targetsQuery(api, orgId, kind));
+  const selected = targets.data?.find((item) => item.id === id);
+  const type = selected?.subject ?? null;
+  const subjects = useQuery(subjectsQuery(api, orgId, type, instant));
+  const subject =
+    type && subjects.data?.some((item) => item.id === subjectId)
+      ? { type, id: subjectId }
+      : null;
+  const ready =
+    selected &&
+    (!type || subject) &&
+    !targets.error &&
+    !subjects.error &&
+    !run.isPending;
+
+  if (run.data) return <ReplayResult result={run.data} close={close} />;
+  return (
+    <>
+      <p className="text-sm text-muted">
+        <FormattedMessage {...replay.hint} />
+      </p>
+      <fieldset
+        className="min-w-0 space-y-3 text-sm sm:space-y-4 sm:text-base"
+        disabled={run.isPending}
+      >
+        <label className="block font-medium">
+          <FormattedMessage {...replay.kind} />
+          <select
+            className={fieldClass}
+            value={kind}
+            onChange={(event) => {
+              run.reset();
+              setKind(
+                event.target.value === 'report_schedule'
+                  ? 'report_schedule'
+                  : 'reminder_rule',
+              );
+              setId('');
+              setSubjectId('');
+            }}
+          >
+            <option value="report_schedule">
+              {intl.formatMessage(replay.report)}
+            </option>
+            <option value="reminder_rule">
+              {intl.formatMessage(replay.reminder)}
+            </option>
+          </select>
+        </label>
+        <label className="block font-medium">
+          <FormattedMessage {...replay.target} />
+          <select
+            className={fieldClass}
+            required
+            value={selected?.id ?? ''}
+            disabled={!targets.data?.length}
+            onChange={(event) => {
+              run.reset();
+              setId(event.target.value);
+              setSubjectId('');
+            }}
+          >
+            <option value="">
+              {intl.formatMessage(
+                targets.data?.length === 0 ? replay.empty : replay.choose,
+              )}
+            </option>
+            {targets.data?.map((item) => (
+              <option key={item.id} value={item.id} data-i18n-exempt>
+                {item.active
+                  ? item.name
+                  : intl.formatMessage(replay.inactive, { name: item.name })}
+              </option>
+            ))}
+          </select>
+        </label>
+        {type && (
+          <label className="block font-medium">
+            <FormattedMessage {...replay[type]} />
+            <select
+              className={fieldClass}
+              required
+              value={subject?.id ?? ''}
+              disabled={!subjects.data?.length}
+              onChange={(event) => {
+                run.reset();
+                setSubjectId(event.target.value);
+              }}
+            >
+              <option value="">
+                {intl.formatMessage(
+                  subjects.data?.length === 0
+                    ? replay.noSubjects
+                    : replay.chooseSubject,
+                )}
+              </option>
+              {subjects.data?.map((item) => (
+                <option key={item.id} value={item.id} data-i18n-exempt>
+                  {item.startsAt
+                    ? intl.formatMessage(replay.eventLabel, {
+                        title: item.name,
+                        instant: formatInstant(
+                          Temporal.Instant.from(item.startsAt),
+                          { locale: intl.locale, timeZone, style: 'dateTime' },
+                        ),
+                      })
+                    : item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <AsOfPicker
+          value={asOf}
+          timeZone={timeZone}
+          max={clock}
+          onChange={(at) => {
+            run.reset();
+            setInstant(at);
+          }}
+          submitDisabled={!ready}
+          submitLabel={replay.submit}
+          onSubmit={(at) => {
+            if (!ready) return;
+            const target: Target =
+              kind === 'report_schedule'
+                ? { kind, id }
+                : { kind, id, ...(subject && { subject }) };
+            run.mutate({ target, asOf: at.toString() });
+          }}
+        />
+      </fieldset>
+      {(targets.error || subjects.error || run.error) && (
+        <Failure error={targets.error ?? subjects.error ?? run.error} />
+      )}
+    </>
+  );
+}
+
+export function ReplayResult({
+  result,
+  close,
+}: {
+  result: Result;
+  close: () => void;
+}) {
+  const { slug: orgSlug } = useOrg();
+  const { target, outcome, capturedMailIds, noAddress, suppressed } = result;
+  return (
+    <div role="status" className="space-y-3">
+      <p className="text-lg font-semibold">
+        {outcome === 'captured' ? (
+          <FormattedMessage
+            {...replay.captured}
+            values={{ count: capturedMailIds.length }}
+          />
+        ) : (
+          <FormattedMessage {...replay.none} />
+        )}
+      </p>
+      {noAddress > 0 && (
+        <p>
+          <FormattedMessage
+            {...replay.noAddress}
+            values={{ count: noAddress }}
+          />
+        </p>
+      )}
+      {suppressed.leave > 0 && (
+        <p>
+          <FormattedMessage
+            {...replay.leave}
+            values={{ count: suppressed.leave }}
+          />
+        </p>
+      )}
+      {suppressed.cap > 0 && (
+        <p>
+          <FormattedMessage
+            {...replay.cap}
+            values={{ count: suppressed.cap }}
+          />
+        </p>
+      )}
+      {outcome === 'captured' && (
+        <Button asChild>
+          <Link
+            to="/o/$orgSlug/admin/evaluation/outbox"
+            params={{ orgSlug }}
+            search={{ originId: target.id, reason: 'replay' }}
+            onClick={close}
+          >
+            <FormattedMessage {...replay.show} />
+          </Link>
+        </Button>
+      )}
+    </div>
+  );
+}

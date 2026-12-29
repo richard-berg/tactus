@@ -1,4 +1,5 @@
 import { schedule } from '../schedule/messages.ts';
+import { allowlist, outbox } from '../evaluation/messages.ts';
 import { people } from '../people/messages.ts';
 import type { Capability } from '@tactus/domain';
 import type { MessageDescriptor } from 'react-intl';
@@ -36,6 +37,30 @@ export const navItems: readonly NavItem[] = [
     label: schedule.title,
     requires: 'schedule:read',
     group: 'main',
+    order: 20,
+  },
+  {
+    id: 'outbox',
+    to: '/o/$orgSlug/admin/evaluation/outbox',
+    label: outbox.title,
+    requires: 'admin:read',
+    group: 'admin',
+    order: 10,
+  },
+  {
+    id: 'captured-message',
+    to: '/o/$orgSlug/admin/evaluation/outbox/$capturedMailId',
+    label: outbox.message,
+    requires: 'admin:read',
+    group: 'admin',
+    order: 11,
+  },
+  {
+    id: 'mail-allowlist',
+    to: '/o/$orgSlug/admin/evaluation/allowlist',
+    label: allowlist.title,
+    requires: 'admin:read',
+    group: 'admin',
     order: 20,
   },
 ];
