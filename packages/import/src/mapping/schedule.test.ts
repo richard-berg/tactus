@@ -1,7 +1,9 @@
-import { Temporal } from '@tactus/clock';
+import { FixedClock, Temporal, timeContext } from '@tactus/clock';
+import { runCommand, updateEventCommand } from '@tactus/commands';
 import { effectiveWeight, schema, uuidv7 } from '@tactus/db';
 import {
   ChoirGeniusRecords,
+  MondayRecords,
   type ChoirGeniusEvent,
   type ChoirGeniusEventType,
 } from '@tactus/domain';
@@ -13,6 +15,7 @@ import {
   ORG_B,
   ORG_B_EVENT_TYPES,
   SYNTHETIC_NOW,
+  SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -304,6 +307,101 @@ dbTest(
 );
 
 dbTest(
+  'retry leaves a local call untouched and a reschedule keeps it at the new start',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, undefined, mapping);
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const { event, domainEvent } = schema;
+    async function stored() {
+      const [row] = await asTenant(client, ORG_A, () =>
+        db.select().from(event).where(eq(event.orgId, ORG_A)),
+      );
+      return required(row);
+    }
+    const timed = {
+      ...retreat,
+      startsAt: '2026-10-01T19:00',
+      endsAt: '2026-10-01T21:00',
+    };
+    await snapshot(f, [timed]);
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.commit(plan);
+
+    const original = await stored();
+    const callAt = '2026-10-01T22:30:00Z';
+    const edit = new FixedClock(SYNTHETIC_NOW.add({ minutes: 1 }));
+    await runCommand(
+      freshDb.appPool(),
+      {
+        ...timeContext(edit, null),
+        orgId: ORG_A,
+        actor: { kind: 'person', id: SYNTHETIC_OPERATOR },
+        source: 'admin',
+        requestId: uuidv7(edit),
+      },
+      updateEventCommand,
+      {
+        eventId: original.id,
+        timing: {
+          allDay: false,
+          startsAt: original.startsAt.toString(),
+          endsAt: original.endsAt.toString(),
+          callAt,
+        },
+      },
+    );
+    const retry = await f.commit(await f.map('job.import.commit'));
+    expect(retry.entities.event).toEqual({
+      created: 0,
+      updated: 0,
+      unchanged: 1,
+    });
+    const unchanged = await stored();
+    expect(unchanged.callAt?.toString()).toBe(callAt);
+    expect(unchanged.scheduleChangedAt?.toString()).toBe(edit.now().toString());
+    const changes = () =>
+      asTenant(client, ORG_A, () =>
+        db
+          .select({ payload: domainEvent.payload })
+          .from(domainEvent)
+          .where(
+            and(
+              eq(domainEvent.orgId, ORG_A),
+              eq(domainEvent.source, 'import'),
+              eq(domainEvent.type, 'event.changed'),
+            ),
+          ),
+      );
+    expect(await changes()).toEqual([]);
+
+    await f.nextRun(retry);
+    // 18:30 in New York is the existing call instant.
+    await snapshot(f, [{ ...timed, startsAt: '2026-10-01T18:30' }]);
+    const moved = await f.map();
+    await f.review();
+    await f.beginCommit();
+    expect((await f.commit(moved)).entities.event?.updated).toBe(1);
+    const rescheduled = await stored();
+    expect(rescheduled.callAt?.toString()).toBe(callAt);
+    expect(rescheduled.scheduleChangedAt?.toString()).toBe(
+      SYNTHETIC_NOW.toString(),
+    );
+    expect(await changes()).toEqual([
+      {
+        payload: {
+          eventId: original.id,
+          changedFields: ['starts_at'],
+          scheduleChanged: true,
+        },
+      },
+    ]);
+  },
+);
+
+dbTest(
   'a literal admin weight rule, explicit status, local all-day dates and existing production states survive retry and replay',
   async ({ freshDb }) => {
     const f = await peopleFixture(freshDb, undefined, mapping);
@@ -533,6 +631,43 @@ dbTest(
     const error: unknown = await f.map().catch((error: unknown) => error);
     expect(error).toMatchObject({ code: 'unexpected_response' });
     expectNoCanaries(error, [text]);
+  },
+);
+
+dbTest(
+  'schedule mapping rejects unstorable titles and names before review without exposing source text',
+  async ({ freshDb }) => {
+    const f = await peopleFixture(freshDb, '1', mapping);
+    const text = canary('invalid-schedule');
+    async function rejected() {
+      const error: unknown = await f.map().catch((error: unknown) => error);
+      expect(error).toMatchObject({ code: 'unexpected_response' });
+      expectNoCanaries(error, [text]);
+      expect(await f.items()).toEqual([]);
+    }
+    await f.snapshot.writer(f.mondayId, MondayRecords).close();
+    for (const title of [text + '\0day', text + '\ud800day']) {
+      await snapshot(f, [{ ...retreat, title }]);
+      await rejected();
+      await snapshot(f, [retreat], [{ ...rehearsal, name: title }]);
+      await rejected();
+    }
+    await snapshot(f, [retreat]);
+    const monday = f.snapshot.writer(f.mondayId, MondayRecords);
+    await monday.write('monday.board', {
+      boardId: '1',
+      name: 'Roster 2026-27',
+      seasonLabel: '2026-27',
+      state: 'active',
+      role: 'roster',
+      groups: [],
+      statusColumns: [],
+      cycles: [
+        { columnId: '1', title: text + '\0show', endsOn: performance.date },
+      ],
+    });
+    await monday.close();
+    await rejected();
   },
 );
 
