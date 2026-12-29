@@ -1,6 +1,8 @@
 import type { Temporal, TimeContext } from '@tactus/clock';
 import {
   getOrg,
+  effectiveRosterStatuses,
+  recordedAsOf,
   productionAnchors,
   productionFirstEvents,
   schema,
@@ -8,7 +10,7 @@ import {
   type DbExecutor,
 } from '@tactus/db';
 import { AppOrigin, displayName, type TemplateKind } from '@tactus/domain';
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   renderTemplate,
   type CompiledTemplate,
@@ -20,9 +22,11 @@ interface LoadArgs {
   orgPersonIds: string[];
   subject?: { type: 'event' | 'production'; id: string };
   contextProduction?: string | null;
+  contextEventTypeIds?: string[] | null;
+  loadUnanswered?: boolean;
 }
 
-const { event, production, season, rsvp, orgPerson } = schema;
+const { event, production, season, rsvp, attendance, orgPerson } = schema;
 
 function summary(row: {
   title: string;
@@ -129,6 +133,77 @@ async function productionData(
   };
 }
 
+async function unansweredEvents(
+  tx: DbExecutor,
+  orgId: string,
+  now: Temporal.Instant,
+  base: string,
+  { contextProduction, contextEventTypeIds, orgPersonIds }: LoadArgs,
+) {
+  const lists = new Map<
+    string,
+    (ReturnType<typeof summary> & { url: string })[]
+  >();
+  if (!contextProduction) return lists;
+  const statuses = effectiveRosterStatuses({
+    orgId: sql`${orgId}::uuid`,
+    productionId: contextProduction,
+  });
+  const personId = sql<string>`roster.org_person_id`;
+  const rows = await tx
+    .select({
+      personId,
+      id: event.id,
+      title: event.title,
+      startsAt: event.startsAt,
+      timeZone: event.timeZone,
+    })
+    .from(event)
+    .innerJoin(
+      sql`${statuses} roster`,
+      sql`roster.event_id = ${event.id} and roster.category = 'on_roster'`,
+    )
+    .leftJoin(
+      rsvp,
+      and(
+        eq(rsvp.orgId, orgId),
+        eq(rsvp.eventId, event.id),
+        eq(rsvp.orgPersonId, personId),
+        recordedAsOf(rsvp, now),
+      ),
+    )
+    .leftJoin(
+      attendance,
+      and(
+        eq(attendance.orgId, orgId),
+        eq(attendance.eventId, event.id),
+        eq(attendance.orgPersonId, personId),
+        recordedAsOf(attendance, now),
+      ),
+    )
+    .where(
+      and(
+        eq(event.orgId, orgId),
+        eq(event.productionId, contextProduction),
+        ne(event.status, 'cancelled'),
+        gt(event.startsAt, now),
+        contextEventTypeIds
+          ? inArray(event.eventTypeId, contextEventTypeIds)
+          : undefined,
+        inArray(personId, orgPersonIds),
+        isNull(rsvp.id),
+        isNull(attendance.id),
+      ),
+    )
+    .orderBy(event.startsAt, event.id);
+  for (const row of rows) {
+    const list = lists.get(row.personId) ?? [];
+    list.push({ ...summary(row), url: base + '/events/' + row.id });
+    lists.set(row.personId, list);
+  }
+  return lists;
+}
+
 /** Share subject data within this batch only. Caller supplies the tenant-bound read transaction. */
 export async function loadMergeData(
   tx: DbExecutor,
@@ -146,10 +221,11 @@ export async function loadMergeData(
   );
   if (!origin.success) throw new Error('Invalid app origin');
   const base = origin.data + '/o/' + encodeURIComponent(org.slug);
+  const now = ctx.clock.now();
   const common: Record<string, unknown> = {
     org: { name: org.name },
     app: { url: base },
-    now: ctx.clock.now().toString(),
+    now: now.toString(),
   };
   let eventId: string | undefined;
   if (kind === 'event_relative') {
@@ -196,12 +272,19 @@ export async function loadMergeData(
       );
     for (const row of rows) answers.set(row.id, row.value);
   }
+  const unanswered =
+    kind === 'recurring' && args.loadUnanswered !== false
+      ? await unansweredEvents(tx, orgId, now, base, args)
+      : null;
   for (const person of people)
     result.set(person.id, {
       ...common,
       recipient: {
         first_name: person.preferredName?.trim() || person.givenName.trim(),
         display_name: displayName(person),
+        ...(unanswered && {
+          unanswered_events: unanswered.get(person.id) ?? [],
+        }),
         ...(eventId && { rsvp: answers.get(person.id) ?? '' }),
       },
     });

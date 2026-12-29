@@ -29,9 +29,29 @@ export const REQUEST_BUILDERS: Readonly<
   }),
   listPeople: () => ({ query: { limit: '5' } }),
   putAttendancePolicy: () => ({ body: ATTENDANCE_POLICY_PRESETS.cantori }),
+  installReminderPreset: (ids) => ({
+    body: {
+      preset: 'unanswered_rsvp_nag',
+      overrides: { replyToPositionId: ids('position') },
+    },
+  }),
   installPipelinePresets: () => ({ body: {} }),
   setPipelineSections: (ids) => ({
     body: { sections: [{ groupId: ids('personGroup'), emphasis: 'action' }] },
+  }),
+  createReminderRule: (ids) => ({
+    body: reminderBody(
+      ids('messageTemplate'),
+      ids('orgPerson'),
+      'Second reminder',
+    ),
+  }),
+  updateReminderRule: (ids) => ({
+    body: reminderBody(
+      ids('messageTemplate'),
+      ids('orgPerson'),
+      'Changed reminder',
+    ),
   }),
   createReportSchedule: (ids) => ({
     body: reportBody(ids('position'), 'Second'),
@@ -56,5 +76,18 @@ export function reportBody(positionId: string, name: string) {
     kind: 'rsvp_list',
     cadence: { weekdays: [2], time: '07:30' },
     recipients: [{ kind: 'position', positionId }],
+  };
+}
+
+export function reminderBody(
+  templateId: string,
+  orgPersonId: string,
+  name: string,
+) {
+  return {
+    name,
+    templateId,
+    trigger: { kind: 'event_relative', offsetMinutes: -60, eventTypeIds: null },
+    audience: { version: 1, root: { kind: 'people', ids: [orgPersonId] } },
   };
 }

@@ -392,6 +392,9 @@ dbTest(
           'description',
           ...(field.item ? ['item'] : []),
           'path',
+          ...(field.path === 'recipient.unanswered_events'
+            ? ['skipRecipientIfEmpty']
+            : []),
           'type',
         ]);
         if (field.item) check(field.item);
