@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { randomBytes } from 'node:crypto';
 import { AppError } from '@tactus/observability';
-import { canary } from '@tactus/observability/testing';
+import { canary, expectNoCanaries } from '@tactus/observability/testing';
 import { describe, expect, test } from 'vitest';
 import { ConfigError, parseAppConfig } from './config.ts';
 
@@ -45,6 +45,7 @@ describe('parseAppConfig', () => {
     expect(config.databaseUrl).toBe(env['DATABASE_URL']);
     expect(config.appOrigin).toBe('https://app.example.test');
     expect(config.auth.secret).toBe(env['TACTUS_AUTH_SECRET']);
+    expect(config.auth.edgeSecret).toBeUndefined();
     expect(config.auth.mailFrom).toEqual({
       name: 'Tactus',
       address: 'login@mail.example.test',
@@ -197,6 +198,37 @@ describe('parseAppConfig', () => {
     rejected('TACTUS_AUTH_SECRET', value);
   });
 
+  test.each([
+    'x'.repeat(32),
+    Buffer.alloc(48, 0xfb).toString('base64'),
+    Buffer.alloc(48, 0xfb).toString('base64url'),
+  ])(
+    'preserves the edge header value without enabling IP header trust',
+    (value) => {
+      const { auth } = parseAppConfig({
+        ...validEnv(),
+        TACTUS_EDGE_SECRET: value,
+      });
+      expect(auth.edgeSecret).toBe(value);
+      expect(auth.clientIpHeader).toBeUndefined();
+    },
+  );
+
+  test.each([
+    '',
+    'x'.repeat(31),
+    ' '.repeat(32),
+    'é'.repeat(32),
+    ...[' ', '\t', '\r', '\n', '\0', ','].map((char) => 'x'.repeat(32) + char),
+  ])('rejects a short or ambiguous edge header value', (value) => {
+    rejected('TACTUS_EDGE_SECRET', value);
+  });
+
+  test('invariant 10: an invalid edge secret discloses only the variable name', () => {
+    const marker = canary('edge');
+    expectNoCanaries(rejected('TACTUS_EDGE_SECRET', marker), [marker]);
+  });
+
   test('accepts a bare address and matches domains case-insensitively', () => {
     const config = parseAppConfig({
       ...validEnv(),
@@ -237,6 +269,7 @@ describe('parseAppConfig', () => {
     'DATABASE_URL',
     'TACTUS_APP_ORIGIN',
     'TACTUS_AUTH_SECRET',
+    'TACTUS_CLIENT_IP_HEADER',
     'TACTUS_AUTH_MAIL_FROM',
     'TACTUS_NOTIFY_MAIL_DOMAIN',
     'TACTUS_SMTP_PORT',
