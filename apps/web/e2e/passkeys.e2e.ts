@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { ORG_A } from '@tactus/test-db/fixtures';
 import {
   appUrl,
   expect,
@@ -56,7 +57,8 @@ test('register, use and remove a discoverable passkey by keyboard', async ({
   );
   const removeAuthenticator = await authenticator(page);
   await signIn(page);
-  await page.getByRole('link', { name: /Synthetic Alpha/ }).press('Enter');
+  const alpha = page.getByRole('link', { name: /Synthetic Alpha/ });
+  await alpha.press('Enter');
   await page.getByRole('button', { name: 'Synthetic Operator' }).press('Enter');
   const menu = page.getByRole('menuitem', { name: 'Passkeys' });
   await expect(menu).toBeFocused();
@@ -77,12 +79,27 @@ test('register, use and remove a discoverable passkey by keyboard', async ({
   await check(page, 'one');
   await page.getByRole('button', { name: 'Sign out' }).press('Enter');
   await expect(page.getByRole('button', { name: passkey })).toBeVisible();
+  // A direct visit to sign-in can retain the previous viewer's tab selection.
+  const key = 'tactus.asOf.' + ORG_A;
+  await page.evaluate((k) => {
+    sessionStorage.setItem(k, '2026-10-23 23:00:00.000000+00');
+  }, key);
+  await page.goto(appUrl('/sign-in'));
+  await expect(page.getByRole('button', { name: passkey })).toBeVisible();
   await check(page, 'sign-in');
   await page.getByRole('button', { name: 'Send code' }).focus();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: passkey })).toBeFocused();
+  expect(
+    await page.evaluate((k) => sessionStorage.getItem(k), key),
+  ).not.toBeNull();
+  const membership = page.waitForRequest('**/api/v1/orgs/' + ORG_A + '/me');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  expect(await page.evaluate((k) => sessionStorage.getItem(k), key)).toBeNull();
+  await alpha.press('Enter');
+  expect((await membership).headers()['tactus-as-of']).toBeUndefined();
+  await expect(page.getByRole('button', { name: 'As of…' })).toBeVisible();
   await page.goto(appUrl(path));
   await expect(page.getByText('Laptop')).toBeVisible();
   const remove = page.getByRole('button', { name: 'Remove', exact: true });
