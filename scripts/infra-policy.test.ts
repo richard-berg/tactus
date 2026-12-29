@@ -152,12 +152,16 @@ const forbidden = [
   ['service account key', /\bgoogle_service_account_key\b/],
   ['authoritative IAM', /\bgoogle_\w+_iam_(?:binding|policy|audit_config)\b/],
   ['basic role', /\broles\/(?:owner|editor|viewer)\b/],
+  ['AWS access key', /\baws_iam_access_key\b/],
+  ['AWS console login', /\baws_iam_user_login_profile\b/],
+  ['AWS managed full access', /:iam::aws:policy\/[^"\s]*FullAccess\b/],
+  ['wildcard action', /\bactions?"?\s*[:=]\s*(?:"\*"|\[[^\]]*"\*")/i],
   ['Cloudflare token resource', /\bcloudflare_(?:api|account)_token\b/],
   // These arguments must not occur in providers. Keeping them out of other
   // blocks, too, prevents them being passed into a module under the same name.
   [
     'credential argument',
-    /\b(?:credentials|access_token|api_key|api_token)\s*=(?!=)/,
+    /\b(?:credentials|access_token|api_key|api_token|access_key|secret_key|token|profile|shared_credentials_files)\s*=(?!=)/,
   ],
   [
     'Cloud SQL',
@@ -188,6 +192,15 @@ function violations(path: string, hcl: string) {
   ) {
     findings.push('public principal');
   }
+  // Require a literal path inside each user declaration. Computed paths
+  // and unfamiliar nested blocks need a separate review.
+  const users = text.replace(
+    /\bresource\s+"aws_iam_user"\s+"[\w-]+"\s*\{([^{}]*)\}/g,
+    (block: string, body: string) =>
+      /^\s*path\s*=\s*"\/tactus\/"\s*$/m.test(body) ? '' : block,
+  );
+  if (/\bresource\s+"?aws_iam_user\b/.test(users))
+    findings.push('AWS user path');
   if (unsafeProjectRole(path, text))
     findings.push('project Secret Manager access or unreviewed project role');
   return findings;
@@ -275,7 +288,11 @@ test('each forbidden declaration trips its own control', () => {
     ]);
   }
   expect(covered).toEqual(
-    new Set([...forbidden.map(([rule]) => rule), 'public principal']),
+    new Set([
+      ...forbidden.map(([rule]) => rule),
+      'public principal',
+      'AWS user path',
+    ]),
   );
 });
 
