@@ -8,6 +8,7 @@ import { useApi, useClock } from '../app/context.ts';
 import { Button } from '../components/ui/button.tsx';
 import { formatInstant } from '../format/index.ts';
 import { orgQueryKey, useOrg } from '../org/index.ts';
+import { formatDateRange } from '../schedule/Events.tsx';
 import { AsOfPicker, useTimeTravel } from '../time-travel/index.ts';
 import { replay } from './messages.ts';
 import {
@@ -62,7 +63,13 @@ function ReplayForm({ close }: { close: () => void }) {
   const historicalReports = asOf !== null && kind === 'report_schedule';
   const [id, setId] = useState('');
   const [subjectId, setSubjectId] = useState('');
-  const [instant, setInstant] = useState(() => asOf ?? clock.now());
+  // Keep the original offset through a repeated hour, even when opened live.
+  const [initial] = useState(
+    () =>
+      asOf ??
+      clock.now().round({ smallestUnit: 'minute', roundingMode: 'floor' }),
+  );
+  const [instant, setInstant] = useState<Temporal.Instant | null>(initial);
   const run = useMutation({
     gcTime: 0,
     networkMode: 'always',
@@ -85,12 +92,19 @@ function ReplayForm({ close }: { close: () => void }) {
     type && subjects.data?.some((item) => item.id === subjectId)
       ? { type, id: subjectId }
       : null;
+  const loadEvents = type === 'event' && instant === null;
   const ready =
     selected &&
-    (!type || subject) &&
+    (!type || subject || loadEvents) &&
     !targets.error &&
     !subjects.error &&
     !run.isPending;
+
+  function changeInstant(at: Temporal.Instant | null) {
+    run.reset();
+    if (type === 'event') setSubjectId('');
+    setInstant(at);
+  }
 
   if (run.data) return <ReplayResult result={run.data} close={close} />;
   return (
@@ -193,17 +207,20 @@ function ReplayForm({ close }: { close: () => void }) {
           </label>
         )}
         <AsOfPicker
-          value={asOf}
+          value={initial}
           timeZone={timeZone}
           max={clock}
-          onChange={(at) => {
-            run.reset();
-            setInstant(at);
-          }}
+          onChange={changeInstant}
           submitDisabled={!ready}
-          submitLabel={replay.submit}
+          submitLabel={loadEvents ? replay.loadEvents : replay.submit}
           onSubmit={(at) => {
             if (!ready) return;
+            // A formerly future minute can become valid without another edit.
+            // Load its event window before allowing a replay.
+            if (type === 'event' && !instant?.equals(at)) {
+              changeInstant(at);
+              return;
+            }
             const target: Target =
               kind === 'report_schedule'
                 ? { kind, id }
@@ -229,22 +246,36 @@ export function SubjectOptions({
   const intl = useIntl();
   const { timeZone } = useOrg();
   const production = type === 'production';
-  const choices = items.map(({ id, name, startsAt }) => ({
-    id,
-    label: startsAt
-      ? intl.formatMessage(
-          production ? replay.productionLabel : replay.eventLabel,
-          {
-            title: name,
-            instant: formatInstant(Temporal.Instant.from(startsAt), {
-              locale: intl.locale,
-              timeZone,
-              style: production ? 'date' : 'dateTime',
-            }),
-          },
-        )
-      : name,
-  }));
+  const choices = items.map((item) => {
+    const { id, name: title } = item;
+    if ('startDate' in item)
+      return {
+        id,
+        label: intl.formatMessage(replay.allDayLabel, {
+          title,
+          dates: formatDateRange(
+            intl,
+            Temporal.PlainDate.from(item.startDate),
+            Temporal.PlainDate.from(item.endDate),
+          ),
+        }),
+      };
+    if (!item.startsAt) return { id, label: title };
+    return {
+      id,
+      label: intl.formatMessage(
+        production ? replay.productionLabel : replay.eventLabel,
+        {
+          title,
+          instant: formatInstant(Temporal.Instant.from(item.startsAt), {
+            locale: intl.locale,
+            timeZone,
+            style: production ? 'date' : 'dateTime',
+          }),
+        },
+      ),
+    };
+  });
   // Even undated productions or starts with the same local label must be distinguishable.
   const labels = Map.groupBy(choices, ({ label }) => label);
   const suffixes = Map.groupBy(choices, ({ id }) => id.slice(-8));

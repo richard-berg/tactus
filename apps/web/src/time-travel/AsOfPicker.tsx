@@ -92,7 +92,7 @@ export function AsOfPicker({
   max: Temporal.Instant | Clock;
   value: Temporal.Instant | null;
   onSubmit: (instant: Temporal.Instant) => void;
-  onChange?: (instant: Temporal.Instant) => void;
+  onChange?: (instant: Temporal.Instant | null) => void;
   submitLabel?: MessageDescriptor;
   submitDisabled?: boolean;
 }) {
@@ -109,7 +109,7 @@ export function AsOfPicker({
     setTime(time);
     if (onChange) {
       const instant = pickerInstant(date, time, timeZone, limit(), value);
-      if (typeof instant !== 'string') onChange(instant);
+      onChange(typeof instant === 'string' ? null : instant);
     }
   }
   const result = pickerInstant(date, time, timeZone, current, value);
@@ -124,8 +124,10 @@ export function AsOfPicker({
         if (submitDisabled) return;
         // A minute that was in the future when the picker opened may have passed.
         const selected = pickerInstant(date, time, timeZone, limit(), value);
-        if (typeof selected === 'string') setSubmitted(true);
-        else onSubmit(selected);
+        if (typeof selected === 'string') {
+          setSubmitted(true);
+          onChange?.(null);
+        } else onSubmit(selected);
       }}
     >
       <p className="text-muted">

@@ -21,8 +21,7 @@ export type Subject = NonNullable<
 export type SubjectOption = {
   id: string;
   name: string;
-  startsAt: string | null;
-};
+} & ({ startsAt: string | null } | { startDate: string; endDate: string });
 export type Result = components['schemas']['ReplayResult'];
 
 const origin = z.enum(['report', 'reminder', 'list', 'notification']);
@@ -173,10 +172,10 @@ export function subjectsQuery(
   api: ApiClient,
   orgId: string,
   type: Subject['type'] | null,
-  at: Temporal.Instant,
+  at: Temporal.Instant | null,
 ) {
   const range =
-    type === 'event'
+    type === 'event' && at
       ? {
           from: at.subtract({ hours: EVENT_WINDOW_HOURS / 2 }).toString(),
           to: at.add({ hours: EVENT_WINDOW_HOURS / 2 }).toString(),
@@ -185,7 +184,7 @@ export function subjectsQuery(
   return queryOptions({
     ...options,
     queryKey: orgQueryKey(orgId, 'evaluation', 'subjects', type, range),
-    enabled: type !== null,
+    enabled: type === 'production' || range !== null,
     queryFn: async ({ signal }): Promise<SubjectOption[]> => {
       if (range) {
         const { items } = await allPages<EventSummary>(async (cursor) => {
@@ -200,8 +199,13 @@ export function subjectsQuery(
         });
         return items
           .sort((a, b) => Temporal.Instant.compare(a.startsAt, b.startsAt))
-          .map(({ id, title, startsAt }) => ({ id, name: title, startsAt }));
+          .map(({ id, title: name, startsAt, allDay, startDate, endDate }) =>
+            allDay && startDate && endDate
+              ? { id, name, startDate, endDate }
+              : { id, name, startsAt },
+          );
       }
+      if (type !== 'production') return [];
       const { items } = await allPages<Production>(async (query) => {
         const { data, error, response } = await api.GET(
           '/api/v1/orgs/{orgId}/productions',

@@ -188,6 +188,51 @@ test('the event picker centers a 400 day window on the replay and follows cursor
   ]);
 });
 
+test('event choices preserve inclusive London all-day dates but show timed starts in New York', async () => {
+  const london = {
+    timeZone: 'Europe/London',
+    startsAt: '2026-11-07T00:00:00Z',
+    allDay: true,
+    startDate: '2026-11-07',
+    endDate: '2026-11-08',
+  };
+  const api = createApiClient({
+    baseUrl,
+    fetch: () =>
+      Promise.resolve(
+        Response.json({
+          items: [
+            { ...london, id, title: 'Choir weekend' },
+            { ...london, id: ORG_A, title: 'Retreat', endDate: '2026-11-07' },
+            {
+              ...london,
+              id: ORG_B,
+              title: 'Midnight rehearsal',
+              allDay: false,
+              startDate: null,
+              endDate: null,
+            },
+          ],
+          nextCursor: null,
+          asOf: at.toString(),
+        }),
+      ),
+  });
+  const items = await new QueryClient().query(
+    subjectsQuery(api, ORG_A, 'event', at),
+  );
+  const html = render(
+    <select>
+      <SubjectOptions type="event" items={items} />
+    </select>,
+  );
+  expect(html).toContain(
+    '>Choir weekend · Nov 7, 2026 – Nov 8, 2026 · All day</option>',
+  );
+  expect(html).toContain('>Retreat · Nov 7, 2026 · All day</option>');
+  expect(html).toContain('>Midnight rehearsal · Nov 6, 2026, 7:00 PM</option>');
+});
+
 test('production labels use the org date across seasons and distinguish identical or missing starts across pages', async () => {
   const name = 'Winter Concert';
   const page = (next: boolean) => {

@@ -387,6 +387,76 @@ test('a past report replay links to all captured IDs and handles a day with no r
   await expect(dialog.getByRole('link')).toHaveCount(0);
 });
 
+test('event replay uses the displayed DST occurrence and reloads events when a future minute becomes valid', async ({
+  page,
+}) => {
+  await signIn(page);
+  // The second 1:30 AM in New York.
+  await page.clock.setFixedTime('2026-11-01T06:30:45Z');
+  await page.goto(appUrl(outbox));
+  let posts = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/replays')) posts++;
+  });
+  await button(page, 'Replay a run').click();
+  const dialog = page.getByRole('dialog');
+  const date = dialog.locator('input[type=date]');
+  const time = dialog.locator('input[type=time]');
+  await expect(time).toHaveValue('01:30');
+  await expect(dialog).toContainText('Nov 1, 2026, 6:30 AM UTC');
+  await dialog
+    .getByRole('combobox', { name: 'Kind' })
+    .selectOption('reminder_rule');
+  const first = page.waitForRequest('**/events?*');
+  await dialog
+    .getByRole('combobox', { name: 'Target' })
+    .selectOption({ label: 'Rehearsal reminder' });
+  expect(new URL((await first).url()).searchParams.get('from')).toBe(
+    '2026-04-15T06:30:00Z',
+  );
+  const event = dialog.getByRole('combobox', { name: 'Event' });
+  await date.fill('2025-11-01');
+  await time.fill('02:00');
+  await event.selectOption({ index: 1 });
+  const previous = await event.inputValue();
+  await expect(button(page, 'Replay')).toBeEnabled();
+
+  await page.clock.setFixedTime('2026-11-01T06:59:00Z');
+  await date.fill('2026-11-01');
+  await expect(event).toBeDisabled();
+  await expect(event).toHaveValue('');
+  const load = button(page, 'Load events');
+  await load.click();
+  await expect(dialog).toContainText('future');
+  await page.clock.setFixedTime('2026-11-01T07:00:00Z');
+  const refreshed = page.waitForRequest('**/events?*');
+  await load.click();
+  const range = new URL((await refreshed).url()).searchParams;
+  expect(range.get('from')).toBe('2026-04-15T07:00:00Z');
+  expect(range.get('to')).toBe('2027-05-20T07:00:00Z');
+  await expect(event).toBeEnabled();
+  await expect(event.locator('option[value="' + previous + '"]')).toHaveCount(
+    0,
+  );
+  await expect(event).toHaveValue('');
+  await expect(button(page, 'Replay')).toBeDisabled();
+  expect(posts).toBe(0);
+
+  await event.selectOption({
+    label: 'Overnight rehearsal · Nov 1, 2026, 1:30 AM',
+  });
+  const id = await event.inputValue();
+  const replay = page.waitForResponse('**/replays');
+  await button(page, 'Replay').click();
+  const response = await replay;
+  expect(response.status()).toBe(200);
+  expect(posts).toBe(1);
+  expect(response.request().postDataJSON()).toMatchObject({
+    asOf: '2026-11-01T07:00:00Z',
+    target: { subject: { type: 'event', id } },
+  });
+});
+
 test('time-travel replay requires the right subject and only the command omits the as-of header', async ({
   page,
   problems,
@@ -421,6 +491,9 @@ test('time-travel replay requires the right subject and only the command omits t
   await target.selectOption({ label: 'Rehearsal reminder' });
   const event = dialog.getByRole('combobox', { name: 'Event' });
   await expect(event).toBeEnabled();
+  await expect(event).toContainText(
+    'Choir weekend · Nov 7, 2026 – Nov 8, 2026 · All day',
+  );
   const submit = button(page, 'Replay');
   await expect(submit).toBeDisabled();
   const option = event

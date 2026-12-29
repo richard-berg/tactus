@@ -315,6 +315,10 @@
     "defaultMessage": "The outbox shows all captures, even while you’re viewing the past.",
     "description": "Explain why the outbox includes messages newer than the chosen time."
   },
+  "evaluation.replay.all-day-label": {
+    "defaultMessage": "{title} · {dates} · All day",
+    "description": "Identify an all-day event by title and inclusive local dates."
+  },
   "evaluation.replay.cap": {
     "defaultMessage": "{count, plural, one {# recipient reached the reminder limit.} other {# recipients reached the reminder limit.}}",
     "description": "Recipients excluded due to the reminder cap."
@@ -370,6 +374,10 @@
   "evaluation.replay.leave": {
     "defaultMessage": "{count, plural, one {# recipient was on leave.} other {# recipients were on leave.}}",
     "description": "Recipients excluded due to leave."
+  },
+  "evaluation.replay.load-events": {
+    "defaultMessage": "Load events",
+    "description": "Check the chosen time again and load events near it."
   },
   "evaluation.replay.no-address": {
     "defaultMessage": "{count, plural, one {# recipient had no email address.} other {# recipients had no email address.}}",

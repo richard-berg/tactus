@@ -334,6 +334,17 @@ const replayMessages = defineMessages({
     description:
       'Identify an event by title and date in the organization’s zone.',
   },
+  allDayLabel: {
+    id: 'evaluation.replay.all-day-label',
+    defaultMessage: '{title} · {dates} · All day',
+    description:
+      'Identify an all-day event by title and inclusive local dates.',
+  },
+  loadEvents: {
+    id: 'evaluation.replay.load-events',
+    defaultMessage: 'Load events',
+    description: 'Check the chosen time again and load events near it.',
+  },
   productionLabel: {
     id: 'evaluation.replay.production-label',
     defaultMessage: '{instant} · {title}',
