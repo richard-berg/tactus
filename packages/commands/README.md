@@ -459,6 +459,11 @@ or foreign IDs give 404. Kept groups retain their preset keys. Removing a
 section leaves the group intact. A change emits `pipeline.sections_changed`
 with the new ordered group IDs. Both commands skip unchanged configurations.
 
+Both commands return the live `view` alongside the change result and build
+it before commit, even on a no-op. An audience that cannot be evaluated
+rejects the operation with `invalid_audience` and rolls back all changes.
+Only the IDs and preset keys go into the pipeline events.
+
 ## Import administration
 
 The org-wide `admin:write` policy covers `import.ensure_profile`, `import.create_source`, `import.update_source`, `import.set_source_secret`, `import.check_source`, `import.delete_source`, `import.start_run`, `import.record_decisions`, `import.reset_decisions`, `import.commit_run` and `import.cancel_run`. Pass the trusted registry from `createImportRegistry` as `CommandContext.imports`. The API stores a fresh secret first and destroys any returned `previousSecretRef` after commit. Never send this internal result to the browser.
