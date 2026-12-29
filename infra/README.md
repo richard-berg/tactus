@@ -105,54 +105,6 @@ Coordinate a maintenance window for role rotation. Drain callers, update the mat
 - Before #83, demonstrate restricted emergency access, audited approval and revocation and provider alerts (#125). Test synthetic canaries against provider and server logs for credentials, parameters, statements and failed row values. Provider coverage and retention remain unverified.
 - Prove locked nightly dump retention and a successful isolated restore including per-tenant counts (#48). Record available PITR and test within its window if supported. Resolve control gaps with the operator before importing real data.
 
-## Deploys
-
-**Offline proposal for #45.** No application deployment or database bootstrap workflow is enabled. The [release checks](../scripts/deploy-release.ts) read local files and supplied observations only. They cannot verify GitHub approvals, attestations, project ownership or live state themselves. The checked-in inventory deliberately blocks both deployment targets. `infra/deploy.sh` is for OpenTofu only.
-
-### First release
-
-1. Complete the [runtime review](#runtime), verify the bootstrap outputs, account permissions, health endpoint and the environment's `runtime.apiUrl` with the operator. Resolve the first trusted image and initial traffic sequence before activation. Never send application secrets to a placeholder. Provide the verified HTTPS origin as `APPROVED_API_URL` in the matching protected Environment. Keep database URLs in Secret Manager.
-2. Require an exact `true` in the repository variable `TACTUS_STAGING_ENABLED` or `TACTUS_PRODUCTION_ENABLED` before entering the corresponding deployment or bootstrap job. Both default off. Limit jobs to reviewed `main`, serialize changes per environment and require operator approval in production. Production deployment also needs successful staging of this exact build. Keep disabled jobs out of environments and away from credentials.
-3. Once the operator has provisioned the database and seeded verified-TLS URLs, use the future manual `db-bootstrap` in that environment for initial setup and after role credential rotation. Wait for `tactus-db-bootstrap` and verify posture before retrying a blocked migration. Only the in-environment jobs connect to Neon. A missing database stops deployment. Never create or upgrade one during a release.
-
-### Validating the release
-
-Run `pnpm exec vitest run scripts/deploy-release.test.ts` with synthetic archives and service observations. The proposed caller runs `node scripts/deploy-release.ts <gate> <app-image-directory>` from a trusted checkout. Use the GitHub job context, `CHECKOUT_SHA` from that checkout, a fresh `MAIN_SHA` from the repository and `IMAGE_DIGEST` from the build job. Stop on any nonzero exit. Never use artifact-supplied metadata for those values.
-
-| Gate | Inputs and handoff |
-| --- | --- |
-| `build` | After the unprivileged build, Syft and Grype policy gate, retain the compact JSON output independently as `BUILD_RECORD`. It binds the run, attempt, full SHA, manifest digest, archive and SBOM hashes. Upload only the three [build files](../.github/actions/build-image/action.yml) as `app-image`. |
-| `attest` | Download this run's artifact and compare it with `BUILD_RECORD`. Attest provenance and SBOM for the checked manifest digest. Pass the record as `ATTEST_RECORD` only on success. |
-| `target` | Recheck the artifact and records before WIF. Take `ATTEST_RESULT` from the job result. For production also require `STAGING_RESULT` and the successful staging job's `STAGING_RECORD`. Use the returned environment, project, region, deployer and digest-qualified image. |
-| `promote` | Recheck current `main`. Pass `MIGRATE_EXECUTION` and `DEPLOYED_REVISION` from this job's operations and `SMOKE_STARTED_MS` from the runner just before the probe. Supply the [allowlisted observations](../scripts/deploy-release.test.ts) on stdin. Never include raw provider output, environment variables or credentials. |
-
-Copy the archive preserving digests. Verify the exact registry image, update the migration and bootstrap jobs, then wait for `tactus-migrate`. Posture, migration and both coverage checks must succeed. Deploy the API with no traffic, the full SHA as `TACTUS_RELEASE` and the returned tag. Verify that the tag points to the created revision. Probe its exact health URL without redirects, up to five tries five seconds apart. Require HTTP 200, only `{"status":"ok"}` and one lowercase UUIDv7 `X-Request-Id`. The [API](../apps/api/src/app.ts) generates a fresh [timestamped ID](../packages/db/src/uuid.ts) for each request. The check assumes synchronized API and runner clocks. If its timestamp falls outside the interval from probe start through validation, investigate clock skew and repeat the probe. Re-read the service, revision and traffic after the probe. A failed or stale check leaves traffic unchanged.
-
-After validation, move traffic to the checked tag and verify the live revision. Retain the newest three release tags. Update the worker to the same image and release even at zero instances. Preserve API scale-to-zero and the configured worker count. Only then report staging success and forward `BUILD_RECORD` as `STAGING_RECORD`. Compare the digest in both job summaries. The revision identifies the API deployment and the migration execution ID identifies the corresponding database check. Keep provider diagnostics and settings out of the summary.
-
-### Rollback
-
-Pause further releases and check for operations in progress. With operator approval, identify the last healthy revision from this environment's successful run, verify its digest and compatibility with the current schema, and confirm project, region and current traffic. In the authorized deployment job, restore traffic by immutable revision ID using `gcloud run services update-traffic tactus-api --project="$project_id" --region="$region" --to-revisions="$previous=100"`. Verify the live split and health again. A tag may have moved. If there is no compatible revision, stop and agree on recovery with the operator.
-
-Traffic rollback leaves jobs and workers unchanged. Check which versions actually ran. Restore a changed worker to the compatible digest and release through the reviewed process while preserving its instance count. Review the job images before any further execution. **Do not reverse migrations.** Use expand/contract compatibility and ship a reviewed fix or revert through current `main` and staging. Never reuse stale approvals or replay an older artifact as a new build.
-
-## PR previews
-
-**Offline proposal (#46).** No root calls [preview](modules/preview). The [mock plans](modules/preview/tests/contract.tftest.hcl) use the staging inventory, a synthetic project number and a synthetic image digest. No preview workflow, database, credential, deployment or public endpoint is enabled. Activation requires a separate operator decision.
-
-The proposed public service `tactus-preview` runs in `tactus-staging-518404/us-east1`. It scales from zero to three instances across revisions, with one CPU, 512 Mi and idle CPU throttling. An independently reviewed placeholder image pinned by digest in the separate `tactus-preview` repository gets all untagged traffic on a named revision. There are no environment variables, mounts, secret references or VPC attachment. A future release process would own the image, client metadata and traffic.
-
-| Principal | Proposed access |
-| --- | --- |
-| `allUsers` | Invoke only the preview service in this proposal. The separate API proposal remains unchanged. |
-| `tactus-preview-runtime` | No roles. Assume untrusted code can obtain its own identity token. Check inherited and effective access before rollout. |
-| GitHub Environment `preview` | Impersonate only `tactus-preview-deployer` through staging's GitHub Actions pool, subject to the existing repository, owner and `main` checks. |
-| `tactus-preview-deployer` | Write only to the preview repository, act as the preview runtime and use the [conditional developer role](modules/preview/iam.tf) in staging. |
-
-The Cloud Run condition uses equality for the single service. The broader service prefix in #46 would also match sibling names. Jobs must start with `tactus-preview-` in the same project and region. **Creation remains unverified.** Confirm how Cloud Run evaluates resource names for job creation and subsequent operations. Stop if it cannot enforce the boundary. There is no unconditional grant or fallback job. Verify the initial placeholder deployment sequence, tagged traffic isolation, service cap and later reconciliation without exposing revision credentials in plans or state. The immutable Docker repository requests deletion after 14 days. Verify actual cleanup of tagged versions and retention of the placeholder before rollout.
-
-The intended flow is synthetic only. A future trusted workflow on `main` would accept successful same-repository PR builds, deploy a tagged revision and reset its own isolated Neon branch on every update. Exclude forks and keep external mail disabled. Review the proposed eight-preview cap against the Neon branch limit and cleanup every six hours before enabling any automation.
-
 ## Alerts
 
 **Offline proposal (#125).** No root calls [alerts](modules/alerts). All three GCP policies are disabled. The [mock plans](modules/alerts/tests/contract.tftest.hcl) compare the complete filters for both projects. They use a synthetic channel per project, a 300-second notification rate limit and 1,800-second auto-close. The [synthetic cases](modules/alerts/tests/matches.tftest.hcl) check patterns only. Cloud Logging evaluation, the #48 channel, Secret Manager audit coverage and all four Neon alerts remain unverified. No email is sent.
@@ -243,6 +195,54 @@ CloudWatch groups events by the [SES configuration set auto-tag](https://docs.aw
 2. Review cost, approvals and a second empty plan. Verify Easy DKIM and MAIL FROM success for each identity. Review the sending flag change separately. In the SES sandbox use verified recipients only.
 3. Only after authorization, have the operator mint the sender key outside OpenTofu. Deliver both values directly into the environment’s `ses-access-key-id` and `ses-secret-access-key` secret versions, keeping values out of files, output, arguments, logs and state. For rotation, mint a replacement, update both versions together, redeploy and verify consumers, then revoke the old key.
 4. Before enabling runtime mail, require an operator check using the operator’s mailbox and a synthetic staging org. Verify platform and org DKIM, SPF, DMARC, tenant and configuration set selection, the minimal SendEmail permissions for raw messages, and rejection of a foreign From domain. Keep addresses and message content out of evidence.
+
+## Deploys
+
+**Offline proposal for #45.** No application deployment or database bootstrap workflow is enabled. The [release checks](../scripts/deploy-release.ts) read local files and supplied observations only. They cannot verify GitHub approvals, attestations, project ownership or live state themselves. The checked-in inventory deliberately blocks both deployment targets. `infra/deploy.sh` is for OpenTofu only.
+
+### First release
+
+1. Complete the [runtime review](#runtime), verify the bootstrap outputs, account permissions, health endpoint and the environment's `runtime.apiUrl` with the operator. Resolve the first trusted image and initial traffic sequence before activation. Never send application secrets to a placeholder. Provide the verified HTTPS origin as `APPROVED_API_URL` in the matching protected Environment. Keep database URLs in Secret Manager.
+2. Require an exact `true` in the repository variable `TACTUS_STAGING_ENABLED` or `TACTUS_PRODUCTION_ENABLED` before entering the corresponding deployment or bootstrap job. Both default off. Limit jobs to reviewed `main`, serialize changes per environment and require operator approval in production. Production deployment also needs successful staging of this exact build. Keep disabled jobs out of environments and away from credentials.
+3. Once the operator has provisioned the database and seeded verified-TLS URLs, use the future manual `db-bootstrap` in that environment for initial setup and after role credential rotation. Wait for `tactus-db-bootstrap` and verify posture before retrying a blocked migration. Only the in-environment jobs connect to Neon. A missing database stops deployment. Never create or upgrade one during a release.
+
+### Validating the release
+
+Run `pnpm exec vitest run scripts/deploy-release.test.ts` with synthetic archives and service observations. The proposed caller runs `node scripts/deploy-release.ts <gate> <app-image-directory>` from a trusted checkout. Use the GitHub job context, `CHECKOUT_SHA` from that checkout, a fresh `MAIN_SHA` from the repository and `IMAGE_DIGEST` from the build job. Stop on any nonzero exit. Never use artifact-supplied metadata for those values.
+
+| Gate | Inputs and handoff |
+| --- | --- |
+| `build` | After the unprivileged build, Syft and Grype policy gate, retain the compact JSON output independently as `BUILD_RECORD`. It binds the run, attempt, full SHA, manifest digest, archive and SBOM hashes. Upload only the three [build files](../.github/actions/build-image/action.yml) as `app-image`. |
+| `attest` | Download this run's artifact and compare it with `BUILD_RECORD`. Attest provenance and SBOM for the checked manifest digest. Pass the record as `ATTEST_RECORD` only on success. |
+| `target` | Recheck the artifact and records before WIF. Take `ATTEST_RESULT` from the job result. For production also require `STAGING_RESULT` and the successful staging job's `STAGING_RECORD`. Use the returned environment, project, region, deployer and digest-qualified image. |
+| `promote` | Recheck current `main`. Pass `MIGRATE_EXECUTION` and `DEPLOYED_REVISION` from this job's operations and `SMOKE_STARTED_MS` from the runner just before the probe. Supply the [allowlisted observations](../scripts/deploy-release.test.ts) on stdin. Never include raw provider output, environment variables or credentials. |
+
+Copy the archive preserving digests. Verify the exact registry image, update the migration and bootstrap jobs, then wait for `tactus-migrate`. Posture, migration and both coverage checks must succeed. Deploy the API with no traffic, the full SHA as `TACTUS_RELEASE` and the returned tag. Verify that the tag points to the created revision. Probe its exact health URL without redirects, up to five tries five seconds apart. Require HTTP 200, only `{"status":"ok"}` and one lowercase UUIDv7 `X-Request-Id`. The [API](../apps/api/src/app.ts) generates a fresh [timestamped ID](../packages/db/src/uuid.ts) for each request. The check assumes synchronized API and runner clocks. If its timestamp falls outside the interval from probe start through validation, investigate clock skew and repeat the probe. Re-read the service, revision and traffic after the probe. A failed or stale check leaves traffic unchanged.
+
+After validation, move traffic to the checked tag and verify the live revision. Retain the newest three release tags. Update the worker to the same image and release even at zero instances. Preserve API scale-to-zero and the configured worker count. Only then report staging success and forward `BUILD_RECORD` as `STAGING_RECORD`. Compare the digest in both job summaries. The revision identifies the API deployment and the migration execution ID identifies the corresponding database check. Keep provider diagnostics and settings out of the summary.
+
+### Rollback
+
+Pause further releases and check for operations in progress. With operator approval, identify the last healthy revision from this environment's successful run, verify its digest and compatibility with the current schema, and confirm project, region and current traffic. In the authorized deployment job, restore traffic by immutable revision ID using `gcloud run services update-traffic tactus-api --project="$project_id" --region="$region" --to-revisions="$previous=100"`. Verify the live split and health again. A tag may have moved. If there is no compatible revision, stop and agree on recovery with the operator.
+
+Traffic rollback leaves jobs and workers unchanged. Check which versions actually ran. Restore a changed worker to the compatible digest and release through the reviewed process while preserving its instance count. Review the job images before any further execution. **Do not reverse migrations.** Use expand/contract compatibility and ship a reviewed fix or revert through current `main` and staging. Never reuse stale approvals or replay an older artifact as a new build.
+
+## PR previews
+
+**Offline proposal (#46).** No root calls [preview](modules/preview). The [mock plans](modules/preview/tests/contract.tftest.hcl) use the staging inventory, a synthetic project number and a synthetic image digest. No preview workflow, database, credential, deployment or public endpoint is enabled. Activation requires a separate operator decision.
+
+The proposed public service `tactus-preview` runs in `tactus-staging-518404/us-east1`. It scales from zero to three instances across revisions, with one CPU, 512 Mi and idle CPU throttling. An independently reviewed placeholder image pinned by digest in the separate `tactus-preview` repository gets all untagged traffic on a named revision. There are no environment variables, mounts, secret references or VPC attachment. A future release process would own the image, client metadata and traffic.
+
+| Principal | Proposed access |
+| --- | --- |
+| `allUsers` | Invoke only the preview service in this proposal. The separate API proposal remains unchanged. |
+| `tactus-preview-runtime` | No roles. Assume untrusted code can obtain its own identity token. Check inherited and effective access before rollout. |
+| GitHub Environment `preview` | Impersonate only `tactus-preview-deployer` through staging's GitHub Actions pool, subject to the existing repository, owner and `main` checks. |
+| `tactus-preview-deployer` | Write only to the preview repository, act as the preview runtime and use the [conditional developer role](modules/preview/iam.tf) in staging. |
+
+The Cloud Run condition uses equality for the single service. The broader service prefix in #46 would also match sibling names. Jobs must start with `tactus-preview-` in the same project and region. **Creation remains unverified.** Confirm how Cloud Run evaluates resource names for job creation and subsequent operations. Stop if it cannot enforce the boundary. There is no unconditional grant or fallback job. Verify the initial placeholder deployment sequence, tagged traffic isolation, service cap and later reconciliation without exposing revision credentials in plans or state. The immutable Docker repository requests deletion after 14 days. Verify actual cleanup of tagged versions and retention of the placeholder before rollout.
+
+The intended flow is synthetic only. A future trusted workflow on `main` would accept successful same-repository PR builds, deploy a tagged revision and reset its own isolated Neon branch on every update. Exclude forks and keep external mail disabled. Review the proposed eight-preview cap against the Neon branch limit and cleanup every six hours before enabling any automation.
 
 ## Offline checks
 
