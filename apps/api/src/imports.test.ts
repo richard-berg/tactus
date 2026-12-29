@@ -604,6 +604,7 @@ dbTest(
     };
     const reviews = await show(run);
     expect(reviews).toHaveLength(201);
+    expectNoCanaries([clusters, reviews], [importSourceBody.config.baseUrl]);
     const byKey = (id: string) => {
       const target = clusters.find((c) => c.clusterKey.id === id);
       const review = reviews.find(
@@ -649,6 +650,12 @@ dbTest(
       });
     }
     await submit([{ ...ab, reviewItemId: a.id }], 404);
+    await f.send(
+      run + '/decisions/reset',
+      'POST',
+      { reviewItemIds: [a.id] },
+      404,
+    );
     await submit([link(a, { ...b, clusterRevision: c.clusterRevision })], 404);
     await submit(
       [link(a, { ...b, clusterKey: { ...b.clusterKey, sourceId: VALID_ID } })],
@@ -660,6 +667,31 @@ dbTest(
     const updated = await f.send<Page>(path + '?limit=200');
     expect(updated.items).toHaveLength(200);
     expect(updated.items.some((r) => r.id === a.id)).toBe(false);
+    expect(updated.items.find((r) => r.id === b.id)).toEqual(
+      clusters.find((r) => r.id === b.id),
+    );
+    expect(
+      (await f.send<components['schemas']['ImportRun']>(run)).counts.reviews,
+    ).toEqual({
+      'identity.unmatched': { pending: 0, decided: 1, defaulted: 200 },
+    });
+    const audit = schema.auditLog;
+    const changes = (id: string) =>
+      f.tenant(() =>
+        f.sql
+          .select({ op: audit.op })
+          .from(audit)
+          .where(
+            and(
+              eq(audit.orgId, ORG_A),
+              eq(audit.tableName, 'import_review_cluster'),
+              eq(audit.rowId, id),
+            ),
+          )
+          .orderBy(audit.op),
+      );
+    expect(await changes(a.id)).toEqual([{ op: 'delete' }, { op: 'insert' }]);
+    expect(await changes(b.id)).toEqual([{ op: 'insert' }]);
     expect(
       (await show(run)).find((r) => r.id === a.reviewItemId),
     ).toMatchObject({

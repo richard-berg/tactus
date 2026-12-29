@@ -15,6 +15,7 @@ import {
 import {
   emailMatch,
   identityKey,
+  isProfileEmail,
   kinds,
   link,
   normalizeEmail,
@@ -433,7 +434,9 @@ function clusterPreview(
     clusterKey: primary.person.key,
     displayName: label.displayName,
     context: label.context,
-    emails: [...new Set(contacts.flatMap((m) => m.emails))],
+    emails: [...new Set(contacts.flatMap((m) => m.emails))].filter(
+      isProfileEmail,
+    ),
   };
   return {
     ...card,

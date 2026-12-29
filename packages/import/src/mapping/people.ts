@@ -17,6 +17,7 @@ import {
 import {
   defineCandidateProvider,
   identityKey,
+  isProfileEmail,
   normalizeEmail,
   type IdentityCluster,
   type IdentityResult,
@@ -187,11 +188,7 @@ function reviewedContact({
     }
   }
   const byDate = (address: string) => rosterEnds.get(address) ?? '';
-  // Identity matching accepts plausible addresses. Skip any that the
-  // profile cannot store so the next valid address can take precedence.
-  const emails = cluster.emails.filter(
-    (email) => ProfileFields.shape.email.safeParse(email).success,
-  );
+  const emails = cluster.emails.filter(isProfileEmail);
   emails.sort((a, b) => byDate(b).localeCompare(byDate(a)));
   const contact = { ...cluster, emails };
   if (latest.name === cluster.displayName) delete contact.contactName;

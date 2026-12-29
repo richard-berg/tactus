@@ -13,6 +13,7 @@ import { resolvePeople } from './match.ts';
 
 export {
   identityKey,
+  isProfileEmail,
   normalizeEmail,
   normalizeName,
   PersonCandidate,

@@ -3,6 +3,7 @@ import {
   ImportIdentityPreview,
   ImportUnmatched,
   IsoDate,
+  ProfileFields,
 } from '@tactus/domain';
 import { z } from 'zod';
 import { subjectKey } from '../framework/canonical.ts';
@@ -48,6 +49,12 @@ export function identityKey(key: ExternalKey): string {
 export function normalizeEmail(raw: string): string | null {
   const address = raw.normalize('NFKC').trim().toLowerCase();
   return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u.test(address) ? address : null;
+}
+
+/** Matching accepts plausible addresses, including some that cannot become
+ * the person's profile address. Keep contact displays and writes in sync. */
+export function isProfileEmail(address: string) {
+  return ProfileFields.shape.email.safeParse(address).success;
 }
 
 export function normalizeName(

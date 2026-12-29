@@ -2,6 +2,7 @@ import { schema, uuidv7 } from '@tactus/db';
 import {
   ChoirGeniusRecords,
   MondayRecords,
+  ProfileFields,
   type ChoirGeniusAccount,
   type MondayAuditionItem,
   type MondayBoard,
@@ -1407,6 +1408,22 @@ dbTest(
     expect(
       approved.writes.filter((w) => w.op === 'org_person.upsert'),
     ).toHaveLength(5);
+    const client = await freshDb.app();
+    const cluster = schema.importReviewCluster;
+    const cards = await asTenant(client, ORG_A, () =>
+      drizzle({ client })
+        .select({ card: cluster.preview })
+        .from(cluster)
+        .where(
+          and(eq(cluster.orgId, ORG_A), eq(cluster.runId, approved.runId)),
+        ),
+    );
+    expect(cards).toHaveLength(5);
+    for (const { card } of cards) {
+      expect(card.emails[0]).toEqual(
+        ProfileFields.parse(person(approved, card.clusterKey.id).input).email,
+      );
+    }
     for (const [id, givenName, email] of [
       ['10', 'Lin', 'lin.audition@example.test'],
       ['20', 'Pat', 'pat.audition@example.test'],
