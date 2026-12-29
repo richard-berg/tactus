@@ -1,4 +1,14 @@
-import { index, numeric, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  index,
+  numeric,
+  text,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { dataClass, globalForeignKey, globalTable } from '../conventions.ts';
 import { instant } from '../temporal.ts';
 import { person } from './people.ts';
@@ -32,7 +42,7 @@ export const authVerification = globalTable(
   'auth_verification',
   {
     identifier: dataClass('personal', text('identifier').notNull()),
-    /** Better Auth's hashed code and attempt count. */
+    /** Better Auth's hashed code and attempt count or a WebAuthn challenge. */
     value: dataClass('sensitive', text('value').notNull()),
     expiresAt: dataClass('directory', instant('expires_at').notNull()),
     ...timestamps(),
@@ -54,6 +64,38 @@ export const authAccount = globalTable(
     uniqueIndex('auth_account_provider_account_key').on(
       t.providerId,
       t.accountId,
+    ),
+  ],
+);
+
+export const authPasskey = globalTable(
+  'auth_passkey',
+  {
+    personId: dataClass('directory', uuid('person_id').notNull()),
+    name: dataClass('personal', text('name')),
+    credentialID: dataClass('directory', text('credential_id').notNull()),
+    publicKey: dataClass('directory', text('public_key').notNull()),
+    // WebAuthn signCount is an unsigned 32-bit integer.
+    counter: dataClass(
+      'directory',
+      bigint('counter', { mode: 'number' }).notNull(),
+    ),
+    deviceType: dataClass('directory', text('device_type').notNull()),
+    backedUp: dataClass('directory', boolean('backed_up').notNull()),
+    transports: dataClass('directory', text('transports')),
+    aaguid: dataClass('directory', text('aaguid')),
+    createdAt: dataClass('directory', instant('created_at').notNull()),
+  },
+  (t) => [
+    globalForeignKey({ columns: [t.personId], foreignTable: person }).onDelete(
+      'cascade',
+    ),
+    index('auth_passkey_person_idx').on(t.personId),
+    uniqueIndex('auth_passkey_credential_key').on(t.credentialID),
+    check('auth_passkey_name_length', sql`char_length(${t.name}) <= 60`),
+    check(
+      'auth_passkey_counter_range',
+      sql`${t.counter} between 0 and 4294967295`,
     ),
   ],
 );

@@ -9,6 +9,7 @@ import type { AppEnv } from './context.ts';
  */
 export const problemTypes = {
   unauthenticated: { status: 401, title: 'Unauthenticated' },
+  'passkey-failed': { status: 400, title: 'Passkey sign-in failed' },
   'invalid-code': { status: 400, title: 'Invalid code' },
   'malformed-request': { status: 400, title: 'Malformed request' },
   'cross-site-request': { status: 403, title: 'Cross-site request rejected' },

@@ -36,6 +36,7 @@ test('choose, remember, switch, and forget on sign-out', async ({ page }) => {
   await signIn(page);
   await expect(page).toHaveURL(appUrl('/orgs'));
   await checkPage(page, 'Choose an organization');
+  await expect(page.getByRole('link', { name: 'Passkeys' })).toBeVisible();
   await expectAccessible(page, 'orgs');
   await page.evaluate(() => {
     localStorage.setItem('tactus:lastOrgSlug', 'no-longer-listed');
@@ -98,11 +99,23 @@ test('one organization, foreign and unknown slugs, capability guard', async ({
   await overview(page, 'Synthetic Alpha');
 });
 
-test('no organizations', async ({ page }) => {
+test('people with no organizations can reach passkeys by keyboard', async ({
+  page,
+}) => {
   await signIn(page, NOBODY);
   await checkPage(page, 'No organizations');
   await expectAccessible(page, 'no-orgs');
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Passkeys' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(appUrl('/account/passkeys'));
+  await checkPage(page, 'Passkeys');
+  await expect(
+    page.getByRole('button', { name: 'Add a passkey' }),
+  ).toBeEnabled();
+  await page.getByRole('link', { name: 'Back to Tactus' }).press('Enter');
+  await checkPage(page, 'No organizations');
 });
 
 test('only the e2e bundle serves the guarded screen to an admin', async ({

@@ -6,11 +6,17 @@ import { CROSS_TENANT_EXEMPT } from '../apps/api/src/cross-tenant/exemptions.ts'
 
 test('the cross-tenant exemptions stay within the reviewed global operations', () => {
   expect(Object.keys(CROSS_TENANT_EXEMPT).sort()).toEqual([
+    'deletePasskey',
+    'finishPasskeyRegistration',
+    'finishPasskeySignIn',
     'getHealth',
     'getSession',
     'listMyOrgs',
+    'listPasskeys',
     'requestEmailCode',
     'signOut',
+    'startPasskeyRegistration',
+    'startPasskeySignIn',
     'verifyEmailCode',
   ]);
 });

@@ -16,6 +16,7 @@
   "dependencies": {
     "@radix-ui/react-dropdown-menu": "^2.3.1",
     "@radix-ui/react-slot": "^1.5.3",
+    "@simplewebauthn/browser": "13.3.0",
     "@tactus/api-client": "workspace:*",
     "@tactus/clock": "workspace:*",
     "@tactus/domain": "workspace:*",

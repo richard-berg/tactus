@@ -9,13 +9,20 @@ import {
 } from './conventions.ts';
 import {
   authAccount,
+  authPasskey,
   authSession,
   authVerification,
   rateLimitBucket,
   person,
 } from './schema/index.ts';
 
-const auth = { authAccount, authSession, authVerification, rateLimitBucket };
+const auth = {
+  authAccount,
+  authPasskey,
+  authSession,
+  authVerification,
+  rateLimitBucket,
+};
 
 function classes(table: PgTable) {
   return Object.fromEntries(
@@ -31,7 +38,11 @@ test('auth tables are global and follow the schema conventions', () => {
 
   for (const table of Object.values(auth)) {
     expect(tableKind(table)).toBe('global');
-    expect(getTableConfig(table).columns.every((c) => c.notNull)).toBe(true);
+    expect(
+      getTableConfig(table)
+        .columns.filter((c) => !c.notNull)
+        .map((c) => c.name),
+    ).toEqual(table === authPasskey ? ['name', 'transports', 'aaguid'] : []);
   }
 });
 
@@ -42,6 +53,19 @@ test('auth stores only the specified fields and data classes', () => {
     updated_at: 'directory',
   };
 
+  expect(classes(authPasskey)).toEqual({
+    id: 'directory',
+    person_id: 'directory',
+    name: 'personal',
+    credential_id: 'directory',
+    public_key: 'directory',
+    counter: 'directory',
+    device_type: 'directory',
+    backed_up: 'directory',
+    transports: 'directory',
+    aaguid: 'directory',
+    created_at: 'directory',
+  });
   expect(classes(authSession)).toEqual({
     ...common,
     person_id: 'directory',
@@ -84,7 +108,7 @@ test('invariant 10: credential columns enter the redaction registry', () => {
 });
 
 test('sessions cascade on person deletion and account links reference person', () => {
-  for (const table of [authSession, authAccount]) {
+  for (const table of [authSession, authAccount, authPasskey]) {
     const { foreignKeys } = getTableConfig(table);
     expect(foreignKeys).toHaveLength(1);
     const reference = foreignKeys[0]?.reference();
@@ -92,5 +116,6 @@ test('sessions cascade on person deletion and account links reference person', (
     expect(reference?.columns.map((c) => c.name)).toEqual(['person_id']);
     expect(reference?.foreignColumns.map((c) => c.name)).toEqual(['id']);
   }
+  expect(getTableConfig(authPasskey).foreignKeys[0]?.onDelete).toBe('cascade');
   expect(getTableConfig(authSession).foreignKeys[0]?.onDelete).toBe('cascade');
 });

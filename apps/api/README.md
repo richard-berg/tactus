@@ -14,6 +14,12 @@ PORT=8080 pnpm --filter @tactus/api start   # node --import ./dist/instrument.js
 | `GET /api/docs` | No | Swagger UI, sandboxed (see below) |
 | `POST /api/v1/auth/email-code` | Yes (`requestEmailCode`) | Request an email code |
 | `POST /api/v1/auth/email-code/verify` | Yes (`verifyEmailCode`) | Exchange a code for a session |
+| `POST /api/v1/passkeys/registration-options` | Yes (`startPasskeyRegistration`) | Get WebAuthn creation options |
+| `POST /api/v1/passkeys` | Yes (`finishPasskeyRegistration`) | Verify a passkey and save its optional label |
+| `GET /api/v1/passkeys` | Yes (`listPasskeys`) | List the signed-in person's passkeys |
+| `DELETE /api/v1/passkeys/{passkeyId}` | Yes (`deletePasskey`) | Remove an owned passkey |
+| `POST /api/v1/auth/passkey/options` | Yes (`startPasskeySignIn`) | Get a usernameless WebAuthn challenge |
+| `POST /api/v1/auth/passkey/verify` | Yes (`finishPasskeySignIn`) | Verify an assertion and issue the session |
 | `GET /api/v1/session` | Yes (`getSession`) | Read the person and session |
 | `DELETE /api/v1/session` | Yes (`signOut`) | Sign out and clear the cookie |
 | `GET /api/v1/me/orgs` | Yes (`listMyOrgs`) | List my accessible orgs by name |
@@ -48,7 +54,11 @@ Leave `TACTUS_CLIENT_IP_HEADER` unset to use the socket address. Set it to one f
 
 ## Authentication
 
-Only the four auth and session operations expose Better Auth. Send JSON with `email` to request a code. Within the rate limits, the response is an empty 202 for known and unknown addresses and for mail delivery failures. Only a provisioned login receives mail. Inline mail can still affect timing. Set `TACTUS_BOOTSTRAP_EMAILS` on the long-running worker to a comma-separated list. Every five minutes, `auth.bootstrap_people` provisions missing people through `person.create`. An absent or blank list disables provisioning. Remove an address from the list before deprovisioning its login.
+The auth and session operations wrap Better Auth. Send JSON with `email` to request a code. Within the rate limits, the response is an empty 202 for known and unknown addresses and for mail delivery failures. Only a provisioned login receives mail. Inline mail can still affect timing. Set `TACTUS_BOOTSTRAP_EMAILS` on the long-running worker to a comma-separated list. Every five minutes, `auth.bootstrap_people` provisions missing people through `person.create`. An absent or blank list disables provisioning. Remove an address from the list before deprovisioning its login.
+
+The [passkey routes](src/routes/passkeys.ts) use Better Auth's passkey plugin for registration, verification and session creation. Return the signed HttpOnly challenge cookie with the response within five minutes. Verification consumes the challenge even on ordinary failures. Send the browser's WebAuthn JSON as `response` with an optional registration `name` of up to 60 characters. The request body limit is 16 KiB. Registration requires a session created within the last 24 hours. The API decodes the attestation with `@simplewebauthn/server` before plugin verification and accepts only `fmt: none` with an empty statement. This keeps verification offline. Rejected attestation objects also consume their signed challenge. On a 401, sign in again before requesting new options. No email or credential list is needed to start sign-in. Both sign-in operations have separate 30-per-hour IP budgets.
+
+Expired challenges cannot be used. A bounded cleanup job for abandoned challenges remains follow-up work.
 
 [Sign-in policies](src/auth/limits.ts) charge the IP and normalized email before account lookup. Requests allow a burst of 20 per IP and 5 per email. Verification allows 30 per IP and 10 per email. Each refills continuously at that many tokens per hour. All instances share Postgres buckets. Rotating `TACTUS_AUTH_SECRET` changes their HMAC keys and starts fresh budgets.
 
@@ -223,6 +233,7 @@ Every error is an RFC 9457 `application/problem+json` body matching the `Problem
 | Slug | Status | When |
 |---|---|---|
 | `invalid-code` | 400 | The code is wrong, expired, exhausted, unknown or already used |
+| `passkey-failed` | 400 | The passkey or challenge could not be verified |
 | `unauthenticated` | 401 | The request needs a valid session |
 | `cross-site-request` | 403 | An unsafe request with cookies or to a login endpoint lacks a valid same-origin signal or supplies a conflicting one |
 | `malformed-request` | 400 | The body can't be parsed as JSON |
