@@ -391,6 +391,33 @@ test('literal list lookups, property filters, aliases and the event zone compose
   ).toBe('Show');
 });
 
+test('offset:continue resumes the preceding loop over the same list', async () => {
+  const t = compile(
+    '{% for e in production.events limit:1 %}{{ e.title }}{% endfor %}' +
+      '{% for e in production.events offset:continue %} / {{ e.title }}{% endfor %}',
+  );
+  const events = [{ title: 'First' }, { title: 'Second' }, { title: 'Third' }];
+  expect((await renderTemplate(t, { production: { events } }, opts)).text).toBe(
+    'First / Second / Third',
+  );
+});
+
+test('only a bare continue in a for offset is exempt from field validation', () => {
+  for (const body of [
+    '{{ continue }}',
+    '{% for e in production.events limit:continue %}{% endfor %}',
+    '{% for e in production.events offset:continue.secret %}{% endfor %}',
+    "{% for e in production.events offset:['continue'] %}{% endfor %}",
+    '{% for e in production.events offset:continue %}{{ continue }}{% endfor %}',
+  ])
+    expect(issues(body)[0]?.code, body).toBe('unknown_field');
+  expect(
+    issues(
+      '{% for e in production.events offset:continue[key] %}{% endfor %}',
+    )[0]?.code,
+  ).toBe('dynamic_access');
+});
+
 test.each(['===', '~~~'])(
   'a member name cannot turn neighboring lines into a heading or code block (%s)',
   async (name) => {
@@ -494,6 +521,26 @@ test('Unicode casing sees the whole text of a mapped list', async () => {
   expect((await renderTemplate(t, { production: { events } }, opts)).text).toBe(
     'οσος',
   );
+});
+
+test('shrinking replace charges split entries even when the result is empty', async () => {
+  freezeRenderTimer();
+  const t = compile(
+    "{% assign unused = recipient.first_name | replace:'a','' %}".repeat(64),
+  );
+  expect((await renderTemplate(t, person('a'.repeat(1_000)), opts)).text).toBe(
+    '',
+  );
+  await expect(
+    renderTemplate(t, person('a'.repeat(16_000)), opts),
+  ).rejects.toMatchObject({ code: 'too_large' });
+});
+
+test('replace treats replacements literally and keeps Unicode code points intact', async () => {
+  const t = compile(
+    "{{ 'a🎵' | replace:'',':' }} {{ 'aaa' | replace:'aa','$$' }}",
+  );
+  expect((await renderTemplate(t, {}, opts)).text).toBe(':a:🎵: $$a');
 });
 
 test('URL encoding keeps UTF-8 characters across chunk boundaries and uses plus for spaces', async () => {

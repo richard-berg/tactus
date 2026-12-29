@@ -410,6 +410,14 @@ export function parsePart(
       let value: Shape | undefined;
       const args = node instanceof CaseTag ? [] : (node.arguments?.() ?? []);
       for (const arg of args) {
+        // Liquid supplies the previous loop position for offset:continue.
+        // Keep every other argument and property read in the normal scope.
+        if (
+          node instanceof ForTag &&
+          arg === node.hash.hash.offset &&
+          arg.getText() === 'continue'
+        )
+          continue;
         const type =
           arg instanceof Value
             ? expression(arg, scope, node)

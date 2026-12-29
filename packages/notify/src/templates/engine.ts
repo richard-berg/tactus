@@ -104,7 +104,7 @@ function scalarText(input: unknown): string {
   throw new TemplateRenderError('unknown_field');
 }
 
-// Liquid concatenates scalar lists without separators before changing case.
+// Liquid concatenates scalar lists without separators for text filters.
 // Count those units without allocating a second copy of the joined string.
 function textLength(value: unknown): number {
   if (!Array.isArray(value)) return scalarText(value).length;
@@ -395,6 +395,18 @@ function engine(mode: TemplateMode) {
         this.context.renderLimit.check();
         return result;
       });
+    } else if (name === 'replace') {
+      // Liquid charges the joined result after splitting. Reserve at most
+      // one slot per input code unit plus both ends for an empty pattern.
+      const apply = typeof filter === 'function' ? filter : filter.handler;
+      liquid.registerFilter(
+        name,
+        function (value: unknown, ...args: unknown[]): unknown {
+          this.context.memoryLimit.use(textLength(value) + 2);
+          this.context.renderLimit.check();
+          return apply.call(this, value, ...args);
+        },
+      );
     } else if (name === 'map' || name === 'sort') {
       const apply = typeof filter === 'function' ? filter : filter.handler;
       liquid.registerFilter(
