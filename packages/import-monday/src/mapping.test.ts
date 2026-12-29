@@ -70,7 +70,7 @@ const profilePage = `
 <div class="field"><div class="field-label">Address:</div><div class="field-items">
   <div class="field-item"><div class="adr">
     <span class="street-address">12 Sample Street</span><span class="locality">Exampleville</span>
-    <span class="region">NY</span><span class="postal-code">10000</span><span class="country-name">US</span>
+    <span class="region">NY</span><span class="postal-code">10000</span><span class="country-name">United States</span>
   </div></div>
 </div></div>`;
 
