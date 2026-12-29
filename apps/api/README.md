@@ -337,9 +337,11 @@ Two limits apply per author per org. Preview uses neither budget.
 - At most ten successful test sends may occur in a rolling hour. Evaluation
   captures count too. A slot reopens exactly one hour after its send.
 
-A 429 response includes `Retry-After` in seconds. If ten attempts fail
-together, the first token refills after 360 seconds. If all ten succeed
-together, the next send must wait 3600 seconds.
+`Retry-After` on a 429 response gives the wait in seconds until both limits
+permit another send. A request refused by the rolling limit still spends
+an attempt token. If ten attempts fail together, the first token refills
+after 360 seconds. If all ten succeed together, the next send must wait
+3600 seconds.
 
 ## Request IDs
 
