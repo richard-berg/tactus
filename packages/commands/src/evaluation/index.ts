@@ -7,6 +7,9 @@ import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
 import { tenantOf } from '../people/profile.ts';
 import { administerOrg } from '../permissions/directory.ts';
+import { replayScheduledRunCommand } from './replay.ts';
+
+export * from './replay.ts';
 
 const { mailAllowlistEntry: entry } = schema;
 
@@ -85,6 +88,7 @@ export const removeMailAllowlistEntryCommand = defineCommand({
 });
 
 export const evaluationCommands = [
+  replayScheduledRunCommand,
   addMailAllowlistEntryCommand,
   removeMailAllowlistEntryCommand,
 ] as const;

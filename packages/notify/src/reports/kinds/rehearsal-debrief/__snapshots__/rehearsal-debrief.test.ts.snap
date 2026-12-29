@@ -1,0 +1,62 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`debrief counts expected singers by tree order, separates candidates and overrides and renders both parts 1`] = `
+"Rehearsal debrief: Synthetic policy rehearsal, October 15, 2026
+
+Section | Attended | Absent | Excused | Late | Excused
+Soprano | 0 | 1 | 0 | 0 | 0
+Soprano 1 | 1 | 0 | 1 | 1 | 1
+Tenor 1 | 0 | 1 | 0 | 0 | 0
+No section | 1 | 0 | 0 | 0 | 0
+Total | 2 | 2 | 1 | 1 | 1
+
+Absences
+- Synthetic Soprano 5 (Soprano) — Marked — 2nd — 2nd absence
+- Synthetic <b>& Soprano 3 (Tenor 1) — AWOL? — 2nd — 2nd absence
+Record the missing attendance marks.
+
+Policy guidance
+- 2nd absence — A section leader sends a friendly reminder of the policy.
+
+Late
+- Synthetic Soprano 1 (Soprano 1)
+
+Excused
+- Synthetic Soprano 2 (Soprano 1)
+
+Marked but not on the roster
+- Synthetic Maybe 1 (No section) — Present
+
+Synthetic marked scenario (October 8, 2026 – November 5, 2026)
+Risk across this production
+Section | On roster | At risk
+Soprano | 1 | 1
+Soprano 1 | 2 | 2
+Tenor 1 | 1 | 1
+No section | 2 | 1
+Total | 6 | 5
+
+Candidates
+- Synthetic Maybe 1 (No section)
+Confirm who will participate.
+
+At risk
+- Synthetic Soprano 5 (Soprano) — 2 total, 2 so far, 0 flagged — 2nd absence
+- Synthetic Soprano 1 (Soprano 1) — 1 total, 1 so far, 1 flagged
+- Synthetic Soprano 2 (Soprano 1) — 1 total, 1 so far, 1 flagged
+- Synthetic <b>& Soprano 3 (Tenor 1) — 2 total, 2 so far, 0 flagged — 2nd absence
+- Synthetic Soprano 4 (No section) — 1 total, 1 so far, 0 flagged
+"
+`;
+
+exports[`debrief counts expected singers by tree order, separates candidates and overrides and renders both parts 2`] = `
+"<div style="max-width:600px;margin:auto;font-family:sans-serif"><h1 style="font-size:22px">Rehearsal debrief: Synthetic policy rehearsal, October 15, 2026</h1><table style="width:100%;border-collapse:collapse;font-size:14px">
+<thead><tr><th scope="col" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">Section</th><th scope="col" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">Attended</th><th scope="col" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">Absent</th><th scope="col" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">Excused</th><th scope="col" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">Late</th><th scope="col" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">Excused</th></tr></thead>
+<tbody><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left"><span style="display:inline-block;width:10px;height:10px;background-color:#e57373"></span> Soprano</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td></tr><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left"><span style="display:inline-block;width:10px;height:10px;background-color:#ef9a9a"></span> Soprano 1</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td></tr><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left"><span style="display:inline-block;width:10px;height:10px;background-color:#90caf9"></span> Tenor 1</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td></tr><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">No section</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">0</td></tr></tbody>
+<tfoot><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">Total</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">2</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">2</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td></tr></tfoot>
+</table><h2 style="font-size:18px">Absences</h2><ul><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20e">Synthetic Soprano 5</a> (Soprano) — Marked — 2nd — <strong>2nd absence</strong></li><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20c">Synthetic &lt;b&gt;&amp; Soprano 3</a> (Tenor 1) — AWOL? — 2nd — <strong>2nd absence</strong></li></ul><p>Record the missing attendance marks.</p><h2 style="font-size:18px">Policy guidance</h2><ul><li>2nd absence — A section leader sends a friendly reminder of the policy.</li></ul><h2 style="font-size:18px">Late</h2><ul><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20a">Synthetic Soprano 1</a> (Soprano 1)</li></ul><h2 style="font-size:18px">Excused</h2><ul><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20b">Synthetic Soprano 2</a> (Soprano 1)</li></ul><h2 style="font-size:18px">Marked but not on the roster</h2><ul><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20f">Synthetic Maybe 1</a> (No section) — Present</li></ul><h2 style="font-size:18px">Synthetic marked scenario (October 8, 2026 – November 5, 2026)</h2><p>Risk across this production</p><table style="width:100%;border-collapse:collapse;font-size:14px">
+<thead><tr><th scope="col" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">Section</th><th scope="col" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">On roster</th><th scope="col" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">At risk</th></tr></thead>
+<tbody><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left"><span style="display:inline-block;width:10px;height:10px;background-color:#e57373"></span> Soprano</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td></tr><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left"><span style="display:inline-block;width:10px;height:10px;background-color:#ef9a9a"></span> Soprano 1</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">2</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">2</td></tr><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left"><span style="display:inline-block;width:10px;height:10px;background-color:#90caf9"></span> Tenor 1</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td></tr><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">No section</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">2</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">1</td></tr></tbody>
+<tfoot><tr><th scope="row" style="border-bottom:1px solid #ddd;padding:6px;text-align:left">Total</th><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">6</td><td style="border-bottom:1px solid #ddd;padding:6px;text-align:left">5</td></tr></tfoot>
+</table><h2 style="font-size:18px">Candidates</h2><ul><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20f">Synthetic Maybe 1</a> (No section)</li></ul><p>Confirm who will participate.</p><h2 style="font-size:18px">At risk</h2><ul><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20e">Synthetic Soprano 5</a> (Soprano) — 2 total, 2 so far, 0 flagged — <strong>2nd absence</strong></li><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20a">Synthetic Soprano 1</a> (Soprano 1) — 1 total, 1 so far, 1 flagged</li><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20b">Synthetic Soprano 2</a> (Soprano 1) — 1 total, 1 so far, 1 flagged</li><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20c">Synthetic &lt;b&gt;&amp; Soprano 3</a> (Tenor 1) — 2 total, 2 so far, 0 flagged — <strong>2nd absence</strong></li><li><a href="https://app.example.test/o/org-a/people/01920000-0000-7000-8000-00000000d20d">Synthetic Soprano 4</a> (No section) — 1 total, 1 so far, 0 flagged</li></ul></div>"
+`;

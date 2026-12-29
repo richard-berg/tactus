@@ -164,16 +164,19 @@ export async function mapGrids(
   const reviews = [];
   for (const row of rows.values()) {
     const linked = targets.get(row);
-    if (linked && (linked.skipped || (!row.conflict && !merged.has(row))))
-      continue;
+    if (linked?.skipped) continue;
+    // A renamed account can leave a previously ambiguous row with one
+    // match. Its saved drop or assignment still applies to this row name.
     const key = subjectKey(sourceId, unresolvedRow.kind, row.rowKey);
     const saved = input.savedDecision?.(unresolvedRow, key, row.rowName);
+    const conflict = row.conflict || merged.has(row);
+    if (linked && !conflict && !saved) continue;
     targets.delete(row);
     if (!row.conflict && saved?.action === 'assign') {
       const target = identity.clusterOf(saved.clusterKey);
       if (target && (!linked || target === linked)) targets.set(row, target);
     }
-    reviews.push({ row, key, linked, saved });
+    reviews.push({ row, key, linked, saved, conflict });
   }
   // Compare all saved assignments together, without displacing established facts.
   const assigned = conflicts(targets);
@@ -181,7 +184,7 @@ export async function mapGrids(
     identity.clusters.filter((c) => !c.skipped),
     (c) => normalizeName(c.displayName)?.full,
   );
-  for (const { row, key, linked, saved } of reviews) {
+  for (const { row, key, linked, saved, conflict } of reviews) {
     const { rowKey, rowName, resolution, cellCount } = row;
     const full = normalizeName(rowName)?.full;
     const matches = linked ? [linked] : full ? (byName.get(full) ?? []) : [];
@@ -198,9 +201,9 @@ export async function mapGrids(
           clusterKey: primaryKey,
           displayName,
         })),
-        ...((reopen || linked || row.conflict) && { conflict: true }),
+        ...((reopen || conflict) && { conflict: true }),
       },
-      blocking: linked !== undefined,
+      blocking: linked !== undefined && conflict,
       reopen,
       defaultValue: { action: 'drop' },
       sortKey: rowKey,

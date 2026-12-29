@@ -4,6 +4,7 @@ import { seasonRange, EVENT_WINDOW_HOURS } from '@tactus/domain/seasons';
 import { queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { ApiClient } from '../app/health.ts';
+import { allPages } from '../app/pagination.ts';
 import { AccessDenied, orgAccessOptions, orgQueryKey } from '../org/queries.ts';
 
 export type Season = components['schemas']['Season'];
@@ -14,21 +15,6 @@ export type EventSummary = components['schemas']['EventSummary'];
 function failed(status: number): never {
   if (status === 403) throw new AccessDenied();
   throw new Error('Could not load schedule');
-}
-
-type Page<T> = { items: T[]; nextCursor: string | null; asOf: string };
-async function allPages<T>(
-  get: (params: { cursor?: string }) => Promise<Page<T>>,
-) {
-  const first = await get({});
-  const items = [...first.items];
-  let cursor = first.nextCursor;
-  while (cursor) {
-    const page = await get({ cursor });
-    items.push(...page.items);
-    cursor = page.nextCursor;
-  }
-  return { items, asOf: first.asOf };
 }
 
 const options = { gcTime: 0, retry: false } as const;

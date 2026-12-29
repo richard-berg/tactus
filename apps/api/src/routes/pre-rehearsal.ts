@@ -1,16 +1,11 @@
 import { z, type OpenAPIHono } from '@hono/zod-openapi';
-import {
-  CommandForbidden,
-  CommandNotFound,
-  createPermissions,
-  defaultResolver,
-} from '@tactus/commands';
+import { CommandNotFound } from '@tactus/commands';
 import { PreRehearsalDashboard } from '@tactus/domain';
 import {
   buildPreRehearsalDashboard,
-  canViewPreRehearsal,
   InvalidPreRehearsalEvent,
 } from '@tactus/notify';
+import { authorizeAttendanceReport } from '../reports.ts';
 import type { AppEnv } from '../context.ts';
 import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
@@ -53,19 +48,7 @@ export function registerPreRehearsal(app: OpenAPIHono<AppEnv>) {
           { ...ctx, orgId: ctx.org.id, locale: ctx.org.locale },
           {
             eventId,
-            async authorize(id) {
-              // Reuse this transaction so the event cannot change production between resolution and authorization.
-              const permissions = createPermissions(db, {
-                orgPersonId: ctx.orgPersonId,
-                at: ctx.wallClock.now(),
-                resolver: defaultResolver,
-                logger: ctx.log,
-              });
-              if (
-                !(await canViewPreRehearsal(permissions, { type: 'event', id }))
-              )
-                throw new CommandForbidden();
-            },
+            authorize: authorizeAttendanceReport(db, ctx),
           },
         ),
       );

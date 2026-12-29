@@ -97,16 +97,15 @@ test('blocked storage cannot break reads, in-memory selection, exit or sign-out'
 function setup(fetch: (request: Request) => Promise<Response>) {
   const state = createTimeTravelState(tab());
   const api = createApiClient({ baseUrl, fetch });
-  const middleware = timeTravelMiddleware(state);
-  api.use(middleware);
+  api.use(timeTravelMiddleware(state));
   const initialVersion = state.snapshot(ORG_A).version;
   state.set(ORG_A, past);
-  return { state, api, middleware, initialVersion };
+  return { state, api, initialVersion };
 }
 
 test('only scoped GET and POST requests for this org receive an RFC 3339 header', async () => {
   const seen: (string | null)[] = [];
-  const { api, state, middleware } = setup((request) => {
+  const { api, state } = setup((request) => {
     const value = request.headers.get(header);
     seen.push(value);
     return Promise.resolve(
@@ -123,19 +122,16 @@ test('only scoped GET and POST requests for this org receive an RFC 3339 header'
     body: { email: 'probe@example.test' },
   });
   await api.GET(path, { params: { path: { orgId: ORG_B } } });
-  // Exercise the future schema path through the real client before #61 is generated.
-  api.eject(middleware);
-  api.use({
-    onRequest(options) {
-      return middleware.onRequest?.({
-        ...options,
-        schemaPath: '/api/v1/orgs/{orgId}/replays',
-      });
-    },
-  });
-  await api.POST('/api/v1/orgs/{orgId}/mail-allowlist', {
+  // Replay carries its own instant, even if a caller supplied a conflicting header.
+  await api.POST('/api/v1/orgs/{orgId}/replays', {
     params,
-    body,
+    body: {
+      target: {
+        kind: 'report_schedule',
+        id: '01920000-0000-7000-8000-000000000136',
+      },
+      asOf: past.subtract({ hours: 1 }).toString(),
+    },
     headers: { [header]: past.toString() },
   });
   expect(seen).toEqual([
@@ -275,6 +271,19 @@ test.each([
   ['2026-02-30', '19:00', 'invalid'],
 ])('New York picker %s %s resolves to %s', (date, time, result) => {
   expect(pickerInstant(date, time, zone, wall.now()).toString()).toBe(result);
+});
+
+test('an unchanged picker preserves sub-minute precision and the later offset of a repeated time', () => {
+  const original = Temporal.Instant.from('2026-11-01T06:30:45.123456Z');
+  expect(pickerInstant('2026-11-01', '01:30', zone, wall.now(), original)).toBe(
+    original,
+  );
+  expect(
+    pickerInstant('2026-11-01', '01:31', zone, wall.now(), original).toString(),
+  ).toBe('2026-11-01T05:31:00Z');
+  expect(pickerInstant('2026-11-01', '01:30', zone, past, original)).toBe(
+    'future',
+  );
 });
 
 test('the rendering clock and read-only hook follow the selected org while the injected wall clock stays live', () => {

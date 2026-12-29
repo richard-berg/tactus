@@ -13,6 +13,8 @@ import {
   transitionProductionCommand,
   updateEnsembleCommand,
   updateEventCommand,
+  updateEventTypeCommand,
+  updateProductionCommand,
   withReadTransaction,
   type CommandDefinition,
 } from '@tactus/commands';
@@ -23,6 +25,8 @@ import {
   findOccurrences,
   inertTokenMinter,
   planReminderRun,
+  relativeOccurrence,
+  type Occurrence,
   type ReminderRuleRow,
 } from '@tactus/notify';
 import { dbTest } from '@tactus/test-db';
@@ -124,19 +128,26 @@ async function setup(f: Awaited<ReturnType<typeof setupNotifications>>) {
     withReadTransaction(pool, ctx, (tx) =>
       findOccurrences(tx, ctx, rule, { after, upTo }),
     );
-  async function replay(rule: ReminderRuleRow, firesAt: Temporal.Instant) {
-    const pinned = {
-      ...ctx,
-      ...timeContext(new FixedClock(firesAt.add({ hours: 3 })), {
-        instant: firesAt,
-      }),
-    };
+  async function scheduledAt(rule: ReminderRuleRow, firesAt: Temporal.Instant) {
     const [occurrence] = await occurrences(
       rule,
       firesAt.subtract({ minutes: 1 }),
       firesAt,
     );
     if (!occurrence) throw new Error('Missing synthetic occurrence');
+    return occurrence;
+  }
+  async function replay(rule: ReminderRuleRow, firesAt: Temporal.Instant) {
+    return plan(rule, await scheduledAt(rule, firesAt));
+  }
+  async function plan(rule: ReminderRuleRow, occurrence: Occurrence) {
+    const { firesAt } = occurrence;
+    const pinned = {
+      ...ctx,
+      ...timeContext(new FixedClock(firesAt.add({ hours: 3 })), {
+        instant: firesAt,
+      }),
+    };
     return withReadTransaction(pool, pinned, (tx) =>
       planReminderRun(pinned, tx, rule, occurrence, {
         tokens: inertTokenMinter,
@@ -194,7 +205,9 @@ async function setup(f: Awaited<ReturnType<typeof setupNotifications>>) {
   return {
     create,
     readRuns,
+    plan,
     replay,
+    scheduledAt,
     occurrences,
     tick,
     tickDuringEdit,
@@ -330,6 +343,10 @@ dbTest(
     await seedLeave(f.client);
     const [lin, alto] = ORG_A_PEOPLE;
     if (!lin || !alto) throw new Error('Missing recipients');
+    await runCommand(f.pool, f.ctx, updateEventCommand, {
+      eventId: ORG_A_EVENTS.winter.rehearsal4,
+      invitationModeOverride: 'calendar_only',
+    });
     // The RSVP, real mark and leave mark were all recorded after this clock reading.
     const at = instant('2026-10-20T12:00:00Z');
     const preview = (orgPersonId: string, pinned: boolean) => {
@@ -356,6 +373,10 @@ dbTest(
     const past = await preview(lin.id, true);
     expect(past.subject).toContain('Synthetic rehearsal 2');
     expect(past.text).toContain('Synthetic rehearsal 2');
+    for (const message of [live, past]) {
+      expect(message.subject).toContain('Synthetic rehearsal 4');
+      expect(message.text).not.toContain('Synthetic rehearsal 4');
+    }
     expect((await preview(alto.id, false)).text).not.toContain(
       'Synthetic rehearsal 1',
     );
@@ -406,7 +427,8 @@ dbTest(
   'an event reminder waits for a concurrent production move and replans for the new roster only',
   async ({ freshDb }) => {
     const f = await setupNotifications(freshDb);
-    const { create, replay, tick, tickDuringEdit, readRuns } = await setup(f);
+    const { create, scheduledAt, plan, tick, tickDuringEdit, readRuns } =
+      await setup(f);
     const eventId = ORG_A_EVENTS.winter.rehearsal1;
     const firesAt = first.subtract({ hours: 24 });
     const rule = await create(
@@ -431,7 +453,8 @@ dbTest(
         ['tenor@example.org', ORG_A, ids[2]],
       ),
     );
-    expect((await replay(rule, firesAt)).planned).toMatchObject([
+    const scheduled = await scheduledAt(rule, firesAt);
+    expect((await plan(rule, scheduled)).planned).toMatchObject([
       { orgPersonId: ids[1], mail: { text: 'Synthetic Winter Concert' } },
     ]);
 
@@ -445,7 +468,16 @@ dbTest(
     expect((await f.read()).notifications).toEqual([]);
     expect(await f.jobs()).toEqual([]);
 
-    await tick(firesAt.add({ minutes: 1 }));
+    await expect(plan(rule, scheduled)).rejects.toThrow(
+      'Invalid reminder subject',
+    );
+    const later = firesAt.add({ minutes: 1 });
+    const replay = relativeOccurrence(later, { type: 'event', id: eventId });
+    expect((await plan(rule, replay)).planned).toMatchObject([
+      { orgPersonId: ids[2], mail: { text: 'Synthetic Spring Concert' } },
+      { orgPersonId: ids[3], mail: null },
+    ]);
+    await tick(later);
     expect(await readRuns()).toMatchObject([
       { occurrenceKey: 'event:' + eventId, recipientCount: 2, noAddress: 1 },
     ]);
@@ -461,10 +493,11 @@ dbTest(
 );
 
 dbTest(
-  'a production reminder waits for cancellation of its first event even with an identical replacement time',
+  'a production reminder waits for cancellation and an off-cadence replay uses the same-time replacement',
   async ({ freshDb }) => {
     const f = await setupNotifications(freshDb);
-    const { create, replay, tick, tickDuringEdit, readRuns } = await setup(f);
+    const { create, scheduledAt, plan, tick, tickDuringEdit, readRuns } =
+      await setup(f);
     const rule = await create(
       'First rehearsal',
       { ...production, offsetMinutes: -1440 },
@@ -481,16 +514,32 @@ dbTest(
         endsAt: first.add({ minutes: 150 }).toString(),
       },
     });
-    expect((await replay(rule, firesAt)).planned[0]?.mail?.text).toBe(
+    const scheduled = await scheduledAt(rule, firesAt);
+    expect((await plan(rule, scheduled)).planned[0]?.mail?.text).toBe(
       'Synthetic rehearsal 1',
+    );
+    const later = firesAt.add({ minutes: 1 });
+    await expect(plan(rule, { ...scheduled, firesAt: later })).rejects.toThrow(
+      'Invalid reminder subject',
     );
     await tickDuringEdit(firesAt, setEventStatusCommand, {
       eventId: winter.rehearsal1,
       status: 'cancelled',
     });
     expect(await readRuns()).toEqual([]);
+    expect((await f.read()).notifications).toEqual([]);
     expect(await f.jobs()).toEqual([]);
-    await tick(firesAt.add({ minutes: 1 }));
+    await expect(plan(rule, scheduled)).rejects.toThrow(
+      'Invalid reminder subject',
+    );
+    const replay = relativeOccurrence(later, {
+      type: 'production',
+      id: ORG_A_PRODUCTIONS.winter,
+    });
+    expect((await plan(rule, replay)).planned[0]?.mail?.text).toBe(
+      'Synthetic rehearsal 2',
+    );
+    await tick(later);
     expect((await f.read()).notifications).toMatchObject([
       { email: { text: 'Synthetic rehearsal 2' } },
     ]);
@@ -1024,6 +1073,101 @@ dbTest(
     expect((await f.read()).notifications).toHaveLength(1);
     expect(await f.jobs()).toHaveLength(1);
     expect((await replay(rule, t)).planned).toHaveLength(1);
+  },
+);
+
+dbTest(
+  'invariant 22: the RSVP nag excludes calendar-only dates using event, production and type precedence',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { tick, replay } = await setup(f);
+    const { winter } = ORG_A_EVENTS;
+    const { rule } = await runCommand(
+      f.pool,
+      f.ctx,
+      installReminderPresetCommand,
+      {
+        preset: 'unanswered_rsvp_nag',
+      },
+    );
+    const checkLinks = async (eventIds: string[]) => {
+      const { planned } = await replay(rule, tuesday);
+      expect(planned.map((item) => item.orgPersonId)).toEqual(ids.slice(0, 2));
+      for (const item of planned)
+        expect(item.mail?.html?.match(/href="[^"]+"/gu)).toEqual(
+          eventIds.map(
+            (id) => 'href="https://app.example.org/o/org-a/events/' + id + '"',
+          ),
+        );
+    };
+    await runCommand(f.pool, f.ctx, updateEventTypeCommand, {
+      eventTypeId: ORG_A_EVENT_TYPES.social,
+      defaultInvitationMode: 'calendar_only',
+    });
+    await runCommand(f.pool, f.ctx, updateEventCommand, {
+      eventId: winter.rehearsal4,
+      invitationModeOverride: 'calendar_only',
+    });
+    await checkLinks([winter.retreat, winter.concert]);
+
+    // The production reopens the workshop. Rehearsal 4 keeps its own override.
+    const productionId = ORG_A_PRODUCTIONS.winter;
+    await runCommand(f.pool, f.ctx, updateProductionCommand, {
+      productionId,
+      invitationModeOverride: 'rsvp',
+    });
+    await checkLinks([winter.retreat, winter.allDay, winter.concert]);
+
+    await runCommand(f.pool, f.ctx, updateProductionCommand, {
+      productionId,
+      invitationModeOverride: 'calendar_only',
+    });
+    await runCommand(f.pool, f.ctx, updateEventCommand, {
+      eventId: winter.concert,
+      invitationModeOverride: 'may_apply',
+    });
+    await checkLinks([winter.concert]);
+    await tick(tuesday);
+    const { notifications } = await f.read();
+    expect(notifications).toHaveLength(2);
+    for (const row of notifications) {
+      expect(row.email?.text).toContain('Synthetic concert');
+      expect(row.email?.text).not.toContain('Synthetic retreat');
+    }
+  },
+);
+
+dbTest(
+  'invariant 22: a calendar-only rehearsal list counts each eligible singer as suppressed and sends nothing',
+  async ({ freshDb }) => {
+    const f = await setupNotifications(freshDb);
+    const { tick, replay, readRuns } = await setup(f);
+    // The unanswered concert keeps both singers in the production-wide audience.
+    // The template asks only for rehearsals, all calendar-only.
+    const rehearsal = ORG_A_EVENT_TYPES.rehearsal;
+    await runCommand(f.pool, f.ctx, updateEventTypeCommand, {
+      eventTypeId: rehearsal,
+      defaultInvitationMode: 'calendar_only',
+    });
+    const { rule } = await runCommand(
+      f.pool,
+      f.ctx,
+      installReminderPresetCommand,
+      {
+        preset: 'unanswered_rsvp_nag',
+        overrides: { contextEventTypeIds: [rehearsal] },
+      },
+    );
+    expect(await replay(rule, tuesday)).toMatchObject({
+      planned: [],
+      suppressed: { empty: 2, leave: 0, cap: 0 },
+    });
+    await tick(tuesday);
+    expect(await readRuns()).toMatchObject([
+      { outcome: 'nothing_to_send', recipientCount: 0, suppressedEmpty: 2 },
+    ]);
+    expect(await f.read()).toMatchObject({ notifications: [], deliveries: [] });
+    expect(await f.jobs()).toEqual([]);
   },
 );
 

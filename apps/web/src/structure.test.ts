@@ -122,6 +122,17 @@ describe('RTL-safe layout', () => {
   });
 });
 
+test('the evaluation viewer only displays captured markup as text', async () => {
+  const files = (await sources()).filter(({ file }) =>
+    file.startsWith('evaluation/'),
+  );
+  expect(files.length).toBeGreaterThan(0);
+  for (const { file, text } of files)
+    expect(text, file).not.toMatch(
+      /dangerouslySetInnerHTML|srcdoc|innerHTML|<\s*iframe\b/i,
+    );
+});
+
 test('only VITE_TACTUS_ variables reach the bundle', () => {
   expect(config).toMatchObject({ envPrefix: 'VITE_TACTUS_' });
 });
