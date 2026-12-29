@@ -44,6 +44,7 @@ The overrides are in the root [`eslint.config.js`](../../../../eslint.config.js)
 
 - `packages/http-guard/src/transport.ts`, the guarded client's one module that imports `undici`. The rest of the package is checked.
 - [`apps/edge/src/proxy.ts`](../../../../apps/edge/src/proxy.ts) forwards `/api/*` to the operator-configured HTTPS API origin (S4, #148). Only the path and query come from the client. Redirects are returned to the client without a second fetch. The Worker entry point and tests remain checked.
+- [`apps/edge/src/sentry-tunnel.ts`](../../../../apps/edge/src/sentry-tunnel.ts) is the only other edge exception (S4, #147). It handles `POST /api/_sentry` and drops envelopes when `SENTRY_BROWSER_DSN` is absent. Only the operator's validated binding selects the HTTPS ingest host and project. The tunnel caps input at 200 KiB, requires the placeholder DSN in the envelope header and never follows redirects.
 - `apps/web`, `apps/mobile`, and `packages/api-client`. SSRF is a server-side risk, and browser and native code only call our own API, under the web app's Content Security Policy.
 
 ## Infrastructure SDKs
