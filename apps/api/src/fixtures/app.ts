@@ -41,6 +41,9 @@ function buildFixture(
   clock: FixedClock,
   mail = createRecordingMailProvider(),
   appOrigin = 'https://tactus.test',
+  notifications: Pick<AppDeps, 'notifyMailDomain'> = {
+    notifyMailDomain: 'mail.example.test',
+  },
 ) {
   const logs = captureLogs();
   const logger = createLogger({
@@ -61,6 +64,7 @@ function buildFixture(
     mail,
     orgMailer: createOrgMailer({ provider: mail, logger }),
     appOrigin,
+    ...notifications,
     auth: {
       secret: randomBytes(32).toString('hex'),
       mailFrom: {
@@ -91,6 +95,7 @@ export function setupWithDb(
   freshDb: { appPool(): Pool },
   mail = createRecordingMailProvider(),
   appOrigin = 'https://tactus.test',
+  notifications?: Pick<AppDeps, 'notifyMailDomain'>,
 ) {
   const pool = freshDb.appPool();
   const fixture = buildFixture(
@@ -98,6 +103,7 @@ export function setupWithDb(
     new FixedClock(SYNTHETIC_NOW),
     mail,
     appOrigin,
+    notifications,
   );
   registerAuthFixture(fixture.app, fixture.deps);
   return { ...fixture, pool };

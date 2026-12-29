@@ -35,10 +35,11 @@ inspection output.
 | `TACTUS_S3_ACCESS_KEY_ID`, `TACTUS_S3_SECRET_ACCESS_KEY` | `GK` followed by 24 lowercase hex characters and an independent 64-character lowercase hex secret. Only Garage initialization uses this pair. |
 | `TACTUS_BOOTSTRAP_EMAILS` | Optional worker input. Leave empty or supply synthetic addresses only. |
 | `TACTUS_AUTH_MAIL_FROM`, `TACTUS_MAIL_FROM_DOMAINS` | Default to `Tactus <login@mail.example.test>` and `mail.example.test`. |
-| `TACTUS_NOTIFY_MAIL_DOMAIN` | The worker defaults to `mail.example.test`. |
+| `TACTUS_NOTIFY_MAIL_DOMAIN` | The API and worker default to `mail.example.test`. |
 
 Compose sets `TACTUS_APP_ORIGIN` for both the API and worker from the local HTTP port.
-The worker sends notifications from `notify@<org-slug>.<TACTUS_NOTIFY_MAIL_DOMAIN>`.
+The API sends template tests and the worker sends notifications from
+`notify@<org-slug>.<TACTUS_NOTIFY_MAIL_DOMAIN>`.
 `TACTUS_MAIL_FROM_DOMAINS` permits each listed domain and its subdomains.
 The default covers `org-a.mail.example.test`. To restrict notifications to
 that synthetic org, use a separate base such as `notify.example.test` and

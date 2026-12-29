@@ -13,6 +13,7 @@ x-runtime: &runtime
   TACTUS_ENV: local
   TACTUS_APP_ORIGIN: http://localhost:${TACTUS_HTTP_PORT:-8080}
   TACTUS_MAIL_PROVIDER: smtp
+  TACTUS_NOTIFY_MAIL_DOMAIN: ${TACTUS_NOTIFY_MAIL_DOMAIN:-mail.example.test}
   TACTUS_MAIL_FROM_DOMAINS: ${TACTUS_MAIL_FROM_DOMAINS:-mail.example.test}
   TACTUS_SMTP_HOST: ${TACTUS_SMTP_HOST:-}
   TACTUS_SMTP_PORT: '${TACTUS_SMTP_PORT:-587}'
@@ -94,7 +95,6 @@ services:
     environment:
       <<: *runtime
       DATABASE_URL_WORKER: *worker-url
-      TACTUS_NOTIFY_MAIL_DOMAIN: ${TACTUS_NOTIFY_MAIL_DOMAIN:-mail.example.test}
       TACTUS_BOOTSTRAP_EMAILS: ${TACTUS_BOOTSTRAP_EMAILS:-}
 
   garage:

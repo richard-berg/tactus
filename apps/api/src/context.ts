@@ -66,6 +66,7 @@ export interface AppDeps {
   readonly mail: MailProvider;
   readonly orgMailer: OrgMailer;
   readonly appOrigin: string;
+  readonly notifyMailDomain?: string | undefined;
   readonly auth: {
     readonly secret: string;
     readonly clientIpHeader?: string;

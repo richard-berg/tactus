@@ -237,9 +237,12 @@ The read transaction renders with the requested instant and visible RSVP.
 Display the returned HTML in a sandboxed iframe with scripts disabled.
 
 Test sends refuse time travel. They go through the org mail gate to the
-signed-in author's OrgPerson email only. The sender is
-`notify@<org-slug>.<TACTUS_NOTIFY_MAIL_DOMAIN>`, as for other notifications.
-In evaluation a missing allowlist entry captures the message. The API returns `sent` or `captured`
+signed-in author's OrgPerson email only. Set `TACTUS_NOTIFY_MAIL_DOMAIN`
+to the same base domain as the worker. Allow the resulting sender domain
+`<org-slug>.<TACTUS_NOTIFY_MAIL_DOMAIN>` in `TACTUS_MAIL_FROM_DOMAINS`.
+If the base domain is unset, the API still starts and previews work,
+but test sends fail before capture or delivery. In evaluation a missing
+allowlist entry captures the message. The API returns `sent` or `captured`
 with a nullable capture ID. An absent author address yields 422
 `no_email_address`.
 

@@ -93,6 +93,7 @@ export async function startApi(
       mail: platformOnly(mail),
       orgMailer: createOrgMailer({ provider: mail, logger }),
       appOrigin: config.appOrigin,
+      notifyMailDomain: config.notifyMailDomain,
       auth: config.auth,
       ...(Sentry.isInitialized()
         ? { errorReporter: createSentryReporter() }

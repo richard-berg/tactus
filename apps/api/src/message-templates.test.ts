@@ -71,7 +71,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function setup(freshDb: FreshDb) {
+async function setup(
+  freshDb: FreshDb,
+  notifications?: { notifyMailDomain?: string },
+  allowedFromDomains = ['mail.example.test'],
+) {
   const db = await seedOrgLogins(freshDb);
   await seedOrgs(db, { live: [ORG_B] });
   await seedRosters(db);
@@ -87,7 +91,9 @@ async function setup(freshDb: FreshDb) {
   vi.useFakeTimers({ toFake: ['Date'], now: SYNTHETIC_NOW.epochMilliseconds });
   const fixture = setupWithDb(
     freshDb,
-    createRecordingMailProvider({ allowedFromDomains: ['mail.example.test'] }),
+    createRecordingMailProvider({ allowedFromDomains }),
+    undefined,
+    notifications,
   );
   const admin = await orgRequest(fixture.app, {
     personId: ADMIN,
@@ -398,6 +404,62 @@ dbTest(
         expect(row.fields.some((field) => field.item?.length)).toBe(true);
     }
     expect(await (await admin(catalogs)).json()).toEqual(data);
+  },
+);
+
+dbTest(
+  'test sends use the notification domain and enforce the provider’s org-specific sender policy',
+  async ({ freshDb }) => {
+    const { app, admin, mail, events } = await setup(
+      freshDb,
+      { notifyMailDomain: 'notify.example.test' },
+      ['mail.example.test', 'org-a.notify.example.test'],
+    );
+    expect(
+      (await admin('mail-allowlist', post({ address: author }))).status,
+    ).toBe(201);
+    const accepted = await admin(send, post(render));
+    expect(accepted.status).toBe(202);
+    expect(await accepted.json()).toEqual({
+      outcome: 'sent',
+      capturedMailId: null,
+    });
+
+    const live = await orgRequest(app, { personId: ADMIN, orgId: ORG_B });
+    const refused = await live(send, post(foreign));
+    expect(refused.status).toBe(500);
+    expect(await refused.json()).toMatchObject({
+      type: problemTypeUri('internal-error'),
+    });
+    expect(await events(ORG_B)).toEqual([]);
+    expect(mail.sent).toHaveLength(1);
+    expect(mail.sent[0]?.mail.from).toEqual({
+      name: 'Synthetic Org A via Tactus',
+      address: 'notify@org-a.notify.example.test',
+    });
+  },
+);
+
+dbTest(
+  'without a notification domain, previews work and test sends cannot use the login domain',
+  async ({ freshDb }) => {
+    const { app, admin, deps, events, mail } = await setup(freshDb, {});
+    const gate = vi.spyOn(deps.orgMailer, 'send');
+    const live = await orgRequest(app, { personId: ADMIN, orgId: ORG_B });
+    for (const [request, body, orgId] of [
+      [admin, render, ORG_A],
+      [live, foreign, ORG_B],
+    ] as const) {
+      expect((await request(preview, post(body))).status).toBe(200);
+      const res = await request(send, post(body));
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({
+        type: problemTypeUri('internal-error'),
+      });
+      expect(await events(orgId)).toEqual([]);
+    }
+    expect(gate).not.toHaveBeenCalled();
+    expect(mail.sent).toEqual([]);
   },
 );
 

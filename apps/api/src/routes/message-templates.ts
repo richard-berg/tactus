@@ -376,7 +376,8 @@ export function registerMessageTemplates(
         retryAfterSeconds: Math.max(attempt.retryAfterSeconds, wait),
       });
     }
-    const from = deps.auth.mailFrom.address;
+    const mailDomain = deps.notifyMailDomain;
+    if (!mailDomain) throw new MailSendError('config');
     const result = await runCommand(
       c.var.pool,
       adminContext(ctx),
@@ -385,8 +386,7 @@ export function registerMessageTemplates(
       {
         templateTestMail: {
           appOrigin: deps.appOrigin,
-          // Config validation requires the auth sender to use a listed domain.
-          mailDomain: from.slice(from.lastIndexOf('@') + 1).toLowerCase(),
+          mailDomain,
           send(tx, context, message) {
             validateTestMessage(message);
             return deps.orgMailer.send(tx, context, message);
