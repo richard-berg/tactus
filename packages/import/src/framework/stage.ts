@@ -50,7 +50,7 @@ export interface ReviewKind<P, V> {
   readOnly?: boolean;
   /** Tenant references carried inside a valid answer, resolved before accepting an HTTP batch. */
   sourceIds?(value: V): readonly string[];
-  /** Some choices must cover the exact keys in this review item's default. */
+  /** Restrict submissions to the choices available on this review item. */
   valueFor?: (defaultValue: unknown, proposal: unknown) => z.ZodType<V>;
   /** A stale choice with identity consequences needs explicit review. */
   reopenOnChange?(value: unknown): boolean;

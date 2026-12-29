@@ -79,7 +79,7 @@ Read `prior<IdentityResult>('identity')` and resolve each key with `clusterOf(ke
 | --- | --- | --- |
 | `identity.email_match` | Same person, or different when a saved manual link is at risk | Required when an automatic match would replace a manual link on an unbound record. A split prevents indirect matches through other addresses. |
 | `identity.shared_email` | Different people | Optional. Accounts in the same exclusive group can share an address. |
-| `identity.link` | Same for an exact normalized name, different for a partial name, conflicting emails, different existing identities or a manual link at risk | Always |
+| `identity.link` | Same for an exact normalized name, different for a partial name, conflicting emails, different existing identities or a manual link at risk | Always. When the keys already identify different OrgPersons (`existing_entities`), only `different` is valid. A saved `same` reopens for review. |
 | `identity.partition` | Separate repeated exclusive keys, keeping earlier attachments | Always. Include each member key exactly once. |
 | `identity.unmatched` | Create | Optional. Skip the person or select another current cluster to link. An invalidated link requires review. |
 
@@ -87,7 +87,7 @@ The identity stage publishes one searchable projection per available cluster, in
 
 A manual link adds a singleton’s key as an alias of the selected cluster and keeps the target’s elected primary. The profile saves only the external key and revision with the link action. Neither a prior split nor a partition can be bypassed through an indirect link. Missing, skipped or changed targets reopen the decision. When a new email match or roster continuation would absorb the unbound source of a saved link, the pair requires review before commit. Choosing different people keeps the original link if it is still valid. Choosing the same person explicitly accepts the new match. A link cannot merge distinct retained identities.
 
-Email normalization trims and lowercases Unicode compatibility forms and retains dots and plus tags. Name matching ignores accents, punctuation, common titles and suffixes. First and last tokens suggest a partial match. Equal full names on different boards in a continuity group carry forward automatically when addresses agree or are absent.
+Email matching trims and lowercases Unicode compatibility forms and retains dots and plus tags. For contact selection, `ProfileFields` validates the original spelling of each address before deduplication. This keeps Unicode lookalikes out of profile addresses even when they help identify a match. Name matching ignores accents, punctuation, common titles and suffixes. First and last tokens suggest a partial match. Equal full names on different boards in a continuity group carry forward automatically when addresses agree or are absent.
 
 Reviews use stable sorted external keys. Pair fingerprints depend only on normalized names and sorted addresses. The preview contains display names, addresses and short source labels. Providers must exclude sensitive fields.
 

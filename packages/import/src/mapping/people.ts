@@ -17,8 +17,7 @@ import {
 import {
   defineCandidateProvider,
   identityKey,
-  isProfileEmail,
-  normalizeEmail,
+  profileEmail,
   type IdentityCluster,
   type IdentityResult,
 } from '../identity/index.ts';
@@ -177,19 +176,20 @@ function reviewedContact({
   bySeason,
 }: MappedPerson): IdentityCluster {
   const latest = roster.at(-1);
-  const emails = cluster.emails.filter(isProfileEmail);
-  if (!latest) return { ...cluster, emails };
+  if (!latest) return cluster;
   // A repeated address takes its most recent roster date. Keep identity's
   // stable order for tied dates and the audition and CG addresses.
   const rosterEnds = new Map<string, string>();
   for (const [season, rows] of bySeason) {
     for (const row of rows) {
-      const email = row.email && normalizeEmail(row.email);
+      const email = row.email && profileEmail(row.email);
       if (email) rosterEnds.set(email, season.endsOn);
     }
   }
   const byDate = (address: string) => rosterEnds.get(address) ?? '';
-  emails.sort((a, b) => byDate(b).localeCompare(byDate(a)));
+  const emails = cluster.emails.toSorted((a, b) =>
+    byDate(b).localeCompare(byDate(a)),
+  );
   const contact = { ...cluster, emails };
   if (latest.name === cluster.displayName) delete contact.contactName;
   else contact.contactName = latest.name;
