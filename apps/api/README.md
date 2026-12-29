@@ -122,7 +122,9 @@ Set `TACTUS_MONDAY_IMPORT_ORGS` to the same comma-separated org UUIDs in the API
 
 Use `limit` and the previous page's `nextCursor` UUID as `cursor`. A null cursor ends the list. A proposal, default or answer is tagged with its kind, for example `{ "kind": "identity.unmatched", "value": "skip" }` for a decision value. Send that value alongside `reviewItemId` in the `decisions` array. A changed fingerprint sets `changedSinceDecision` without applying the old answer. An invalid answer rejects the whole batch with `command-rejected`, code `invalid_value` and a zero-based `details.index`.
 
-The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, structure and taxonomy. In `identity.partition`, each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. Submit related `structure.season` edits together so the final names are unique and dates do not overlap. When present, `counts.dropped` reports source records with no product equivalent, including ChoirGenius roles.
+The default [review kinds](../../packages/import/README.md#map-and-review) cover identity, contact addresses, structure and taxonomy. In `identity.partition`, each optional `proposal.value.linked` group lists zero-based member indices that already belong to one person. The read-only `people.emails` proposal shows addresses missing from identity reviews in contact order. Its `first` default identifies the address that will be imported. Omit this item from decision submissions.
+
+Submit related `structure.season` edits together so the final names are unique and dates do not overlap. A ChoirGenius label or subgroup with `proposal.value.invalidName` requires an explicit rename or drop. When present, `counts.dropped` reports source records with no product equivalent, including ChoirGenius roles.
 
 ## The worker
 

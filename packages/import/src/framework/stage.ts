@@ -31,6 +31,8 @@ export interface ExternalRefTarget {
   readonly createdInThisRun?: boolean;
   /** The binding was an alias of another key when first committed. */
   readonly createdAsAlias?: boolean;
+  /** This was the last committed primary key of the retained person. */
+  readonly personPrimary?: boolean;
 }
 
 export interface ExternalRefLookup {
@@ -41,6 +43,8 @@ export interface ReviewKind<P, V> {
   kind: string;
   proposal: z.ZodType<P>;
   value: z.ZodType<V>;
+  /** Informational only. Its default is visible but accepts no decision. */
+  readOnly?: boolean;
   /** Tenant references carried inside a valid answer, resolved before accepting an HTTP batch. */
   sourceIds?(value: V): readonly string[];
   /** Some choices must cover the exact keys in this review item's default. */

@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type { MapStage } from './framework/stage.ts';
 import { kinds as identityKinds } from './identity/model.ts';
 import {
-  seasonKinds,
+  peopleKinds,
   structureKinds,
   taxonomyKinds,
 } from './mapping/reviews.ts';
@@ -57,7 +57,7 @@ export function defaultImportRegistration(
     connectors: defaultConnectors,
     stages: [
       { kinds: identityKinds },
-      { kinds: seasonKinds },
+      { kinds: peopleKinds },
       { kinds: structureKinds },
       { kinds: taxonomyKinds },
     ],
@@ -75,7 +75,11 @@ export function importSchemaRegistry({
     tasks: { check, fetch: fetchTask, map, commit, cleanup },
     connectorEnabled: (orgId, kind) => flags.connectorEnabled(orgId, kind),
     configurations: new Map(connectors.map((c) => [c.kind, c.configSchema])),
-    decisions: new Map(kinds.map((k) => [k.kind, k.valueFor ?? k.value])),
+    decisions: new Map(
+      kinds
+        .filter((k) => !k.readOnly)
+        .map((k) => [k.kind, k.valueFor ?? k.value]),
+    ),
     valueSets: new Map(
       kinds.flatMap((k) => (k.valueSet ? [[k.kind, k.valueSet] as const] : [])),
     ),

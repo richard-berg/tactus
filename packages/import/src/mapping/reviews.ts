@@ -12,6 +12,7 @@ import {
   SectionName,
 } from '@tactus/domain';
 import { z } from 'zod';
+import { PersonCandidate } from '../identity/model.ts';
 
 // Must recur every year, including years with no February 29.
 const start = z.strictObject({
@@ -61,7 +62,15 @@ export const seasonReview = {
   }),
 };
 
-export const seasonKinds = [seasonStart, seasonReview] as const;
+// Already-linked accounts and continuous rosters can have no match review.
+// Restrict this supplemental, read-only item to the same personal fields.
+export const emailPreview = {
+  kind: 'people.emails',
+  proposal: PersonCandidate.pick({ displayName: true, emails: true }),
+  value: z.literal('first'),
+  readOnly: true,
+};
+export const peopleKinds = [seasonStart, seasonReview, emailPreview] as const;
 
 const ensembleName = z.strictObject({ name: EnsembleName });
 export const ensembleReview = {
@@ -108,7 +117,10 @@ export const structureKinds = [
   disagreement,
 ] as const;
 
-const group = z.strictObject({ action: z.literal('group'), name: GroupName });
+export const group = z.strictObject({
+  action: z.literal('group'),
+  name: GroupName,
+});
 const position = z.strictObject({
   action: z.literal('position'),
   name: PositionName,
@@ -119,7 +131,11 @@ const conflictingTarget = z
   .optional();
 export const cgLabel = {
   kind: 'taxonomy.cg_label',
-  proposal: z.strictObject({ name: z.string(), conflictingTarget }),
+  proposal: z.strictObject({
+    name: z.string(),
+    invalidName: z.literal(true).optional(),
+    conflictingTarget,
+  }),
   value: z.discriminatedUnion('action', [group, drop]),
 };
 export const cgSubgroup = { ...cgLabel, kind: 'taxonomy.cg_subgroup' };

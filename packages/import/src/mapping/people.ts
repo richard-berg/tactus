@@ -20,7 +20,7 @@ import {
   type IdentityCluster,
   type IdentityResult,
 } from '../identity/index.ts';
-import { seasonKinds } from './reviews.ts';
+import { emailPreview, peopleKinds } from './reviews.ts';
 import {
   mapSeasons,
   type SeasonCalendar,
@@ -186,7 +186,7 @@ export const peopleStage = defineStage({
   name: 'people',
   after: ['identity'],
   // Prepare the reviewed board dates once for both downstream stages.
-  kinds: seasonKinds,
+  kinds: peopleKinds,
   async run(input) {
     const identity = input.prior<IdentityResult>('identity');
     const people = new Map<string, MappedPerson>();
@@ -241,7 +241,24 @@ export const peopleStage = defineStage({
       mapped.bySeason = Map.groupBy(mapped.roster, (row) =>
         required(calendar.boardSeasons.get(row.boardId)),
       );
-      const { primaryKey, keys } = mapped.cluster;
+      const {
+        primaryKey,
+        keys,
+        clusterId,
+        emails,
+        displayName,
+        needsEmailPreview,
+      } = mapped.cluster;
+      if (needsEmailPreview) {
+        input.decide(emailPreview, {
+          subjectKey: clusterId,
+          subject: { displayName, emails },
+          proposal: { displayName, emails },
+          defaultValue: 'first',
+          blocking: false,
+          sortKey: clusterId,
+        });
+      }
       const aliases = keys.filter(
         (k) => identityKey(k) !== identityKey(primaryKey),
       );

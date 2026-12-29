@@ -37,6 +37,7 @@ export function matchDecision<P, V>(
   stored: StoredDecision | undefined,
 ): DecisionMatch<V> {
   if (
+    kind.readOnly ||
     stored === undefined ||
     stored.kind !== kind.kind ||
     stored.fingerprint !== currentFingerprint

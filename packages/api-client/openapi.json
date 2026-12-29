@@ -3690,6 +3690,7 @@
               "identity.unmatched",
               "structure.season_start",
               "structure.season",
+              "people.emails",
               "structure.ensemble",
               "structure.voice_part",
               "structure.section_disagreement",
@@ -3709,7 +3710,50 @@
             "$ref": "#/components/schemas/ImportReviewProposal"
           },
           "defaultValue": {
-            "$ref": "#/components/schemas/ImportDecisionValue"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.identity.email_match"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.identity.shared_email"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.identity.link"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.identity.partition"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.identity.unmatched"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.structure.season_start"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.structure.season"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.structure.ensemble"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.structure.voice_part"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.structure.section_disagreement"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.taxonomy.cg_label"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.taxonomy.cg_subgroup"
+              },
+              {
+                "$ref": "#/components/schemas/ImportDecisionValue.taxonomy.monday_flag"
+              },
+              {
+                "$ref": "#/components/schemas/ImportReviewDefault.people.emails"
+              }
+            ]
           },
           "decidedValue": {
             "$ref": "#/components/schemas/ImportDecisionValue"
@@ -3753,6 +3797,9 @@
             "$ref": "#/components/schemas/ImportReviewProposal.structure.season"
           },
           {
+            "$ref": "#/components/schemas/ImportReviewProposal.people.emails"
+          },
+          {
             "$ref": "#/components/schemas/ImportReviewProposal.structure.ensemble"
           },
           {
@@ -3781,6 +3828,7 @@
             "identity.unmatched": "#/components/schemas/ImportReviewProposal.identity.unmatched",
             "structure.season_start": "#/components/schemas/ImportReviewProposal.structure.season_start",
             "structure.season": "#/components/schemas/ImportReviewProposal.structure.season",
+            "people.emails": "#/components/schemas/ImportReviewProposal.people.emails",
             "structure.ensemble": "#/components/schemas/ImportReviewProposal.structure.ensemble",
             "structure.voice_part": "#/components/schemas/ImportReviewProposal.structure.voice_part",
             "structure.section_disagreement": "#/components/schemas/ImportReviewProposal.structure.section_disagreement",
@@ -4117,6 +4165,34 @@
         "required": ["kind", "value"],
         "additionalProperties": false
       },
+      "ImportReviewProposal.people.emails": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["people.emails"]
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "emails": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["displayName", "emails"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
       "ImportReviewProposal.structure.ensemble": {
         "type": "object",
         "properties": {
@@ -4249,6 +4325,10 @@
               "name": {
                 "type": "string"
               },
+              "invalidName": {
+                "type": "boolean",
+                "enum": [true]
+              },
               "conflictingTarget": {
                 "oneOf": [
                   {
@@ -4305,6 +4385,10 @@
             "properties": {
               "name": {
                 "type": "string"
+              },
+              "invalidName": {
+                "type": "boolean",
+                "enum": [true]
               },
               "conflictingTarget": {
                 "oneOf": [
@@ -4408,6 +4492,21 @@
             },
             "required": ["flag"],
             "additionalProperties": false
+          }
+        },
+        "required": ["kind", "value"],
+        "additionalProperties": false
+      },
+      "ImportReviewDefault.people.emails": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["people.emails"]
+          },
+          "value": {
+            "type": "string",
+            "enum": ["first"]
           }
         },
         "required": ["kind", "value"],
@@ -9155,6 +9254,7 @@
                 "identity.unmatched",
                 "structure.season_start",
                 "structure.season",
+                "people.emails",
                 "structure.ensemble",
                 "structure.voice_part",
                 "structure.section_disagreement",

@@ -210,6 +210,13 @@ test('production and fixture contracts expose only their registered review kinds
     });
     expect(doc.components?.schemas?.[key]).toHaveProperty('oneOf');
   }
+  type EmailPreview = { kind: 'people.emails' };
+  expectTypeOf<
+    Extract<components['schemas']['ImportDecisionValue'], EmailPreview>
+  >().toBeNever();
+  expectTypeOf<
+    Extract<components['schemas']['ReviewItem']['defaultValue'], EmailPreview>
+  >().toEqualTypeOf<{ kind: 'people.emails'; value: 'first' }>();
   const route = doc.paths?.[prefix + 'sources/{sourceId}/credentials']?.put;
   const secret = { writeOnly: true, format: 'password' };
   expect(route?.requestBody).toMatchObject({
@@ -1178,6 +1185,95 @@ async function seedReview(
   });
   return { sourceId, runId, rows, secret };
 }
+
+dbTest(
+  'admins can review personal addresses and rename long groups, but cannot answer an email preview',
+  async ({ freshDb }) => {
+    const f = await fixture(freshDb);
+    const { runId, rows } = await seedReview(f, 2);
+    const [group, contacts] = rows;
+    if (!group || !contacts) throw new Error('Missing synthetic reviews');
+    const item = schema.importReviewItem;
+    const name = 'x'.repeat(121);
+    const email = canary('address') + '@example.test';
+    const proposal = {
+      displayName: synthetic.name,
+      emails: [synthetic.email, email],
+    };
+    const target = (id: string) =>
+      and(eq(item.orgId, ORG_A), eq(item.runId, runId), eq(item.id, id));
+    await f.tenant(async () => {
+      await f.sql
+        .update(item)
+        .set({
+          kind: 'taxonomy.cg_label',
+          proposal: { name, invalidName: true },
+          defaultValue: { action: 'drop' },
+        })
+        .where(target(group.id));
+      await f.sql
+        .update(item)
+        .set({
+          kind: 'people.emails',
+          proposal,
+          defaultValue: 'first',
+        })
+        .where(target(contacts.id));
+    });
+    const path = 'runs/' + runId;
+    const reviews = path + '/review-items';
+    const member = await orgRequest(f.app, { personId: MEMBER, orgId: ORG_A });
+    const denied = await member('imports/' + reviews);
+    expect(denied.status).toBe(403);
+    const display = { kind: 'people.emails', value: 'first' } as const;
+    expect(await f.send(reviews + '?kind=people.emails')).toMatchObject({
+      items: [
+        {
+          proposal: { kind: display.kind, value: proposal },
+          defaultValue: display,
+          blocking: false,
+          status: 'defaulted',
+        },
+      ],
+    });
+    expect(await f.send(reviews + '?kind=taxonomy.cg_label')).toMatchObject({
+      items: [
+        {
+          proposal: { value: { name, invalidName: true } },
+          blocking: true,
+          status: 'pending',
+        },
+      ],
+    });
+    const rename = {
+      reviewItemId: group.id,
+      value: {
+        kind: 'taxonomy.cg_label',
+        value: { action: 'group', name: 'Synthetic group' },
+      } satisfies components['schemas']['ImportDecisionValue'],
+    };
+    const invalid = await f.send(
+      path + '/decisions',
+      'POST',
+      {
+        decisions: [rename, { reviewItemId: contacts.id, value: display }],
+      },
+      422,
+    );
+    expect(invalid).toMatchObject({
+      code: 'invalid_value',
+      details: { index: 1 },
+    });
+    expect(await f.send(reviews + '?status=decided')).toMatchObject({
+      items: [],
+    });
+    await f.send(path + '/decisions', 'POST', { decisions: [rename] }, 202);
+    expectNoCanaries(
+      [await denied.text(), invalid, f.logs.text(), f.errors],
+      [email],
+    );
+  },
+);
 
 dbTest(
   'invariant 2: partition answers must refer to sources in the run’s org',

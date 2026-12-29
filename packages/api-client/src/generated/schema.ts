@@ -2230,6 +2230,7 @@ export interface components {
         | 'identity.unmatched'
         | 'structure.season_start'
         | 'structure.season'
+        | 'people.emails'
         | 'structure.ensemble'
         | 'structure.voice_part'
         | 'structure.section_disagreement'
@@ -2240,7 +2241,21 @@ export interface components {
       /** @enum {string} */
       status: 'pending' | 'decided' | 'defaulted';
       proposal: components['schemas']['ImportReviewProposal'];
-      defaultValue: components['schemas']['ImportDecisionValue'];
+      defaultValue:
+        | components['schemas']['ImportDecisionValue.identity.email_match']
+        | components['schemas']['ImportDecisionValue.identity.shared_email']
+        | components['schemas']['ImportDecisionValue.identity.link']
+        | components['schemas']['ImportDecisionValue.identity.partition']
+        | components['schemas']['ImportDecisionValue.identity.unmatched']
+        | components['schemas']['ImportDecisionValue.structure.season_start']
+        | components['schemas']['ImportDecisionValue.structure.season']
+        | components['schemas']['ImportDecisionValue.structure.ensemble']
+        | components['schemas']['ImportDecisionValue.structure.voice_part']
+        | components['schemas']['ImportDecisionValue.structure.section_disagreement']
+        | components['schemas']['ImportDecisionValue.taxonomy.cg_label']
+        | components['schemas']['ImportDecisionValue.taxonomy.cg_subgroup']
+        | components['schemas']['ImportDecisionValue.taxonomy.monday_flag']
+        | components['schemas']['ImportReviewDefault.people.emails'];
       decidedValue?: components['schemas']['ImportDecisionValue'];
       changedSinceDecision: boolean;
     };
@@ -2252,6 +2267,7 @@ export interface components {
       | components['schemas']['ImportReviewProposal.identity.unmatched']
       | components['schemas']['ImportReviewProposal.structure.season_start']
       | components['schemas']['ImportReviewProposal.structure.season']
+      | components['schemas']['ImportReviewProposal.people.emails']
       | components['schemas']['ImportReviewProposal.structure.ensemble']
       | components['schemas']['ImportReviewProposal.structure.voice_part']
       | components['schemas']['ImportReviewProposal.structure.section_disagreement']
@@ -2369,6 +2385,17 @@ export interface components {
         endsOn: string;
       };
     };
+    'ImportReviewProposal.people.emails': {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'people.emails';
+      value: {
+        displayName: string;
+        emails: string[];
+      };
+    };
     'ImportReviewProposal.structure.ensemble': {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -2421,6 +2448,8 @@ export interface components {
       kind: 'taxonomy.cg_label';
       value: {
         name: string;
+        /** @enum {boolean} */
+        invalidName?: true;
         conflictingTarget?:
           | {
               /** @enum {string} */
@@ -2442,6 +2471,8 @@ export interface components {
       kind: 'taxonomy.cg_subgroup';
       value: {
         name: string;
+        /** @enum {boolean} */
+        invalidName?: true;
         conflictingTarget?:
           | {
               /** @enum {string} */
@@ -2480,6 +2511,12 @@ export interface components {
               name: string;
             };
       };
+    };
+    'ImportReviewDefault.people.emails': {
+      /** @enum {string} */
+      kind: 'people.emails';
+      /** @enum {string} */
+      value: 'first';
     };
   };
   responses: never;
@@ -5577,6 +5614,7 @@ export interface operations {
           | 'identity.unmatched'
           | 'structure.season_start'
           | 'structure.season'
+          | 'people.emails'
           | 'structure.ensemble'
           | 'structure.voice_part'
           | 'structure.section_disagreement'

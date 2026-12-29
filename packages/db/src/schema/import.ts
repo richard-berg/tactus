@@ -286,6 +286,12 @@ export const externalRef = tenantTable(
       'directory',
       boolean('created_as_alias').notNull().default(false),
     ),
+    /** Last committed primary for a person. The selected key can have
+     * started as an alias when an older source record disappears. */
+    personPrimary: dataClass(
+      'directory',
+      boolean('person_primary').notNull().default(false),
+    ),
     externalType: dataClass('directory', text('external_type').notNull()),
     /** Derived source keys can contain personal data. */
     externalId: dataClass('personal', text('external_id').notNull()),
@@ -308,6 +314,13 @@ export const externalRef = tenantTable(
       t.externalId,
     ),
     tenantIndex(t, 'external_ref_entity_idx').on(t.entityType, t.entityId),
+    tenantUniqueIndex(t, 'external_ref_person_primary_idx')
+      .on(t.entityId)
+      .where(sql`${t.personPrimary}`),
+    check(
+      'external_ref_person_primary_check',
+      sql`not ${t.personPrimary} or ${t.entityType} = 'org_person'`,
+    ),
     check(
       'external_ref_external_id_check',
       sql`length(${t.externalId}) <= 512`,

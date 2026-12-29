@@ -12,9 +12,9 @@ import {
   type StageInput,
 } from '../framework/index.ts';
 import { identityKey } from '../identity/index.ts';
-import { fact } from './facts.ts';
+import { catalogKey, fact } from './facts.ts';
 import type { PeopleResult } from './people.ts';
-import { cgLabel, cgSubgroup, flag, taxonomyKinds } from './reviews.ts';
+import { cgLabel, cgSubgroup, flag, group, taxonomyKinds } from './reviews.ts';
 
 const defaults = {
   chorusEmails: { action: 'group', name: 'Chorus emails' },
@@ -38,10 +38,11 @@ function prepareTerm<P, V extends Choice>(
   proposal: P,
   defaultValue: V,
   members: Iterable<Member>,
+  subject: string = key.id,
 ) {
   const subjectKey = identityKey(key);
   const selected =
-    input.savedDecision?.(kind, subjectKey, key.id) ?? defaultValue;
+    input.savedDecision?.(kind, subjectKey, subject) ?? defaultValue;
   return {
     key,
     members,
@@ -52,12 +53,14 @@ function prepareTerm<P, V extends Choice>(
     decide: (reopen: boolean) =>
       input.decide(kind, {
         subjectKey,
-        subject: key.id,
+        subject,
         proposal: reopen
           ? { ...proposal, conflictingTarget: selected }
           : proposal,
         defaultValue,
-        blocking: false,
+        // The only drop fallback is an unrepresentable source name. Never
+        // discard it without an explicit rename or drop decision.
+        blocking: defaultValue.action === 'drop',
         reopen,
         sortKey: key.id,
       }),
@@ -146,16 +149,18 @@ export const taxonomyStage = defineStage({
           }
         }
         for (const [name, keys] of members) {
-          const key = { sourceId: cg.id, type, id: name };
+          const key = catalogKey(cg.id, type, name);
+          const proposed = group.safeParse({ action: 'group', name });
           const range = { from: input.importedAt, to: null };
           terms.push(
             prepareTerm(
               input,
               key,
               kind,
-              { name },
-              { action: 'group', name: name.trim() },
+              { name, ...(!proposed.success && { invalidName: true }) },
+              proposed.success ? proposed.data : { action: 'drop' },
               [...keys].map((person) => ({ person, range })),
+              name,
             ),
           );
         }
