@@ -19,18 +19,24 @@ export async function lockImportRun(
   tx: CommandTx,
   ctx: HandlerContext,
   runId: string,
+  mappingId?: string,
 ): Promise<{ orgId: string; profileId: string }> {
   if (ctx.source !== 'import') throw new CommandForbidden();
 
   const orgId = tenantOf(ctx);
 
   const [run] = await tx
-    .select({ profileId: importRun.profileId, status: importRun.status })
+    .select({
+      profileId: importRun.profileId,
+      status: importRun.status,
+      progress: importRun.progress,
+    })
     .from(importRun)
     .where(and(eq(importRun.orgId, orgId), eq(importRun.id, runId)))
     .for('update');
 
-  if (run === undefined) throw new CommandNotFound();
+  if (run === undefined || run.progress.mappingId !== mappingId)
+    throw new CommandNotFound();
   if (run.status !== 'mapping' && run.status !== 'committing')
     throw new CommandForbidden();
 
