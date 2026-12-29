@@ -2,7 +2,6 @@ import type { Temporal, TimeContext } from '@tactus/clock';
 import {
   getOrg,
   effectiveRosterStatuses,
-  recordedAsOf,
   productionAnchors,
   productionFirstEvents,
   schema,
@@ -81,6 +80,8 @@ async function productionData(
   orgId: string,
   id: string,
   base: string,
+  orgPersonIds: string[],
+  timeTravel: TimeContext['timeTravel'],
 ) {
   const tenant = sql`${orgId}::uuid`;
   const [row] = await tx
@@ -120,16 +121,48 @@ async function productionData(
     .orderBy(event.startsAt, event.id);
   const first = events.find((e) => e.id === row.first);
   const anchor = events.find((e) => e.id === row.anchor);
-  return {
+  // Leave marks shorten only the recipient's list. The first event and
+  // performance describe the production, even when that person is away.
+  const marks = await tx
+    .select({ personId: attendance.orgPersonId, eventId: attendance.eventId })
+    .from(attendance)
+    .where(
+      and(
+        eq(attendance.orgId, orgId),
+        eq(attendance.source, 'leave'),
+        inArray(attendance.orgPersonId, orgPersonIds),
+        inArray(
+          attendance.eventId,
+          events.map((e) => e.id),
+        ),
+        timeTravelFilter(attendance, timeTravel),
+      ),
+    );
+  const leave = new Map<string, Set<string>>();
+  for (const { personId, eventId } of marks) {
+    const ids = leave.get(personId) ?? new Set<string>();
+    ids.add(eventId);
+    leave.set(personId, ids);
+  }
+  const item = (e: (typeof events)[number]) => ({
+    ...summary(e),
+    url: base + '/events/' + e.id,
+  });
+  const common = {
     name: row.name,
     season: { name: row.seasonName },
     url: base + '/productions/' + row.id,
     ...(first && { first_event: summary(first) }),
     ...(anchor && { performance: summary(anchor) }),
-    events: events.map((e) => ({
-      ...summary(e),
-      url: base + '/events/' + e.id,
-    })),
+    events: events.map(item),
+  };
+  return (personId: string) => {
+    const omitted = leave.get(personId);
+    if (!omitted) return common;
+    return {
+      ...common,
+      events: events.filter((e) => !omitted.has(e.id)).map(item),
+    };
   };
 }
 
@@ -137,6 +170,7 @@ async function unansweredEvents(
   tx: DbExecutor,
   orgId: string,
   now: Temporal.Instant,
+  timeTravel: TimeContext['timeTravel'],
   base: string,
   { contextProduction, contextEventTypeIds, orgPersonIds }: LoadArgs,
 ) {
@@ -169,7 +203,7 @@ async function unansweredEvents(
         eq(rsvp.orgId, orgId),
         eq(rsvp.eventId, event.id),
         eq(rsvp.orgPersonId, personId),
-        recordedAsOf(rsvp, now),
+        timeTravelFilter(rsvp, timeTravel),
       ),
     )
     .leftJoin(
@@ -178,7 +212,7 @@ async function unansweredEvents(
         eq(attendance.orgId, orgId),
         eq(attendance.eventId, event.id),
         eq(attendance.orgPersonId, personId),
-        recordedAsOf(attendance, now),
+        timeTravelFilter(attendance, timeTravel),
       ),
     )
     .where(
@@ -228,6 +262,7 @@ export async function loadMergeData(
     now: now.toString(),
   };
   let eventId: string | undefined;
+  let productionFor: Awaited<ReturnType<typeof productionData>>;
   if (kind === 'event_relative') {
     if (subject?.type !== 'event') return result;
     eventId = subject.id;
@@ -242,9 +277,15 @@ export async function loadMergeData(
           ? subject.id
           : undefined;
     if (!id) return result;
-    const data = await productionData(tx, orgId, id, base);
-    if (!data) return result;
-    common[kind === 'recurring' ? 'context_production' : 'production'] = data;
+    productionFor = await productionData(
+      tx,
+      orgId,
+      id,
+      base,
+      orgPersonIds,
+      ctx.timeTravel,
+    );
+    if (!productionFor) return result;
   }
   const people = await tx
     .select({
@@ -274,11 +315,15 @@ export async function loadMergeData(
   }
   const unanswered =
     kind === 'recurring' && args.loadUnanswered !== false
-      ? await unansweredEvents(tx, orgId, now, base, args)
+      ? await unansweredEvents(tx, orgId, now, ctx.timeTravel, base, args)
       : null;
   for (const person of people)
     result.set(person.id, {
       ...common,
+      ...(productionFor && {
+        [kind === 'recurring' ? 'context_production' : 'production']:
+          productionFor(person.id),
+      }),
       recipient: {
         first_name: person.preferredName?.trim() || person.givenName.trim(),
         display_name: displayName(person),
