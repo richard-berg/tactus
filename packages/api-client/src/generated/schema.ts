@@ -1728,7 +1728,7 @@ export interface components {
               time: string;
             };
             /** @default null */
-            contextEventTypeIds: string[] | null;
+            contextEventTypeIds?: string[] | null;
             contextProduction:
               | {
                   /** @enum {string} */
@@ -1757,7 +1757,7 @@ export interface components {
        * @default reminders
        * @enum {string}
        */
-      category:
+      category?:
         | 'schedule_changes'
         | 'reminders'
         | 'mentions_comments'
@@ -1768,18 +1768,18 @@ export interface components {
        * @default normal
        * @enum {string}
        */
-      urgency: 'normal' | 'low';
+      urgency?: 'normal' | 'low';
       /**
        * Format: uuid
        * @default null
        */
-      replyToPositionId: string | null;
+      replyToPositionId?: string | null;
       /** @default 1 */
-      capCount: number;
+      capCount?: number;
       /** @default 1 */
-      capDays: number;
+      capDays?: number;
       /** @default true */
-      active: boolean;
+      active?: boolean;
     };
     ReminderRun: {
       occurrenceKey: string;
