@@ -23,6 +23,7 @@ const publicInvoker = `resource "google_cloud_run_v2_service_iam_member" "invoke
   member   = "allUsers"
 }`;
 const bootstrap = new Set(['bootstrap-staging', 'bootstrap-production']);
+const r2Module = 'infra/modules/r2/main.tf';
 
 // Avoid joining tokens across comments. Keep strings intact (including URLs).
 function source(hcl: string) {
@@ -144,6 +145,35 @@ member = "serviceAccount:\${local.emails["${account}"]}"
   return /\bgoogle_project_iam_member\b(?!\.)/.test(remaining);
 }
 
+// A mock plan sees the named resources, but omits lifecycle guards and
+// would not notice another declaration exposing a bucket. Keep all R2
+// resources in the disconnected proposal until rollout is reviewed.
+function reviewedR2(path: string, text: string) {
+  const declarations = [
+    ...text.matchAll(/\bresource\s*"?(cloudflare_r2_\w+)"?\s*"?([\w-]+)"?/g),
+  ].map((match) => match.slice(1).join('.'));
+  if (path !== r2Module) return declarations.length === 0;
+  const expected = [
+    'cloudflare_r2_bucket.production',
+    'cloudflare_r2_bucket.staging',
+    'cloudflare_r2_bucket_lifecycle.multipart',
+    'cloudflare_r2_managed_domain.private',
+  ];
+  const production =
+    /^resource "cloudflare_r2_bucket" "production" \{[\s\S]*?^\}/m.exec(
+      text,
+    )?.[0] ?? '';
+  const domain =
+    /^resource "cloudflare_r2_managed_domain" "private" \{[\s\S]*?^\}/m.exec(
+      text,
+    )?.[0] ?? '';
+  return (
+    declarations.sort().join() === expected.join() &&
+    /\blifecycle\s*\{\s*prevent_destroy\s*=\s*true\s*\}/.test(production) &&
+    /^\s*enabled\s*=\s*false\s*$/m.test(domain)
+  );
+}
+
 const forbidden = [
   [
     'secret version',
@@ -158,6 +188,8 @@ const forbidden = [
   ['AWS managed full access', /:iam::aws:policy\/[^"\s]*FullAccess\b/],
   ['wildcard action', /\bactions?"?\s*[:=]\s*(?:"\*"|\[[^\]]*"\*")/i],
   ['Cloudflare token resource', /\bcloudflare_(?:api|account)_token\b/],
+  ['R2 deployment', /\bsource\s*=\s*"[^"]*\/r2(?:\/|")/],
+  ['R2 object expiry', /\bdelete_objects_transition\b/],
   // These arguments must not occur in providers. Keeping them out of other
   // blocks, too, prevents them being passed into a module under the same name.
   [
@@ -204,6 +236,7 @@ function violations(path: string, hcl: string) {
     findings.push('AWS user path');
   if (unsafeProjectRole(path, text))
     findings.push('project Secret Manager access or unreviewed project role');
+  if (!reviewedR2(path, text)) findings.push('unreviewed R2 resource');
   return findings;
 }
 
@@ -320,12 +353,34 @@ test('each forbidden declaration trips its own control', () => {
       ...forbidden.map(([rule]) => rule),
       'public principal',
       'AWS user path',
+      'unreviewed R2 resource',
     ]),
   );
 });
 
 test('comments, URLs and narrowly scoped access are permitted', () => {
   expect(violations('infra/example.tf', fixture('allowed'))).toEqual([]);
+});
+
+test('only the private R2 proposal is allowed and production is protected', () => {
+  const proposal = readSource(r2Module);
+  expect(violations(r2Module, proposal)).toEqual([]);
+  expect(violations('infra/roots/production/main.tf', proposal)).toEqual([
+    'unreviewed R2 resource',
+  ]);
+  for (const candidate of [
+    proposal.replace('prevent_destroy = true', 'prevent_destroy = false'),
+    proposal.replace('prevent_destroy = true', '/* prevent_destroy = true */'),
+    proposal.replace('prevent_destroy = true', 'prevent_destroy = var.flag'),
+    proposal.replace(/enabled\s*= false/, 'enabled = true'),
+    proposal.replace(/enabled\s*= false/, 'enabled = var.flag'),
+    proposal + '\nresource "cloudflare_r2_custom_domain" "extra" {}',
+    proposal + '\nresource "cloudflare_r2_bucket_cors" "extra" {}',
+    proposal + '\nresource"cloudflare_r2_custom_domain""extra" {}',
+    proposal + '\nresource "cloudflare_r2_managed_domain" "extra" {}',
+  ]) {
+    expect(violations(r2Module, candidate)).toEqual(['unreviewed R2 resource']);
+  }
 });
 
 const validBackend = backendPolicy({

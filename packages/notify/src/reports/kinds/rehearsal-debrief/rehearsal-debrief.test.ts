@@ -22,6 +22,7 @@ import { renderTemplate } from '../../../templates/engine.ts';
 import { createReportKindRegistry } from '../../registry.ts';
 import {
   buildRehearsalDebrief,
+  InvalidDebriefEvent,
   rehearsalDebriefReportKind as kind,
 } from './index.ts';
 
@@ -348,6 +349,42 @@ dbTest(
         tonight: { totals: { absent: 0 } },
         absenceNotice: null,
         hasUnmarked: false,
+      });
+    });
+  },
+);
+
+dbTest(
+  'a production cancelled at a rehearsal start keeps earlier debriefs and skips that rehearsal',
+  async ({ freshDb }) => {
+    const client = await seedWithLadder(freshDb);
+    const { r3, r4 } = events.atRisk;
+    await asTenant(client, orgId, () =>
+      client.query(
+        `update production p set state = 'cancelled', cancelled_at = e.starts_at
+         from event e where e.org_id = $1 and e.id = $2
+         and p.org_id = e.org_id and p.id = e.production_id`,
+        [orgId, r4],
+      ),
+    );
+    const app = await freshDb.app();
+    await asTenant(app, orgId, async () => {
+      const tx = drizzle({ client: app });
+      const firesAt = instant('2026-10-29T02:00Z');
+      const ctx = context(firesAt);
+      const report = await buildRehearsalDebrief(tx, ctx, {});
+      expect(report?.event.id).toBe(r3);
+      expect(report?.production.atRisk).toMatchObject([
+        { orgPersonId: people.tenor1, pointsTotal: '3' },
+        { orgPersonId: people.tenor3, pointsTotal: '3' },
+      ]);
+      await expect(
+        buildRehearsalDebrief(tx, ctx, { eventId: r4 }),
+      ).rejects.toBeInstanceOf(InvalidDebriefEvent);
+      expect(
+        await kind.plan(ctx, tx, kind.parameters.parse({}), firesAt),
+      ).toEqual({
+        send: false,
       });
     });
   },
