@@ -50,7 +50,7 @@ export function createImportRegistry({
     configurations: new Map(connectors.map((c) => [c.kind, c.configSchema])),
     decisions: new Map(
       orderStages(stages).flatMap((stage) =>
-        stage.kinds.map((k) => [k.kind, k.value] as const),
+        stage.kinds.map((k) => [k.kind, k.valueFor ?? k.value] as const),
       ),
     ),
   };

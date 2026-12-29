@@ -8,11 +8,12 @@ import {
   runCommand,
   setImportRunStatusCommand,
   withReadTransaction,
+  type CommandDefinition,
   type JobContext,
   type TaskHandler,
 } from '@tactus/commands';
 import { systemActor } from '@tactus/commands/system';
-import { schema, uuidv7 } from '@tactus/db';
+import { schema, uuidv7, type DbExecutor } from '@tactus/db';
 import {
   ImportRunUploads,
   type ConnectionStatus,
@@ -52,7 +53,9 @@ export interface ImportWorkerOptions extends ImportRegistration, ConnectorDeps {
 }
 
 const { importRun: run, importSource: source } = schema;
-const system = { source: 'system' } as const;
+// Persist a failure even when its original transaction timed out. A blocked
+// recovery must still return control to the queue.
+const failureTimeoutMs = 10_000;
 type Run = typeof run.$inferSelect;
 
 export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
@@ -70,89 +73,121 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
     return connector;
   }
 
-  function scoped(job: JobContext) {
+  function scoped(job: JobContext, deadline: Deadline) {
     const { orgId, requestId } = job;
     if (!orgId) throw new CommandNotFound();
-    return {
+    const ctx = {
       ...timeContext(clock, null),
       orgId: orgId.toLowerCase(),
       requestId: requestId.toLowerCase(),
       actor: systemActor('job.' + job.task),
-      ...system,
+      source: 'system' as const,
       imports,
     };
+    return {
+      orgId: ctx.orgId,
+      requestId: ctx.requestId,
+      read<T>(query: (db: DbExecutor) => Promise<T>) {
+        return deadline.wait(
+          withReadTransaction(pool, ctx, query, deadline.signal),
+        );
+      },
+      run<I, O>(command: CommandDefinition<string, I, O>, input: I) {
+        return deadline.wait(
+          runCommand(pool, ctx, command, input, { signal: deadline.signal }),
+        );
+      },
+    };
+  }
+  type JobDb = ReturnType<typeof scoped>;
+
+  async function onFailure(
+    job: JobContext,
+    record: (db: JobDb) => Promise<void>,
+  ) {
+    const recovery = new Deadline(clock, failureTimeoutMs);
+    try {
+      await record(scoped(job, recovery));
+    } finally {
+      recovery.close();
+    }
   }
 
   const checkSource = defineTaskHandler(
     imports.tasks.check,
     async ({ sourceId }, job) => {
-      const ctx = scoped(job);
-      const [row] = await withReadTransaction(pool, ctx, (db) =>
-        db
-          .select()
-          .from(source)
-          .where(and(eq(source.orgId, ctx.orgId), eq(source.id, sourceId))),
-      );
-      if (!row) return;
       const deadline = new Deadline(clock);
-      let status: Exclude<ConnectionStatus, 'untested'> = 'ok';
       try {
-        const connector = connectorFor(row);
-        const context = await contextFor(
-          deps,
-          job,
-          deadline,
-          row,
-          connector,
-          guardedClient(deps, [connector]),
-          () => Promise.resolve(),
-          () => {},
+        const db = scoped(job, deadline);
+        const [row] = await db.read((tx) =>
+          tx
+            .select()
+            .from(source)
+            .where(and(eq(source.orgId, db.orgId), eq(source.id, sourceId))),
         );
-        await deadline.wait(connector.check(context));
-      } catch (error) {
-        const { code } = failure(error);
-        status =
-          code === 'auth_failed' || code === 'unreachable' ? code : 'error';
-        logger.warn(
-          {
-            task: job.task,
-            sourceId,
-            connector: row.connector,
-            code,
-            attempt: job.attempt,
-          },
-          'import source check failed',
-        );
+        if (!row) return;
+        const record = async (
+          target: JobDb,
+          status: Exclude<ConnectionStatus, 'untested'>,
+        ) => {
+          try {
+            await target.run(recordImportSourceCheckCommand, {
+              sourceId,
+              status,
+              expected: { config: row.config, secretRef: row.secretRef },
+            });
+          } catch (error) {
+            // Deleted or reconfigured while the request was in flight.
+            if (!(error instanceof CommandNotFound)) throw error;
+          }
+        };
+        try {
+          const connector = connectorFor(row);
+          const context = await contextFor(
+            deps,
+            job,
+            deadline,
+            row,
+            connector,
+            guardedClient(deps, [connector]),
+            () => Promise.resolve(),
+            () => {},
+          );
+          await deadline.wait(connector.check(context));
+          await record(db, 'ok');
+        } catch (error) {
+          const { code } = failure(error);
+          const status =
+            code === 'auth_failed' || code === 'unreachable' ? code : 'error';
+          logger.warn(
+            {
+              task: job.task,
+              sourceId,
+              connector: row.connector,
+              code,
+              attempt: job.attempt,
+            },
+            'import source check failed',
+          );
+          await onFailure(job, (target) => record(target, status));
+        }
       } finally {
         deadline.close();
-      }
-      try {
-        await job.run(
-          recordImportSourceCheckCommand,
-          {
-            sourceId,
-            status,
-            expected: { config: row.config, secretRef: row.secretRef },
-          },
-          system,
-        );
-      } catch (error) {
-        // Deleted or reconfigured while the request was in flight.
-        if (!(error instanceof CommandNotFound)) throw error;
       }
     },
   );
 
   async function fetchSources(
     job: JobContext,
+    db: JobDb,
     row: Run,
     deadline: Deadline,
     checkpoint: () => Promise<void>,
   ) {
     const { orgId, id: runId, profileId } = row;
     const completed = ImportRunUploads.parse(row.uploads);
-    const sources = await withReadTransaction(pool, scoped(job), (db) =>
-      db
+    const sources = await db.read((tx) =>
+      tx
         .select()
         .from(source)
         .where(and(eq(source.orgId, orgId), eq(source.profileId, profileId)))
@@ -193,7 +228,7 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
           };
           reports = reports
             .then(() =>
-              job.run(recordImportProgressCommand, { runId, progress }, system),
+              db.run(recordImportProgressCommand, { runId, progress }),
             )
             .catch(() => {
               deadline.controller.abort(new ImportError('internal'));
@@ -210,14 +245,10 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
       const writer = snapshot.writer(sourceId, connector.records);
       try {
         await deadline.wait(connector.fetch(context, writer));
-        await reports;
+        await deadline.wait(reports);
         await checkpoint();
         await deadline.wait(writer.close());
-        await job.run(
-          markImportFetchedCommand,
-          { runId, sourceId, uploadId },
-          system,
-        );
+        await db.run(markImportFetchedCommand, { runId, sourceId, uploadId });
       } catch (error) {
         await writer.abort();
         // Observe outstanding work without holding the tenant queue open
@@ -230,77 +261,65 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
 
   function lifecycle(task: 'fetch' | 'map' | 'commit' | 'cleanup') {
     return defineTaskHandler(imports.tasks[task], async (input, job) => {
+      const deadline = new Deadline(clock);
       const runId = input.runId.toLowerCase();
-      const ctx = scoped(job);
-      const { orgId, requestId } = ctx;
-      const load = async () => {
-        const [row] = await withReadTransaction(pool, ctx, (db) =>
-          db
+      const load = async (db: JobDb) => {
+        const [row] = await db.read((tx) =>
+          tx
             .select()
             .from(run)
-            .where(and(eq(run.orgId, orgId), eq(run.id, runId))),
+            .where(and(eq(run.orgId, db.orgId), eq(run.id, runId))),
         );
         return row;
       };
-      const status = (
-        to: ImportRunStatus,
-        counts?: ImportRunCounts,
-        errorCode?: ImportError['code'],
-      ) =>
-        runCommand(pool, ctx, setImportRunStatusCommand, {
-          runId,
-          to,
-          counts,
-          errorCode,
-        });
-      const row = await load();
-      if (!row) return;
-      if (task === 'cleanup') {
-        if (
-          row.status === 'committed' ||
-          row.status === 'cancelled' ||
-          row.status === 'failed'
-        ) {
-          const deadline = new Deadline(clock);
-          try {
-            await deadline.wait(
-              createSnapshotStore(objects, orgId, runId).deleteAll(),
-            );
-          } finally {
-            deadline.close();
-          }
-        }
-        return;
-      }
       const expected =
         task === 'fetch'
           ? 'fetching'
           : task === 'map'
             ? 'mapping'
             : 'committing';
-      if (task === 'fetch' && row.status === 'queued') await status('fetching');
-      else if (row.status !== expected) return;
-      const deadline = new Deadline(clock);
-      async function checkpoint() {
-        if ((await load())?.status !== expected)
-          deadline.controller.abort(new ImportError('cancelled'));
-        deadline.signal.throwIfAborted();
-      }
-      let checking = false;
-      const poll = setInterval(() => {
-        if (checking) return;
-        checking = true;
-        void checkpoint()
-          .catch(() => {
-            deadline.controller.abort(new ImportError('internal'));
-          })
-          .finally(() => {
-            checking = false;
-          });
-      }, 1000);
+      let poll: ReturnType<typeof setInterval> | undefined;
       try {
+        const db = scoped(job, deadline);
+        const { orgId, requestId } = db;
+        const status = (to: ImportRunStatus, counts?: ImportRunCounts) =>
+          db.run(setImportRunStatusCommand, { runId, to, counts });
+        const row = await load(db);
+        if (!row) return;
+        if (task === 'cleanup') {
+          if (
+            row.status === 'committed' ||
+            row.status === 'cancelled' ||
+            row.status === 'failed'
+          )
+            await deadline.wait(
+              createSnapshotStore(objects, orgId, runId).deleteAll(),
+            );
+          return;
+        }
+        if (task === 'fetch' && row.status === 'queued')
+          await status('fetching');
+        else if (row.status !== expected) return;
+
+        async function checkpoint() {
+          if ((await load(db))?.status !== expected)
+            deadline.controller.abort(new ImportError('cancelled'));
+          deadline.signal.throwIfAborted();
+        }
+        let checking = false;
+        poll = setInterval(() => {
+          if (checking) return;
+          checking = true;
+          void checkpoint()
+            .catch(() => {
+              deadline.controller.abort(new ImportError('internal'));
+            })
+            .finally(() => {
+              checking = false;
+            });
+        }, 1000);
         if (task === 'fetch') {
-          await fetchSources(job, row, deadline, checkpoint);
+          await fetchSources(job, db, row, deadline, checkpoint);
           await checkpoint();
           await status('mapping');
           return;
@@ -328,20 +347,30 @@ export function createImportWorker(deps: ImportWorkerOptions): TaskHandler[] {
           await status('committed', counts);
         }
       } catch (error) {
-        if ((await load())?.status !== expected) return;
         const safe = failure(
           deadline.signal.aborted ? deadline.signal.reason : error,
         );
-        logger.warn(
-          { task: job.task, runId, code: safe.code, attempt: job.attempt },
-          'import job failed',
-        );
-        if (
-          (task !== 'fetch' || safe.retryable) &&
-          job.attempt < job.maxAttempts
-        )
-          throw safe;
-        await status('failed', undefined, safe.code);
+        if (task === 'cleanup') throw safe;
+        await onFailure(job, async (recovery) => {
+          const current = await load(recovery);
+          // A blocked initial transition must be retried from queued.
+          if (task === 'fetch' && current?.status === 'queued') throw safe;
+          if (current?.status !== expected) return;
+          logger.warn(
+            { task: job.task, runId, code: safe.code, attempt: job.attempt },
+            'import job failed',
+          );
+          if (
+            (task !== 'fetch' || safe.retryable) &&
+            job.attempt < job.maxAttempts
+          )
+            throw safe;
+          await recovery.run(setImportRunStatusCommand, {
+            runId,
+            to: 'failed',
+            errorCode: safe.code,
+          });
+        });
       } finally {
         clearInterval(poll);
         deadline.close();

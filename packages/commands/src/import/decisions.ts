@@ -38,6 +38,7 @@ async function review(
       kind: row.kind,
       subjectKey: row.subjectKey,
       fingerprint: row.fingerprint,
+      defaultValue: row.defaultValue,
     };
   });
   return { run, subjects, target };
@@ -65,10 +66,13 @@ export const recordImportDecisionsCommand = defineCommand({
       runId,
       decisions.map((d) => d.reviewItemId),
     );
-    const values = subjects.map((subject, index) => {
-      const parsed = imports(ctx)
-        .decisions.get(subject.kind)
-        ?.safeParse(decisions[index]?.value);
+    const values = subjects.map(({ defaultValue, ...subject }, index) => {
+      const registered = imports(ctx).decisions.get(subject.kind);
+      const schema =
+        typeof registered === 'function'
+          ? registered(defaultValue)
+          : registered;
+      const parsed = schema?.safeParse(decisions[index]?.value);
       const value = ImportJson.safeParse(parsed?.data);
       if (!parsed?.success || !value.success)
         throw new CommandRejected('invalid_value', {
@@ -113,6 +117,7 @@ export const resetImportDecisionsCommand = defineCommand({
               and(
                 eq(decision.kind, s.kind),
                 eq(decision.subjectKey, s.subjectKey),
+                eq(decision.fingerprint, s.fingerprint),
               ),
             ),
           ),

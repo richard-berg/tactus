@@ -5,7 +5,7 @@ import {
   withReadTransaction,
   type CommandContext,
 } from '@tactus/commands';
-import { schema, uuidv7 } from '@tactus/db';
+import { schema, uuidv7, type DbExecutor } from '@tactus/db';
 import {
   ExternalKey,
   ImportRunUploads,
@@ -57,7 +57,7 @@ async function readMappingState(
   orgId: string,
   runId: string,
 ): Promise<MappingState> {
-  return withReadTransaction(deps.pool, ctx, async (db) => {
+  async function load(db: DbExecutor) {
     const [run] = await db
       .select({
         profileId: importRun.profileId,
@@ -171,7 +171,8 @@ async function readMappingState(
       decisions,
       refs: Object.freeze(refs),
     };
-  });
+  }
+  return withReadTransaction(deps.pool, ctx, load, deps.signal);
 }
 
 function scopedReader(

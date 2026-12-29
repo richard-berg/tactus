@@ -67,7 +67,7 @@ function mapError(error: unknown): unknown {
  * the transaction on abort and revoke every query path (including prepared
  * Drizzle queries, emit and enqueue) before releasing the pool client.
  */
-async function commandWork<T>(
+async function transactionWork<T>(
   client: PoolClient,
   signal: AbortSignal | undefined,
   work: (connection: PoolClient) => Promise<T>,
@@ -157,7 +157,7 @@ export async function runCommand<I, O, E extends { type: string }>(
         : 'begin',
     );
     try {
-      const result = await commandWork(
+      const result = await transactionWork(
         client,
         options.signal,
         async (connection) => {
@@ -324,24 +324,39 @@ export async function withReadTransaction<T>(
     'clock' | 'wallClock' | 'timeTravel' | 'requestId' | 'actor' | 'orgId'
   >,
   fn: (db: NodePgDatabase<Schema>) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
+  signal?.throwIfAborted();
   const client = await pool.connect();
   let destroy = false;
   try {
+    signal?.throwIfAborted();
     await client.query(
       ctx.timeTravel === null
         ? 'begin isolation level repeatable read'
         : 'begin isolation level repeatable read, read only',
     );
     try {
-      await setSessionContext(client, sessionContext(ctx, ctx.wallClock.now()));
-      const result = await fn(drizzle({ client, schema }));
+      const result = await transactionWork(
+        client,
+        signal,
+        async (connection) => {
+          await setSessionContext(
+            connection,
+            sessionContext(ctx, ctx.wallClock.now()),
+          );
+          return fn(drizzle({ client: connection, schema }));
+        },
+      );
+      signal?.throwIfAborted();
       await client.query('commit');
       return result;
     } catch (error) {
-      await client.query('rollback').catch(() => {
-        destroy = true;
-      });
+      if (signal?.aborted) destroy = true;
+      else
+        await client.query('rollback').catch(() => {
+          destroy = true;
+        });
       throw error;
     }
   } finally {

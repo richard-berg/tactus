@@ -118,15 +118,18 @@ export async function recordMapping(
       id: importReviewItem.id,
       kind: importReviewItem.kind,
       subjectKey: importReviewItem.subjectKey,
+      fingerprint: importReviewItem.fingerprint,
     });
 
-  const previousIds = new Map<string, Map<string, string>>();
-
-  for (const row of previous) {
-    const ids = previousIds.get(row.kind) ?? new Map<string, string>();
-    ids.set(row.subjectKey, row.id);
-    previousIds.set(row.kind, ids);
-  }
+  // A review ID identifies the subject the admin saw. A decision in an
+  // earlier stage can change its facts while leaving the subject key intact.
+  const identity = ({
+    kind,
+    subjectKey,
+    fingerprint,
+  }: Pick<MappingReviewItem, 'kind' | 'subjectKey' | 'fingerprint'>) =>
+    JSON.stringify([kind, subjectKey, fingerprint]);
+  const previousIds = new Map(previous.map((row) => [identity(row), row.id]));
 
   // Bound the number of parameters in each INSERT while retaining
   // one transaction for the complete replacement.
@@ -136,7 +139,7 @@ export async function recordMapping(
     const rows = items.slice(offset, offset + insertSize).map((item) => ({
       orgId,
       runId,
-      id: previousIds.get(item.kind)?.get(item.subjectKey) ?? uuidv7(ctx.clock),
+      id: previousIds.get(identity(item)) ?? uuidv7(ctx.clock),
       kind: item.kind,
       subjectKey: item.subjectKey,
       fingerprint: item.fingerprint,

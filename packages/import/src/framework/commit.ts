@@ -9,7 +9,7 @@ import {
   type CommitBatchResult,
   type CompiledImportWrite,
 } from '@tactus/commands';
-import { schema } from '@tactus/db';
+import { schema, type DbExecutor } from '@tactus/db';
 import { ImportRunCounts, type ImportEntityCounts } from '@tactus/domain';
 import { and, eq } from 'drizzle-orm';
 import { canonicalJson } from './canonical.ts';
@@ -44,7 +44,7 @@ async function checkStoredReview(
 ): Promise<ImportRunCounts['reviews']> {
   const { orgId, runId } = plan;
 
-  return withReadTransaction(deps.pool, ctx, async (db) => {
+  async function check(db: DbExecutor) {
     const [run] = await db
       .select({ counts: importRun.counts, profileId: importRun.profileId })
       .from(importRun)
@@ -107,7 +107,8 @@ async function checkStoredReview(
       if (reviewRevision(items, decisions) !== plan.reviewRevision) conflict();
     }
     return counts.data.reviews;
-  });
+  }
+  return withReadTransaction(deps.pool, ctx, check, deps.signal);
 }
 
 function accumulate(

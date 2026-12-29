@@ -1,6 +1,7 @@
 import { ExternalKey } from '@tactus/domain';
 import { z } from 'zod';
 import { subjectKey } from '../framework/canonical.ts';
+import { ImportError } from '../framework/import-error.ts';
 
 export const PersonCandidate = z.strictObject({
   key: ExternalKey,
@@ -90,10 +91,48 @@ export const link = {
   }),
   value: choice,
 };
+const partitionValue = z.array(z.array(ExternalKey).min(1)).min(1);
+
+/** Both a submitted choice and a replay must use each current member once. */
+export function partitionMembers<T>(
+  members: readonly T[],
+  keyOf: (member: T) => ExternalKey,
+  answer: ExternalKey[][],
+): T[][] {
+  const remaining = new Map(
+    members.map((member) => [identityKey(keyOf(member)), member]),
+  );
+  if (remaining.size !== members.length)
+    throw new ImportError('unexpected_response');
+  const result = answer.map((part) =>
+    part.map((key) => {
+      const id = identityKey(key);
+      const member = remaining.get(id);
+      if (member === undefined) throw new ImportError('unexpected_response');
+      remaining.delete(id);
+      return member;
+    }),
+  );
+  if (remaining.size) throw new ImportError('unexpected_response');
+  return result;
+}
+
 export const partition = {
   kind: 'identity.partition',
   proposal: z.strictObject({ members: z.array(side) }),
-  value: z.array(z.array(ExternalKey).min(1)).min(1),
+  value: partitionValue,
+  valueFor(defaultValue: unknown) {
+    const expected = partitionValue.safeParse(defaultValue);
+    return partitionValue.refine((answer) => {
+      if (!expected.success) return false;
+      try {
+        partitionMembers(expected.data.flat(), (key) => key, answer);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  },
 };
 export const unmatched = {
   kind: 'identity.unmatched',

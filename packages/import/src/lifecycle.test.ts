@@ -34,6 +34,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { runOnce } from 'graphile-worker';
 import { expect, test, vi } from 'vitest';
 import {
+  fakeClassification,
   fakeJobConnector,
   fakeJobStage,
   fakeWriter,
@@ -41,8 +42,12 @@ import {
 import {
   ImportError,
   createImportRegistry,
+  defineStage,
+  identityStage,
   importFlagsFromEnv,
+  type MapStage,
 } from './index.ts';
+import { candidate } from './identity/testing.ts';
 import { createImportWorker } from './jobs/index.ts';
 import { failure } from './jobs/errors.ts';
 import { Deadline } from './jobs/connector.ts';
@@ -69,6 +74,7 @@ async function fixture(
     attempt?: Parameters<typeof fakeJobConnector>[0]['attempt'];
     empty?: boolean;
     mondayFetch?: () => Promise<void>;
+    stages?: readonly MapStage[];
   } = {},
 ) {
   const migrator = await freshDb.migrator();
@@ -104,7 +110,7 @@ async function fixture(
   };
   const registration = {
     connectors: [connector, monday],
-    stages: [fakeJobStage],
+    stages: opts.stages ?? [fakeJobStage],
     flags: {
       connectorEnabled: (...args: Parameters<typeof flags.connectorEnabled>) =>
         flags.connectorEnabled(...args),
@@ -379,6 +385,199 @@ dbTest(
         { actor_purpose: 'import.commit' },
       ]),
     );
+  },
+);
+
+dbTest(
+  'a second admin cannot record or reset a stale dependent proposal after remapping',
+  async ({ freshDb }) => {
+    const kind = { ...fakeClassification, kind: 'fake.dependent' };
+    const dependent = defineStage({
+      name: 'fake.follow',
+      after: [fakeJobStage.name],
+      kinds: [kind],
+      run(input) {
+        const included = input.prior<unknown[]>(fakeJobStage.name).length > 0;
+        input.decide(kind, {
+          subjectKey: 'roster',
+          subject: { included },
+          proposal: { label: included ? 'Include' : 'Exclude' },
+          defaultValue: false,
+          blocking: true,
+          sortKey: '1',
+        });
+        return Promise.resolve({ writes: [] });
+      },
+    });
+    const f = await fixture(freshDb, { stages: [fakeJobStage, dependent] });
+    const orgPersonId = ORG_A_PEOPLE[3]?.id;
+    await f.execute(
+      commands.linkOrgPersonCommand,
+      { orgPersonId, personId: PERSON_UNLINKED, sharedFields: [] },
+      { actor: { kind: 'person', id: SYNTHETIC_OPERATOR } },
+    );
+    await f.execute(commands.grantRoleCommand, {
+      orgPersonId,
+      role: 'org_admin',
+    });
+    const secondAdmin = {
+      actor: { kind: 'person', id: PERSON_UNLINKED },
+    } as const;
+    await f.ready();
+    const { runId } = await f.start();
+    await f.drain();
+    const item = async (kind: string) => {
+      const rows = await f.query(
+        'select id, kind, fingerprint, status from import_review_item',
+      );
+      const row = rows.find((r) => r.kind === kind);
+      if (!row) throw new Error('Missing synthetic review');
+      return row;
+    };
+    const identity = await item('fake.identity');
+    const prior = await item(kind.kind);
+    const record = (
+      reviewItemId: unknown,
+      value: boolean,
+      admin: Partial<commands.CommandContext> = {},
+    ) =>
+      f.execute(
+        commands.recordImportDecisionsCommand,
+        { runId, decisions: [{ reviewItemId, value }] },
+        admin,
+      );
+    const reset = (id: unknown) =>
+      f.execute(
+        commands.resetImportDecisionsCommand,
+        { runId, reviewItemIds: [id] },
+        secondAdmin,
+      );
+
+    await record(prior.id, true, secondAdmin);
+    await f.drain();
+    expect(await item(kind.kind)).toMatchObject({
+      id: prior.id,
+      status: 'decided',
+    });
+    await record(identity.id, false);
+    await f.drain();
+    const next = await item(kind.kind);
+    expect(next.id).not.toEqual(prior.id);
+    expect(next.fingerprint).not.toEqual(prior.fingerprint);
+    expect(next.status).toBe('pending');
+    expect((await item('fake.identity')).id).toBe(identity.id);
+    await expect(record(prior.id, true, secondAdmin)).rejects.toBeInstanceOf(
+      commands.CommandNotFound,
+    );
+    // The current pending item has no matching answer to reset. A choice
+    // for the earlier fingerprint is still available if its facts recur.
+    await reset(next.id);
+    await f.drain();
+    expect(
+      await f.query(
+        "select value, fingerprint from import_decision where kind='fake.dependent'",
+      ),
+    ).toEqual([{ value: true, fingerprint: prior.fingerprint }]);
+    await record(next.id, false);
+    await f.drain();
+    await expect(reset(prior.id)).rejects.toBeInstanceOf(
+      commands.CommandNotFound,
+    );
+    expect(
+      await f.query(
+        "select value, fingerprint from import_decision where kind='fake.dependent'",
+      ),
+    ).toEqual([{ value: false, fingerprint: next.fingerprint }]);
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'awaiting_review',
+    });
+    await reset(next.id);
+    await f.drain();
+    expect(await item(kind.kind)).toMatchObject({
+      id: next.id,
+      status: 'pending',
+    });
+  },
+);
+
+dbTest(
+  'identity partitions must cover the current members exactly once before any decision is saved',
+  async ({ freshDb }) => {
+    const members = [
+      candidate('a', {
+        exclusiveGroup: 'cg',
+        displayName: 'Unrelated Name',
+        emails: [person.email],
+      }),
+      candidate('b', {
+        exclusiveGroup: 'board',
+        emails: [person.email],
+        precedence: 2,
+      }),
+      candidate('c', { exclusiveGroup: 'cg' }),
+    ];
+    const identity = identityStage(
+      members.map((member) => ({
+        sourceKind: 'choirgenius',
+        recordKind: 'choirgenius.person',
+        toCandidate: (_record, source) => ({
+          ...member,
+          key: { ...member.key, sourceId: source.id },
+        }),
+      })),
+    );
+    const f = await fixture(freshDb, { stages: [identity] });
+    const { sourceId } = await f.ready();
+    const { runId } = await f.start();
+    await f.drain();
+    const items = await f.query('select id, kind from import_review_item');
+    const reviewItemId = items.find((i) => i.kind === 'identity.partition')?.id;
+    const linkId = items.find((i) => i.kind === 'identity.link')?.id;
+    const key = (id: string) => ({ sourceId, type: 'fake.person', id });
+    const mixedCase = { ...key('a'), sourceId: sourceId.toUpperCase() };
+    const record = (value: unknown) =>
+      f.execute(commands.recordImportDecisionsCommand, {
+        runId,
+        decisions: [
+          { reviewItemId: linkId, value: 'same' },
+          { reviewItemId, value },
+        ],
+      });
+    for (const invalid of [
+      [[key('a')]],
+      [[key('a'), key('b')], [mixedCase]],
+      [[key('a'), key('b')], [key('x')]],
+    ]) {
+      await expect(record(invalid)).rejects.toMatchObject({
+        code: 'invalid_value',
+        status: 422,
+        problemDetails: { index: 1 },
+      });
+      expect(await f.query('select id from import_decision')).toEqual([]);
+      expect(await f.row('import_run')).toMatchObject({
+        status: 'awaiting_review',
+      });
+    }
+    await record([[mixedCase], [key('b'), key('c')]]);
+    await f.drain();
+    expect(await f.row('import_run')).toMatchObject({
+      status: 'awaiting_review',
+    });
+    expect(
+      await f.query(
+        "select status from import_review_item where kind='identity.partition'",
+      ),
+    ).toEqual([{ status: 'decided' }]);
+    await f.execute(commands.resetImportDecisionsCommand, {
+      runId,
+      reviewItemIds: [reviewItemId],
+    });
+    await f.drain();
+    expect(
+      await f.query(
+        "select status from import_review_item where kind='identity.partition'",
+      ),
+    ).toEqual([{ status: 'pending' }]);
   },
 );
 
@@ -1089,6 +1288,90 @@ test('the job deadline aborts virtual sleep at 30 minutes', async () => {
   }
 });
 
+for (const step of ['progress', 'mark_fetched'] as const) {
+  dbTest(
+    'deadline releases the queue while a row lock blocks ' +
+      step +
+      ' and prevents a late write',
+    async ({ freshDb }) => {
+      const entered = Promise.withResolvers<() => Promise<void>>();
+      const resume = Promise.withResolvers<undefined>();
+      const f = await fixture(freshDb, {
+        attempt: (_n, ctx) => {
+          entered.resolve(() => ctx.sleep(30 * 60 * 1000));
+          return resume.promise;
+        },
+      });
+      const { sourceId } = await f.ready();
+      await f.drain();
+      const { runId } = await f.start();
+      const locker = await freshDb.app();
+      const drain = f.drain();
+      try {
+        const expire = await entered.promise;
+        await asTenant(locker, ORG_A, async () => {
+          if (step === 'progress') {
+            await locker.query(
+              'select id from import_run where org_id=$1 and id=$2 for update',
+              [ORG_A, runId],
+            );
+          } else {
+            await locker.query(
+              'select id from import_source where org_id=$1 and id=$2 for update',
+              [ORG_A, sourceId],
+            );
+          }
+          resume.resolve(undefined);
+          await expect
+            .poll(
+              async () =>
+                (
+                  await locker.query(
+                    'select 1 from pg_locks where not granted and pg_backend_pid()=any(pg_blocking_pids(pid))',
+                  )
+                ).rowCount,
+              { timeout: 5000 },
+            )
+            .toBe(1);
+          await expect(expire()).rejects.toMatchObject({ code: 'timeout' });
+          await drain;
+        });
+        // Take the run lock after the blocked statement resumes. Its discarded
+        // connection cannot now advance the old job or publish an upload.
+        await asTenant(locker, ORG_A, () =>
+          locker.query(
+            'select id from import_run where org_id=$1 and id=$2 for update',
+            [ORG_A, runId],
+          ),
+        );
+        const row = await f.row('import_run');
+        expect(row).toMatchObject({ status: 'fetching' });
+        expect(row?.uploads).toEqual({});
+        if (step === 'progress')
+          expect(row?.progress).toEqual({ phase: 'fetching', done: 0 });
+        expect((await f.row('import_source'))?.last_fetched_at).toBeNull();
+        expect(
+          await f.query(
+            "select id from domain_event where type='import.source_fetched'",
+          ),
+        ).toEqual([]);
+        await f.drain();
+        expect(await f.row('import_run')).toMatchObject({
+          status: 'awaiting_review',
+        });
+        expect(
+          await f.query(
+            "select id from domain_event where type='import.source_fetched'",
+          ),
+        ).toHaveLength(1);
+      } finally {
+        resume.resolve(undefined);
+        await drain;
+      }
+    },
+  );
+}
+
 dbTest(
   'starting and immediately cancelling the next run still retires a failed snapshot',
   async ({ freshDb }) => {
@@ -1207,6 +1490,46 @@ dbTest(
       await f.execute(commands.cancelImportRunCommand, run);
       await f.drain();
       expect(f.objects.keys()).toEqual([]);
+    } finally {
+      gate.resolve(undefined);
+      await drain;
+    }
+  },
+);
+
+dbTest(
+  'an upload completed after cancellation and prefix cleanup retries a failed key deletion',
+  async ({ freshDb }) => {
+    const gate = Promise.withResolvers<undefined>();
+    const consumed = Promise.withResolvers<string>();
+    const f = await fixture(freshDb);
+    const put = f.objects.put.bind(f.objects);
+    vi.spyOn(f.objects, 'put').mockImplementationOnce(
+      async (key, body, options) => {
+        const chunks: Uint8Array[] = [];
+        if (body instanceof Uint8Array) chunks.push(body);
+        else for await (const chunk of body) chunks.push(chunk);
+        consumed.resolve(key);
+        await gate.promise;
+        return put(key, Buffer.concat(chunks), options);
+      },
+    );
+    await f.ready();
+    const run = await f.start();
+    const drain = f.drain();
+    try {
+      const key = await consumed.promise;
+      await f.execute(commands.cancelImportRunCommand, run);
+      await drain;
+      expect(f.objects.keys()).toEqual([]);
+      const remove = vi
+        .spyOn(f.objects, 'delete')
+        .mockRejectedValueOnce(new Error('Transient deletion failure'));
+      gate.resolve(undefined);
+      await vi.waitFor(() => {
+        expect(remove.mock.calls).toEqual([[key], [key]]);
+        expect(f.objects.keys()).toEqual([]);
+      });
     } finally {
       gate.resolve(undefined);
       await drain;

@@ -69,6 +69,8 @@ Only `problemDetails` is sent to clients as `details`. It may hold only JSON-val
 
 It runs `fn` with a Drizzle database in a `REPEATABLE READ` transaction with the session context set. All reads share one snapshot, so a concurrent cancellation can't leave a rehearsal in the attendance policy's event list while removing its absence points. Pass the full `TimeContext` from the request, or build it with `timeContext(wallClock, null)` for a live command or job. The transaction sets `tactus.now` from `ctx.wallClock`. Under time travel it is also `READ ONLY`.
 
+Workers can pass an abort signal as the fourth argument to interrupt a blocked read and discard its connection.
+
 ## Adding an event type
 
 Events are defined in `@tactus/domain` (`src/events/`) with `defineEvent(type, shape)`:

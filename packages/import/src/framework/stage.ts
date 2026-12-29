@@ -37,6 +37,8 @@ export interface ReviewKind<P, V> {
   kind: string;
   proposal: z.ZodType<P>;
   value: z.ZodType<V>;
+  /** Some choices must cover the exact keys in this review item's default. */
+  valueFor?: (defaultValue: unknown) => z.ZodType<V>;
 }
 
 export interface DecideOptions<P, V> {

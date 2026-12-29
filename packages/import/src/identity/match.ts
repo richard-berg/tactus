@@ -15,6 +15,7 @@ import {
   normalizeEmail,
   normalizeName,
   partition,
+  partitionMembers,
   sharedEmail,
   unmatched,
   type IdentityCluster,
@@ -284,18 +285,7 @@ function partitionGroup(group: Member[], review: Reviewer): Member[][] {
     ),
     blocking: true,
   });
-  const remaining = new Map(group.map((m) => [m.id, m]));
-  const result = answer.map((part) =>
-    part.map((key) => {
-      const id = identityKey(key);
-      const member = remaining.get(id);
-      if (!member) throw new ImportError('unexpected_response');
-      remaining.delete(id);
-      return member;
-    }),
-  );
-  if (remaining.size) throw new ImportError('unexpected_response');
-  return result;
+  return partitionMembers(group, (m) => m.person.key, answer);
 }
 
 function makeCluster(part: Member[], review: Reviewer): IdentityCluster {

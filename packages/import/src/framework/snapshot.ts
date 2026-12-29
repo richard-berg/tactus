@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { isProxy, isUint8Array } from 'node:util/types';
 import { createGunzip, createGzip, type Gzip } from 'node:zlib';
@@ -342,10 +343,16 @@ function createWriter<R extends RecordSchemas>(
       // An adapter may finish after timeout and even after run cleanup.
       // Its acknowledgement might also be lost, so cover rejected puts too.
       if (isolated && cancellation.signal.aborted) {
-        try {
-          await store.delete(key);
-        } catch {
-          fail('internal');
+        // Retry this attempt's key only. A retry of the job may already
+        // have published its own files under the same source prefix.
+        for (let attempt = 0; attempt < 5; attempt++) {
+          if (attempt) await delay(50 * 2 ** (attempt - 1));
+          try {
+            await store.delete(key);
+            break;
+          } catch {
+            fail('internal');
+          }
         }
       }
     }

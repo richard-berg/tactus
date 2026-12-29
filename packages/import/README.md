@@ -7,7 +7,7 @@ This private worker package implements the import engine. Jobs own the run lifec
 1. Define a connector with `defineConnector`. Give it configuration and credential schemas, a connection check, a fetch method and a schema per record kind. Prefix kinds with the connector name, such as `choirgenius.account`. Validate the assembled list with `validateConnectors`. Keep the Monday connector in its own package.
 2. Resolve the opaque secret reference in the worker. Pass credentials only in the connector context. Use the guarded HTTP client, honor the abort signal and size limits, use the injected sleep function and report only phase and numeric progress. Never log responses, secrets or record values.
 3. Call `createSnapshotStore(store, orgId, runId)` with the private imports bucket. Open `writer(sourceId, connector.records)`, await each write, then await `close()` for per-kind counts. Pass only the write capability to the connector. Use strict schemas with plain JSON records. Structured records must survive validation unchanged. Scalar transforms run on the original wire value. The per-record limit is 1 MiB before compression.
-4. If fetching fails, call `abort()` to release the producer and destroy its streams. Observe `close()` for every writer. The worker stops waiting on cancellation or timeout. A late upload then deletes only its own attempt key. A sibling object may already have completed. Only the run owner calls `deleteAll()`, which removes **every source in that run**.
+4. If fetching fails, call `abort()` to release the producer and destroy its streams. Observe `close()` for every writer. The worker stops waiting on cancellation or timeout. A late upload deletes only its own attempt key, with up to five attempts in case the run's cleanup has already finished. A sibling object may already have completed. Only the run owner calls `deleteAll()`, which removes **every source in that run**.
 
 Each declared kind has a gzip NDJSON object, even if empty. The worker writes `orgs/<org_id>/imports/<run_id>/<source_id>/<upload_id>/<kind>.ndjson.gz`. Each attempt has its own upload ID. After all files for a source close, `import.mark_fetched` records the upload ID on the run and emits `import.source_fetched` in one transaction. Retries and mapping read `import_run.uploads`, which survives the evaluation wipe that deletes domain events. Standalone snapshots without an upload ID retain their original paths. Keep snapshots immutable through mapping and commit. Read them through the scoped reader. Source records can contain sensitive fields and never enter the database as a raw copy.
 
@@ -19,6 +19,8 @@ Call `decide` once per kind and subject. Build a stable key with `subjectKey(sou
 
 A saved value applies only if its fingerprint matches and its schema still parses. Otherwise a blocking item is pending and a nonblocking item uses its default. Proposals may contain personal information but must exclude sensitive data. Restrict decision values to IDs, enums, flags and approved labels. A changed subject leaves its old decision intact.
 
+Remapping preserves a review ID only while the kind, subject key and fingerprint match. When another admin changes the facts behind a proposal, submitting or resetting its old ID returns `CommandNotFound`. Review kinds may define `valueFor(defaultValue)` to validate choices against the current item. Identity partitions must include every member key exactly once. An invalid choice rejects the entire batch with `invalid_value` and its index.
+
 `runMapping` uses the system purpose `job.import.map` or `job.import.commit`. It replaces review items and counts atomically through `import.record_mapping`. The preview consists of those rows and counts. Keep the returned plan in trusted worker memory. Recompute after a decision or snapshot change. Its review revision binds it to the saved values and the review content, independently of row order.
 
 ## Commit and resume
@@ -29,7 +31,7 @@ Define a writer with `defineWriter`, an operation name, entity type, input schem
 
 After a failure, remap if inputs changed and retry from the beginning. Existing external refs and natural upserts prevent duplicate entities. The synthetic fixtures exported by `@tactus/import/testing` exercise the pipeline with an in-memory store and disposable PostgreSQL.
 
-Mapping and commit commands receive the job's abort signal. At the 30-minute deadline, an open batch rolls back and any suspended writer loses access to its connection. Earlier committed batches remain available to the retry.
+Each handler starts its 30-minute deadline before loading the source or run. It covers reads, connector work, progress, upload publication, mapping, commit and successful status changes. An interrupted transaction rolls back and any suspended writer loses access to its connection. Earlier committed batches remain available to the retry. A separate 10-second limit covers rechecking the run and recording failure.
 
 ## ChoirGenius events and grids
 

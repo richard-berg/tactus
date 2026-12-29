@@ -27,19 +27,20 @@ const ceiling = 30 * 60 * 1000;
 export class Deadline {
   readonly controller = new AbortController();
   readonly signal = this.controller.signal;
-  readonly timer = setTimeout(() => {
-    this.timeout();
-  }, ceiling);
+  readonly timer: ReturnType<typeof setTimeout>;
   readonly clock: Clock;
   readonly sleep: (ms: number) => Promise<void>;
-  constructor(clock: Clock) {
+  constructor(clock: Clock, limitMs = ceiling) {
+    this.timer = setTimeout(() => {
+      this.timeout();
+    }, limitMs);
     let elapsed = 0;
     this.clock = { now: () => clock.now().add({ milliseconds: elapsed }) };
     this.sleep = async (ms) => {
       this.signal.throwIfAborted();
       if (clock instanceof FixedClock) {
         elapsed += ms;
-        if (elapsed >= ceiling) this.timeout();
+        if (elapsed >= limitMs) this.timeout();
         this.signal.throwIfAborted();
       } else await delay(ms, undefined, { signal: this.signal });
     };
@@ -62,6 +63,10 @@ export class Deadline {
   }
   close() {
     clearTimeout(this.timer);
+    // A cancellation poll can still be waiting for a pool connection or a
+    // database lock when the main operation finishes.
+    if (!this.signal.aborted)
+      this.controller.abort(new ImportError('cancelled'));
   }
 }
 
