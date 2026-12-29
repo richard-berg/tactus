@@ -5,9 +5,18 @@ import { expect, test } from 'vitest';
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 // Type-aware linting needs a file the TypeScript project knows, so the snippet borrows one.
 const FILE = fileURLToPath(new URL('./main.tsx', import.meta.url));
+// In CI, typescript-eslint's single-run optimization builds a program from disk. Our snippets
+// differ from those files, so it then loads the web project again. Use the project service directly.
+const eslint = new ESLint({
+  cwd: ROOT,
+  overrideConfig: {
+    languageOptions: {
+      parserOptions: { disallowAutomaticSingleRunInference: true },
+    },
+  },
+});
 
 test('the web lint block bans Date, the system clock, console, raw HTML, and literal strings', async () => {
-  const eslint = new ESLint({ cwd: ROOT });
   const code = `
     import { Temporal } from '@tactus/clock';
     export const a = new Date();
@@ -19,6 +28,7 @@ test('the web lint block bans Date, the system clock, console, raw HTML, and lit
       return <div dangerouslySetInnerHTML={{ __html: props.html }}>Hello</div>;
     }
     export const d = { dangerouslySetInnerHTML: { __html: '' } };
+    Promise.resolve();
   `;
   const [result] = await eslint.lintText(code, { filePath: FILE });
   const at = (line: number) =>
@@ -33,6 +43,8 @@ test('the web lint block bans Date, the system clock, console, raw HTML, and lit
   expect(at(9)).toContain('no-restricted-syntax');
   expect(at(9)).toContain('formatjs/no-literal-string-in-jsx');
   expect(at(11)).toContain('no-restricted-syntax');
+  // Verify the in-memory snippet still runs through type-aware rules.
+  expect(at(12)).toContain('@typescript-eslint/no-floating-promises');
 }, 60_000);
 
 // Flat config replaces a rule's options instead of merging them, so one `no-restricted-syntax` ban
@@ -45,7 +57,6 @@ test.each([
 ])(
   'every no-restricted-syntax ban that applies to %s holds',
   async (path, expected) => {
-    const eslint = new ESLint({ cwd: ROOT });
     const code = `
       export const a = { dangerouslySetInnerHTML: { __html: '' } };
       export const b = () => import('@tactus/http-guard/testing');

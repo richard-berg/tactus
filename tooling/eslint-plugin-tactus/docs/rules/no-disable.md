@@ -22,7 +22,7 @@ ESLint applies a disable comment to its own location. A blanket `fetch(url); // 
 eslint --no-inline-config --config eslint.hard-rules.config.js .
 ```
 
-It runs only the `tactus/*` rules, ignores every inline directive, and needs no type information, so it's fast. In that pass, no comment can turn off a hard rule, and this rule reports every comment that tried.
+It runs the hard rules and ignores every inline directive. The [error cause check](no-dynamic-error-message.md) uses TypeScript type information here too. In that pass, no comment can turn off a hard rule, and this rule reports every comment that tried.
 
 ## What to do instead
 
