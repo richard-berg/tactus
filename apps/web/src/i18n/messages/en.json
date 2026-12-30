@@ -792,8 +792,8 @@
     "description": "This run did not request a wipe."
   },
   "import.nothing-to-replay": {
-    "defaultMessage": "There’s no committed import to replay.",
-    "description": "A wipe requires an earlier successful run."
+    "defaultMessage": "There’s no committed import data to replace.",
+    "description": "A wipe requires a successful import or a failed import with committed data."
   },
   "import.offline": {
     "defaultMessage": "Couldn’t reach the server. Try again.",
@@ -869,7 +869,7 @@
   },
   "import.replay-help": {
     "defaultMessage": "To replace imported data, choose Wipe and re-import in Import history.",
-    "description": "A previous import has committed."
+    "description": "A previous import committed some or all of its data."
   },
   "import.replayed": {
     "defaultMessage": "Saved decisions are reused. If nothing needs review, the import commits automatically.",

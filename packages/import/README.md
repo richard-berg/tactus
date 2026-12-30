@@ -173,7 +173,7 @@ When accounts merged into one person disagree on a forecast or mark, each affect
 
 Each nonblank, accepted Monday status opens one entry at the reviewed season's local start with no end. CG-only productions have no inferred entries. External keys use `monday.status_label` for states, `import.fact` with the person and production or event for roster facts, and `import.attendance_value` for value names. Label and row decisions use their source text as the fingerprint input. The value maps use the profile preset. Personal row names stay out of writes and diagnostics.
 
-Cantori sets absence rounding to `floor`, initializes an empty leave setting to Excused (excluded from scoring) and installs `ATTENDANCE_POLICY_PRESETS.cantori` only when the default ensemble has no policy. The settings and policy keys are `import.org_settings/default` and `import.attendance_policy/default`.
+Cantori sets absence rounding to `floor`, initializes an empty leave setting to Excused (excluded from scoring) and installs `ATTENDANCE_POLICY_PRESETS.cantori` only when the default ensemble has no policy. These defaults also apply to Monday-only profiles. Without CG, the importer skips grid reviews and leaves RSVP settings alone. For an empty Cantori leave setting it reuses an existing Excused value with category `excused` and null credit, preserving its color, sort order and debrief flag. It creates the value only if missing and refuses an incompatible value or binding. The settings and policy keys are `import.org_settings/default` and `import.attendance_policy/default`.
 
 If a reviewed definition matches the configured leave value by name, category and credit, the importer reuses that value with its original color, sort order and debrief flag. A conflicting name or binding reopens `attendance.values` with `conflictingLeaveValue`. Rename the imported definition and its targets or align its category and credit with the configured value.
 
@@ -197,7 +197,7 @@ Admin commands retain their initiating actor. Worker bookkeeping uses the system
 
 ## Wipe and re-import
 
-An admin of an evaluation org with a committed run can request `mode: 'replay'`, `wipe: true` and type the exact org slug in `confirmSlug`. Wiping is available only as part of a replay. Omitting `wipe` leaves it off.
+An admin of an evaluation org with a committed run or a failed run with committed batches can request `mode: 'replay'`, `wipe: true` and type the exact org slug in `confirmSlug`. Wiping is available only as part of a replay. Starting another run requires `wipe: true` after a successful import or a failure with committed batches. A failure before committing any batch can be retried normally. Otherwise the command returns `wipe_required`.
 
 1. The worker fetches every source and maps against the existing data. It reuses saved answers with matching subject keys and fingerprints. A failed fetch leaves the previous data and snapshots intact. With `autoCommit` enabled, new or changed blocking proposals pause the run for review.
 2. At commit, `import.wipe_for_run` locks the evaluation org and the run and verifies that each source published an upload. In one transaction it keeps the profile, sources and credential references, decisions, all run rows, policy bindings, mail allowlist and org settings. It clears the settings’ position and attendance value references. [WIPE_POLICY](../db/src/purge.ts) governs the remaining tables, including configuration created by hand.

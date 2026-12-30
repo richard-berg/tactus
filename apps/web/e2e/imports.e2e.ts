@@ -90,6 +90,111 @@ for (const refusal of ['member', 'forbidden'] as const) {
   });
 }
 
+for (const status of [403, 404]) {
+  test(
+    'a denied wipe removes history and confirmation after losing access (' +
+      String(status) +
+      ')',
+    async ({ page, problems }) => {
+      const state = await mockImports(page);
+      state.runs = [run('committed')];
+      await page.goto(appUrl(history));
+      const totals = '13 created · 3 updated · 1 unchanged';
+      await expect(page.locator('main')).toContainText(totals);
+      await button(page, 'Wipe and re-import').click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('textbox').fill(org.slug);
+      const confirm = dialog.getByRole('button', {
+        name: 'Wipe and re-import',
+      });
+      await expect(confirm).toBeEnabled();
+
+      state.admin = false;
+      state.refusal = problem(
+        status,
+        status === 403 ? 'forbidden' : 'not-found',
+      );
+      if (status === 404) {
+        // A revoked login conceals the organization on the recheck, too.
+        await page.route('**/api/v1/orgs/*/me', (route) =>
+          route.fulfill({
+            status: 404,
+            contentType: 'application/problem+json',
+            json: problem(404, 'not-found'),
+          }),
+        );
+      }
+      problems.expected.push(
+        status === 403
+          ? /^Failed to load resource: the server responded with a status of 403 /
+          : /^Failed to load resource: the server responded with a status of 404 /,
+      );
+      const recheck = page.waitForResponse('**/api/v1/orgs/*/me');
+      await confirm.click();
+      expect((await recheck).status()).toBe(status === 403 ? 200 : 404);
+      await expect(page.locator('h1')).toHaveText(
+        status === 403
+          ? "You don't have access to this page"
+          : "We couldn't find that organization",
+      );
+      await expect(page.locator('body')).not.toContainText(totals);
+      await expect(
+        page.locator('main button, main input, main dialog'),
+      ).toHaveCount(0);
+      await expect(page.locator('nav a[href*="/admin/import"]')).toHaveCount(0);
+      expect(state.commands).toEqual(['POST runs']);
+      await inspect(page, 'wipe-access-lost-' + String(status));
+    },
+  );
+}
+
+test('a missing source preserves the draft and localized error after admin access is confirmed', async ({
+  page,
+  problems,
+}) => {
+  const state = await mockImports(page);
+  await page.goto(appUrl(sources));
+  await button(page, 'Edit').click();
+  const label = page.getByLabel('Source label');
+  await label.fill('Draft source');
+  state.refusal = problem(404, 'not-found');
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 404 /,
+  );
+  const recheck = page.waitForResponse('**/api/v1/orgs/*/me');
+  const save = button(page, 'Save changes');
+  await save.click();
+  expect((await recheck).status()).toBe(200);
+  await expect(page.getByRole('alert')).toHaveText('We couldn’t find that.');
+  await expect(label).toHaveValue('Draft source');
+  await expect(save).toBeEnabled();
+  expect(state.commands).toEqual(['PATCH sources/' + source().id]);
+  await inspect(page, 'missing-source');
+});
+
+test('a stale initial import after a concurrent commit directs the admin to import history', async ({
+  page,
+  problems,
+}) => {
+  const state = await mockImports(page);
+  await page.goto(appUrl(sources));
+  const start = button(page, 'Start import');
+  await expect(start).toBeEnabled();
+  state.runs = [run('committed')];
+  state.refusal = problem(409, 'command-rejected', 'wipe_required');
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 409 /,
+  );
+  await start.click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'To replace imported data, choose Wipe and re-import in Import history.',
+  );
+  await expect(link(page, 'Import history')).toHaveAttribute('href', history);
+  expect(state.commands).toEqual(['POST runs']);
+  await expect(start).toHaveCount(0);
+  await inspect(page, 'wipe-required');
+});
+
 async function noCredentials(page: Page) {
   expect(
     await page.evaluate(() => {
@@ -582,6 +687,91 @@ test('every worker failure gets localized guidance and an action', async ({
     await expect(link(page, 'Start again')).toHaveAttribute('href', sources);
     await inspect(page, 'failed-' + code);
   }
+});
+
+test('recovery after a partial commit requires the exact slug even without a successful run', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  state.runs = [{ ...run('failed', 0, 'internal'), requiresWipe: true }];
+  await page.goto(appUrl(runPath));
+  const help = page.getByText(
+    'To replace imported data, choose Wipe and re-import in Import history.',
+  );
+  await expect(help).toBeVisible();
+  await expect(link(page, 'Start again')).toHaveCount(0);
+  await link(page, 'Import sources').click();
+  await expect(page.locator('h1')).toHaveText('Import sources');
+  await expect(help).toBeVisible();
+  await expect(button(page, 'Start import')).toHaveCount(0);
+  await inspect(page, 'partial-commit-sources');
+
+  await link(page, 'Import history').click();
+  await button(page, 'Wipe and re-import').click();
+  const dialog = page.getByRole('dialog');
+  const field = dialog.getByRole('textbox');
+  const confirm = dialog.getByRole('button', { name: 'Wipe and re-import' });
+  await field.fill(org.slug + ' ');
+  await expect(confirm).toBeDisabled();
+  await field.press('Enter');
+  await expect(dialog).toBeVisible();
+  expect(state.commands).toEqual([]);
+  await field.fill(org.slug);
+  await expect(confirm).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await button(page, 'Wipe and re-import').click();
+  await expect(field).toHaveValue('');
+  await expect(confirm).toBeDisabled();
+  expect(state.commands).toEqual([]);
+  await field.fill(org.slug);
+  await inspect(page, 'partial-commit-wipe');
+  await confirm.click();
+  await expect(phase(page)).toHaveText('Queued');
+  expect(state.startBody).toEqual({ ...automaticWipe, confirmSlug: org.slug });
+  expect(state.commands).toEqual(['POST runs']);
+  await inspect(page, 'partial-commit-recovery');
+});
+
+test('cancelling a replay leaves the earlier partial import gated by a wipe', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  state.runs = [
+    { ...run('cancelled'), ...automaticWipe },
+    {
+      ...run('failed', 0, 'internal'),
+      id: '01920000-0000-7000-8000-000000005700',
+      requiresWipe: true,
+    },
+  ];
+  await page.goto(appUrl(runPath));
+  await expect(page.getByText(/To replace imported data/)).toBeVisible();
+  await expect(link(page, 'Start again')).toHaveCount(0);
+  await link(page, 'Import sources').click();
+  await expect(page.locator('h1')).toHaveText('Import sources');
+  await expect(page.getByText(/To replace imported data/)).toBeVisible();
+  await expect(button(page, 'Start import')).toHaveCount(0);
+  await link(page, 'Import history').click();
+  await expect(button(page, 'Wipe and re-import')).toBeEnabled();
+  expect(state.commands).toEqual([]);
+  await inspect(page, 'partial-commit-cancelled');
+});
+
+test('a failure before committing batches allows a normal retry without a wipe', async ({
+  page,
+}) => {
+  const state = await mockImports(page);
+  state.runs = [{ ...run('failed', 0, 'timeout'), requiresWipe: false }];
+  await page.goto(appUrl(history));
+  await expect(page.getByRole('link', { name: /Import failed/ })).toBeVisible();
+  await expect(button(page, 'Wipe and re-import')).toHaveCount(0);
+  await link(page, 'Import sources').click();
+  await button(page, 'Start import').click();
+  await expect(phase(page)).toHaveText('Queued');
+  expect(state.startBody).toEqual({ mode: 'initial', autoCommit: false });
+  expect(state.commands).toEqual(['POST runs']);
+  await inspect(page, 'retry-before-commit');
 });
 
 test('history redirect, exact typed slug, destructive scope and localized replay rejections', async ({

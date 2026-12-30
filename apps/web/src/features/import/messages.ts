@@ -55,8 +55,9 @@ const messages = defineMessages({
   },
   nothingToReplay: {
     id: 'import.nothing-to-replay',
-    defaultMessage: 'There’s no committed import to replay.',
-    description: 'A wipe requires an earlier successful run.',
+    defaultMessage: 'There’s no committed import data to replace.',
+    description:
+      'A wipe requires a successful import or a failed import with committed data.',
   },
   reviewPending: {
     id: 'import.review-pending',
@@ -348,7 +349,7 @@ const messages = defineMessages({
     id: 'import.replay-help',
     defaultMessage:
       'To replace imported data, choose Wipe and re-import in Import history.',
-    description: 'A previous import has committed.',
+    description: 'A previous import committed some or all of its data.',
   },
   noHistory: {
     id: 'import.no-history',

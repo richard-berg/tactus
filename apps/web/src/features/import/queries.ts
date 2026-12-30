@@ -1,9 +1,14 @@
 import type { components, paths } from '@tactus/api-client';
 import { ACTIVE_RUN_STATUSES } from '@tactus/domain/import-wizard';
-import { queryOptions } from '@tanstack/react-query';
+import { queryOptions, type QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import type { ApiClient } from '../../app/health.ts';
-import { AccessDenied, orgQueryKey } from '../../org/queries.ts';
+import {
+  AccessDenied,
+  orgQueryKey,
+  recheckOnDenial,
+  refreshQueries,
+} from '../../org/queries.ts';
 
 export type Run = components['schemas']['ImportRun'];
 export type RunSummary = components['schemas']['ImportRunSummary'];
@@ -15,6 +20,11 @@ export type StartInput =
 export const pollInterval = 2_000;
 export function isActive({ status }: RunSummary) {
   return ACTIVE_RUN_STATUSES.some((active) => active === status);
+}
+
+// Older summaries only identify fully committed imports.
+export function requiresWipe(run: RunSummary) {
+  return run.requiresWipe ?? run.status === 'committed';
 }
 
 function failed(response: Response): never {
@@ -76,7 +86,7 @@ export function sourcesQuery(api: ApiClient, orgId: string) {
   });
 }
 
-// A committed predecessor can be on an older page. Only fetch counts for
+// A run that requires a wipe can be on an older page. Only fetch counts for
 // runs on screen, since the history endpoint returns summaries without counts.
 export function runsQuery(api: ApiClient, orgId: string) {
   return queryOptions({
@@ -101,11 +111,28 @@ export function runsQuery(api: ApiClient, orgId: string) {
   });
 }
 
-export function runQuery(api: ApiClient, orgId: string, runId: string) {
+export function recheckImportAccess(
+  api: ApiClient,
+  orgId: string,
+  client: QueryClient,
+  status: 403 | 404,
+) {
+  const recheck = recheckOnDenial(api, orgId, client, 'admin:write', [
+    'import',
+  ]);
+  return recheck(Object.assign(new Error('Import request denied'), { status }));
+}
+
+export function runQuery(
+  api: ApiClient,
+  orgId: string,
+  run: string | RunSummary,
+) {
+  const runId = typeof run === 'string' ? run : run.id;
   return queryOptions({
     ...options,
     queryKey: orgQueryKey(orgId, 'import', 'runs', runId),
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, client }) => {
       if (!z.uuid().safeParse(runId).success) return null;
       const { data, response } = await api.GET(
         '/api/v1/orgs/{orgId}/imports/runs/{runId}',
@@ -114,11 +141,26 @@ export function runQuery(api: ApiClient, orgId: string, runId: string) {
           signal,
         },
       );
-      if (response.status === 404) return null;
+      if (response.status === 404) {
+        // A listed run can disappear because the viewer lost access. If
+        // still authorized, refresh only the list to reconcile a stale row.
+        if (typeof run !== 'string') {
+          signal.throwIfAborted();
+          await recheckImportAccess(api, orgId, client, 404);
+          if (!signal.aborted)
+            await refreshQueries(client, {
+              queryKey: runsQuery(api, orgId).queryKey,
+              exact: true,
+            });
+        }
+        return null;
+      }
       return data ?? failed(response);
     },
-    refetchInterval: ({ state }) =>
-      state.data && isActive(state.data) ? pollInterval : false,
+    refetchInterval: ({ state }) => {
+      const current = state.data ?? (typeof run === 'string' ? null : run);
+      return current && isActive(current) ? pollInterval : false;
+    },
     refetchIntervalInBackground: false,
   });
 }

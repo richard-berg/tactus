@@ -11,7 +11,14 @@ import { PageHeading } from '../../shell/PageHeading.tsx';
 import { PageError } from '../../shell/Shell.tsx';
 import type { Failure } from './commands.ts';
 import { m } from './messages.ts';
-import { isActive, profileQuery, runsQuery, sourcesQuery } from './queries.ts';
+import {
+  isActive,
+  profileQuery,
+  requiresWipe,
+  runsQuery,
+  sourcesQuery,
+  type RunSummary,
+} from './queries.ts';
 
 export function ImportIndex() {
   const api = useApi();
@@ -45,6 +52,38 @@ export function ImportIndex() {
   ) : (
     <Navigate replace to="/o/$orgSlug/admin/import/history" params={params} />
   );
+}
+
+// The latest failure alone cannot tell us whether an older import left data.
+export function NextImport({
+  runs,
+  children,
+}: {
+  runs: RunSummary[];
+  children: ReactNode;
+}) {
+  const org = useOrg();
+  const active = runs.find(isActive);
+  if (active)
+    return (
+      <Button asChild>
+        <Link
+          to="/o/$orgSlug/admin/import/runs/$runId"
+          params={{ orgSlug: org.slug, runId: active.id }}
+        >
+          <FormattedMessage {...m.viewRun} />
+        </Link>
+      </Button>
+    );
+  if (org.status !== 'evaluation' || runs.some(requiresWipe))
+    return (
+      <p>
+        <FormattedMessage
+          {...(org.status === 'evaluation' ? m.replayHelp : m.live)}
+        />
+      </p>
+    );
+  return children;
 }
 
 export function Loading() {

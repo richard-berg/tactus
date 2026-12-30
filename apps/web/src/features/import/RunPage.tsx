@@ -16,10 +16,18 @@ import {
   dialogClass,
   Frame,
   Loading,
+  NextImport,
   Timestamp,
 } from './Frame.tsx';
 import { m } from './messages.ts';
-import { isActive, runQuery, type Run, type RunSummary } from './queries.ts';
+import {
+  isActive,
+  requiresWipe,
+  runQuery,
+  runsQuery,
+  type Run,
+  type RunSummary,
+} from './queries.ts';
 import { connectorNames } from './SourceForms.tsx';
 import { Entities, pendingCount, ReviewCounts } from './Summary.tsx';
 
@@ -288,11 +296,21 @@ export function RunPage({ review = false }: { review?: boolean }) {
   const { runId } = useParams({ strict: false });
   const org = useOrg();
   const people = useCan('people:read');
-  const query = useQuery(runQuery(useApi(), org.id, runId ?? ''));
+  const api = useApi();
+  const query = useQuery(runQuery(api, org.id, runId ?? ''));
   const { data: run, error } = query;
-  if (error) return <PageError error={error} />;
+  const ended = run?.status === 'failed' || run?.status === 'cancelled';
+  const checkHistory =
+    !review && ended && org.status === 'evaluation' && !requiresWipe(run);
+  const history = useQuery({
+    ...runsQuery(api, org.id),
+    enabled: checkHistory,
+  });
+  if (error || (checkHistory && history.error))
+    return <PageError error={error ?? history.error} />;
   if (run === null) return <NotFoundPage />;
   if (!run) return <Loading />;
+  const recoveryRuns = checkHistory ? history.data : [run];
   return (
     <Frame page={review ? 'review' : 'run'}>
       <Progress run={run} />
@@ -332,7 +350,7 @@ export function RunPage({ review = false }: { review?: boolean }) {
               )}
             </>
           )}
-          {(run.status === 'failed' || run.status === 'cancelled') && (
+          {ended && (
             <>
               {run.status === 'failed' && (
                 <p role="alert" className="text-danger">
@@ -342,14 +360,18 @@ export function RunPage({ review = false }: { review?: boolean }) {
                   />
                 </p>
               )}
-              <Button asChild>
-                <Link
-                  to="/o/$orgSlug/admin/import/sources"
-                  params={{ orgSlug: org.slug }}
-                >
-                  <FormattedMessage {...m.again} />
-                </Link>
-              </Button>
+              {recoveryRuns && (
+                <NextImport runs={recoveryRuns}>
+                  <Button asChild>
+                    <Link
+                      to="/o/$orgSlug/admin/import/sources"
+                      params={{ orgSlug: org.slug }}
+                    >
+                      <FormattedMessage {...m.again} />
+                    </Link>
+                  </Button>
+                </NextImport>
+              )}
             </>
           )}
         </>

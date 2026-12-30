@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import { useApi } from '../../app/context.ts';
@@ -17,6 +16,7 @@ import {
   dialogClass,
   Frame,
   Loading,
+  NextImport,
   Timestamp,
 } from './Frame.tsx';
 import { m } from './messages.ts';
@@ -365,7 +365,6 @@ export function Sources() {
   const preset = selected ?? profile.data?.preset ?? 'generic';
   const changed = preset !== profile.data?.preset;
   const active = runs.data.find(isActive);
-  const committed = runs.data.some((run) => run.status === 'committed');
   const connected = sources.data.some(
     (source) => source.connectionStatus === 'ok' && source.connectorEnabled,
   );
@@ -415,41 +414,28 @@ export function Sources() {
             );
           })}
         </div>
-        {active ? (
-          <Button asChild>
-            <Link
-              to="/o/$orgSlug/admin/import/runs/$runId"
-              params={{ orgSlug: org.slug, runId: active.id }}
-            >
-              <FormattedMessage {...m.viewRun} />
-            </Link>
-          </Button>
-        ) : org.status !== 'evaluation' ? (
-          <p>
-            <FormattedMessage {...m.live} />
-          </p>
-        ) : committed ? (
-          <p>
-            <FormattedMessage {...m.replayHelp} />
-          </p>
-        ) : (
+        <NextImport runs={runs.data}>
           <div className="space-y-3">
-            {(!connected || changed) && (
-              <p className="text-sm text-muted">
-                <FormattedMessage {...m.connectFirst} />
-              </p>
+            {initial.failure?.message !== m.replayHelp && (
+              <>
+                {(!connected || changed) && (
+                  <p className="text-sm text-muted">
+                    <FormattedMessage {...m.connectFirst} />
+                  </p>
+                )}
+                <CommandButton
+                  disabled={!connected || changed || initial.busy}
+                  onClick={() => {
+                    initial.start({ mode: 'initial', autoCommit: false });
+                  }}
+                >
+                  <FormattedMessage {...m.start} />
+                </CommandButton>
+              </>
             )}
-            <CommandButton
-              disabled={!connected || changed || initial.busy}
-              onClick={() => {
-                initial.start({ mode: 'initial', autoCommit: false });
-              }}
-            >
-              <FormattedMessage {...m.start} />
-            </CommandButton>
             <CommandError failure={initial.failure} />
           </div>
-        )}
+        </NextImport>
       </CommandGroup>
     </Frame>
   );

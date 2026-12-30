@@ -52,11 +52,11 @@ function presetValues(
   };
 }
 
-function preferences(
-  input: StageInput,
-  sourceId: string,
-  writes: PlannedWrite[],
-) {
+function valueKey(sourceId: string, name: string) {
+  return { sourceId, type: 'import.attendance_value', id: name };
+}
+
+function gridPreferences(input: StageInput, sourceId: string) {
   const shared = {
     subject: input.preset,
     proposal: { preset: input.preset },
@@ -67,11 +67,6 @@ function preferences(
     ...shared,
     subjectKey: subjectKey(sourceId, rsvpValues.kind, 'default'),
     defaultValue: { '1': 'yes', '0.5': 'maybe', '0': 'no', v: 'virtual' },
-  });
-  const valueKey = (name: string) => ({
-    sourceId,
-    type: 'import.attendance_value',
-    id: name,
   });
   const key = subjectKey(sourceId, attendanceValues.kind, 'default');
   const defaults = presetValues(input.preset);
@@ -85,7 +80,7 @@ function preferences(
         matchLeaveValue(
           leaveValue,
           def,
-          input.refs.get(valueKey(def.name))?.entityId,
+          input.refs.get(valueKey(sourceId, def.name))?.entityId,
         ) === 'conflict',
     );
   const { defs, map } = input.decide(attendanceValues, {
@@ -98,15 +93,38 @@ function preferences(
     reopen: conflict === true,
     defaultValue: defaults,
   });
+  return { answers, defs, map };
+}
+
+function preferences(
+  input: StageInput,
+  sourceId: string,
+  writes: PlannedWrite[],
+  grid: ReturnType<typeof gridPreferences> | undefined,
+) {
+  const cantori = input.preset === 'cantori';
+  // Without CG there are no grid definitions to review. Only an unconfigured
+  // Cantori leave setting needs a value, using the same preset as the grid.
+  const defs =
+    grid?.defs ??
+    (cantori && !input.leaveValue
+      ? presetValues(input.preset).defs.filter(
+          (def) => def.category === 'excused',
+        )
+      : []);
   for (const [index, def] of defs.entries()) {
     writes.push({
       op: 'attendance_value_def.upsert',
-      key: valueKey(def.name),
-      input: { sortOrder: index + 1, flagInDebrief: false, ...def },
+      key: valueKey(sourceId, def.name),
+      input: {
+        sortOrder: index + 1,
+        flagInDebrief: false,
+        ...def,
+        ...(!grid && { leaveDefault: true }),
+      },
     });
   }
-  const cantori = input.preset === 'cantori';
-  const partial = Object.values(answers).includes('partial');
+  const partial = grid && Object.values(grid.answers).includes('partial');
   const excused = defs.find((d) => d.category === 'excused');
   if (cantori || partial) {
     writes.push({
@@ -115,10 +133,11 @@ function preferences(
       input: {
         ...(partial && { rsvpPartialEnabled: true }),
         ...(cantori && { absenceRounding: 'floor' }),
+        ...(!grid && excused && { expectedLeaveValue: excused }),
       },
       ...(cantori &&
         excused && {
-          refs: { leaveAttendanceValueId: valueKey(excused.name) },
+          refs: { leaveAttendanceValueId: valueKey(sourceId, excused.name) },
         }),
     });
   }
@@ -130,7 +149,6 @@ function preferences(
       refs: { ensembleId: input.prior<StructureResult>('structure').ensemble },
     });
   }
-  return { answers, map, valueKey };
 }
 
 export const attendanceStage = defineStage({
@@ -140,10 +158,15 @@ export const attendanceStage = defineStage({
   run(input) {
     const writes: PlannedWrite[] = [];
     const cg = input.sources.find((s) => s.connector === 'choirgenius');
-    if (!cg) return Promise.resolve({ writes });
+    const grid = cg && gridPreferences(input, cg.id);
+    // Keep existing CG keys. A Monday-only profile shares the default ensemble's source.
+    const sourceId =
+      cg?.id ?? input.prior<StructureResult>('structure').ensemble.sourceId;
+    preferences(input, sourceId, writes, grid);
+    if (!cg || !grid) return Promise.resolve({ writes });
     const { events } = input.prior<ScheduleResult>('schedule');
     const grids = input.prior<ReadonlyMap<string, PersonGrid>>('rosters');
-    const { answers, map, valueKey } = preferences(input, cg.id, writes);
+    const { answers, map } = grid;
     const counts = { cancelled: 0, untracked: 0 };
 
     for (const {
@@ -177,7 +200,7 @@ export const attendanceStage = defineStage({
           refs: {
             orgPersonId,
             eventId: event.key,
-            attendanceValueDefId: valueKey(name),
+            attendanceValueDefId: valueKey(cg.id, name),
           },
         });
       }
