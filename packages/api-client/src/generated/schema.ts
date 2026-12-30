@@ -2808,6 +2808,7 @@ export interface components {
       wipe: boolean;
       /** Format: date-time */
       wipedAt: string | null;
+      requiresWipe?: boolean;
       /** Format: date-time */
       startedAt: string;
       /** Format: date-time */
@@ -2847,6 +2848,7 @@ export interface components {
       wipe: boolean;
       /** Format: date-time */
       wipedAt: string | null;
+      requiresWipe?: boolean;
       /** Format: date-time */
       startedAt: string;
       /** Format: date-time */

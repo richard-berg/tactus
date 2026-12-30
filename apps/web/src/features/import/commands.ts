@@ -1,4 +1,5 @@
 import type { Problem } from '@tactus/api-client';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import type { MessageDescriptor } from 'react-intl';
@@ -9,13 +10,14 @@ import { useApi } from '../../app/context.ts';
 import { isProblem } from '../../app/health.ts';
 import { useOrg } from '../../org/index.ts';
 import { useReadOnly } from '../../time-travel/index.ts';
-import type { StartInput } from './queries.ts';
+import { recheckImportAccess, type StartInput } from './queries.ts';
 
 const rejections = new Map([
   ['invalid_value', r.invalid],
   ['run_not_reviewable', r.notReady],
   ['confirm_mismatch', m.confirmMismatch],
   ['nothing_to_replay', m.nothingToReplay],
+  ['wipe_required', m.replayHelp],
   ['org_not_in_evaluation', m.live],
   ['run_active', m.runActive],
   ['review_pending', m.reviewPending],
@@ -57,6 +59,9 @@ function failed(error: unknown, response?: Response): Failure {
 // Start the request directly, including the credentials PUT. A Query mutation
 // would keep the submitted variables in the mutation cache and could retry.
 export function useImportCommand() {
+  const api = useApi();
+  const { id: orgId } = useOrg();
+  const client = useQueryClient();
   const locked = useReadOnly();
   const pending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,8 +82,14 @@ export function useImportCommand() {
     try {
       const result = await request(controller.signal);
       // Review can stop before writing if the suggestions have changed.
-      if (controller.signal.aborted || !result) return;
+      if (!result) return;
       const { response, data, error } = result;
+      // A denial still invalidates access if the editor closes during the
+      // request. Share only the status, never the command or its diagnostics.
+      const { status } = response;
+      if (status === 403 || status === 404)
+        await recheckImportAccess(api, orgId, client, status);
+      if (controller.signal.aborted) return;
       if (response.ok) await success(data);
       else setFailure(failed(error, response));
     } catch {

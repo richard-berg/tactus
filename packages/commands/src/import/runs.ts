@@ -1,4 +1,4 @@
-import { getOrg, schema, uuidv7 } from '@tactus/db';
+import { getOrg, importRunRequiresWipe, schema, uuidv7 } from '@tactus/db';
 import {
   IMPORT_RUN_STATUSES,
   IMPORT_ERROR_CODES,
@@ -161,11 +161,12 @@ export const startImportRunCommand = defineCommand({
     const profile = await idleProfile(tx, orgId);
     // Capture predecessors under the profile lock, even with tied timestamps.
     const previous = await tx
-      .select({ id: run.id, status: run.status })
+      .select({ id: run.id, requiresWipe: importRunRequiresWipe(tx) })
       .from(run)
       .where(eq(run.orgId, orgId));
-    if (wipe && !previous.some((row) => row.status === 'committed'))
-      throw new CommandRejected('nothing_to_replay');
+    const requiresWipe = previous.some((row) => row.requiresWipe);
+    if (wipe && !requiresWipe) throw new CommandRejected('nothing_to_replay');
+    if (!wipe && requiresWipe) throw new CommandRejected('wipe_required');
     if (!profile) throw new CommandRejected('no_sources');
     const sources = await tx
       .select()

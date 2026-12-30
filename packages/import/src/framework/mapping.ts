@@ -195,11 +195,11 @@ async function readMappingState(
       run.orgName !== null && run.timeZone !== null
         ? { name: run.orgName, timeZone: run.timeZone }
         : await getOrg(db);
-    const leaveValue = sources.some(
-      (source) => source.connector === 'choirgenius',
-    )
-      ? await configuredLeaveValue(db, orgId)
-      : null;
+    const leaveValue =
+      run.preset === 'cantori' ||
+      sources.some((source) => source.connector === 'choirgenius')
+        ? await configuredLeaveValue(db, orgId)
+        : null;
     return {
       org: Object.freeze({ name, timeZone }),
       ...(leaveValue && { leaveValue }),

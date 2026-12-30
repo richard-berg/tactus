@@ -1,8 +1,10 @@
 import { Temporal, timeContext } from '@tactus/clock';
 import {
   configureAttendancePolicyCommand,
+  createAttendanceValueDefCommand,
   defineCommand,
   runCommand,
+  updateAttendanceValueDefCommand,
   updateEventCommand,
   updateOrgSettingsCommand,
   type CommandTx,
@@ -22,9 +24,11 @@ import {
   ChoirGeniusRecords,
   ImportJson,
   isAtRisk,
+  MondayRecords,
   stepFor,
+  type ProfilePreset,
 } from '@tactus/domain';
-import { dbTest } from '@tactus/test-db';
+import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
   ORG_A,
@@ -152,12 +156,137 @@ async function review(f: Fixture, kind: string, id = 'default') {
   );
 }
 
+async function mondayFixture(freshDb: FreshDb, preset: ProfilePreset) {
+  const f = await peopleFixture(freshDb, '1', {
+    ...mapping,
+    preset,
+    mondayOnly: true,
+  });
+  const monday = f.snapshot.writer(f.mondayId, MondayRecords);
+  await monday.write('monday.board', {
+    boardId: '1',
+    name: 'Roster 2025-26',
+    seasonLabel: '2025-26',
+    state: 'active',
+    role: 'roster',
+    groups: [],
+    statusColumns: [],
+    cycles: [],
+  });
+  await monday.close();
+  return f;
+}
+
 test.each(['generic', 'cantori'])(
   'saved %s attendance proposals still parse without leave conflict data',
   (preset) => {
     expect(attendanceValues.proposal.parse({ preset })).toEqual({ preset });
   },
 );
+
+for (const preset of ['generic', 'cantori'] as const) {
+  dbTest(
+    `Monday alone applies only the ${preset} profile defaults without grid reviews`,
+    async ({ freshDb }) => {
+      const f = await mondayFixture(freshDb, preset);
+      const client = await freshDb.app();
+      const db = drizzle({ client });
+      await asTenant(client, ORG_A, () =>
+        db
+          .update(orgSettings)
+          .set({ rsvpPartialEnabled: false, absenceRounding: 'none' })
+          .where(eq(orgSettings.orgId, ORG_A)),
+      );
+
+      const plan = await f.map();
+      expect(await f.map()).toEqual(plan);
+      const cantori = preset === 'cantori';
+      expect(
+        plan.writes.filter((w) => w.stage === 'attendance').map((w) => w.key),
+      ).toEqual(
+        cantori
+          ? [
+              {
+                sourceId: f.mondayId,
+                type: 'import.attendance_value',
+                id: 'Excused',
+              },
+              {
+                sourceId: f.mondayId,
+                type: 'import.org_settings',
+                id: 'default',
+              },
+              {
+                sourceId: f.mondayId,
+                type: 'import.attendance_policy',
+                id: 'default',
+              },
+            ]
+          : [],
+      );
+      expect(
+        (await f.items()).filter(({ kind }) =>
+          /^(attendance|rsvp)\./u.test(kind),
+        ),
+      ).toEqual([]);
+      await f.review();
+      await f.beginCommit();
+      await f.commit(plan);
+      const retry = await f.map('job.import.commit');
+      expect(
+        retry.writes.some((w) => w.op === 'attendance_value_def.upsert'),
+      ).toBe(false);
+      const counts = await f.commit(retry);
+      for (const count of Object.values(counts.entities))
+        expect(count).toMatchObject({ created: 0, updated: 0 });
+      await asTenant(client, ORG_A, async () => {
+        const values = await db
+          .select()
+          .from(attendanceValueDef)
+          .where(eq(attendanceValueDef.orgId, ORG_A));
+        expect(values).toHaveLength(cantori ? 1 : 0);
+        if (cantori)
+          expect(values[0]).toMatchObject({
+            name: 'Excused',
+            category: 'excused',
+            credit: null,
+          });
+        expect(await getOrgSettings(db)).toMatchObject({
+          absenceRounding: cantori ? 'floor' : 'none',
+          leaveAttendanceValueId: cantori ? required(values[0]).id : null,
+          rsvpPartialEnabled: false,
+        });
+        const [ensemble] = await db
+          .select()
+          .from(schema.ensemble)
+          .where(
+            and(
+              eq(schema.ensemble.orgId, ORG_A),
+              eq(schema.ensemble.isDefault, true),
+            ),
+          );
+        const policy = await getAttendancePolicy(db, required(ensemble).id);
+        if (cantori)
+          expect(policy).toMatchObject(ATTENDANCE_POLICY_PRESETS.cantori);
+        else expect(policy).toBeNull();
+        const { domainEvent } = schema;
+        const types = [
+          'attendance_value_def.defined',
+          'org_settings.updated',
+          'attendance_policy.configured',
+        ];
+        const events = await db
+          .select({ type: domainEvent.type })
+          .from(domainEvent)
+          .where(
+            and(eq(domainEvent.orgId, ORG_A), inArray(domainEvent.type, types)),
+          )
+          .orderBy(domainEvent.seq);
+        expect(events.map((e) => e.type)).toEqual(cantori ? types : []);
+      });
+    },
+  );
+}
 
 dbTest(
   'Cantori imports the policy, scores every marked cell at the event end and preserves the original RSVP instant on retry',
@@ -612,13 +741,8 @@ dbTest(
   },
 );
 
-async function configureLeaveValue(
-  f: Fixture,
-  client: Client,
-  credit: string | null,
-) {
-  const db = drizzle({ client });
-  const local = {
+function localExcused(f: Fixture, credit: string | null) {
+  return {
     orgId: ORG_A,
     id: uuidv7(f.clock),
     name: 'Excused',
@@ -628,6 +752,15 @@ async function configureLeaveValue(
     color: '#123456',
     flagInDebrief: true,
   };
+}
+
+async function configureLeaveValue(
+  f: Fixture,
+  client: Client,
+  credit: string | null,
+) {
+  const db = drizzle({ client });
+  const local = localExcused(f, credit);
   await asTenant(client, ORG_A, async () => {
     await db.insert(attendanceValueDef).values(local);
     await db
@@ -637,6 +770,188 @@ async function configureLeaveValue(
   });
   return local;
 }
+
+dbTest(
+  'Monday alone binds an unconfigured local Excused and preserves it on retry before setting leave',
+  async ({ freshDb }) => {
+    const f = await mondayFixture(freshDb, 'cantori');
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const local = localExcused(f, null);
+    await asTenant(client, ORG_A, () =>
+      db.insert(attendanceValueDef).values(local),
+    );
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    // Simulate a batch boundary between binding the value and selecting it.
+    const first = await f.commit({
+      ...plan,
+      writes: plan.writes.filter((w) => w.op === 'attendance_value_def.upsert'),
+    });
+    const unchanged = { created: 0, updated: 0, unchanged: 1 };
+    expect(first.entities.attendance_value_def).toEqual(unchanged);
+    await asTenant(client, ORG_A, async () => {
+      expect((await getOrgSettings(db)).leaveAttendanceValueId).toBeNull();
+      const [binding] = await db
+        .select()
+        .from(externalRef)
+        .where(
+          and(
+            eq(externalRef.orgId, ORG_A),
+            eq(externalRef.sourceId, f.mondayId),
+            eq(externalRef.externalType, 'import.attendance_value'),
+            eq(externalRef.externalId, local.name),
+          ),
+        );
+      expect(binding).toMatchObject({
+        entityType: 'attendance_value_def',
+        entityId: local.id,
+      });
+    });
+    const retry = await f.commit(await f.map('job.import.commit'));
+    expect(retry.entities.attendance_value_def).toEqual(unchanged);
+    await asTenant(client, ORG_A, async () => {
+      expect((await getOrgSettings(db)).leaveAttendanceValueId).toBe(local.id);
+      expect(
+        await db
+          .select()
+          .from(attendanceValueDef)
+          .where(eq(attendanceValueDef.orgId, ORG_A)),
+      ).toMatchObject([local]);
+      const { domainEvent } = schema;
+      const events = await db
+        .select({ type: domainEvent.type })
+        .from(domainEvent)
+        .where(
+          and(
+            eq(domainEvent.orgId, ORG_A),
+            inArray(domainEvent.type, [
+              'attendance_value_def.defined',
+              'attendance_value_def.changed',
+              'org_settings.updated',
+            ]),
+          ),
+        );
+      expect(events).toEqual([{ type: 'org_settings.updated' }]);
+    });
+  },
+);
+
+dbTest(
+  'Monday alone refuses to overwrite a renamed or incompatible binding while leave is unset',
+  async ({ freshDb }) => {
+    const f = await mondayFixture(freshDb, 'cantori');
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.commit({
+      ...plan,
+      writes: plan.writes.filter((w) => w.op === 'attendance_value_def.upsert'),
+    });
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const tenant = eq(attendanceValueDef.orgId, ORG_A);
+    for (const edit of [
+      { name: 'Local leave' },
+      { name: 'Excused', credit: '1.000' },
+      { category: 'absent', credit: null },
+    ]) {
+      const edited = await asTenant(client, ORG_A, () =>
+        db.update(attendanceValueDef).set(edit).where(tenant).returning(),
+      );
+      expect(edited).toHaveLength(1);
+      await expect(f.commit(plan)).rejects.toMatchObject({
+        code: 'commit_conflict',
+      });
+      await asTenant(client, ORG_A, async () => {
+        expect((await getOrgSettings(db)).leaveAttendanceValueId).toBeNull();
+        expect(
+          await db.select().from(attendanceValueDef).where(tenant),
+        ).toEqual(edited);
+      });
+    }
+  },
+);
+
+dbTest(
+  'Monday alone rechecks Excused between batches and preserves an independent admin leave selection',
+  async ({ freshDb }) => {
+    const f = await mondayFixture(freshDb, 'cantori');
+    const pool = freshDb.appPool();
+    const createValue = (name: string) =>
+      runCommand(pool, adminContext(f), createAttendanceValueDefCommand, {
+        name,
+        category: 'excused',
+        credit: null,
+        color: '#123456',
+      });
+    const { attendanceValueDefId } = await createValue('Excused');
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.commit({
+      ...plan,
+      writes: plan.writes.filter((w) => w.op === 'attendance_value_def.upsert'),
+    });
+    const settings = {
+      ...plan,
+      writes: plan.writes.filter((w) => w.op === 'org_settings.import'),
+    };
+
+    // Continue with the settings batch alone, without replaying the upsert.
+    await runCommand(pool, adminContext(f), updateAttendanceValueDefCommand, {
+      attendanceValueDefId,
+      credit: '1.000',
+    });
+    await expect(f.commit(settings)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    await asTenant(client, ORG_A, async () => {
+      expect((await getOrgSettings(db)).leaveAttendanceValueId).toBeNull();
+      const { domainEvent } = schema;
+      expect(
+        await db
+          .select({ type: domainEvent.type, source: domainEvent.source })
+          .from(domainEvent)
+          .where(
+            and(
+              eq(domainEvent.orgId, ORG_A),
+              inArray(domainEvent.type, [
+                'attendance_value_def.changed',
+                'org_settings.updated',
+              ]),
+            ),
+          ),
+      ).toEqual([{ type: 'attendance_value_def.changed', source: 'admin' }]);
+    });
+
+    const choice = await createValue('Local leave');
+    await runCommand(pool, adminContext(f), updateOrgSettingsCommand, {
+      leaveAttendanceValueId: choice.attendanceValueDefId,
+      absenceRounding: 'none',
+    });
+    await f.commit(settings);
+    await asTenant(client, ORG_A, async () => {
+      expect(await getOrgSettings(db)).toMatchObject({
+        leaveAttendanceValueId: choice.attendanceValueDefId,
+        absenceRounding: 'floor',
+      });
+      const [edited] = await db
+        .select()
+        .from(attendanceValueDef)
+        .where(
+          and(
+            eq(attendanceValueDef.orgId, ORG_A),
+            eq(attendanceValueDef.id, attendanceValueDefId),
+          ),
+        );
+      expect(edited?.credit).toBe('1.000');
+    });
+  },
+);
 
 dbTest(
   'Cantori binds a retained Excused leave value without rewriting it on the first commit or replay',

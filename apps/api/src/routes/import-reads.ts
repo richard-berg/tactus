@@ -1,5 +1,10 @@
 import { CommandNotFound, type ImportRegistry } from '@tactus/commands';
-import { importReviewRevision, schema, type DbExecutor } from '@tactus/db';
+import {
+  importReviewRevision,
+  importRunRequiresWipe,
+  schema,
+  type DbExecutor,
+} from '@tactus/db';
 import type {
   ImportReviewClustersQuery,
   ImportReviewQuery,
@@ -144,7 +149,12 @@ const runTarget = (orgId: string, runId: string) =>
 
 export async function readRun(db: DbExecutor, orgId: string, runId: string) {
   const rows = await db
-    .select({ ...summary, progress: run.progress, counts: run.counts })
+    .select({
+      ...summary,
+      progress: run.progress,
+      counts: run.counts,
+      requiresWipe: importRunRequiresWipe(db),
+    })
     .from(run)
     .where(runTarget(orgId, runId));
   return timestamps(firstRow(rows));
@@ -171,7 +181,7 @@ export async function readRuns(
         .where(runTarget(orgId, cursor)),
     );
   const rows = await db
-    .select(summary)
+    .select({ ...summary, requiresWipe: importRunRequiresWipe(db) })
     .from(run)
     .where(
       and(

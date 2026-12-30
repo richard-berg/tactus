@@ -69,6 +69,8 @@ export const ImportRunSummary = z.strictObject({
   autoCommit: z.boolean(),
   wipe: z.boolean(),
   wipedAt: instant.nullable(),
+  /** A committed run, or a failure with a committed batch that still exists. */
+  requiresWipe: z.boolean().optional(),
   startedAt: instant,
   finishedAt: instant.nullable(),
   errorCode: z.enum(IMPORT_ERROR_CODES).nullable(),

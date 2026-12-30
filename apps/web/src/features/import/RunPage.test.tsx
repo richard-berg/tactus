@@ -30,12 +30,13 @@ const membership = {
 };
 
 function notice(overrides: Partial<RunSummary>) {
-  const run: RunSummary = {
+  const run: RunSummary & { requiresWipe: boolean } = {
     id: '01920000-0000-7000-8000-000000005701',
     mode: 'replay',
     status: 'awaiting_review',
     autoCommit: true,
     wipe: true,
+    requiresWipe: false,
     wipedAt: null,
     startedAt: clock.now().subtract({ minutes: 1 }).toString(),
     finishedAt: null,

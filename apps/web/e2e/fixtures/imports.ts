@@ -5,7 +5,7 @@ import { expect } from '../fixtures.ts';
 
 type Schemas = components['schemas'];
 type Source = Schemas['ImportSource'];
-type Run = Schemas['ImportRun'];
+type Run = Schemas['ImportRun'] & { requiresWipe: boolean };
 type Connectors =
   paths['/api/v1/orgs/{orgId}/imports/connectors']['get']['responses'][200]['content']['application/json'];
 type CredentialsRequest =
@@ -114,6 +114,7 @@ export function run(
     mode: 'initial',
     autoCommit: false,
     wipe: false,
+    requiresWipe: status === 'committed',
     wipedAt: null,
     startedAt,
     finishedAt: terminal ? finishedAt : null,
@@ -267,6 +268,7 @@ export async function mockImports(page: Page) {
               mode,
               autoCommit,
               wipe,
+              requiresWipe,
               wipedAt,
               startedAt,
               finishedAt,
@@ -277,6 +279,7 @@ export async function mockImports(page: Page) {
               mode,
               autoCommit,
               wipe,
+              requiresWipe,
               wipedAt,
               startedAt,
               finishedAt,

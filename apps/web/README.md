@@ -154,7 +154,7 @@ On **Schedule**, select a production to see its assigned season, original Monday
 
 Vite selects the decision field definitions from the generated OpenAPI contract. New fields need localized labels and a supported widget, otherwise the editor shows the original proposal and allows only its supplied suggestion. Email previews, skipped attendance entries and counts of unplaced events are informational.
 
-Committed runs show final outcomes. Only an evaluation organization with a committed run offers a wipe from history. The server checks the exact typed slug and eligibility again before starting a replay.
+Committed runs show final outcomes. In evaluation, history offers **Wipe and re-import** after a successful import or a failed import with a committed batch. The wizard checks `requiresWipe` across all pages of run summaries. With no committed data an admin can retry from sources. The server checks the exact typed slug and eligibility again before starting a replay.
 
 Keep the wipe notice visible on both the run and review pages. An admin returning to a replay needs to know when **Commit** or saving the last answer can delete evaluation data. The [wipe transaction](../../packages/import/README.md#wipe-and-re-import) can succeed before the run returns to review or fails. Both pages use `wipedAt` to show when the deletion happened in the organization’s time zone.
 

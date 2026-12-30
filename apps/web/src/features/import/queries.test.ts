@@ -4,6 +4,7 @@ import { expect, test } from 'vitest';
 import { AccessDenied } from '../../org/queries.ts';
 import {
   profileQuery,
+  requiresWipe,
   reviewClustersQuery,
   reviewQuery,
   runQuery,
@@ -35,6 +36,25 @@ test('newest-first history includes a committed predecessor beyond the first cur
   const path = baseUrl + '/api/v1/orgs/' + orgId + '/imports/runs';
   expect(calls).toEqual([path, path + '?cursor=' + runId]);
   expect(items.map((item) => item.status)).toEqual(['failed', 'committed']);
+  expect(items.map(requiresWipe)).toEqual([false, true]);
+});
+
+test('a failed run only requires a wipe when it committed batches', async () => {
+  const api = createApiClient({
+    baseUrl,
+    fetch: () =>
+      Promise.resolve(
+        Response.json({
+          items: [
+            { status: 'failed', requiresWipe: false },
+            { status: 'failed', requiresWipe: true },
+          ],
+          nextCursor: null,
+        }),
+      ),
+  });
+  const items = await new QueryClient().query(runsQuery(api, orgId));
+  expect(items.map(requiresWipe)).toEqual([false, true]);
 });
 
 const revision = '01920000-0000-7000-8000-000000005714';
