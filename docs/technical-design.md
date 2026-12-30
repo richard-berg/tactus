@@ -896,6 +896,7 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - **Who confirms it (interview, 2026-11-01):** the operator for now; org admins too once the permission checker lands.
   - **Go-live gate (interview, 2026-11-01):** notification preferences, one-click unsubscribe, and open tracking (ADR-026) are deferred to #88, but must ship before any org goes live.
   - Only an `evaluation` org can be wiped and re-imported.
+    - A new import requires slug-confirmed wipe and replay after a completed import or a failed run that left committed batches. A first run that failed before committing any batch can be retried directly.
   - **Mail allowlist:** while an org is in `evaluation`, outbound mail goes only to allowlisted addresses. Everything else is captured in an in-app outbox. The operator tests real sending from personal subdomains (ADR-012).
     - **Interview (2026-11-01):** the allowlist is a tenant table that org admins manage, capped at 50 addresses; revisit the cap before public signup. The outbox viewer shows a captured message's text part plus its HTML source, escaped; it never renders the HTML.
     - **Built (2026-11, #60).** Org admins manage up to 50 addresses per org in `mail_allowlist_entry`. Revisit the cap before public signup. `OrgMailer` verifies the tenant, locks the lifecycle row against go-live and partitions the distinct normalized To, Cc and Bcc addresses.

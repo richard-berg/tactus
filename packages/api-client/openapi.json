@@ -4570,6 +4570,9 @@
             "type": ["string", "null"],
             "format": "date-time"
           },
+          "requiresWipe": {
+            "type": "boolean"
+          },
           "startedAt": {
             "type": "string",
             "format": "date-time"
@@ -4643,6 +4646,9 @@
           "wipedAt": {
             "type": ["string", "null"],
             "format": "date-time"
+          },
+          "requiresWipe": {
+            "type": "boolean"
           },
           "startedAt": {
             "type": "string",
