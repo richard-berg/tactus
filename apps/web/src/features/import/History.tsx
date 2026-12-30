@@ -184,7 +184,7 @@ function HistoryEntry({
           <FormattedMessage {...m.noCounts} />
         </p>
       ) : (
-        detail &&
+        detail?.status === run.status &&
         (run.status === 'committed' ? (
           <p>
             <FormattedMessage {...m.totals} values={totals} />
@@ -213,15 +213,17 @@ export function History() {
   const visible = summaries?.slice(0, limit) ?? [];
   const details = useQueries({
     queries: visible.map((summary) => ({
-      ...runQuery(api, org.id, summary.id),
+      ...runQuery(api, org.id, summary),
       enabled: isActive(summary) || summary.status === 'committed',
     })),
   });
   if (error) return <PageError error={error} />;
   if (!summaries) return <Loading />;
-  // A run can finish while its history row is on screen. Let the same polling
-  // query update both the row and the availability of a replay.
-  const runs = summaries.map((summary, i) => details[i]?.data ?? summary);
+  // Polls advance active rows. Once the list reports a terminal state it
+  // can stop polling, leaving an older detail in the cache indefinitely.
+  const runs = summaries.map((summary, i) =>
+    isActive(summary) ? (details[i]?.data ?? summary) : summary,
+  );
   return (
     <Frame page="history">
       {runs.length === 0 ? (

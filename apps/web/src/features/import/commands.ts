@@ -8,9 +8,8 @@ import { m } from './messages.ts';
 import { useApi } from '../../app/context.ts';
 import { isProblem } from '../../app/health.ts';
 import { useOrg } from '../../org/index.ts';
-import { recheckOnDenial } from '../../org/queries.ts';
 import { useReadOnly } from '../../time-travel/index.ts';
-import type { StartInput } from './queries.ts';
+import { recheckImportAccess, type StartInput } from './queries.ts';
 
 const rejections = new Map([
   ['confirm_mismatch', m.confirmMismatch],
@@ -82,14 +81,8 @@ export function useImportCommand() {
       // A denial still invalidates access if the editor closes during the
       // request. Share only the status, never the command or its diagnostics.
       const { status } = response;
-      if (status === 403 || status === 404) {
-        const recheck = recheckOnDenial(api, orgId, client, 'admin:write', [
-          'import',
-        ]);
-        await recheck(
-          Object.assign(new Error('Import request denied'), { status }),
-        );
-      }
+      if (status === 403 || status === 404)
+        await recheckImportAccess(api, orgId, client, status);
       if (controller.signal.aborted) return;
       if (response.ok) await success(data);
       else setFailure(failed(error, response));
