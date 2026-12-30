@@ -17,6 +17,13 @@ export function isActive({ status }: RunSummary) {
   return ACTIVE_RUN_STATUSES.some((active) => active === status);
 }
 
+// Older summaries only identify fully committed imports.
+export function requiresWipe(run: RunSummary) {
+  return 'requiresWipe' in run && typeof run.requiresWipe === 'boolean'
+    ? run.requiresWipe
+    : run.status === 'committed';
+}
+
 function failed(response: Response): never {
   if (response.status === 403) throw new AccessDenied();
   throw new Error('Could not load import');
@@ -76,7 +83,7 @@ export function sourcesQuery(api: ApiClient, orgId: string) {
   });
 }
 
-// A committed predecessor can be on an older page. Only fetch counts for
+// A run that requires a wipe can be on an older page. Only fetch counts for
 // runs on screen, since the history endpoint returns summaries without counts.
 export function runsQuery(api: ApiClient, orgId: string) {
   return queryOptions({

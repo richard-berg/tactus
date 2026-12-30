@@ -19,6 +19,7 @@ import {
 import { m } from './messages.ts';
 import {
   isActive,
+  requiresWipe,
   type Run,
   runQuery,
   runsQuery,
@@ -32,7 +33,7 @@ function Wipe({ active }: { active: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [slug, setSlug] = useState('');
   const { start, busy, failure, clear } = useStartRun();
-  const confirmed = slug === org.slug && !active;
+  const confirmed = !readOnly && !active && !busy && slug === org.slug;
   return (
     <>
       <CommandButton
@@ -72,7 +73,7 @@ function Wipe({ active }: { active: boolean }) {
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (confirmed)
+            if (dialog.current?.open && confirmed)
               start({
                 mode: 'replay',
                 autoCommit: true,
@@ -110,7 +111,7 @@ function Wipe({ active }: { active: boolean }) {
             <Button variant="outline" onClick={() => dialog.current?.close()}>
               <FormattedMessage {...m.cancel} />
             </Button>
-            <CommandButton type="submit" disabled={!confirmed || busy}>
+            <CommandButton type="submit" disabled={!confirmed}>
               <FormattedMessage {...m.wipe} />
             </CommandButton>
           </div>
@@ -249,10 +250,9 @@ export function History() {
           <FormattedMessage {...m.more} />
         </Button>
       )}
-      {org.status === 'evaluation' &&
-        runs.some((run) => run.status === 'committed') && (
-          <Wipe active={runs.some(isActive)} />
-        )}
+      {org.status === 'evaluation' && runs.some(requiresWipe) && (
+        <Wipe active={runs.some(isActive)} />
+      )}
     </Frame>
   );
 }
