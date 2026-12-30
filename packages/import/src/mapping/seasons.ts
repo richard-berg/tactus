@@ -70,7 +70,8 @@ export async function mapSeasons(
   );
   const groupYears = new Map<string, number>();
   for (const title of auditionGroups) {
-    const label = /(?:^|\D)(\d{4}-\d{2})(?!\d)/u.exec(title)?.[1];
+    // Skip the YYYY-MM prefix of a calendar date and keep scanning for a season.
+    const label = /(?:^|\D)(\d{4}-\d{2})(?!\d|-\d{2}(?!\d))/u.exec(title)?.[1];
     if (!label) continue;
     const year = Number(label.slice(0, 4));
     if (year === 0 || year === 9999) continue;
