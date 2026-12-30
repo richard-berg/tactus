@@ -149,7 +149,7 @@ export function runQuery(
           await recheckImportAccess(api, orgId, client, 404);
           if (!signal.aborted)
             await refreshQueries(client, {
-              queryKey: runsQuery(api, orgId).queryKey,
+              queryKey: orgQueryKey(orgId, 'import', 'runs'),
               exact: true,
             });
         }
