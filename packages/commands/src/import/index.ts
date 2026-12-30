@@ -89,5 +89,3 @@ export {
 };
 export { sourceSecretMatches } from './sources.ts';
 export type { ImportRegistry } from './registry.ts';
-
-export { importRunRequiresWipe } from './runs.ts';

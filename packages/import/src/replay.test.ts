@@ -275,7 +275,7 @@ dbTest(
     await f.execute(
       commands.commitBatchCommand,
       {
-        runId,
+        runId: runId.toUpperCase(),
         writes: [
           commands.compileImportWriters([fakePersonWriter])(
             fakePeopleStage.name,

@@ -1,4 +1,4 @@
-import { getOrg, schema, uuidv7, type DbExecutor } from '@tactus/db';
+import { getOrg, importRunRequiresWipe, schema, uuidv7 } from '@tactus/db';
 import {
   IMPORT_RUN_STATUSES,
   IMPORT_ERROR_CODES,
@@ -11,7 +11,7 @@ import {
   type ImportRunStatus,
   type ImportErrorCode,
 } from '@tactus/domain';
-import { and, eq, exists, or, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
 import { defineCommand, type CommandTx } from '../define.ts';
@@ -32,26 +32,6 @@ const { importRun: run, importSource: source, importReviewItem: item } = schema;
 type Run = typeof run.$inferSelect;
 const target = (orgId: string, runId: string) =>
   and(eq(run.orgId, orgId), eq(run.id, runId));
-
-/** A failed run may have changed tenant data in a prior committed batch.
- * A wipe purges the old batch events along with that data. */
-export function importRunRequiresWipe(db: Pick<DbExecutor, 'select'>) {
-  const { domainEvent: event } = schema;
-  const batch = db
-    .select({ id: event.id })
-    .from(event)
-    .where(
-      and(
-        eq(event.orgId, run.orgId),
-        eq(event.type, 'import.batch_committed'),
-        eq(sql`${event.payload}->>'runId'`, sql`${run.id}::text`),
-      ),
-    );
-  return sql<boolean>`(${or(
-    eq(run.status, 'committed'),
-    and(eq(run.status, 'failed'), exists(batch)),
-  )})`;
-}
 
 export function assertImportTransition(
   from: ImportRunStatus,
