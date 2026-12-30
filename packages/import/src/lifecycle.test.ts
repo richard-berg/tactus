@@ -59,6 +59,100 @@ dbTest(
   'full review, reset, commit and snapshot disposal with system audits',
   async ({ freshDb }) => {
     const f = await fixture(freshDb);
+    const app = await freshDb.app();
+    async function drain(phase: 'fetch' | 'map' | 'commit') {
+      // Only jobs write to this private database during a drain. Use a
+      // transaction boundary because the admin and jobs share a fixed clock.
+      const {
+        rows: [before],
+      } = await app.query<{ xid: string }>(
+        'select pg_current_xact_id()::text as xid',
+      );
+      await f.drain();
+      const { rows } = await asTenant(app, ORG_A, () =>
+        app.query<{ activity: string | null; table_name: string | null }>(
+          `select a.table_name, a.changed_columns, a.actor_kind, a.actor_purpose,
+                  e.actor_kind as event_actor, e.actor_purpose as event_purpose, e.source,
+                  case when e.type = 'import.run_status_changed' then e.payload->>'to'
+                       else e.type end as activity
+             from audit_log a
+             full join domain_event e using (org_id, xact_id)
+            where org_id = $1 and xact_id > $2`,
+          [ORG_A, before?.xid],
+        ),
+      );
+      const groups = Map.groupBy(rows, (row) => row.activity);
+      function check(
+        activity: string,
+        purpose: string,
+        source: 'system' | 'import',
+        ...tables: string[]
+      ) {
+        const writes = groups.get(activity) ?? [];
+        for (const table of tables)
+          expect(
+            writes.map((row) => row.table_name),
+            activity,
+          ).toContain(table);
+        for (const row of writes) {
+          if (row.table_name !== null)
+            expect(row, activity).toMatchObject({
+              actor_kind: 'system',
+              actor_purpose: purpose,
+            });
+          expect(row, activity).toMatchObject({
+            event_actor: 'system',
+            event_purpose: purpose,
+            source,
+          });
+        }
+        groups.delete(activity);
+      }
+      if (phase === 'fetch') {
+        check(
+          'import.source_checked',
+          'job.import.check_source',
+          'system',
+          'import_source',
+        );
+        check('fetching', 'job.import.fetch', 'system', 'import_run');
+        check(
+          'import.source_fetched',
+          'job.import.fetch',
+          'system',
+          'import_source',
+          'import_run',
+        );
+        check('mapping', 'job.import.fetch', 'system', 'import_run');
+        // Only progress reports can write without a domain event.
+        const progress = groups.get(null) ?? [];
+        expect(progress.length).toBeGreaterThan(0);
+        for (const row of progress)
+          expect(row).toMatchObject({
+            table_name: 'import_run',
+            changed_columns: ['progress'],
+            actor_kind: 'system',
+            actor_purpose: 'job.import.fetch',
+            event_actor: null,
+          });
+        groups.delete(null);
+      }
+      // Commit reruns mapping under its own job purpose before writing batches.
+      const mapper =
+        phase === 'commit' ? 'job.import.commit' : 'job.import.map';
+      check('import.mapping_recorded', mapper, 'import', 'import_review_item');
+      if (phase === 'commit') {
+        check(
+          'import.batch_committed',
+          'import.commit',
+          'import',
+          'synthetic_parent',
+          'external_ref',
+        );
+        check('committed', 'job.import.commit', 'system', 'import_run');
+      } else check('awaiting_review', 'job.import.map', 'system', 'import_run');
+      expect([...groups.keys()]).toEqual([]);
+    }
     const { sourceId } = await f.ready();
     const { runId } = await f.start();
     expect(await f.row('import_run')).toMatchObject({
@@ -70,7 +164,7 @@ dbTest(
     const queued = await f.query(
       'select payload from graphile_worker._private_jobs',
     );
-    await f.drain();
+    await drain('fetch');
     expectNoCanaries(
       [
         queued,
@@ -131,12 +225,12 @@ dbTest(
     expect(await f.row('import_review_item')).toMatchObject({
       status: 'decided',
     });
-    await f.drain();
+    await drain('map');
     await f.execute(commands.resetImportDecisionsCommand, {
       runId,
       reviewItemIds: [reviewItemId],
     });
-    await f.drain();
+    await drain('map');
     expect(await f.row('import_review_item')).toMatchObject({
       status: 'pending',
     });
@@ -144,7 +238,7 @@ dbTest(
       runId,
       decisions,
     });
-    await f.drain();
+    await drain('map');
     await f.execute(commands.commitImportRunCommand, { runId });
     await expect(
       f.execute(commands.ensureImportProfileCommand, { preset: 'cantori' }),
@@ -152,7 +246,7 @@ dbTest(
     await expect(
       f.execute(commands.cancelImportRunCommand, { runId }),
     ).rejects.toMatchObject({ code: 'run_not_cancellable' });
-    await f.drain();
+    await drain('commit');
     expect((await f.row('import_run'))?.finished_at).toBeTruthy();
     expect(await f.row('import_run')).toMatchObject({
       status: 'committed',
@@ -196,31 +290,6 @@ dbTest(
     expect(await f.query('select status from import_run')).toEqual([
       { status: 'committed' },
     ]);
-    expect(
-      await f.query(
-        "select distinct actor_purpose,source from domain_event where command like 'import.%' and actor_kind='system'",
-      ),
-    ).toEqual(
-      expect.arrayContaining([
-        { actor_purpose: 'job.import.fetch', source: 'system' },
-        { actor_purpose: 'job.import.map', source: 'import' },
-        { actor_purpose: 'job.import.map', source: 'system' },
-        { actor_purpose: 'job.import.commit', source: 'system' },
-        { actor_purpose: 'import.commit', source: 'import' },
-      ]),
-    );
-    expect(
-      await f.query(
-        "select distinct actor_purpose from audit_log where actor_kind='system'",
-      ),
-    ).toEqual(
-      expect.arrayContaining([
-        { actor_purpose: 'job.import.fetch' },
-        { actor_purpose: 'job.import.map' },
-        { actor_purpose: 'job.import.commit' },
-        { actor_purpose: 'import.commit' },
-      ]),
-    );
   },
 );
 
@@ -311,6 +380,28 @@ dbTest(
     expect(
       await f.query('select value from import_decision order by subject_key'),
     ).toEqual([{ value: '𝄞' }, { value }]);
+    await f.drain();
+    await f.execute(commands.resetImportDecisionsCommand, {
+      runId,
+      reviewItemIds: [first?.id, second?.id],
+    });
+    const decisionEvent = {
+      actor_kind: 'person',
+      actor_id: PERSON_LINKED,
+      source: 'admin',
+      payload: { runId, count: 2 },
+    };
+    expect(
+      await f.query(
+        `select command, actor_kind, actor_id, source, payload
+           from domain_event
+          where org_id = tactus_org_id() and type = 'import.decisions_recorded'
+          order by xact_id, seq`,
+      ),
+    ).toEqual([
+      { ...decisionEvent, command: 'import.record_decisions' },
+      { ...decisionEvent, command: 'import.reset_decisions' },
+    ]);
   },
 );
 
