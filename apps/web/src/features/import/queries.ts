@@ -19,9 +19,7 @@ export function isActive({ status }: RunSummary) {
 
 // Older summaries only identify fully committed imports.
 export function requiresWipe(run: RunSummary) {
-  return 'requiresWipe' in run && typeof run.requiresWipe === 'boolean'
-    ? run.requiresWipe
-    : run.status === 'committed';
+  return run.requiresWipe ?? run.status === 'committed';
 }
 
 function failed(response: Response): never {
