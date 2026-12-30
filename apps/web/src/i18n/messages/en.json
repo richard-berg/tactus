@@ -471,6 +471,22 @@
     "defaultMessage": "Section assignments",
     "description": "Links between people and sections."
   },
+  "import.attendance-entries": {
+    "defaultMessage": "Attendance entries",
+    "description": "Individual attendance records for events."
+  },
+  "import.attendance-policies": {
+    "defaultMessage": "Attendance policies",
+    "description": "Attendance policies for ensembles."
+  },
+  "import.audition-stages": {
+    "defaultMessage": "Audition stages",
+    "description": "Stages available in the audition process."
+  },
+  "import.auditions": {
+    "defaultMessage": "Auditions",
+    "description": "Individual audition records."
+  },
   "import.auth-failed": {
     "defaultMessage": "Sign-in failed. Check the credentials for each source.",
     "description": "Authentication error during fetch."
@@ -567,6 +583,10 @@
     "defaultMessage": "Enter credentials for every source and check the connections.",
     "description": "A source has no saved credentials."
   },
+  "import.custom-fields": {
+    "defaultMessage": "Custom fields",
+    "description": "Profile fields defined for audition applicants."
+  },
   "import.decided": {
     "defaultMessage": "Decided",
     "description": "Items with a saved decision."
@@ -614,6 +634,10 @@
   "import.error": {
     "defaultMessage": "Error",
     "description": "Other connection check failure."
+  },
+  "import.events": {
+    "defaultMessage": "Events",
+    "description": "Scheduled events, including those outside productions."
   },
   "import.failed": {
     "defaultMessage": "Import failed",
@@ -798,6 +822,10 @@
   "import.offline": {
     "defaultMessage": "Couldn’t reach the server. Try again.",
     "description": "Import command failed at the network layer."
+  },
+  "import.org-settings": {
+    "defaultMessage": "Organization settings",
+    "description": "Organization-wide settings affected by the import."
   },
   "import.other": {
     "defaultMessage": "Other records",
@@ -1614,6 +1642,18 @@
   "import.review.yes": {
     "defaultMessage": "Yes",
     "description": "Review option for yes."
+  },
+  "import.roster-entries": {
+    "defaultMessage": "Roster entries",
+    "description": "People’s roster statuses for productions."
+  },
+  "import.roster-overrides": {
+    "defaultMessage": "Event roster overrides",
+    "description": "Exceptions to production rosters for individual events."
+  },
+  "import.rsvps": {
+    "defaultMessage": "RSVPs",
+    "description": "People’s responses to event invitations."
   },
   "import.run": {
     "defaultMessage": "Import progress",
