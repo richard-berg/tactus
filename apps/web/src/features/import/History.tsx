@@ -19,6 +19,7 @@ import {
 import { m } from './messages.ts';
 import {
   isActive,
+  requiresWipe,
   type Run,
   runQuery,
   runsQuery,
@@ -32,7 +33,7 @@ function Wipe({ active }: { active: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [slug, setSlug] = useState('');
   const { start, busy, failure, clear } = useStartRun();
-  const confirmed = slug === org.slug && !active;
+  const confirmed = !readOnly && !active && !busy && slug === org.slug;
   return (
     <>
       <CommandButton
@@ -72,7 +73,7 @@ function Wipe({ active }: { active: boolean }) {
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (confirmed)
+            if (dialog.current?.open && confirmed)
               start({
                 mode: 'replay',
                 autoCommit: true,
@@ -110,7 +111,7 @@ function Wipe({ active }: { active: boolean }) {
             <Button variant="outline" onClick={() => dialog.current?.close()}>
               <FormattedMessage {...m.cancel} />
             </Button>
-            <CommandButton type="submit" disabled={!confirmed || busy}>
+            <CommandButton type="submit" disabled={!confirmed}>
               <FormattedMessage {...m.wipe} />
             </CommandButton>
           </div>
@@ -183,7 +184,7 @@ function HistoryEntry({
           <FormattedMessage {...m.noCounts} />
         </p>
       ) : (
-        detail &&
+        detail?.status === run.status &&
         (run.status === 'committed' ? (
           <p>
             <FormattedMessage {...m.totals} values={totals} />
@@ -212,15 +213,17 @@ export function History() {
   const visible = summaries?.slice(0, limit) ?? [];
   const details = useQueries({
     queries: visible.map((summary) => ({
-      ...runQuery(api, org.id, summary.id),
+      ...runQuery(api, org.id, summary),
       enabled: isActive(summary) || summary.status === 'committed',
     })),
   });
   if (error) return <PageError error={error} />;
   if (!summaries) return <Loading />;
-  // A run can finish while its history row is on screen. Let the same polling
-  // query update both the row and the availability of a replay.
-  const runs = summaries.map((summary, i) => details[i]?.data ?? summary);
+  // Polls advance active rows. Once the list reports a terminal state it
+  // can stop polling, leaving an older detail in the cache indefinitely.
+  const runs = summaries.map((summary, i) =>
+    isActive(summary) ? (details[i]?.data ?? summary) : summary,
+  );
   return (
     <Frame page="history">
       {runs.length === 0 ? (
@@ -249,10 +252,9 @@ export function History() {
           <FormattedMessage {...m.more} />
         </Button>
       )}
-      {org.status === 'evaluation' &&
-        runs.some((run) => run.status === 'committed') && (
-          <Wipe active={runs.some(isActive)} />
-        )}
+      {org.status === 'evaluation' && runs.some(requiresWipe) && (
+        <Wipe active={runs.some(isActive)} />
+      )}
     </Frame>
   );
 }

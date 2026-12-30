@@ -197,7 +197,7 @@ Admin commands retain their initiating actor. Worker bookkeeping uses the system
 
 ## Wipe and re-import
 
-An admin of an evaluation org with a committed run can request `mode: 'replay'`, `wipe: true` and type the exact org slug in `confirmSlug`. Wiping is available only as part of a replay. Omitting `wipe` leaves it off.
+An admin of an evaluation org with a committed run or a failed run with committed batches can request `mode: 'replay'`, `wipe: true` and type the exact org slug in `confirmSlug`. Wiping is available only as part of a replay. Starting another run requires `wipe: true` after a successful import or a failure with committed batches. A failure before committing any batch can be retried normally. Otherwise the command returns `wipe_required`.
 
 1. The worker fetches every source and maps against the existing data. It reuses saved answers with matching subject keys and fingerprints. A failed fetch leaves the previous data and snapshots intact. With `autoCommit` enabled, new or changed blocking proposals pause the run for review.
 2. At commit, `import.wipe_for_run` locks the evaluation org and the run and verifies that each source published an upload. In one transaction it keeps the profile, sources and credential references, decisions, all run rows, policy bindings, mail allowlist and org settings. It clears the settings’ position and attendance value references. [WIPE_POLICY](../db/src/purge.ts) governs the remaining tables, including configuration created by hand.
