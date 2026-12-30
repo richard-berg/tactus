@@ -644,6 +644,56 @@ dbTest(
 );
 
 dbTest(
+  'an audition date alone needs review and a later season label still supplies a default',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    const roster = required(
+      f.monday.boards.find((b) => b.name.startsWith('Roster ')),
+    );
+    roster.name = 'Roster 2025-26';
+    const dated = 'Auditions 2026-04-10';
+    const labeled = dated + ' for 2027-28';
+    f.board.groups = [
+      { id: 'season', title: labeled, position: '100' },
+      { id: 'misc', title: dated, position: '200' },
+    ];
+    f.board.items = [
+      f.applicant('10', 'Accepted'),
+      f.applicant('19', 'Accepted'),
+    ];
+    await f.fetch();
+    const plan = await f.map();
+    const items = await f.items();
+    const pending = review(items, 'auditions.group_season', dated);
+    expect(pending).toMatchObject({
+      blocking: true,
+      status: 'pending',
+      proposal: { seasonNames: ['2025-26', '2027-28'] },
+      defaultValue: { action: 'skip' },
+    });
+    expect(review(items, 'auditions.group_season', labeled)).toMatchObject({
+      blocking: false,
+      status: 'defaulted',
+      defaultValue: { seasonName: '2027-28' },
+    });
+    expect(
+      plan.writes.filter((w) => w.op === 'season.upsert').map((w) => w.key?.id),
+    ).toEqual(['2025-26', '2027-28']);
+    expect(plan.writes.filter((w) => w.op === 'audition.upsert')).toMatchObject(
+      [{ key: { id: '10' }, refs: { seasonId: { id: '2027-28' } } }],
+    );
+    await f.review();
+    await expect(f.beginCommit()).rejects.toMatchObject({
+      code: 'review_pending',
+    });
+    await f.save([
+      { reviewItemId: pending.id, value: { seasonName: '2025-26' } },
+    ]);
+    expect(audition(await f.map(), '19').refs?.seasonId?.id).toBe('2025-26');
+  },
+);
+
+dbTest(
   'season renames keep the group mapping while a missing season and an inferred stage name collision reopen for review',
   async ({ freshDb }) => {
     const f = await setup(freshDb);
