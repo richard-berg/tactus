@@ -22,6 +22,7 @@ import {
   ChoirGeniusRecords,
   ImportJson,
   isAtRisk,
+  MondayRecords,
   stepFor,
 } from '@tactus/domain';
 import { dbTest } from '@tactus/test-db';
@@ -158,6 +159,126 @@ test.each(['generic', 'cantori'])(
     expect(attendanceValues.proposal.parse({ preset })).toEqual({ preset });
   },
 );
+
+for (const preset of ['generic', 'cantori'] as const) {
+  dbTest(
+    `Monday alone applies only the ${preset} profile defaults without grid reviews`,
+    async ({ freshDb }) => {
+      const f = await peopleFixture(freshDb, '1', {
+        ...mapping,
+        preset,
+        mondayOnly: true,
+      });
+      const monday = f.snapshot.writer(f.mondayId, MondayRecords);
+      await monday.write('monday.board', {
+        boardId: '1',
+        name: 'Roster 2025-26',
+        seasonLabel: '2025-26',
+        state: 'active',
+        role: 'roster',
+        groups: [],
+        statusColumns: [],
+        cycles: [],
+      });
+      await monday.close();
+      const client = await freshDb.app();
+      const db = drizzle({ client });
+      await asTenant(client, ORG_A, () =>
+        db
+          .update(orgSettings)
+          .set({ rsvpPartialEnabled: false, absenceRounding: 'none' })
+          .where(eq(orgSettings.orgId, ORG_A)),
+      );
+
+      const plan = await f.map();
+      expect(await f.map()).toEqual(plan);
+      const cantori = preset === 'cantori';
+      expect(
+        plan.writes.filter((w) => w.stage === 'attendance').map((w) => w.key),
+      ).toEqual(
+        cantori
+          ? [
+              {
+                sourceId: f.mondayId,
+                type: 'import.attendance_value',
+                id: 'Excused',
+              },
+              {
+                sourceId: f.mondayId,
+                type: 'import.org_settings',
+                id: 'default',
+              },
+              {
+                sourceId: f.mondayId,
+                type: 'import.attendance_policy',
+                id: 'default',
+              },
+            ]
+          : [],
+      );
+      expect(
+        (await f.items()).filter(({ kind }) =>
+          /^(attendance|rsvp)\./u.test(kind),
+        ),
+      ).toEqual([]);
+      await f.review();
+      await f.beginCommit();
+      await f.commit(plan);
+      const retry = await f.map('job.import.commit');
+      expect(
+        retry.writes.some((w) => w.op === 'attendance_value_def.upsert'),
+      ).toBe(false);
+      const counts = await f.commit(retry);
+      for (const count of Object.values(counts.entities))
+        expect(count).toMatchObject({ created: 0, updated: 0 });
+      await asTenant(client, ORG_A, async () => {
+        const values = await db
+          .select()
+          .from(attendanceValueDef)
+          .where(eq(attendanceValueDef.orgId, ORG_A));
+        expect(values).toHaveLength(cantori ? 1 : 0);
+        if (cantori)
+          expect(values[0]).toMatchObject({
+            name: 'Excused',
+            category: 'excused',
+            credit: null,
+          });
+        expect(await getOrgSettings(db)).toMatchObject({
+          absenceRounding: cantori ? 'floor' : 'none',
+          leaveAttendanceValueId: cantori ? required(values[0]).id : null,
+          rsvpPartialEnabled: false,
+        });
+        const [ensemble] = await db
+          .select()
+          .from(schema.ensemble)
+          .where(
+            and(
+              eq(schema.ensemble.orgId, ORG_A),
+              eq(schema.ensemble.isDefault, true),
+            ),
+          );
+        const policy = await getAttendancePolicy(db, required(ensemble).id);
+        if (cantori)
+          expect(policy).toMatchObject(ATTENDANCE_POLICY_PRESETS.cantori);
+        else expect(policy).toBeNull();
+        const { domainEvent } = schema;
+        const types = [
+          'attendance_value_def.defined',
+          'org_settings.updated',
+          'attendance_policy.configured',
+        ];
+        const events = await db
+          .select({ type: domainEvent.type })
+          .from(domainEvent)
+          .where(
+            and(eq(domainEvent.orgId, ORG_A), inArray(domainEvent.type, types)),
+          )
+          .orderBy(domainEvent.seq);
+        expect(events.map((e) => e.type)).toEqual(cantori ? types : []);
+      });
+    },
+  );
+}
 
 dbTest(
   'Cantori imports the policy, scores every marked cell at the event end and preserves the original RSVP instant on retry',

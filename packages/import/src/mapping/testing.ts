@@ -51,6 +51,7 @@ export async function peopleFixture(
     | {
         firstStartedAt?: Temporal.Instant;
         preset?: ProfilePreset;
+        mondayOnly?: boolean;
         stages?: readonly MapStage[];
         writers?: readonly EntityWriter<unknown>[];
       } = {},
@@ -58,6 +59,7 @@ export async function peopleFixture(
   const {
     firstStartedAt = SYNTHETIC_NOW,
     preset = 'generic',
+    mondayOnly = false,
     stages = peopleStages,
     writers = peopleWriters,
   } = options instanceof Temporal.Instant
@@ -85,16 +87,17 @@ export async function peopleFixture(
   await asTenant(app, orgId, async () => {
     await db.insert(importProfile).values({ orgId, id: profileId, preset });
     const source = { orgId, profileId, connectionStatus: 'untested' } as const;
-    await db.insert(importSource).values({
-      ...source,
-      id: cgId,
-      connector: 'choirgenius',
-      label: 'Synthetic CG',
-      config: {
-        baseUrl: 'https://example-choir.choirgenius.com',
-        historyFrom: '2019-01-01',
-      },
-    });
+    if (!mondayOnly)
+      await db.insert(importSource).values({
+        ...source,
+        id: cgId,
+        connector: 'choirgenius',
+        label: 'Synthetic CG',
+        config: {
+          baseUrl: 'https://example-choir.choirgenius.com',
+          historyFrom: '2019-01-01',
+        },
+      });
     if (workspaceId)
       await db.insert(importSource).values({
         ...source,
