@@ -133,6 +133,7 @@ function preferences(
       input: {
         ...(partial && { rsvpPartialEnabled: true }),
         ...(cantori && { absenceRounding: 'floor' }),
+        ...(!grid && excused && { expectedLeaveValue: excused }),
       },
       ...(cantori &&
         excused && {

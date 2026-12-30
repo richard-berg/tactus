@@ -1,8 +1,10 @@
 import { Temporal, timeContext } from '@tactus/clock';
 import {
   configureAttendancePolicyCommand,
+  createAttendanceValueDefCommand,
   defineCommand,
   runCommand,
+  updateAttendanceValueDefCommand,
   updateEventCommand,
   updateOrgSettingsCommand,
   type CommandTx,
@@ -869,6 +871,85 @@ dbTest(
         ).toEqual(edited);
       });
     }
+  },
+);
+
+dbTest(
+  'Monday alone rechecks Excused between batches and preserves an independent admin leave selection',
+  async ({ freshDb }) => {
+    const f = await mondayFixture(freshDb, 'cantori');
+    const pool = freshDb.appPool();
+    const createValue = (name: string) =>
+      runCommand(pool, adminContext(f), createAttendanceValueDefCommand, {
+        name,
+        category: 'excused',
+        credit: null,
+        color: '#123456',
+      });
+    const { attendanceValueDefId } = await createValue('Excused');
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.commit({
+      ...plan,
+      writes: plan.writes.filter((w) => w.op === 'attendance_value_def.upsert'),
+    });
+    const settings = {
+      ...plan,
+      writes: plan.writes.filter((w) => w.op === 'org_settings.import'),
+    };
+
+    // Continue with the settings batch alone, without replaying the upsert.
+    await runCommand(pool, adminContext(f), updateAttendanceValueDefCommand, {
+      attendanceValueDefId,
+      credit: '1.000',
+    });
+    await expect(f.commit(settings)).rejects.toMatchObject({
+      code: 'commit_conflict',
+    });
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    await asTenant(client, ORG_A, async () => {
+      expect((await getOrgSettings(db)).leaveAttendanceValueId).toBeNull();
+      const { domainEvent } = schema;
+      expect(
+        await db
+          .select({ type: domainEvent.type, source: domainEvent.source })
+          .from(domainEvent)
+          .where(
+            and(
+              eq(domainEvent.orgId, ORG_A),
+              inArray(domainEvent.type, [
+                'attendance_value_def.changed',
+                'org_settings.updated',
+              ]),
+            ),
+          ),
+      ).toEqual([{ type: 'attendance_value_def.changed', source: 'admin' }]);
+    });
+
+    const choice = await createValue('Local leave');
+    await runCommand(pool, adminContext(f), updateOrgSettingsCommand, {
+      leaveAttendanceValueId: choice.attendanceValueDefId,
+      absenceRounding: 'none',
+    });
+    await f.commit(settings);
+    await asTenant(client, ORG_A, async () => {
+      expect(await getOrgSettings(db)).toMatchObject({
+        leaveAttendanceValueId: choice.attendanceValueDefId,
+        absenceRounding: 'floor',
+      });
+      const [edited] = await db
+        .select()
+        .from(attendanceValueDef)
+        .where(
+          and(
+            eq(attendanceValueDef.orgId, ORG_A),
+            eq(attendanceValueDef.id, attendanceValueDefId),
+          ),
+        );
+      expect(edited?.credit).toBe('1.000');
+    });
   },
 );
 

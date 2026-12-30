@@ -192,14 +192,33 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
     input: z.strictObject({
       rsvpPartialEnabled: z.literal(true).optional(),
       absenceRounding: z.literal('floor').optional(),
+      expectedLeaveValue: CreateAttendanceValueDefInput.strict().optional(),
     }),
-    async write(tx, ctx, { input, refs }) {
+    async write(tx, ctx, { input: { expectedLeaveValue, ...input }, refs }) {
       const id = tenantOf(ctx);
       const { leaveAttendanceValueId } = resolve(settingsRefs, refs);
       if (leaveAttendanceValueId) {
         // Hold the same lock as the admin command across the empty-value check.
         await lockLeaveSettings(tx, id);
-        if (!(await getOrgSettings(tx)).leaveAttendanceValueId)
+        if (!(await getOrgSettings(tx)).leaveAttendanceValueId) {
+          // The default may have been edited after a previous batch bound it.
+          if (expectedLeaveValue) {
+            const value = await defaultLeaveCandidate(
+              tx,
+              id,
+              expectedLeaveValue.name,
+              leaveAttendanceValueId,
+            );
+            if (
+              !value ||
+              matchLeaveValue(
+                value,
+                expectedLeaveValue,
+                leaveAttendanceValueId,
+              ) !== 'reuse'
+            )
+              throw new CommandRejected('commit_conflict', { status: 409 });
+          }
           return updated(
             id,
             await updateOrgSettings(tx, ctx, {
@@ -207,6 +226,7 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
               leaveAttendanceValueId,
             }),
           );
+        }
       }
       return updated(id, await updateOrgSettings(tx, ctx, input));
     },
