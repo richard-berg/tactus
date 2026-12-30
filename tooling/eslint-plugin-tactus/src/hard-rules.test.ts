@@ -224,7 +224,7 @@ test.each([
   [MONDAY, 'apps/api/src/jobs/imports.ts', []],
   [TESTING, 'apps/api/src/jobs/imports.ts', ['no-restricted-imports']],
   [MONDAY, 'apps/api/src/main.ts', ['no-restricted-imports']],
-  [MONDAY, 'apps/api/src/routes/import.test.ts', ['no-restricted-imports']],
+  [MONDAY, 'apps/api/src/imports.test.ts', ['no-restricted-imports']],
   [MONDAY, 'packages/import/src/jobs/index.ts', ['no-restricted-imports']],
   [
     "export * from '@tactus/import-monday';",
