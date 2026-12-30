@@ -56,7 +56,7 @@ const testOptions = { runId: ORG_A };
 const retry = () => new ImportError('timeout', { retryable: true });
 
 dbTest(
-  'full review, reset, commit, snapshot disposal and automatic replay with system audits',
+  'full review, reset, commit and snapshot disposal with system audits',
   async ({ freshDb }) => {
     const f = await fixture(freshDb);
     const { sourceId } = await f.ready();
@@ -186,13 +186,14 @@ dbTest(
     await expect(
       f.execute(commands.deleteImportSourceCommand, { sourceId }),
     ).rejects.toMatchObject({ code: 'source_has_refs' });
-    await f.execute(commands.startImportRunCommand, {
-      mode: 'replay',
-      autoCommit: true,
-    });
-    await f.drain();
+    await expect(f.start()).rejects.toMatchObject({ code: 'wipe_required' });
+    await expect(
+      f.execute(commands.startImportRunCommand, {
+        mode: 'replay',
+        autoCommit: true,
+      }),
+    ).rejects.toMatchObject({ code: 'wipe_required' });
     expect(await f.query('select status from import_run')).toEqual([
-      { status: 'committed' },
       { status: 'committed' },
     ]);
     expect(

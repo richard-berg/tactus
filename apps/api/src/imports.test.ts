@@ -484,6 +484,7 @@ dbTest(
     const started = await f.start();
     expect(started).toMatchObject({
       status: 'queued',
+      requiresWipe: false,
       wipe: false,
       wipedAt: null,
       ...initial,
@@ -595,6 +596,7 @@ dbTest(
     expect(committed.counts).not.toHaveProperty('planned');
     expect(committed).toMatchObject({
       status: 'committed',
+      requiresWipe: true,
       finishedAt: SYNTHETIC_NOW.toString(),
       counts: { entities: { synthetic_parent: { created: 2 } } },
     });
@@ -606,6 +608,14 @@ dbTest(
           .where(eq(schema.externalRef.orgId, ORG_A)),
       ),
     ).toHaveLength(4);
+    for (const mode of ['initial', 'replay']) {
+      expect(
+        await send('runs', 'POST', { ...initial, mode }, 409),
+      ).toMatchObject({
+        type: problemTypeUri('command-rejected'),
+        code: 'wipe_required',
+      });
+    }
     const repeated = await send<components['schemas']['ImportRun']>(
       'runs',
       'POST',
@@ -622,6 +632,7 @@ dbTest(
     const wiped = {
       id: repeated.id,
       status: 'committed',
+      requiresWipe: true,
       wipe: true,
       wipedAt: SYNTHETIC_NOW.toString(),
     };

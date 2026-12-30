@@ -264,6 +264,65 @@ dbTest(
 );
 
 dbTest(
+  'a first import that commits a batch and then fails requires a confirmed wipe to retry',
+  async ({ freshDb }) => {
+    const f = await setup(freshDb);
+    const { sourceId } = await f.ready();
+    const { runId } = await f.start();
+    await f.drain();
+    await f.answer(runId);
+    await f.execute(commands.commitImportRunCommand, { runId });
+    await f.execute(
+      commands.commitBatchCommand,
+      {
+        runId,
+        writes: [
+          commands.compileImportWriters([fakePersonWriter])(
+            fakePeopleStage.name,
+            {
+              op: fakePersonWriter.op,
+              key: { sourceId, type: 'fake.person', id: person.id },
+              input: person,
+            },
+          ),
+        ],
+      },
+      { actor: systemActor('import.commit'), source: 'import' },
+    );
+    await f.execute(
+      commands.setImportRunStatusCommand,
+      { runId, to: 'failed', errorCode: 'commit_conflict' },
+      commitJob,
+    );
+    const before = await f.refs();
+    expect(before).toHaveLength(1);
+    expect(await f.run(runId)).toMatchObject({ status: 'failed' });
+    await expect(f.start()).rejects.toMatchObject({ code: 'wipe_required' });
+    await expect(
+      f.execute(commands.startImportRunCommand, {
+        ...replay,
+        confirmSlug: 'org-b',
+      }),
+    ).rejects.toMatchObject({ code: 'confirm_mismatch' });
+    expect(await f.refs()).toEqual(before);
+
+    const next = await f.startWipe();
+    expect(await f.run(next)).toMatchObject({
+      status: 'committed',
+      wipe: true,
+      wipedAt: SYNTHETIC_NOW,
+    });
+    const refs = await f.refs();
+    expect(
+      refs.filter((ref) => ref.personPrimary).map((ref) => ref.externalId),
+    ).toEqual(f.people.map(({ id }) => id));
+    expect(refs.map((ref) => ref.entityId)).not.toContain(before[0]?.entityId);
+    expect(refs.every((ref) => ref.createdInRunId === next)).toBe(true);
+    expect(await f.run(runId)).toMatchObject({ status: 'failed' });
+  },
+);
+
+dbTest(
   'invariant 15: a go-live after commit is queued blocks the wipe and preserves earlier snapshots',
   async ({ freshDb }) => {
     const f = await setup(freshDb);
