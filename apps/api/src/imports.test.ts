@@ -1010,11 +1010,11 @@ dbTest(
       status: 'awaiting_review',
       counts: { reviews: { 'fake.identity': { pending: 0 } } },
     });
-    expect(await send(review + '?status=pending')).toEqual({
-      items: [],
-      nextCursor: null,
-      reviewRevision: expect.any(String),
-    });
+    const { reviewRevision: readyRevision, ...pending } = await send<Page>(
+      review + '?status=pending',
+    );
+    expect(pending).toEqual({ items: [], nextCursor: null });
+    expect(z.uuidv7().safeParse(readyRevision).success).toBe(true);
     await send(run + '/commit', 'POST', undefined, 202);
     await drain();
     const committed = await send<components['schemas']['ImportRun']>(run);
