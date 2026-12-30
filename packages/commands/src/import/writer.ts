@@ -9,6 +9,8 @@ export interface EntityWriter<I> {
   entityType: string;
   input: z.ZodType<I>;
   natural?: boolean;
+  /** A natural writer can opt in only if it never changes external bindings. */
+  preservesExternalRefs?: boolean;
 
   write(
     tx: CommandTx,
@@ -63,6 +65,10 @@ export class BoundWriter {
 
   get natural(): boolean {
     return this.#writer.natural === true;
+  }
+
+  get preservesExternalRefs(): boolean {
+    return this.natural && this.#writer.preservesExternalRefs === true;
   }
 
   async invoke(

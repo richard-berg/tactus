@@ -251,6 +251,7 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
     op: 'rsvp.import',
     entityType: 'rsvp',
     natural: true,
+    preservesExternalRefs: true,
     input: RecordRsvpInput.pick({ value: true }).strict(),
     async write(tx, ctx, { input, refs }) {
       const ids = resolve(personEvent, refs);
@@ -270,6 +271,7 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
     op: 'attendance.import',
     entityType: 'attendance',
     natural: true,
+    preservesExternalRefs: true,
     input: z.strictObject({}),
     async write(tx, ctx, { refs }) {
       const ids = resolve(markRefs, refs);

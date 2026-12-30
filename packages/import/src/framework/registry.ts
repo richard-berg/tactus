@@ -150,7 +150,10 @@ export function defineWriter<I>(writer: EntityWriter<I>): EntityWriter<I> {
     if (
       !(writer.input instanceof z.ZodType) ||
       typeof writer.write !== 'function' ||
-      (writer.natural !== undefined && typeof writer.natural !== 'boolean')
+      (writer.natural !== undefined && typeof writer.natural !== 'boolean') ||
+      (writer.preservesExternalRefs !== undefined &&
+        typeof writer.preservesExternalRefs !== 'boolean') ||
+      (writer.preservesExternalRefs === true && writer.natural !== true)
     ) {
       invalidRegistration();
     }
