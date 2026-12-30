@@ -116,6 +116,7 @@ export function membershipQuery(api: ApiClient, orgId: string) {
 }
 
 // Keep this on the mutation itself so it still runs after the editor unmounts.
+// Only a missing target with confirmed access permits further reads.
 export function recheckOnDenial(
   api: ApiClient,
   orgId: string,
@@ -133,9 +134,10 @@ export function recheckOnDenial(
     const membership = membershipQuery(api, orgId);
     if (status === 403 || isForbidden(error)) {
       discard();
-      return client.resetQueries(membership);
+      await client.resetQueries(membership);
+      return false;
     }
-    if (status !== 404) return;
+    if (status !== 404) return false;
     // A missing target and a revoked login both return 404. Keep the form
     // and its error if the server confirms the viewer can still see the page.
     await refreshQueries(client, membership);
@@ -156,6 +158,8 @@ export function recheckOnDenial(
       // The viewer may have left this org before the denial arrived.
       // Inactive memberships were invalidated but never rechecked.
       client.removeQueries({ ...membership, type: 'inactive' });
+      return false;
     }
+    return true;
   };
 }

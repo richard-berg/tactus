@@ -299,14 +299,19 @@ export type ImportRunInput = z.infer<typeof ImportRunInput>;
 export function importDecisionBatch<T extends z.ZodType>(value: T) {
   return z.array(z.strictObject({ reviewItemId, value })).min(1).max(500);
 }
-export const RecordImportDecisionsInput = ImportRunInput.extend({
+const reviewInput = ImportRunInput.extend({
+  expectedReviewRevision: z.uuid().toLowerCase().optional().meta({
+    description: 'Reject the batch if this review pass is no longer current.',
+  }),
+});
+export const RecordImportDecisionsInput = reviewInput.extend({
   // Validate PostgreSQL text after the kind schema so errors carry the batch index.
   decisions: importDecisionBatch(submittedImportJson(ImportJson)),
 });
 export type RecordImportDecisionsInput = z.infer<
   typeof RecordImportDecisionsInput
 >;
-export const ResetImportDecisionsInput = ImportRunInput.extend({
+export const ResetImportDecisionsInput = reviewInput.extend({
   reviewItemIds: z.array(reviewItemId).min(1).max(500),
 });
 export type ResetImportDecisionsInput = z.infer<

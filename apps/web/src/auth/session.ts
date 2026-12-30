@@ -41,8 +41,8 @@ export function sessionQuery(api: ApiClient) {
   });
 }
 
-// Only the route guard and focus check initiate probes. Readers subscribe
-// without refetching, including while sign-out tears down a protected page.
+// Route guards, focus checks and import decision saves initiate probes.
+// Readers subscribe without refetching, including during sign-out.
 export function useSession() {
   return useQuery({
     ...sessionQuery(useApi()),

@@ -1,5 +1,6 @@
 import {
   Outlet,
+  lazyRouteComponent,
   createRootRouteWithContext,
   createRoute,
   redirect,
@@ -325,6 +326,16 @@ const policyRoute = createRoute({
   staticData: { title: policy.title },
 });
 
+const importEditor = createRoute({
+  getParentRoute: () => importRoute,
+  path: 'runs/$runId/review/$screen',
+  component: lazyRouteComponent(
+    () => import('./features/import/review/ReviewPage.tsx'),
+    'ReviewPage',
+  ),
+  staticData: { title: imports.reviewTitle },
+});
+
 // The separate Playwright bundle exercises guards and the original #70 health probe.
 const e2e = pseudoMessages !== null;
 const healthRoutes = e2e
@@ -400,6 +411,7 @@ export const routeTree = rootRoute.addChildren([
           importHistory,
           importRun,
           importReview,
+          importEditor,
         ]),
         outboxRoute,
         capturedMessageRoute,

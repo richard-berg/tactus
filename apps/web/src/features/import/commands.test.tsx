@@ -99,9 +99,14 @@ test.each([
         );
       });
       const success = vi.fn();
+      const onMissing = vi.fn(() => Promise.resolve());
       if (!command.current) throw new Error('Missing command');
       const pending = command.current.submit(
-        () => Promise.resolve({ response: Response.json({}, { status }) }),
+        () =>
+          Promise.resolve({
+            response: Response.json({}, { status }),
+            onMissing,
+          }),
         success,
       );
       // The editor can close while the organization shell stays mounted.
@@ -112,6 +117,7 @@ test.each([
       }
       await pending;
       expect(success).not.toHaveBeenCalled();
+      expect(onMissing).toHaveBeenCalledTimes(keep ? 1 : 0);
       expect(calls).toEqual(['GET /api/v1/orgs/' + ORG_A + '/me']);
       expect(client.getQueryData(key)).toEqual(keep ? [] : undefined);
       expect(client.getQueryData(other)).toEqual([]);

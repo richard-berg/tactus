@@ -12,12 +12,21 @@ import { messages } from './messages.ts';
 
 const SharedDescription = createContext<string | null>(null);
 
-// A group of related commands can share one visible read-only explanation.
-export function CommandGroup({ children }: { children: ReactNode }) {
+// Related commands can share a warning as well as the read-only explanation.
+export function CommandGroup({
+  children,
+  descriptionId,
+}: {
+  children: ReactNode;
+  descriptionId?: string | undefined;
+}) {
   const id = useId();
   const locked = useReadOnly();
+  const description = locked
+    ? [descriptionId, id].filter(Boolean).join(' ')
+    : (descriptionId ?? null);
   return (
-    <SharedDescription value={id}>
+    <SharedDescription value={description}>
       {locked && (
         <p id={id} className="text-sm text-muted">
           <FormattedMessage {...messages.locked} />
@@ -34,12 +43,12 @@ export function CommandButton(props: ButtonProps) {
   const id = useId();
   const locked = useReadOnly();
   const shared = useContext(SharedDescription);
-  if (!locked) return <Button {...props} />;
+  if (!locked && !shared) return <Button {...props} />;
   return (
     <>
       <Button
         {...props}
-        disabled
+        disabled={locked || props.disabled}
         aria-describedby={[props['aria-describedby'], shared ?? id]
           .filter(Boolean)
           .join(' ')}

@@ -54,3 +54,10 @@
     }
   }
 }
+
+/* Show the page alert if the failed card was removed, switched away from,
+   or hidden inside a collapsed disclosure while the save was in flight. */
+.review-editor:has([data-review-error]:not(details:not([open]) *))
+  .review-error-fallback {
+  display: none;
+}

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MessageDescriptor } from 'react-intl';
 import { problemMessage } from '../../problems.ts';
 import { m } from './messages.ts';
+import { r } from './review/messages.ts';
 import { useApi } from '../../app/context.ts';
 import { isProblem } from '../../app/health.ts';
 import { useOrg } from '../../org/index.ts';
@@ -12,6 +13,8 @@ import { useReadOnly } from '../../time-travel/index.ts';
 import { recheckImportAccess, type StartInput } from './queries.ts';
 
 const rejections = new Map([
+  ['invalid_value', r.invalid],
+  ['run_not_reviewable', r.notReady],
   ['confirm_mismatch', m.confirmMismatch],
   ['nothing_to_replay', m.nothingToReplay],
   ['wipe_required', m.replayHelp],
@@ -53,6 +56,17 @@ function failed(error: unknown, response?: Response): Failure {
   };
 }
 
+type CommandResult<T> = {
+  response: Response;
+  data?: T;
+  error?: Problem;
+  onMissing?: () => Promise<unknown>;
+};
+
+export function isImportDenial(status: number): status is 403 | 404 {
+  return status === 403 || status === 404;
+}
+
 // Start the request directly, including the credentials PUT. A Query mutation
 // would keep the submitted variables in the mutation cache and could retry.
 export function useImportCommand() {
@@ -66,9 +80,7 @@ export function useImportCommand() {
   useEffect(() => () => pending.current?.abort(), []);
 
   async function submit<T>(
-    request: (
-      signal: AbortSignal,
-    ) => Promise<{ response: Response; data?: T; error?: Problem }>,
+    request: (signal: AbortSignal) => Promise<CommandResult<T> | undefined>,
     success: (data: T | undefined) => unknown,
   ) {
     if (locked || pending.current) return;
@@ -77,12 +89,17 @@ export function useImportCommand() {
     setBusy(true);
     setFailure(undefined);
     try {
-      const { response, data, error } = await request(controller.signal);
+      const result = await request(controller.signal);
+      // Review can stop before writing if the suggestions have changed.
+      if (!result) return;
+      const { response, data, error } = result;
       // A denial still invalidates access if the editor closes during the
       // request. Share only the status, never the command or its diagnostics.
       const { status } = response;
-      if (status === 403 || status === 404)
-        await recheckImportAccess(api, orgId, client, status);
+      if (isImportDenial(status)) {
+        const allowed = await recheckImportAccess(api, orgId, client, status);
+        if (allowed && !controller.signal.aborted) await result.onMissing?.();
+      }
       if (controller.signal.aborted) return;
       if (response.ok) await success(data);
       else setFailure(failed(error, response));

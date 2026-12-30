@@ -128,6 +128,21 @@ export function run(
   };
 }
 
+export function preview(items: Schemas['ReviewItem'][]) {
+  const current = run('awaiting_review');
+  current.mode = 'replay';
+  current.counts.reviews = {};
+  for (const { kind, status } of items) {
+    const record = (current.counts.reviews[kind] ??= {
+      pending: 0,
+      decided: 0,
+      defaulted: 0,
+    });
+    record[status]++;
+  }
+  return current;
+}
+
 export const failureMessages = {
   auth_failed: 'Check the credentials',
   unreachable: 'Try again later',
@@ -160,6 +175,10 @@ export const credentials = {
   token: 'SYNTHETIC-IMPORT-CREDENTIAL-token',
 };
 
+export function reviewRevision(pass: number) {
+  return '01920000-0000-7000-8000-00000003' + String(pass).padStart(4, '0');
+}
+
 export async function mockImports(page: Page) {
   await page.clock.install({ time: '2026-11-01T12:01:23Z' });
   const state = {
@@ -174,6 +193,17 @@ export async function mockImports(page: Page) {
     credentialRequests: 0,
     credentialSite: undefined as string | undefined,
     readRun: 0,
+    reviewPass: 1,
+    reviews: [] as Schemas['ReviewItem'][],
+    clusters: [] as Schemas['ImportReviewCluster'][],
+    clusterReads: 0,
+    batches: [] as {
+      reviewItemId: string;
+      value: Schemas['ImportDecisionValue'];
+    }[][],
+    resets: [] as string[][],
+    holdMapping: false,
+    reads: 0,
     sourceReads: 0,
     headers: [] as (string | undefined)[],
     commands: [] as string[],
@@ -258,6 +288,36 @@ export async function mockImports(page: Page) {
           ),
           nextCursor: null,
         } satisfies Runs);
+      const directory = target === 'runs/' + runId + '/review-clusters';
+      if (directory || target === 'runs/' + runId + '/review-items') {
+        const query = new URL(request.url()).searchParams;
+        const records = directory ? state.clusters : state.reviews;
+        if (directory) {
+          state.clusterReads++;
+          expect(query.get('limit')).toBe('200');
+          expect(
+            [...query.keys()].every(
+              (key) => key === 'limit' || key === 'cursor',
+            ),
+          ).toBe(true);
+        } else state.reads++;
+        const cursor = query.get('cursor');
+        const offset = cursor
+          ? records.findIndex((item) => item.id === cursor) + 1
+          : 0;
+        const end = offset + Number(query.get('limit') ?? 100);
+        const items = records.slice(offset, end);
+        return reply({
+          items,
+          nextCursor: end < records.length ? items.at(-1)?.id : null,
+          ...(!directory && {
+            reviewRevision:
+              state.runs[0]?.status === 'awaiting_review'
+                ? reviewRevision(state.reviewPass)
+                : null,
+          }),
+        });
+      }
       if (target.startsWith('runs/')) {
         state.readRun++;
         const current = state.runs.find((item) => 'runs/' + item.id === target);
@@ -293,6 +353,46 @@ export async function mockImports(page: Page) {
         'SYNTHETIC-IMPORT-CREDENTIAL-',
       );
     if (state.refusal) return reply(state.refusal, state.refusal.status);
+    if (
+      action === 'POST runs/' + runId + '/decisions' ||
+      action === 'POST runs/' + runId + '/decisions/reset'
+    ) {
+      const input = request.postDataJSON() as {
+        expectedReviewRevision?: string;
+        decisions?: (typeof state.batches)[number];
+        reviewItemIds?: string[];
+      };
+      const current = state.runs[0];
+      if (!current) throw new Error('Missing synthetic import run');
+      expect(current.status).toBe('awaiting_review');
+      expect(input.expectedReviewRevision).toBeDefined();
+      if (input.expectedReviewRevision !== reviewRevision(state.reviewPass))
+        return reply(problem(409, 'command-rejected', 'review_changed'), 409);
+      if (input.decisions) {
+        state.batches.push(input.decisions);
+        for (const { reviewItemId, value } of input.decisions) {
+          const item = state.reviews.find((item) => item.id === reviewItemId);
+          if (!item || item.kind !== value.kind)
+            throw new Error('Unexpected decision');
+          item.decidedValue = value;
+          item.status = 'decided';
+          item.changedSinceDecision = false;
+        }
+      } else if (input.reviewItemIds) {
+        state.resets.push(input.reviewItemIds);
+        for (const id of input.reviewItemIds) {
+          const item = state.reviews.find((item) => item.id === id);
+          if (!item) throw new Error('Unexpected reset');
+          delete item.decidedValue;
+          item.status = item.blocking ? 'pending' : 'defaulted';
+        }
+      }
+      state.reviewPass++;
+      const { mode, autoCommit, wipe, wipedAt } = current;
+      const next = state.holdMapping ? run('mapping') : preview(state.reviews);
+      state.runs = [{ ...next, mode, autoCommit, wipe, wipedAt }];
+      return route.fulfill({ status: 202 });
+    }
     if (action === 'PUT profile') {
       expect(request.postDataJSON()).toEqual({ preset: 'cantori' });
       state.profile = { ...profile, preset: 'cantori' };

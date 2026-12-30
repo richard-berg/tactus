@@ -12491,9 +12491,13 @@
                     "nextCursor": {
                       "type": ["string", "null"],
                       "format": "uuid"
+                    },
+                    "reviewRevision": {
+                      "type": ["string", "null"],
+                      "format": "uuid"
                     }
                   },
-                  "required": ["items", "nextCursor"],
+                  "required": ["items", "nextCursor", "reviewRevision"],
                   "additionalProperties": false
                 }
               }
@@ -12558,6 +12562,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "expectedReviewRevision": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Reject the batch if this review pass is no longer current."
+                  },
                   "decisions": {
                     "type": "array",
                     "items": {
@@ -12647,6 +12656,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "expectedReviewRevision": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Reject the batch if this review pass is no longer current."
+                  },
                   "reviewItemIds": {
                     "type": "array",
                     "items": {

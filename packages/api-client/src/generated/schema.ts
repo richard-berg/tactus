@@ -7057,6 +7057,8 @@ export interface operations {
             items: components['schemas']['ReviewItem'][];
             /** Format: uuid */
             nextCursor: string | null;
+            /** Format: uuid */
+            reviewRevision: string | null;
           };
         };
       };
@@ -7096,6 +7098,11 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /**
+           * Format: uuid
+           * @description Reject the batch if this review pass is no longer current.
+           */
+          expectedReviewRevision?: string;
           decisions: {
             /** Format: uuid */
             reviewItemId: string;
@@ -7148,6 +7155,11 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': {
+          /**
+           * Format: uuid
+           * @description Reject the batch if this review pass is no longer current.
+           */
+          expectedReviewRevision?: string;
           reviewItemIds: string[];
         };
       };

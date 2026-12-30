@@ -741,6 +741,56 @@ const messages = defineMessages({
     defaultMessage: 'Position holders',
     description: 'Links between people and positions.',
   },
+  events: {
+    id: 'import.events',
+    defaultMessage: 'Events',
+    description: 'Scheduled events, including those outside productions.',
+  },
+  auditionStages: {
+    id: 'import.audition-stages',
+    defaultMessage: 'Audition stages',
+    description: 'Stages available in the audition process.',
+  },
+  customFields: {
+    id: 'import.custom-fields',
+    defaultMessage: 'Custom fields',
+    description: 'Profile fields defined for audition applicants.',
+  },
+  auditions: {
+    id: 'import.auditions',
+    defaultMessage: 'Auditions',
+    description: 'Individual audition records.',
+  },
+  rosterEntries: {
+    id: 'import.roster-entries',
+    defaultMessage: 'Roster entries',
+    description: 'People’s roster statuses for productions.',
+  },
+  rosterOverrides: {
+    id: 'import.roster-overrides',
+    defaultMessage: 'Event roster overrides',
+    description: 'Exceptions to production rosters for individual events.',
+  },
+  orgSettings: {
+    id: 'import.org-settings',
+    defaultMessage: 'Organization settings',
+    description: 'Organization-wide settings affected by the import.',
+  },
+  attendancePolicies: {
+    id: 'import.attendance-policies',
+    defaultMessage: 'Attendance policies',
+    description: 'Attendance policies for ensembles.',
+  },
+  rsvps: {
+    id: 'import.rsvps',
+    defaultMessage: 'RSVPs',
+    description: 'People’s responses to event invitations.',
+  },
+  attendanceEntries: {
+    id: 'import.attendance-entries',
+    defaultMessage: 'Attendance entries',
+    description: 'Individual attendance records for events.',
+  },
   emailMatch: {
     id: 'import.email-match',
     defaultMessage: 'Email matches',

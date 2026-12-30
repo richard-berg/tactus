@@ -149,7 +149,7 @@ export function runQuery(
           await recheckImportAccess(api, orgId, client, 404);
           if (!signal.aborted)
             await refreshQueries(client, {
-              queryKey: runsQuery(api, orgId).queryKey,
+              queryKey: orgQueryKey(orgId, 'import', 'runs'),
               exact: true,
             });
         }
@@ -162,5 +162,89 @@ export function runQuery(
       return current && isActive(current) ? pollInterval : false;
     },
     refetchIntervalInBackground: false,
+  });
+}
+
+export type ReviewItem = components['schemas']['ReviewItem'];
+export type ReviewCluster = components['schemas']['ImportReviewCluster'];
+export type Decision = components['schemas']['ImportDecisionValue'];
+
+async function reviewPages<T>(
+  read: (query: { limit: number; cursor?: string }) => Promise<{
+    data?: {
+      items: T[];
+      nextCursor: string | null;
+      reviewRevision?: string | null;
+    };
+    response: Response;
+  }>,
+) {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  let reviewRevision: string | null | undefined;
+  do {
+    const result = await read({ limit: 200, ...(cursor && { cursor }) });
+    // A remap can replace the cursor or keep it while changing the answers.
+    // Discard partial results so the wizard never submits a mixed preview.
+    if (cursor && reviewRevision && result.response.status === 404)
+      return { items: [], reviewRevision: null };
+    if (!result.data) failed(result.response);
+    if (
+      result.data.reviewRevision === null ||
+      (cursor && result.data.reviewRevision !== reviewRevision)
+    )
+      return { items: [], reviewRevision: null };
+    reviewRevision = result.data.reviewRevision;
+    items.push(...result.data.items);
+    cursor = result.data.nextCursor;
+  } while (cursor);
+  return { items, reviewRevision };
+}
+
+export function reviewQuery(api: ApiClient, orgId: string, runId: string) {
+  return queryOptions({
+    ...options,
+    queryKey: orgQueryKey(orgId, 'import', 'runs', runId, 'review'),
+    queryFn: ({ signal }) =>
+      reviewPages<ReviewItem>((query) =>
+        api.GET('/api/v1/orgs/{orgId}/imports/runs/{runId}/review-items', {
+          params: { path: { orgId, runId }, query },
+          signal,
+        }),
+      ),
+  });
+}
+
+// Only an open picker or a saved target needs this directory. Keep searches
+// local and separate from the proposals that determine review counts.
+export function reviewClustersQuery(
+  api: ApiClient,
+  orgId: string,
+  runId: string,
+  sessionId: string | undefined,
+) {
+  return queryOptions({
+    ...options,
+    // Virtualized cards share the directory. Mounting another saved target
+    // while scrolling must not reload every page.
+    refetchOnMount: false,
+    queryKey: orgQueryKey(
+      orgId,
+      'import',
+      'runs',
+      runId,
+      'review-clusters',
+      sessionId,
+    ),
+    queryFn: async ({ signal }) => {
+      if (!sessionId) throw new Error('Missing import viewer');
+      const { items } = await reviewPages<ReviewCluster>((query) =>
+        api.GET('/api/v1/orgs/{orgId}/imports/runs/{runId}/review-clusters', {
+          params: { path: { orgId, runId }, query },
+          signal,
+        }),
+      );
+      return items;
+    },
   });
 }

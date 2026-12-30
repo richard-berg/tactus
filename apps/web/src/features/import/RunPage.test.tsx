@@ -4,8 +4,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { IntlProvider } from 'react-intl';
 import { expect, test } from 'vitest';
 import { OrgContext } from '../../org/index.ts';
+import { TimeTravelContext } from '../../time-travel/hooks.ts';
+import {
+  CommandButton,
+  CommandGroup,
+  createTimeTravelState,
+} from '../../time-travel/index.ts';
 import type { RunSummary } from './queries.ts';
-import { WipeNotice } from './RunPage.tsx';
+import { WipeNotice, wipeNoticeId } from './RunPage.tsx';
 
 const clock = new FixedClock(Temporal.Instant.from('2026-11-01T12:01:00Z'));
 const wipedAt = clock.now().toString();
@@ -54,6 +60,35 @@ test('only a requested wipe warns about the action that can delete evaluation da
   expect(notice({})).toContain('Saving the last answer can trigger the wipe');
   expect(notice({ status: 'committing' })).toContain(
     'Committing this import permanently deletes',
+  );
+});
+
+test('the shared wipe warning preserves individual descriptions and time travel protections', () => {
+  const state = createTimeTravelState(null);
+  const render = () =>
+    renderToStaticMarkup(
+      <IntlProvider locale="en">
+        <OrgContext value={{ membership, capabilities: new Set() }}>
+          <TimeTravelContext value={state}>
+            <CommandGroup descriptionId={wipeNoticeId}>
+              <CommandButton aria-describedby="details">Save</CommandButton>
+            </CommandGroup>
+          </TimeTravelContext>
+        </OrgContext>
+      </IntlProvider>,
+    );
+  const live = render();
+  expect(live).toContain(`aria-describedby="details ${wipeNoticeId}"`);
+  expect(live).not.toContain('disabled=""');
+
+  state.set(ORG_A, clock.now());
+  const locked = render();
+  const explanation = locked.match(/<p id="([^"]+)"/u)?.[1] ?? '';
+  expect(explanation).not.toBe('');
+  expect(locked).toContain('disabled=""');
+  expect(locked).toContain('Exit time travel to make changes.');
+  expect(locked).toContain(
+    `aria-describedby="details ${wipeNoticeId} ${explanation}"`,
   );
 });
 

@@ -28,6 +28,7 @@ import {
   type Run,
   type RunSummary,
 } from './queries.ts';
+import { ReviewNav } from './review/ReviewNav.tsx';
 import { connectorNames } from './SourceForms.tsx';
 import { Entities, pendingCount, ReviewCounts } from './Summary.tsx';
 
@@ -139,7 +140,7 @@ function Progress({ run }: { run: Run }) {
   );
 }
 
-const wipeNoticeId = 'import-wipe-notice';
+export const wipeNoticeId = 'import-wipe-notice';
 
 function wipeMessage(run: RunSummary) {
   // A commit can fail or return to review after the wipe transaction succeeds.
@@ -290,8 +291,6 @@ function Actions({
   );
 }
 
-// The review landing page shares the live run query. The individual editors
-// under /review/… can invalidate this same query after saving decisions.
 export function RunPage({ review = false }: { review?: boolean }) {
   const { runId } = useParams({ strict: false });
   const org = useOrg();
@@ -317,6 +316,7 @@ export function RunPage({ review = false }: { review?: boolean }) {
       <WipeNotice run={run} />
       {review ? (
         <>
+          {run.status === 'awaiting_review' && <ReviewNav run={run} />}
           <ReviewCounts run={run} details />
           <Button asChild variant="outline">
             <Link
