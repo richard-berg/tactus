@@ -56,6 +56,17 @@ function failed(error: unknown, response?: Response): Failure {
   };
 }
 
+type CommandResult<T> = {
+  response: Response;
+  data?: T;
+  error?: Problem;
+  onMissing?: () => Promise<unknown>;
+};
+
+export function isImportDenial(status: number): status is 403 | 404 {
+  return status === 403 || status === 404;
+}
+
 // Start the request directly, including the credentials PUT. A Query mutation
 // would keep the submitted variables in the mutation cache and could retry.
 export function useImportCommand() {
@@ -69,9 +80,7 @@ export function useImportCommand() {
   useEffect(() => () => pending.current?.abort(), []);
 
   async function submit<T>(
-    request: (
-      signal: AbortSignal,
-    ) => Promise<{ response: Response; data?: T; error?: Problem } | undefined>,
+    request: (signal: AbortSignal) => Promise<CommandResult<T> | undefined>,
     success: (data: T | undefined) => unknown,
   ) {
     if (locked || pending.current) return;
@@ -87,8 +96,10 @@ export function useImportCommand() {
       // A denial still invalidates access if the editor closes during the
       // request. Share only the status, never the command or its diagnostics.
       const { status } = response;
-      if (status === 403 || status === 404)
-        await recheckImportAccess(api, orgId, client, status);
+      if (isImportDenial(status)) {
+        const allowed = await recheckImportAccess(api, orgId, client, status);
+        if (allowed && !controller.signal.aborted) await result.onMissing?.();
+      }
       if (controller.signal.aborted) return;
       if (response.ok) await success(data);
       else setFailure(failed(error, response));

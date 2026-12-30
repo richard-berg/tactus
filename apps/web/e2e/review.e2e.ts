@@ -15,6 +15,7 @@ import {
   problem,
   reviewRevision,
   run,
+  runId,
   runPath,
 } from './fixtures/imports.ts';
 import {
@@ -116,12 +117,12 @@ test('rejected saves stay visible after leaving the card or collapsing its discl
   const emails = page.getByRole('tab', { name: 'Matched by email' });
   await emails.click();
   await expand(page);
-  const held = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<boolean>();
+  const started = Promise.withResolvers<boolean>();
   await page.route(
     '**/decisions',
     async (route) => {
-      started.resolve();
+      started.resolve(true);
       await held.promise;
       await route.fallback();
     },
@@ -136,7 +137,7 @@ test('rejected saves stay visible after leaving the card or collapsing its discl
     await started.promise;
     await page.getByRole('tab', { name: 'Not matched' }).click();
   } finally {
-    held.resolve();
+    held.resolve(true);
   }
   const alert = page.locator('main').getByRole('alert');
   await expect(alert).toBeVisible();
@@ -1395,6 +1396,56 @@ test('a run poll refreshes decisions when another admin finishes mapping between
   expect(state.commands).toEqual([]);
   await inspect(page, 'other-admin');
 });
+
+for (const [action, status] of [
+  ['decisions', 403],
+  ['decisions/reset', 404],
+] as const) {
+  test(`a denied ${action} request hides proposals and import navigation without waiting for a run refresh`, async ({
+    page,
+    problems,
+  }) => {
+    const [item] = many(1);
+    if (item?.defaultValue.kind !== 'identity.link')
+      throw new Error('Missing link suggestion');
+    item.status = 'decided';
+    item.decidedValue = item.defaultValue;
+    const state = await open(page, 'people', [item]);
+    await expect(page.locator('main')).toContainText('Singer Example 1');
+    problems.expected.push(
+      status === 403
+        ? /^Failed to load resource: the server responded with a status of 403 /
+        : /^Failed to load resource: the server responded with a status of 404 /,
+    );
+    const held = Promise.withResolvers<boolean>();
+    await page.route('**/imports/runs/**', async (route) => {
+      if (route.request().method() === 'POST') {
+        // Lose access between the successful preflight and the write.
+        state.admin = false;
+        state.refusal = problem(
+          status,
+          status === 403 ? 'forbidden' : 'not-found',
+        );
+      } else if (!state.admin) await held.promise;
+      await route.fallback();
+    });
+    try {
+      const save =
+        action === 'decisions' ? 'Different people' : 'Reset to suggestion';
+      await button(page, save).click();
+      await expect(page.locator('h1')).toHaveText(
+        "You don't have access to this page",
+      );
+      await expect(page.locator('body')).not.toContainText('Singer Example 1');
+      const menu = button(page, 'Menu');
+      if (await menu.isVisible()) await menu.click();
+      await expect(page.locator('nav a[href*="/admin/import"]')).toHaveCount(0);
+      expect(state.commands).toEqual(['POST runs/' + runId + '/' + action]);
+    } finally {
+      held.resolve(true);
+    }
+  });
+}
 
 test('a removed decision target shows a page alert at zero pending and a new save clears it', async ({
   page,

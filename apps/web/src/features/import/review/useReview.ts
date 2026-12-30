@@ -5,7 +5,7 @@ import { isProblem } from '../../../app/health.ts';
 import { sessionQuery } from '../../../auth/session.ts';
 import { useOrg } from '../../../org/index.ts';
 import { useReadOnly } from '../../../time-travel/index.ts';
-import { useImportCommand } from '../commands.ts';
+import { isImportDenial, useImportCommand } from '../commands.ts';
 import {
   pollInterval,
   reviewClustersQuery,
@@ -177,6 +177,7 @@ export function useReview(runId: string) {
           const batch = remaining
             .slice(0, 500)
             .map(({ reviewItemId, value }) => ({ reviewItemId, value }));
+          let denied = false;
           try {
             const response =
               typeof input === 'string'
@@ -196,6 +197,10 @@ export function useReview(runId: string) {
                       body: { decisions: batch, expectedReviewRevision },
                     },
                   );
+            // Recheck access before any run read can stall or mask the denial.
+            // A missing item still needs reconciliation for a confirmed admin.
+            denied = isImportDenial(response.response.status);
+            if (denied) return { ...response, onMissing: refresh };
             if (
               response.response.status === 409 &&
               isProblem(response.error) &&
@@ -214,7 +219,7 @@ export function useReview(runId: string) {
           } finally {
             // A lost response can still mean a committed decision. Refresh
             // the run and proposals even on failure, without retrying a POST.
-            if (!signal.aborted) rows = await refresh();
+            if (!denied && !signal.aborted) rows = await refresh();
           }
         }
       },
