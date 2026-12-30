@@ -116,7 +116,12 @@ function preferences(
     writes.push({
       op: 'attendance_value_def.upsert',
       key: valueKey(sourceId, def.name),
-      input: { sortOrder: index + 1, flagInDebrief: false, ...def },
+      input: {
+        sortOrder: index + 1,
+        flagInDebrief: false,
+        ...def,
+        ...(!grid && { leaveDefault: true }),
+      },
     });
   }
   const partial = grid && Object.values(grid.answers).includes('partial');

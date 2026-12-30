@@ -113,6 +113,29 @@ const settingsRefs = z.strictObject({
 });
 const policyRefs = z.strictObject({ ensembleId: z.uuid() });
 
+// A preset can adopt a local value before leave is configured. On retry the
+// binding takes precedence, even if the value has since been renamed.
+async function defaultLeaveCandidate(
+  tx: CommandTx,
+  orgId: string,
+  name: string,
+  existingId: string | undefined,
+) {
+  const { attendanceValueDef: value } = schema;
+  const [candidate] = await tx
+    .select()
+    .from(value)
+    .where(
+      and(
+        eq(value.orgId, orgId),
+        existingId ? eq(value.id, existingId) : eq(value.name, name),
+      ),
+    )
+    .for('share');
+  if (!candidate && existingId) throw new CommandNotFound();
+  return candidate;
+}
+
 // The command owns arbitration. The worker only translates its outcome into
 // import counts and obtains the row ID required by the batch writer contract.
 async function result(
@@ -131,12 +154,16 @@ export const attendanceWriters: readonly EntityWriter<unknown>[] = [
   defineWriter({
     op: 'attendance_value_def.upsert',
     entityType: 'attendance_value_def',
-    input: CreateAttendanceValueDefInput.strict(),
-    async write(tx, ctx, { input, existingId }) {
+    input: CreateAttendanceValueDefInput.extend({
+      leaveDefault: z.literal(true).optional(),
+    }).strict(),
+    async write(tx, ctx, { input: { leaveDefault, ...input }, existingId }) {
       // Recheck even on replay, when the first batch has already bound the local value.
       const orgId = tenantOf(ctx);
       await lockLeaveSettings(tx, orgId);
-      const leave = await configuredLeaveValue(tx, orgId, 'share');
+      const leave = leaveDefault
+        ? await defaultLeaveCandidate(tx, orgId, input.name, existingId)
+        : await configuredLeaveValue(tx, orgId, 'share');
       if (leave) {
         const match = matchLeaveValue(leave, input, existingId);
         if (match === 'conflict')

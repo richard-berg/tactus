@@ -24,8 +24,9 @@ import {
   isAtRisk,
   MondayRecords,
   stepFor,
+  type ProfilePreset,
 } from '@tactus/domain';
-import { dbTest } from '@tactus/test-db';
+import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
   ORG_A,
@@ -153,6 +154,27 @@ async function review(f: Fixture, kind: string, id = 'default') {
   );
 }
 
+async function mondayFixture(freshDb: FreshDb, preset: ProfilePreset) {
+  const f = await peopleFixture(freshDb, '1', {
+    ...mapping,
+    preset,
+    mondayOnly: true,
+  });
+  const monday = f.snapshot.writer(f.mondayId, MondayRecords);
+  await monday.write('monday.board', {
+    boardId: '1',
+    name: 'Roster 2025-26',
+    seasonLabel: '2025-26',
+    state: 'active',
+    role: 'roster',
+    groups: [],
+    statusColumns: [],
+    cycles: [],
+  });
+  await monday.close();
+  return f;
+}
+
 test.each(['generic', 'cantori'])(
   'saved %s attendance proposals still parse without leave conflict data',
   (preset) => {
@@ -164,23 +186,7 @@ for (const preset of ['generic', 'cantori'] as const) {
   dbTest(
     `Monday alone applies only the ${preset} profile defaults without grid reviews`,
     async ({ freshDb }) => {
-      const f = await peopleFixture(freshDb, '1', {
-        ...mapping,
-        preset,
-        mondayOnly: true,
-      });
-      const monday = f.snapshot.writer(f.mondayId, MondayRecords);
-      await monday.write('monday.board', {
-        boardId: '1',
-        name: 'Roster 2025-26',
-        seasonLabel: '2025-26',
-        state: 'active',
-        role: 'roster',
-        groups: [],
-        statusColumns: [],
-        cycles: [],
-      });
-      await monday.close();
+      const f = await mondayFixture(freshDb, preset);
       const client = await freshDb.app();
       const db = drizzle({ client });
       await asTenant(client, ORG_A, () =>
@@ -733,13 +739,8 @@ dbTest(
   },
 );
 
-async function configureLeaveValue(
-  f: Fixture,
-  client: Client,
-  credit: string | null,
-) {
-  const db = drizzle({ client });
-  const local = {
+function localExcused(f: Fixture, credit: string | null) {
+  return {
     orgId: ORG_A,
     id: uuidv7(f.clock),
     name: 'Excused',
@@ -749,6 +750,15 @@ async function configureLeaveValue(
     color: '#123456',
     flagInDebrief: true,
   };
+}
+
+async function configureLeaveValue(
+  f: Fixture,
+  client: Client,
+  credit: string | null,
+) {
+  const db = drizzle({ client });
+  const local = localExcused(f, credit);
   await asTenant(client, ORG_A, async () => {
     await db.insert(attendanceValueDef).values(local);
     await db
@@ -758,6 +768,109 @@ async function configureLeaveValue(
   });
   return local;
 }
+
+dbTest(
+  'Monday alone binds an unconfigured local Excused and preserves it on retry before setting leave',
+  async ({ freshDb }) => {
+    const f = await mondayFixture(freshDb, 'cantori');
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const local = localExcused(f, null);
+    await asTenant(client, ORG_A, () =>
+      db.insert(attendanceValueDef).values(local),
+    );
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    // Simulate a batch boundary between binding the value and selecting it.
+    const first = await f.commit({
+      ...plan,
+      writes: plan.writes.filter((w) => w.op === 'attendance_value_def.upsert'),
+    });
+    const unchanged = { created: 0, updated: 0, unchanged: 1 };
+    expect(first.entities.attendance_value_def).toEqual(unchanged);
+    await asTenant(client, ORG_A, async () => {
+      expect((await getOrgSettings(db)).leaveAttendanceValueId).toBeNull();
+      const [binding] = await db
+        .select()
+        .from(externalRef)
+        .where(
+          and(
+            eq(externalRef.orgId, ORG_A),
+            eq(externalRef.sourceId, f.mondayId),
+            eq(externalRef.externalType, 'import.attendance_value'),
+            eq(externalRef.externalId, local.name),
+          ),
+        );
+      expect(binding).toMatchObject({
+        entityType: 'attendance_value_def',
+        entityId: local.id,
+      });
+    });
+    const retry = await f.commit(await f.map('job.import.commit'));
+    expect(retry.entities.attendance_value_def).toEqual(unchanged);
+    await asTenant(client, ORG_A, async () => {
+      expect((await getOrgSettings(db)).leaveAttendanceValueId).toBe(local.id);
+      expect(
+        await db
+          .select()
+          .from(attendanceValueDef)
+          .where(eq(attendanceValueDef.orgId, ORG_A)),
+      ).toMatchObject([local]);
+      const { domainEvent } = schema;
+      const events = await db
+        .select({ type: domainEvent.type })
+        .from(domainEvent)
+        .where(
+          and(
+            eq(domainEvent.orgId, ORG_A),
+            inArray(domainEvent.type, [
+              'attendance_value_def.defined',
+              'attendance_value_def.changed',
+              'org_settings.updated',
+            ]),
+          ),
+        );
+      expect(events).toEqual([{ type: 'org_settings.updated' }]);
+    });
+  },
+);
+
+dbTest(
+  'Monday alone refuses to overwrite a renamed or incompatible binding while leave is unset',
+  async ({ freshDb }) => {
+    const f = await mondayFixture(freshDb, 'cantori');
+    const plan = await f.map();
+    await f.review();
+    await f.beginCommit();
+    await f.commit({
+      ...plan,
+      writes: plan.writes.filter((w) => w.op === 'attendance_value_def.upsert'),
+    });
+    const client = await freshDb.app();
+    const db = drizzle({ client });
+    const tenant = eq(attendanceValueDef.orgId, ORG_A);
+    for (const edit of [
+      { name: 'Local leave' },
+      { name: 'Excused', credit: '1.000' },
+      { category: 'absent', credit: null },
+    ]) {
+      const edited = await asTenant(client, ORG_A, () =>
+        db.update(attendanceValueDef).set(edit).where(tenant).returning(),
+      );
+      expect(edited).toHaveLength(1);
+      await expect(f.commit(plan)).rejects.toMatchObject({
+        code: 'commit_conflict',
+      });
+      await asTenant(client, ORG_A, async () => {
+        expect((await getOrgSettings(db)).leaveAttendanceValueId).toBeNull();
+        expect(
+          await db.select().from(attendanceValueDef).where(tenant),
+        ).toEqual(edited);
+      });
+    }
+  },
+);
 
 dbTest(
   'Cantori binds a retained Excused leave value without rewriting it on the first commit or replay',
