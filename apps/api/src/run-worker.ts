@@ -176,6 +176,7 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
   // Local import preparation can yield before the first pool opens.
   using shutdown = listenForShutdown(signals, log);
   const { signal } = shutdown;
+  const stopping = () => signal.aborted;
   let imports;
   if (settings.importMode === 'local') {
     try {
@@ -187,13 +188,13 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
       return fail('invalid local import worker configuration');
     }
   }
-  if (signal.aborted) return 0;
+  if (stopping()) return 0;
   const { once, concurrency } = settings;
 
   const whenStopped = (stop: () => Promise<unknown>) => {
     // A second stop rejects; the first one's outcome is what counts.
     const act = () => void stop().catch(() => undefined);
-    if (signal.aborted) act();
+    if (stopping()) act();
     else signal.addEventListener('abort', act, { once: true });
   };
 
@@ -215,7 +216,7 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
     if (problems.length > 0) {
       return fail('the database role posture check failed', { problems });
     }
-    if (signal.aborted) return 0;
+    if (stopping()) return 0;
     const jobs = createJobRunner({
       ...(options.reports && { reports: options.reports }),
       ...(options.notifyConfig && { notifyConfig: options.notifyConfig }),
@@ -305,7 +306,7 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
     log.info('the worker is running');
     await running.promise;
     await stopped;
-    if (!signal.aborted) {
+    if (!stopping()) {
       return fail('the worker stopped on its own');
     }
     return 0;
