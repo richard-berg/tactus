@@ -44,7 +44,7 @@ export interface WorkerOptions {
     jobId?: string,
   ) => void;
   /** `process`, for `SIGTERM` and `SIGINT`. */
-  signals: { once(signal: 'SIGTERM' | 'SIGINT', stop: () => void): unknown };
+  signals: Pick<EventEmitter, 'once' | 'off'>;
   taskHandlers: readonly TaskHandler[];
   cronHandlers: readonly CronHandler[];
 }
@@ -135,6 +135,23 @@ async function postureProblems(pool: Pool, role: RoleKey) {
   }
 }
 
+function listenForShutdown(signals: WorkerOptions['signals'], log: Logger) {
+  const controller = new AbortController();
+  const stop = () => {
+    log.info('shutting down');
+    controller.abort();
+  };
+  signals.once('SIGTERM', stop);
+  signals.once('SIGINT', stop);
+  return {
+    signal: controller.signal,
+    [Symbol.dispose]() {
+      signals.off('SIGTERM', stop);
+      signals.off('SIGINT', stop);
+    },
+  };
+}
+
 /**
  * Runs the worker until it's signalled, or with `--once`, until no job is due. Returns the exit
  * code. On `SIGTERM` or `SIGINT`, running jobs finish and no other starts. `--once` schedules no
@@ -156,6 +173,9 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
   if ('problem' in settings) {
     return fail(settings.problem);
   }
+  // Local import preparation can yield before the first pool opens.
+  using shutdown = listenForShutdown(signals, log);
+  const { signal } = shutdown;
   let imports;
   if (settings.importMode === 'local') {
     try {
@@ -167,21 +187,14 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
       return fail('invalid local import worker configuration');
     }
   }
+  if (signal.aborted) return 0;
   const { once, concurrency } = settings;
 
-  // Signals are caught from the start, so one that arrives during startup still stops cleanly.
-  const signal = new AbortController();
-  for (const name of ['SIGTERM', 'SIGINT'] as const) {
-    signals.once(name, () => {
-      log.info('shutting down');
-      signal.abort();
-    });
-  }
   const whenStopped = (stop: () => Promise<unknown>) => {
     // A second stop rejects; the first one's outcome is what counts.
     const act = () => void stop().catch(() => undefined);
-    if (signal.signal.aborted) act();
-    else signal.signal.addEventListener('abort', act, { once: true });
+    if (signal.aborted) act();
+    else signal.addEventListener('abort', act, { once: true });
   };
 
   const connectionErrors = new WeakSet<Error>();
@@ -202,6 +215,7 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
     if (problems.length > 0) {
       return fail('the database role posture check failed', { problems });
     }
+    if (signal.aborted) return 0;
     const jobs = createJobRunner({
       ...(options.reports && { reports: options.reports }),
       ...(options.notifyConfig && { notifyConfig: options.notifyConfig }),
@@ -291,7 +305,7 @@ export async function runWorker(options: WorkerOptions): Promise<number> {
     log.info('the worker is running');
     await running.promise;
     await stopped;
-    if (!signal.signal.aborted) {
+    if (!signal.aborted) {
       return fail('the worker stopped on its own');
     }
     return 0;

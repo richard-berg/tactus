@@ -29,7 +29,7 @@ import {
 } from '@tactus/observability/testing';
 import { secretWriterFromEnv } from '@tactus/secrets';
 import { generateOrg } from '@tactus/synthetic';
-import { dbTest } from '@tactus/test-db';
+import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
   ORG_A,
@@ -39,6 +39,7 @@ import {
   SYNTHETIC_NOW,
   SYNTHETIC_REQUEST_ID,
 } from '@tactus/test-db/fixtures';
+import { Pool } from 'pg';
 import { expect, test, vi } from 'vitest';
 import { parseSettings, runWorker } from './run-worker.ts';
 
@@ -59,15 +60,10 @@ async function expectStartupFailure(
   markers: string[],
 ) {
   const { logs, failures, ...options } = worker();
-  const code = await runWorker({
-    ...options,
-    env,
-    signals: {
-      once() {
-        throw new Error('Invalid settings must stop startup');
-      },
-    },
-  });
+  using connect = vi.spyOn(Pool.prototype, 'connect');
+  const code = await runWorker({ ...options, env });
+  expect(connect).not.toHaveBeenCalled();
+  expect(options.signals.eventNames()).toEqual([]);
   expect(code).toBe(1);
   expect(logs.records()).toEqual([
     { level: 'fatal', msg, time: SYNTHETIC_NOW.toString() },
@@ -144,6 +140,38 @@ function worker() {
   };
 }
 
+function localEnv(dir: string, db: FreshDb) {
+  const localUrl = (role: 'app' | 'worker') => {
+    const url = new URL(db.url(role));
+    url.hostname = '127.0.0.1';
+    return url.href;
+  };
+  return {
+    ...localSettings(dir),
+    DATABASE_URL: localUrl('app'),
+    DATABASE_URL_WORKER: localUrl('worker'),
+  };
+}
+
+dbTest(
+  'SIGTERM during local import setup stops startup before connecting to Postgres',
+  async ({ freshDb }) => {
+    await using dir = await mkdtempDisposable(join(tmpdir(), 'tactus-import-'));
+    const env = localEnv(dir.path, freshDb);
+    const { logs, failures, ...options } = worker();
+    using connect = vi.spyOn(Pool.prototype, 'connect');
+    const running = runWorker({ ...options, env });
+    options.signals.emit('SIGTERM');
+    expect(await running).toBe(0);
+    expect(connect).not.toHaveBeenCalled();
+    expect(options.signals.eventNames()).toEqual([]);
+    expect(logs.records()).toEqual([
+      { level: 'info', msg: 'shutting down', time: SYNTHETIC_NOW.toString() },
+    ]);
+    expect(failures).toEqual([]);
+  },
+);
+
 test('unsafe local mode fails before opening either pool and omits input values', async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), 'tactus-import-'));
   const link = join(dir.path, 'link');
@@ -217,15 +245,8 @@ dbTest(
   'only local mode drains import jobs through a private reader, guarded transport and the single app connection',
   async ({ freshDb }) => {
     await using dir = await mkdtempDisposable(join(tmpdir(), 'tactus-import-'));
-    const localUrl = (role: 'app' | 'worker') => {
-      const url = new URL(freshDb.url(role));
-      url.hostname = '127.0.0.1';
-      return url.href;
-    };
     const env = {
-      ...localSettings(dir.path),
-      DATABASE_URL: localUrl('app'),
-      DATABASE_URL_WORKER: localUrl('worker'),
+      ...localEnv(dir.path, freshDb),
       TACTUS_MONDAY_IMPORT_ORGS: ORG_A,
     };
     const { logs, failures, ...options } = worker();
