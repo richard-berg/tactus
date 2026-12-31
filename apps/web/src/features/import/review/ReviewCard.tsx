@@ -105,7 +105,7 @@ export function ReviewCard({
       data-review-error={inline ? true : undefined}
       aria-labelledby={id}
       tabIndex={-1}
-      className="min-w-0 space-y-3 rounded-lg border border-line/35 bg-bg p-4 text-sm"
+      className="@container/card min-w-0 space-y-3 rounded-lg border border-line/35 bg-bg p-4 text-sm"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h3 id={id} className="text-base font-semibold">

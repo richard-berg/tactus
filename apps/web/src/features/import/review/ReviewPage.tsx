@@ -71,8 +71,8 @@ export function ReviewPage() {
   return (
     <Frame page="review">
       <WipeNotice run={run.data} />
-      <div className="grid items-start gap-5 lg:grid-cols-[11rem_minmax(0,1fr)]">
-        <div className="space-y-3 lg:sticky lg:top-4">
+      <div className="grid items-start gap-5 @3xl/import:grid-cols-[11rem_minmax(0,1fr)]">
+        <div className="space-y-3 @3xl/import:sticky @3xl/import:top-4">
           <ReviewNav run={run.data} screen={screen} />
           <Button
             variant={ready ? 'default' : 'outline'}
@@ -88,7 +88,7 @@ export function ReviewPage() {
             </Link>
           </Button>
         </div>
-        <section className="review-editor min-w-0 space-y-4">
+        <section className="review-editor @container/editor min-w-0 space-y-4">
           <CommandGroup
             descriptionId={
               run.data.wipe && run.data.autoCommit && !run.data.wipedAt

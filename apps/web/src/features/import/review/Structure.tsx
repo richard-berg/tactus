@@ -45,7 +45,7 @@ function SectionTree({ items }: { items: ReviewItem[] }) {
     );
   }
   return (
-    <section className="space-y-3 rounded-lg bg-surface p-4 text-sm lg:sticky lg:top-4">
+    <section className="space-y-3 rounded-lg bg-surface p-4 text-sm @xl/editor:sticky @xl/editor:top-4">
       <h3 className="font-semibold">
         <FormattedMessage {...r.tree} />
       </h3>
@@ -93,9 +93,9 @@ export function Structure({ items }: { items: ReviewItem[] }) {
   return (
     <>
       {voices.length > 0 && (
-        <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,0.5fr)]">
+        <div className="grid items-start gap-3 @xl/editor:grid-cols-[minmax(0,1fr)_minmax(10rem,0.5fr)]">
           <SectionTree items={voices} />
-          <div className="min-w-0 space-y-3 sm:col-start-1 sm:row-start-1">
+          <div className="min-w-0 space-y-3 @xl/editor:col-start-1 @xl/editor:row-start-1">
             <AlsoApplied items={voices} render={editors} />
           </div>
         </div>

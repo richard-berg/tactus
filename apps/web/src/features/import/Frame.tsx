@@ -104,7 +104,7 @@ export function Frame({
   const org = useOrg();
   const params = { orgSlug: org.slug };
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="@container/import max-w-4xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line/25 pb-4">
         <PageHeading org={org.name} />
         <div className="flex flex-wrap gap-2">

@@ -16,14 +16,14 @@ export function ReviewNav({ run, screen }: { run: Run; screen?: Screen }) {
       aria-label={intl.formatMessage(r.sections)}
       className={
         screen
-          ? 'grid grid-cols-2 gap-1 lg:grid-cols-1'
-          : 'grid grid-cols-2 gap-2 sm:grid-cols-4'
+          ? 'grid gap-1 @xs/import:grid-cols-2 @3xl/import:grid-cols-1'
+          : 'grid gap-2 @xs/import:grid-cols-2 @3xl/import:grid-cols-4'
       }
     >
       {screens.map((key) => (
         <Link
           key={key}
-          className="flex min-h-(--tactus-min-target) items-center justify-between gap-1 rounded-md bg-surface px-3 py-2 text-sm font-semibold hover:underline aria-[current=page]:bg-accent aria-[current=page]:text-on-accent aria-[current=page]:underline"
+          className="flex min-h-(--tactus-min-target) flex-wrap items-center justify-between gap-1 rounded-md bg-surface px-3 py-2 text-sm font-semibold hover:underline aria-[current=page]:bg-accent aria-[current=page]:text-on-accent aria-[current=page]:underline"
           to="/o/$orgSlug/admin/import/runs/$runId/review/$screen"
           params={{ orgSlug: org.slug, runId: run.id, screen: key }}
         >

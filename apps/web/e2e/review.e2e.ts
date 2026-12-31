@@ -1727,5 +1727,16 @@ test('all four review screens and expanded editors reflow and localize', async (
       await expectNoUnlocalizedText(page);
       await inspect(page, 'pseudo-link');
     }
+    // At the desktop breakpoint the shell sidebar still takes 15rem.
+    // Enlarged text leaves only 11rem for the entire review screen.
+    const viewport = page.viewportSize();
+    if (viewport && viewport.width >= 1024) {
+      await page.setViewportSize({ width: 1024, height: 800 });
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = '200%';
+      });
+      await expectNoHorizontalScroll(page);
+      await page.setViewportSize(viewport);
+    }
   }
 });

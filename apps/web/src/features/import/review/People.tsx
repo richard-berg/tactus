@@ -125,7 +125,7 @@ function Partition({
         return (
           <div
             key={id}
-            className="grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_10rem]"
+            className="grid items-center gap-2 @md/card:grid-cols-[minmax(0,1fr)_10rem]"
           >
             <RecordPreview person={person} />
             <label>
@@ -421,7 +421,7 @@ function PersonCard({ item }: { item: ReviewItem }) {
             </mark>
           }
         >
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid gap-2 @md/card:grid-cols-2">
             <RecordPreview person={proposal.value.left} />
             <RecordPreview person={proposal.value.right} />
           </div>
@@ -465,7 +465,7 @@ function PersonCard({ item }: { item: ReviewItem }) {
             {separator}
             <Data>{proposal.value.season}</Data>
           </p>
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid gap-2 @md/card:grid-cols-2">
             {(['monday', 'choirgenius'] as const).map((key) => (
               <div className="space-y-2 rounded-md bg-surface p-3" key={key}>
                 <p>

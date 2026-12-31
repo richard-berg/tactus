@@ -35,7 +35,7 @@ function Events({ events }: { events: Production['events'] }) {
           values={{ count: events.length }}
         />
       </caption>
-      <thead className="bg-surface max-sm:sr-only">
+      <thead className="bg-surface @max-xl/editor:sr-only">
         <tr>
           {[r.eventTitle, r.eventDate, r.eventType, r.weight].map((label) => (
             <th scope="col" className="p-2 text-start" key={label.id}>
@@ -44,13 +44,13 @@ function Events({ events }: { events: Production['events'] }) {
           ))}
         </tr>
       </thead>
-      <tbody className="max-sm:block">
+      <tbody className="@max-xl/editor:block">
         {events
           .toSorted((a, b) => a.date.localeCompare(b.date))
           .map(({ date, title, type, weight }, index) => (
             <tr
               key={index}
-              className="border-b border-line/35 max-sm:grid max-sm:pb-2"
+              className="border-b border-line/35 @max-xl/editor:grid @max-xl/editor:pb-2"
             >
               <th scope="row" className="p-2 text-start">
                 <Data>{title}</Data>
@@ -179,8 +179,8 @@ function TypeCell({
   children: ReactNode;
 }) {
   return (
-    <td className="p-2 max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:py-1">
-      <span aria-hidden="true" className="font-medium sm:hidden">
+    <td className="p-2 @max-xl/editor:flex @max-xl/editor:justify-between @max-xl/editor:gap-3 @max-xl/editor:py-1">
+      <span aria-hidden="true" className="font-medium @xl/editor:hidden">
         <FormattedMessage {...label} />
       </span>
       {children}
@@ -197,7 +197,7 @@ function Types({ items }: { items: ReviewItem[] }) {
         <caption className="pb-2 text-start text-base font-semibold">
           <FormattedMessage {...r.eventTypes} />
         </caption>
-        <thead className="bg-surface max-sm:sr-only">
+        <thead className="bg-surface @max-xl/editor:sr-only">
           <tr>
             {[r.name, r.productionRole, r.tracksAttendance, r.weight].map(
               (label) => (
@@ -208,7 +208,7 @@ function Types({ items }: { items: ReviewItem[] }) {
             )}
           </tr>
         </thead>
-        <tbody className="max-sm:block">
+        <tbody className="@max-xl/editor:block">
           {items.map((item) => {
             const choice = item.decidedValue ?? item.defaultValue;
             if (choice.kind !== 'schedule.event_type') return null;
@@ -222,7 +222,7 @@ function Types({ items }: { items: ReviewItem[] }) {
             return (
               <tr
                 key={item.id}
-                className="border-b border-line/35 max-sm:grid max-sm:pb-2"
+                className="border-b border-line/35 @max-xl/editor:grid @max-xl/editor:pb-2"
               >
                 <th scope="row" className="p-2 text-start">
                   <Button

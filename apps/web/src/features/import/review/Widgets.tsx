@@ -282,7 +282,7 @@ export function Widgets(props: Props) {
   if (field.properties) {
     const data = record(value);
     const fields = (
-      <div className="grid min-w-0 gap-x-4 gap-y-2 sm:grid-cols-2">
+      <div className="grid min-w-0 gap-x-4 gap-y-2 @md/card:grid-cols-2">
         {Object.entries(field.properties).map(([key, child]) => {
           if (key === 'action') return null;
           const required = field.required?.includes(key) ?? false;
@@ -291,7 +291,7 @@ export function Widgets(props: Props) {
               key={key}
               className={
                 child.items || child.properties || child.enum
-                  ? 'min-w-0 sm:col-span-2'
+                  ? 'min-w-0 @md/card:col-span-2'
                   : 'min-w-0'
               }
             >
