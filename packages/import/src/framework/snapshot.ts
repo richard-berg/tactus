@@ -305,17 +305,34 @@ function createWriter<R extends RecordSchemas>(
 } {
   const channels = new Map<string, Channel>();
   const uploads: Promise<void>[] = [];
+  const completed: string[] = [];
   const cancellation = new AbortController();
 
   let failure: ImportErrorCode | undefined;
+  let cleanup: Promise<void>[] = [];
   let pending: Promise<void> | undefined;
   let closing: Promise<{ counts: Record<string, number> }> | undefined;
+
+  // A retry may already have published its own files under this source.
+  async function removeAttemptKey(key: string): Promise<void> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt) await delay(50 * 2 ** (attempt - 1));
+      try {
+        await store.delete(key);
+        return;
+      } catch {
+        // Preserve the original failure. Run cleanup can retry the prefix.
+      }
+    }
+  }
 
   function fail(code: ImportErrorCode): void {
     if (failure !== undefined) return;
 
     failure = code;
     cancellation.abort();
+    // Clean up earlier completions even if a sibling upload is stalled.
+    cleanup = completed.map(removeAttemptKey);
 
     for (const channel of channels.values()) {
       channel.gzip.destroy();
@@ -342,18 +359,9 @@ function createWriter<R extends RecordSchemas>(
     } finally {
       // An adapter may finish after timeout and even after run cleanup.
       // Its acknowledgement might also be lost, so cover rejected puts too.
-      if (isolated && cancellation.signal.aborted) {
-        // Retry this attempt's key only. A retry of the job may already
-        // have published its own files under the same source prefix.
-        for (let attempt = 0; attempt < 5; attempt++) {
-          if (attempt) await delay(50 * 2 ** (attempt - 1));
-          try {
-            await store.delete(key);
-            break;
-          } catch {
-            fail('internal');
-          }
-        }
+      if (isolated) {
+        if (cancellation.signal.aborted) await removeAttemptKey(key);
+        else completed.push(key);
       }
     }
   }
@@ -445,7 +453,10 @@ function createWriter<R extends RecordSchemas>(
     }
 
     await Promise.all(uploads);
+    if (cleanup.length) await Promise.all(cleanup);
     checkFailure();
+    // After close succeeds, abort may follow a lost publication acknowledgement.
+    completed.length = 0;
 
     const counts: Record<string, number> = {};
 

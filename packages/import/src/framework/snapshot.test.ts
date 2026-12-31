@@ -657,6 +657,44 @@ test('adapter size failures reject close without publishing an incomplete object
   expect(store.keys()).toEqual([]);
 });
 
+test('a failed attempt removes earlier uploads without disturbing a successful attempt', async () => {
+  const { store } = fixture();
+  const attempt = (id: string) =>
+    createSnapshotStore(store, ORG_A, RUN, new Map([[SOURCE, id]])).writer(
+      SOURCE,
+      schemas,
+    );
+  const published = attempt('01920000-0000-7000-8000-000000007f05');
+  await published.write('fake.person', person);
+  await published.close();
+  const kept = store.keys();
+  // The publication transaction may have committed but lost its acknowledgement.
+  await published.abort();
+  expect(store.keys()).toEqual(kept);
+
+  const uploadId = '01920000-0000-7000-8000-000000007f06';
+  const writer = attempt(uploadId);
+  const gate = Promise.withResolvers<undefined>();
+  vi.spyOn(store, 'put').mockImplementationOnce(async () => {
+    await gate.promise;
+    throw new Error('Synthetic storage failure');
+  });
+  await writer.write('fake.thing', { id: 'one' });
+  await writer.write('fake.person', person);
+  const error = rejection(writer.close());
+  try {
+    await vi.waitFor(() => {
+      expect(store.keys()).toContain(
+        `${PREFIX}${SOURCE}/${uploadId}/fake.person.ndjson.gz`,
+      );
+    });
+  } finally {
+    gate.resolve(undefined);
+  }
+  expect((await error).code).toBe('internal');
+  expect(store.keys()).toEqual(kept);
+});
+
 test('a stalled upload applies backpressure and resumes when consumed', async () => {
   const memory = createMemoryObjectStore();
 
