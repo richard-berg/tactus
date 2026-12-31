@@ -5,6 +5,7 @@
 import { Temporal } from '@tactus/clock';
 import { z } from 'zod';
 import { CustomValuesPatch } from './custom-fields.ts';
+import { patchOf } from './patch.ts';
 import {
   dateRangeToInstants,
   HexColor,
@@ -249,19 +250,6 @@ export const EventTiming = z.discriminatedUnion(
   { error: 'Invalid timing' },
 );
 export type EventTiming = z.infer<typeof EventTiming>;
-
-/** A patch of `shape` for the row named by `idKey`, with at least one other field. */
-function patchOf<S extends z.ZodRawShape>(idKey: keyof S & string, shape: S) {
-  return z
-    .object(shape)
-    .refine(
-      (value) =>
-        Object.entries(value).some(
-          ([key, v]) => key !== idKey && v !== undefined,
-        ),
-      { error: 'Expected at least one field' },
-    );
-}
 
 export const CreateEventTypeInput = z.object({
   name: EventTypeName,

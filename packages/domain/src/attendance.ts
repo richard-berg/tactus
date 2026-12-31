@@ -11,6 +11,7 @@ import {
   scaled,
   WEIGHT_SCALE,
 } from './decimal.ts';
+import { patchOf } from './patch.ts';
 import type { AbsenceRounding } from './people/index.ts';
 import { HexColor, IsoInstant } from './structure.ts';
 
@@ -168,23 +169,15 @@ export type CreateAttendanceValueDefInput = z.infer<
   typeof CreateAttendanceValueDefInput
 >;
 
-export const UpdateAttendanceValueDefInput = z
-  .object({
-    attendanceValueDefId: id,
-    name: AttendanceValueName.optional(),
-    color: HexColor.optional(),
-    sortOrder: SortOrder.optional(),
-    category: z.enum(ATTENDANCE_CATEGORIES).optional(),
-    credit: Credit.nullable().optional(),
-    flagInDebrief: z.boolean().optional(),
-  })
-  .refine(
-    (value) =>
-      Object.entries(value).some(
-        ([key, v]) => key !== 'attendanceValueDefId' && v !== undefined,
-      ),
-    { error: 'Expected at least one field' },
-  );
+export const UpdateAttendanceValueDefInput = patchOf('attendanceValueDefId', {
+  attendanceValueDefId: id,
+  name: AttendanceValueName.optional(),
+  color: HexColor.optional(),
+  sortOrder: SortOrder.optional(),
+  category: z.enum(ATTENDANCE_CATEGORIES).optional(),
+  credit: Credit.nullable().optional(),
+  flagInDebrief: z.boolean().optional(),
+});
 export type UpdateAttendanceValueDefInput = z.infer<
   typeof UpdateAttendanceValueDefInput
 >;

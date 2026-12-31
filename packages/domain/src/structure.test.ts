@@ -168,6 +168,19 @@ describe('the command inputs', () => {
     ).toBe(true);
   });
 
+  test('section.update ignores undefined and unknown fields but accepts false and zero', () => {
+    const sectionId = ID;
+    for (const fields of [{ retired: undefined }, { unknown: true }]) {
+      expect(
+        UpdateSectionInput.safeParse({ sectionId, ...fields }).success,
+      ).toBe(false);
+    }
+    for (const fields of [{ retired: false }, { sortOrder: 0 }]) {
+      const input = { sectionId, ...fields };
+      expect(UpdateSectionInput.parse(input)).toEqual(input);
+    }
+  });
+
   test('section.assign takes a null section and an instant with an offset', () => {
     expect(
       AssignSectionInput.safeParse({

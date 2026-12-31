@@ -2,6 +2,7 @@
 // taxonomy commands' input contracts. @tactus/db mirrors the lists in its check constraints. Every
 // error message here is fixed text that never quotes the input.
 import { z } from 'zod';
+import { patchOf } from './patch.ts';
 import { IsoInstant } from './structure.ts';
 
 /** `manual` groups have memberships; `expression` groups have an audience expression (#40). */
@@ -123,22 +124,14 @@ export const CreatePositionInput = z.object({
 });
 export type CreatePositionInput = z.infer<typeof CreatePositionInput>;
 
-export const UpdatePositionInput = z
-  .object({
-    positionId: id,
-    name: PositionName.optional(),
-    /** `null` clears it. */
-    category: PositionCategory.nullable().optional(),
-    /** `null` removes the limit. */
-    maxHolders: MaxHolders.nullable().optional(),
-  })
-  .refine(
-    (value) =>
-      Object.entries(value).some(
-        ([key, v]) => key !== 'positionId' && v !== undefined,
-      ),
-    { error: 'Expected at least one field' },
-  );
+export const UpdatePositionInput = patchOf('positionId', {
+  positionId: id,
+  name: PositionName.optional(),
+  /** `null` clears it. */
+  category: PositionCategory.nullable().optional(),
+  /** `null` removes the limit. */
+  maxHolders: MaxHolders.nullable().optional(),
+});
 export type UpdatePositionInput = z.infer<typeof UpdatePositionInput>;
 
 export const PositionHolderInput = z.object({

@@ -3,6 +3,7 @@
 // Every error message here is fixed text that never quotes the input.
 import { Temporal } from '@tactus/clock';
 import { z } from 'zod';
+import { patchOf } from './patch.ts';
 
 /** The `ensemble` columns `ensemble.update` may change, as `ensemble.changed` names them. */
 export const ENSEMBLE_FIELDS = ['name', 'is_default'] as const;
@@ -76,19 +77,6 @@ export const IsoInstant = z.iso
   });
 
 const id = z.uuid({ error: 'Invalid ID' });
-
-/** A patch of `shape` for the row named by `idKey`, with at least one other field. */
-function patchOf<S extends z.ZodRawShape>(idKey: keyof S & string, shape: S) {
-  return z
-    .object(shape)
-    .refine(
-      (value) =>
-        Object.entries(value).some(
-          ([key, v]) => key !== idKey && v !== undefined,
-        ),
-      { error: 'Expected at least one field' },
-    );
-}
 
 export const CreateEnsembleInput = z.object({
   name: EnsembleName,

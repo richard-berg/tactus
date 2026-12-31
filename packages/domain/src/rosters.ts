@@ -3,6 +3,7 @@
 // contracts; @tactus/db mirrors the lists in its check constraints. Workflows key off the category,
 // never the org's label. Every error message here is fixed text that never quotes the input.
 import { z } from 'zod';
+import { patchOf } from './patch.ts';
 import { HexColor, IsoInstant } from './structure.ts';
 
 export const ROSTER_CATEGORIES = [
@@ -46,22 +47,14 @@ export type CreateRosterStateDefInput = z.infer<
   typeof CreateRosterStateDefInput
 >;
 
-export const UpdateRosterStateDefInput = z
-  .object({
-    rosterStateDefId: id,
-    name: RosterStateName.optional(),
-    color: HexColor.optional(),
-    sortOrder: SortOrder.optional(),
-    /** Refused once any roster entry uses the state (decision 7). */
-    category: z.enum(ROSTER_CATEGORIES).optional(),
-  })
-  .refine(
-    (value) =>
-      Object.entries(value).some(
-        ([key, v]) => key !== 'rosterStateDefId' && v !== undefined,
-      ),
-    { error: 'Expected at least one field' },
-  );
+export const UpdateRosterStateDefInput = patchOf('rosterStateDefId', {
+  rosterStateDefId: id,
+  name: RosterStateName.optional(),
+  color: HexColor.optional(),
+  sortOrder: SortOrder.optional(),
+  /** Refused once any roster entry uses the state (decision 7). */
+  category: z.enum(ROSTER_CATEGORIES).optional(),
+});
 export type UpdateRosterStateDefInput = z.infer<
   typeof UpdateRosterStateDefInput
 >;

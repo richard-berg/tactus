@@ -4,6 +4,7 @@
 // for its column so key redaction catches it. Every error message here is fixed text that never
 // quotes the input.
 import { z } from 'zod';
+import { patchOf } from './patch.ts';
 import { IsoInstant } from './structure.ts';
 
 export const AUDITION_CATEGORIES = [
@@ -59,21 +60,13 @@ export type CreateAuditionStageDefInput = z.infer<
   typeof CreateAuditionStageDefInput
 >;
 
-export const UpdateAuditionStageDefInput = z
-  .object({
-    auditionStageDefId: id,
-    name: AuditionStageName.optional(),
-    sortOrder: SortOrder.optional(),
-    /** Refused once any audition uses the stage (decision 4). */
-    category: z.enum(AUDITION_CATEGORIES).optional(),
-  })
-  .refine(
-    (value) =>
-      Object.entries(value).some(
-        ([key, v]) => key !== 'auditionStageDefId' && v !== undefined,
-      ),
-    { error: 'Expected at least one field' },
-  );
+export const UpdateAuditionStageDefInput = patchOf('auditionStageDefId', {
+  auditionStageDefId: id,
+  name: AuditionStageName.optional(),
+  sortOrder: SortOrder.optional(),
+  /** Refused once any audition uses the stage (decision 4). */
+  category: z.enum(AUDITION_CATEGORIES).optional(),
+});
 export type UpdateAuditionStageDefInput = z.infer<
   typeof UpdateAuditionStageDefInput
 >;
@@ -91,22 +84,14 @@ export const CreateAuditionInput = z.object({
 });
 export type CreateAuditionInput = z.infer<typeof CreateAuditionInput>;
 
-export const UpdateAuditionInput = z
-  .object({
-    auditionId: id,
-    /** `null` clears it, here and below. */
-    sectionId: id.nullable().optional(),
-    inquiredAt: IsoInstant.nullable().optional(),
-    scheduledAt: IsoInstant.nullable().optional(),
-    auditionNotes: AuditionNotes.nullable().optional(),
-  })
-  .refine(
-    (value) =>
-      Object.entries(value).some(
-        ([key, v]) => key !== 'auditionId' && v !== undefined,
-      ),
-    { error: 'Expected at least one field' },
-  );
+export const UpdateAuditionInput = patchOf('auditionId', {
+  auditionId: id,
+  /** `null` clears it, here and below. */
+  sectionId: id.nullable().optional(),
+  inquiredAt: IsoInstant.nullable().optional(),
+  scheduledAt: IsoInstant.nullable().optional(),
+  auditionNotes: AuditionNotes.nullable().optional(),
+});
 export type UpdateAuditionInput = z.infer<typeof UpdateAuditionInput>;
 
 export const SetAuditionStageInput = z.object({
