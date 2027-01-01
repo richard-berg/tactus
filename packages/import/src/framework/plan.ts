@@ -1,9 +1,10 @@
 import type { PlannedWrite } from '@tactus/commands';
 import { ExternalKey, ImportRunCounts } from '@tactus/domain';
 import { z } from 'zod';
-import { ImportError } from './import-error.ts';
+import { unexpectedResponse } from './import-error.ts';
 import { conflict } from './runtime.ts';
 import type { MapStage, MappingResult, StagedWrite } from './stage.ts';
+import { dataProperty, isArrayValue } from './validation.ts';
 
 const writeFields = {
   op: z.string().min(1),
@@ -45,15 +46,8 @@ function checkOwnProperties(value: unknown): void {
       conflict();
     }
 
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-
-    if (
-      descriptor === undefined ||
-      !descriptor.enumerable ||
-      !Object.hasOwn(descriptor, 'value')
-    ) {
-      conflict();
-    }
+    const descriptor = dataProperty(value, key);
+    if (!descriptor) conflict();
   }
 }
 
@@ -96,20 +90,10 @@ export function stageWrite(stage: string, write: PlannedWrite): StagedWrite {
   try {
     checkWriteShape(write);
 
-    const parsed = Write.safeParse(write);
-
-    if (!parsed.success) {
-      throw new ImportError('unexpected_response');
-    }
-
-    return normalizeWrite(stage, parsed.data);
+    return normalizeWrite(stage, Write.parse(write));
   } catch {
-    throw new ImportError('unexpected_response');
+    unexpectedResponse();
   }
-}
-
-function isArrayValue(value: unknown): boolean {
-  return Array.isArray(value);
 }
 
 export function checkPlan(
@@ -173,6 +157,6 @@ export function checkPlan(
       writes,
     };
   } catch {
-    throw new ImportError('commit_conflict');
+    conflict();
   }
 }

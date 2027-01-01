@@ -196,14 +196,14 @@ function reason({ left, right, sameName }: Pair) {
 
 // A decision about a name must never double as consent to join two
 // existing identities. Keep the two questions distinct for the same pair.
-function conflictSubject(pair: Pair) {
-  const options = subject([pair.left, pair.right]);
-  return { ...options, subjectKey: 'existing|' + options.subjectKey };
+function conflictKey(key: string) {
+  return 'existing|' + key;
 }
 
 function reviewPair(pair: Pair, review: Reviewer, conflict: boolean) {
   const { left, right, sameEmail, exclusive, preserveLink } = pair;
-  const options = conflict ? conflictSubject(pair) : subject([left, right]);
+  const options = subject([left, right]);
+  if (conflict) options.subjectKey = conflictKey(options.subjectKey);
   const proposal = { left: preview(left), right: preview(right) };
   if (sameEmail && !conflict) {
     return review.decide(exclusive ? sharedEmail : emailMatch, {
@@ -258,7 +258,7 @@ function groupMembers(members: Member[], review: Reviewer) {
     );
     const conflict = review.savedDecision?.(
       link,
-      'existing|' + options.subjectKey,
+      conflictKey(options.subjectKey),
       options.subject,
     );
     if (conflict === 'different' || saved === 'different') {

@@ -70,7 +70,7 @@ function cancelled(): ImportError {
   return new ImportError('cancelled');
 }
 
-function checkSignal(signal: AbortSignal): void {
+export function checkSignal(signal: AbortSignal): void {
   if (signal.aborted) throw cancelled();
 }
 

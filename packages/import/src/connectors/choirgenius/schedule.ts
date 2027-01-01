@@ -14,9 +14,10 @@ import { ImportError } from '../../framework/import-error.ts';
 import type { SnapshotWriter } from '../../framework/snapshot.ts';
 import { parseGridCsv, type GridCsv } from './grid-csv.ts';
 import { parseCatalog, type Report } from './parser.ts';
-import type {
-  ChoirGeniusSession,
-  ChoirGeniusSessionContext,
+import {
+  checkSignal,
+  type ChoirGeniusSession,
+  type ChoirGeniusSessionContext,
 } from './session.ts';
 
 type Context = ChoirGeniusSessionContext &
@@ -204,7 +205,7 @@ async function writeWindow(
       columns.push({ index, eventKey });
   }
   for (const { name, cells } of parsed.rows) {
-    if (ctx.signal.aborted) throw new ImportError('cancelled');
+    checkSignal(ctx.signal);
     const { rowKey, accountId } = await resolve(name, out);
     for (const { index, eventKey } of columns) {
       const raw = cells[index];

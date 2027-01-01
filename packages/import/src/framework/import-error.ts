@@ -41,3 +41,7 @@ export class ImportError extends Error {
     this.retryable = opts?.retryable ?? false;
   }
 }
+
+export function unexpectedResponse(): never {
+  throw new ImportError('unexpected_response');
+}

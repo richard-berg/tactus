@@ -100,7 +100,7 @@ const placeholder = z
   })
   .transform(() => null);
 
-export interface Assignment {
+interface Assignment {
   id: string;
   name: string;
 }
@@ -157,7 +157,7 @@ export interface ParsedAccount {
   subgroups: Assignment[];
 }
 
-export interface AccountPage {
+interface AccountPage {
   draw: number;
   recordsTotal: number;
   recordsFiltered: number;
@@ -389,7 +389,7 @@ function parseAddress(element: Element): ChoirGeniusAddress | undefined {
   );
 }
 
-export interface ParsedProfile {
+interface ParsedProfile {
   phones: string[];
   emails: string[];
   address?: ChoirGeniusAddress;
@@ -605,7 +605,7 @@ export function parseReportForm(body: string, report: Report) {
   return { hidden, types };
 }
 
-export interface CatalogTerm {
+interface CatalogTerm {
   id: string;
   name: string;
   machineKey?: string;
@@ -834,25 +834,25 @@ export function parseCatalog(
   });
 }
 
-export interface ParsedCatalogs {
+interface ParsedCatalogs {
   label: readonly CatalogTerm[];
   subgroup: readonly CatalogTerm[];
   voice_part: readonly CatalogTerm[];
 }
 
-export interface CatalogEntry {
+interface CatalogEntry {
   kind: CatalogKind;
   externalId: string;
   record: ChoirGeniusCatalogRecord;
 }
 
-export interface CatalogIssue {
+interface CatalogIssue {
   accountIndex: number;
   field: 'labels' | 'subgroups' | 'roles' | 'voicePart';
   reason: 'unknown_id' | 'conflicting_name' | 'ambiguous' | 'unmatched';
 }
 
-export interface CatalogResult {
+interface CatalogResult {
   entries: CatalogEntry[];
   issues: CatalogIssue[];
 }

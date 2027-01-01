@@ -5,41 +5,34 @@ import {
 } from '@tactus/domain';
 import type { Connector, ConnectorContext } from '../../framework/connector.ts';
 import { ImportError } from '../../framework/import-error.ts';
+import { defineConnector } from '../../framework/registry.ts';
 import type { SnapshotWriter } from '../../framework/snapshot.ts';
 import {
+  buildCatalogRecords,
   parseAccountPage,
+  parseCatalog,
   parseProfile,
+  parseVocabularyIndex,
   withProfile,
   type ParsedAccount,
 } from './parser.ts';
+import { fetchSchedule } from './schedule.ts';
 import {
+  checkSignal,
   withChoirGeniusSession,
   type ChoirGeniusSession,
   type ChoirGeniusSessionContext,
 } from './session.ts';
 
-import { fetchSchedule } from './schedule.ts';
-import { defineConnector } from '../../framework/registry.ts';
-import {
-  parseVocabularyIndex,
-  parseCatalog,
-  buildCatalogRecords,
-} from './parser.ts';
 const ACCOUNT = 'choirgenius.account';
 const PAGE_SIZE = 100;
 const MAX_PAGES = 200;
-
-const records = ChoirGeniusRecords;
 
 type Context = ConnectorContext<ChoirGeniusConfig, ChoirGeniusCredentials>;
 
 type AccountContext = ChoirGeniusSessionContext & Pick<Context, 'progress'>;
 
-type Writer = SnapshotWriter<typeof records>;
-
-function checkSignal(signal: AbortSignal): void {
-  if (signal.aborted) throw new ImportError('cancelled');
-}
+type Writer = SnapshotWriter<typeof ChoirGeniusRecords>;
 
 function invalidPage(
   path: 'draw' | 'recordsFiltered' | 'data' | 'data.uid' | 'pagination',
@@ -145,10 +138,6 @@ async function scanAccounts(
   return invalidPage('pagination');
 }
 
-async function check(ctx: ChoirGeniusSessionContext): Promise<void> {
-  await withChoirGeniusSession(ctx, () => Promise.resolve());
-}
-
 export function fetchAccounts(ctx: AccountContext, out: Writer): Promise<void> {
   return fetchSource(ctx, out, false);
 }
@@ -239,11 +228,13 @@ export const choirGeniusConnector = defineConnector({
   kind: 'choirgenius',
   configSchema: ChoirGeniusConfig,
   credentialsSchema: ChoirGeniusCredentials,
-  records,
-  check,
+  records: ChoirGeniusRecords,
+  async check(ctx) {
+    await withChoirGeniusSession(ctx, () => Promise.resolve());
+  },
   fetch: fetchChoirGenius,
 } satisfies Connector<
   ChoirGeniusConfig,
   ChoirGeniusCredentials,
-  typeof records
+  typeof ChoirGeniusRecords
 >);

@@ -15,6 +15,7 @@ import {
 import { z } from 'zod';
 import type { RecordSchemas } from './connector.ts';
 import { ImportError } from './import-error.ts';
+import { dataProperty } from './validation.ts';
 
 export interface SnapshotWriter<R extends RecordSchemas> {
   write<K extends keyof R & string>(
@@ -115,15 +116,8 @@ function entriesFor(
     for (const kind of Reflect.ownKeys(schemas)) {
       if (typeof kind !== 'string') throw invalid();
 
-      const descriptor = Object.getOwnPropertyDescriptor(schemas, kind);
-
-      if (
-        descriptor === undefined ||
-        !descriptor.enumerable ||
-        !Object.hasOwn(descriptor, 'value')
-      ) {
-        throw invalid();
-      }
+      const descriptor = dataProperty(schemas, kind);
+      if (!descriptor) throw invalid();
 
       const match = recordKind.exec(kind);
       const current = match?.[1];

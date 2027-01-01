@@ -2,7 +2,7 @@ import { MappingReviewItem } from '@tactus/commands';
 import type { schema } from '@tactus/db';
 import { ImportJson } from '@tactus/domain';
 import { canonicalJson, fingerprint } from './canonical.ts';
-import { ImportError } from './import-error.ts';
+import { unexpectedResponse } from './import-error.ts';
 import type {
   DecideOptions,
   MapStage,
@@ -23,10 +23,6 @@ export interface DecisionCollector {
 }
 
 type DecisionMatch<V> = { matched: true; value: V } | { matched: false };
-
-function invalid(): never {
-  throw new ImportError('unexpected_response');
-}
 
 function decisionKey(kind: string, subjectKey: string): string {
   return canonicalJson([kind, subjectKey]);
@@ -95,7 +91,7 @@ export function createDecisionCollector(
   for (const decision of decisions) {
     const key = decisionKey(decision.kind, decision.subjectKey);
 
-    if (stored.has(key)) invalid();
+    if (stored.has(key)) unexpectedResponse();
 
     stored.set(key, decision);
   }
@@ -118,7 +114,7 @@ export function createDecisionCollector(
       const registered = new Map<string, ReviewKind<unknown, unknown>>();
 
       for (const kind of stage.kinds) {
-        if (registered.has(kind.kind)) invalid();
+        if (registered.has(kind.kind)) unexpectedResponse();
         registered.set(kind.kind, kind);
       }
 
@@ -134,7 +130,7 @@ export function createDecisionCollector(
             registration.proposal !== kind.proposal ||
             registration.value !== kind.value
           ) {
-            invalid();
+            unexpectedResponse();
           }
 
           if (
@@ -144,18 +140,18 @@ export function createDecisionCollector(
             opts.subjectKey.includes('\0') ||
             opts.sortKey.includes('\0')
           ) {
-            invalid();
+            unexpectedResponse();
           }
 
           const key = decisionKey(kind.kind, opts.subjectKey);
 
-          if (seen.has(key)) invalid();
+          if (seen.has(key)) unexpectedResponse();
 
           const currentFingerprint = fingerprint(opts.subject);
           const proposal = kind.proposal.safeParse(opts.proposal);
           const fallback = kind.value.safeParse(opts.defaultValue);
 
-          if (!proposal.success || !fallback.success) invalid();
+          if (!proposal.success || !fallback.success) unexpectedResponse();
 
           const previous = stored.get(key);
           const match = matchDecision(
@@ -183,14 +179,14 @@ export function createDecisionCollector(
             sortKey: opts.sortKey,
           });
 
-          if (!item.success) invalid();
+          if (!item.success) unexpectedResponse();
 
           seen.add(key);
           items.push(item.data);
 
           return match.matched ? match.value : fallback.data;
         } catch {
-          throw new ImportError('unexpected_response');
+          unexpectedResponse();
         }
       };
     },

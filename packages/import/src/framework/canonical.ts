@@ -1,11 +1,8 @@
 import { encodeImportKey } from '@tactus/domain/import-wizard';
 import { createHash } from 'node:crypto';
 import { Temporal } from '@tactus/clock';
-import { ImportError } from './import-error.ts';
-
-function invalid(): never {
-  throw new ImportError('unexpected_response');
-}
+import { unexpectedResponse } from './import-error.ts';
+import { dataProperty } from './validation.ts';
 
 function temporalString(value: object): string | undefined {
   if (
@@ -25,15 +22,8 @@ function temporalString(value: object): string | undefined {
 }
 
 function property(value: object, key: string): unknown {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
-
-  if (
-    descriptor === undefined ||
-    !descriptor.enumerable ||
-    !Object.hasOwn(descriptor, 'value')
-  ) {
-    invalid();
-  }
+  const descriptor = dataProperty(value, key);
+  if (!descriptor) unexpectedResponse();
 
   const result: unknown = descriptor.value;
   return result;
@@ -47,22 +37,23 @@ function encode(value: unknown, ancestors: Set<object>): string {
   }
 
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) invalid();
+    if (!Number.isFinite(value)) unexpectedResponse();
     return JSON.stringify(value);
   }
 
-  if (typeof value !== 'object') invalid();
+  if (typeof value !== 'object') unexpectedResponse();
 
   const temporal = temporalString(value);
   if (temporal !== undefined) return JSON.stringify(temporal);
 
-  if (ancestors.has(value)) invalid();
+  if (ancestors.has(value)) unexpectedResponse();
   ancestors.add(value);
 
   try {
     if (Array.isArray(value)) {
       // A dense array has one own property per element plus length.
-      if (Reflect.ownKeys(value).length !== value.length + 1) invalid();
+      if (Reflect.ownKeys(value).length !== value.length + 1)
+        unexpectedResponse();
 
       const elements: string[] = [];
 
@@ -75,12 +66,13 @@ function encode(value: unknown, ancestors: Set<object>): string {
 
     const prototype: unknown = Object.getPrototypeOf(value);
 
-    if (prototype !== Object.prototype && prototype !== null) invalid();
+    if (prototype !== Object.prototype && prototype !== null)
+      unexpectedResponse();
 
     const keys: string[] = [];
 
     for (const key of Reflect.ownKeys(value)) {
-      if (typeof key !== 'string') invalid();
+      if (typeof key !== 'string') unexpectedResponse();
       keys.push(key);
     }
 
@@ -102,7 +94,7 @@ export function canonicalJson(value: unknown): string {
   try {
     return encode(value, new Set<object>());
   } catch {
-    throw new ImportError('unexpected_response');
+    unexpectedResponse();
   }
 }
 
@@ -116,6 +108,6 @@ export function subjectKey(...parts: string[]): string {
   try {
     return encodeImportKey(parts);
   } catch {
-    throw new ImportError('unexpected_response');
+    unexpectedResponse();
   }
 }

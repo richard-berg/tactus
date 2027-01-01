@@ -2,6 +2,7 @@ import type { EntityWriter } from '@tactus/commands';
 import { z } from 'zod';
 import type { Connector, RecordSchemas } from './connector.ts';
 import type { MapStage } from './stage.ts';
+import { dataProperty, isArrayValue } from './validation.ts';
 
 const registrationName = /^[A-Za-z][A-Za-z0-9_.-]*$/;
 const connectorName = /^[a-z][a-z0-9_]*$/;
@@ -51,15 +52,8 @@ function checkRecords(kind: string, records: RecordSchemas): void {
 
     if (match?.[1] !== kind) invalidRegistration();
 
-    const descriptor = Object.getOwnPropertyDescriptor(records, key);
-
-    if (
-      descriptor === undefined ||
-      !descriptor.enumerable ||
-      !Object.hasOwn(descriptor, 'value')
-    ) {
-      invalidRegistration();
-    }
+    const descriptor = dataProperty(records, key);
+    if (!descriptor) invalidRegistration();
 
     const schema: unknown = descriptor.value;
 
@@ -97,10 +91,6 @@ export function validateConnectors(
     defineConnector(connector);
     registerName(names, connector.kind);
   }
-}
-
-function isArrayValue(value: unknown): boolean {
-  return Array.isArray(value);
 }
 
 export function defineStage<S extends MapStage>(stage: S): S {
