@@ -837,10 +837,6 @@ test('a closed writer refuses further records', async () => {
   ).toEqual([person]);
 });
 
-// Read-only proposal. Compilation, lint and execution remain unverified.
-// Assumptions include Zod 4, the supplied package exports, lowercase UUID
-// identifiers, sequential connector writes and a 1 MiB record limit.
-
 test('a failed connector can abandon active uploads without finalizing them', async () => {
   const { store, snapshots } = fixture();
   const writer = snapshots.writer(SOURCE, schemas);
