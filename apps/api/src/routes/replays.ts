@@ -24,9 +24,11 @@ import {
   createOrgRoute,
   OrgParams,
   ORG_PATH_PREFIX,
+  jsonBody,
+  okResponses,
 } from '../openapi.ts';
 import { requireOrg } from '../org.ts';
-import { issueCodeMessage, problem, problemResponses } from '../problems.ts';
+import { issueCodeMessage, problem } from '../problems.ts';
 import { parseAsOf } from '../time-travel.ts';
 import { requireRule } from './reminder-rules.ts';
 
@@ -65,18 +67,9 @@ const replayScheduledRun = createOrgRoute({
     'Uses the current definition, including inactive targets. The body instant overrides cadence and offset. Relative reminders require a matching subject. Rejected under Tactus-As-Of.',
   request: {
     params: OrgParams,
-    body: {
-      required: true,
-      content: { 'application/json': { schema: ReplayRequest } },
-    },
+    body: jsonBody(ReplayRequest),
   },
-  responses: {
-    200: {
-      description: 'Replay result in plan order.',
-      content: { 'application/json': { schema: ReplayResult } },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(ReplayResult, 'Replay result in plan order.'),
 });
 
 export function registerReplays(

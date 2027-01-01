@@ -92,9 +92,11 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
       // JSON operations accept exactly application/json; the library lets `+json` types and an
       // empty body without a Content-Type through.
       if (result.target === 'json' && !isJson(c.req.header('content-type'))) {
-        return problem(c, 'unsupported-media-type', {
-          detail: 'Send the body as application/json.',
-        });
+        return problem(
+          c,
+          'unsupported-media-type',
+          details['unsupported-media-type'],
+        );
       }
       if (!result.success) {
         return problem(c, 'validation-failed', {
@@ -167,7 +169,9 @@ export function createApp(deps: AppDeps): OpenAPIHono<AppEnv> {
     const fromCommand = commandProblem(c, err);
     if (fromCommand !== undefined) return fromCommand;
     if (err instanceof HTTPException) {
-      const slug = slugForStatus(err.status);
+      const slug = FROM_HTTP_EXCEPTION.find(
+        (candidate) => problemTypes[candidate].status === err.status,
+      );
       if (slug !== undefined) return problem(c, slug, details[slug] ?? {});
     }
     return internalError(c, err, reporter);
@@ -234,12 +238,6 @@ const FROM_HTTP_EXCEPTION = [
   'payload-too-large',
   'unsupported-media-type',
 ] as const satisfies ProblemSlug[];
-
-function slugForStatus(status: number): ProblemSlug | undefined {
-  return FROM_HTTP_EXCEPTION.find(
-    (slug) => problemTypes[slug].status === status,
-  );
-}
 
 const details: Partial<Record<ProblemSlug, { detail: string }>> = {
   'malformed-request': { detail: 'The request body could not be parsed.' },

@@ -1,7 +1,7 @@
 import { ATTENDANCE_POLICY_PRESETS } from '@tactus/domain';
 import type { schema } from '@tactus/db';
 
-export type IdSource<K extends string> = (table: K) => string;
+type IdSource<K extends string> = (table: K) => string;
 
 export type RequestBuilder<K extends string = string> = (ids: IdSource<K>) => {
   body?: unknown;

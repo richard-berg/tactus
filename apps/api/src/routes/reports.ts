@@ -12,9 +12,16 @@ import { Temporal } from '@tactus/clock';
 import { REPORT_ERROR_KINDS, REPORT_OUTCOMES } from '@tactus/domain';
 import type { ReportKindRegistry } from '@tactus/notify';
 import type { Context } from 'hono';
-import { commandContext, type AppEnv } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
-import { orgRead, requireOrg } from '../org.ts';
+import type { AppEnv } from '../context.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  jsonContent,
+  jsonBody,
+  okResponses,
+} from '../openapi.ts';
+import { orgRead, orgWriteContext, requireOrg } from '../org.ts';
 import { problemResponses } from '../problems.ts';
 
 const input = z
@@ -49,10 +56,8 @@ const params = OrgParams.extend({ scheduleId: z.uuid() });
 const tags = ['reports'];
 const path = `${ORG_PATH_PREFIX}report-schedules` as const;
 const item = `${path}/{scheduleId}` as const;
-function json<T extends z.ZodType>(schema: T) {
-  return { 'application/json': { schema } };
-}
-const body = { required: true, content: json(input) };
+
+const body = jsonBody(input);
 const list = createOrgRoute({
   method: 'get',
   path,
@@ -60,13 +65,7 @@ const list = createOrgRoute({
   operationId: 'listReportSchedules',
   summary: 'List report schedules',
   request: { params: OrgParams },
-  responses: {
-    200: {
-      description: 'Schedules.',
-      content: json(z.object({ items: z.array(schedule) })),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(z.object({ items: z.array(schedule) }), 'Schedules.'),
 });
 const get = createOrgRoute({
   method: 'get',
@@ -75,10 +74,7 @@ const get = createOrgRoute({
   operationId: 'getReportSchedule',
   summary: 'Read a report schedule',
   request: { params },
-  responses: {
-    200: { description: 'Schedule.', content: json(schedule) },
-    ...problemResponses,
-  },
+  responses: okResponses(schedule, 'Schedule.'),
 });
 const create = createOrgRoute({
   method: 'post',
@@ -88,7 +84,7 @@ const create = createOrgRoute({
   summary: 'Schedule a report',
   request: { params: OrgParams, body },
   responses: {
-    201: { description: 'Created schedule.', content: json(schedule) },
+    201: { description: 'Created schedule.', content: jsonContent(schedule) },
     ...problemResponses,
   },
 });
@@ -99,10 +95,7 @@ const update = createOrgRoute({
   operationId: 'updateReportSchedule',
   summary: 'Replace a report schedule',
   request: { params, body },
-  responses: {
-    200: { description: 'Updated schedule.', content: json(schedule) },
-    ...problemResponses,
-  },
+  responses: okResponses(schedule, 'Updated schedule.'),
 });
 const remove = createOrgRoute({
   method: 'delete',
@@ -126,15 +119,10 @@ const runs = createOrgRoute({
       limit: z.coerce.number().int().min(1).max(100).default(50),
     }),
   },
-  responses: {
-    200: {
-      description: 'Runs.',
-      content: json(
-        z.object({ items: z.array(run), nextCursor: z.uuid().nullable() }),
-      ),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object({ items: z.array(run), nextCursor: z.uuid().nullable() }),
+    'Runs.',
+  ),
 });
 const kinds = createOrgRoute({
   method: 'get',
@@ -143,22 +131,17 @@ const kinds = createOrgRoute({
   operationId: 'listReportKinds',
   summary: 'List registered reports and parameter schemas',
   request: { params: OrgParams },
-  responses: {
-    200: {
-      description: 'Registered kinds.',
-      content: json(
+  responses: okResponses(
+    z.object({
+      items: z.array(
         z.object({
-          items: z.array(
-            z.object({
-              kind: z.string(),
-              parametersSchema: z.record(z.string(), z.unknown()),
-            }),
-          ),
+          kind: z.string(),
+          parametersSchema: z.record(z.string(), z.unknown()),
         }),
       ),
-    },
-    ...problemResponses,
-  },
+    }),
+    'Registered kinds.',
+  ),
 });
 
 type Read = Pick<CommandTx, 'query'>;
@@ -264,12 +247,6 @@ async function requireSchedule(db: Read, ctx: Ctx, scheduleId: string) {
   return row;
 }
 
-async function writeContext(c: Context<AppEnv>) {
-  const ctx = requireOrg(c);
-  await ctx.permissions.assert('admin:write');
-  return { ...commandContext(ctx, ctx.org.id), source: 'admin' as const };
-}
-
 export function registerReports(
   app: OpenAPIHono<AppEnv>,
   reports: ReportKindRegistry,
@@ -288,7 +265,7 @@ export function registerReports(
   app.openapi(create, async (c) => {
     const row = await runCommand(
       c.var.pool,
-      await writeContext(c),
+      await orgWriteContext(c, 'admin:write'),
       createReportScheduleCommand,
       c.req.valid('json'),
       { reports },
@@ -299,7 +276,7 @@ export function registerReports(
     const { scheduleId } = c.req.valid('param');
     const row = await runCommand(
       c.var.pool,
-      await writeContext(c),
+      await orgWriteContext(c, 'admin:write'),
       updateReportScheduleCommand,
       { ...c.req.valid('json'), scheduleId },
       { reports },
@@ -310,7 +287,7 @@ export function registerReports(
     const { scheduleId } = c.req.valid('param');
     await runCommand(
       c.var.pool,
-      await writeContext(c),
+      await orgWriteContext(c, 'admin:write'),
       deleteReportScheduleCommand,
       { scheduleId },
     );

@@ -191,7 +191,8 @@ export async function startApi(
   }
 }
 
-export async function main(env: Env = process.env): Promise<void> {
+async function main(): Promise<void> {
+  const env = process.env;
   const clock = new SystemClock();
   const logger = createAppLogger(env, {
     clock,

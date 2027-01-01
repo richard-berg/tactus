@@ -1,5 +1,5 @@
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
-import type { Context, MiddlewareHandler } from 'hono';
+import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Auth } from '../auth/auth.ts';
 import { authLimits, type AuthLimit } from '../auth/limits.ts';
@@ -12,25 +12,17 @@ import {
   summary,
 } from '../auth/passkeys.ts';
 import type { AppEnv } from '../context.ts';
+import { jsonContent, jsonBody, okResponses } from '../openapi.ts';
 import { problem, problemResponses } from '../problems.ts';
 import { rateLimited, sessionResponse } from './auth.ts';
 
-function json<T extends z.ZodType>(schema: T) {
-  return { content: { 'application/json': { schema } } };
-}
 const startPasskeyRegistration = createRoute({
   method: 'post',
   path: '/api/v1/passkeys/registration-options',
   operationId: 'startPasskeyRegistration',
   tags: ['auth'],
   summary: 'Prepare a discoverable passkey for the current person',
-  responses: {
-    200: {
-      description: 'WebAuthn creation options.',
-      ...json(creationOptions),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(creationOptions, 'WebAuthn creation options.'),
 });
 const finishPasskeyRegistration = createRoute({
   method: 'post',
@@ -38,9 +30,12 @@ const finishPasskeyRegistration = createRoute({
   operationId: 'finishPasskeyRegistration',
   tags: ['auth'],
   summary: 'Verify and save a new passkey',
-  request: { body: { required: true, ...json(registrationBody) } },
+  request: { body: jsonBody(registrationBody) },
   responses: {
-    201: { description: 'The registered passkey.', ...json(summary) },
+    201: {
+      description: 'The registered passkey.',
+      content: jsonContent(summary),
+    },
     ...problemResponses,
   },
 });
@@ -50,13 +45,10 @@ const listPasskeys = createRoute({
   operationId: 'listPasskeys',
   tags: ['auth'],
   summary: 'List the current person’s passkeys',
-  responses: {
-    200: {
-      description: 'Registered passkeys.',
-      ...json(z.object({ items: z.array(summary) })),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object({ items: z.array(summary) }),
+    'Registered passkeys.',
+  ),
 });
 const deletePasskey = createRoute({
   method: 'delete',
@@ -74,7 +66,10 @@ export const startPasskeySignIn = createRoute({
   tags: ['auth'],
   summary: 'Prepare a passkey sign-in without an email address',
   responses: {
-    200: { description: 'WebAuthn request options.', ...json(requestOptions) },
+    200: {
+      description: 'WebAuthn request options.',
+      content: jsonContent(requestOptions),
+    },
     429: rateLimited,
     ...problemResponses,
   },
@@ -85,7 +80,7 @@ export const finishPasskeySignIn = createRoute({
   operationId: 'finishPasskeySignIn',
   tags: ['auth'],
   summary: 'Exchange a passkey assertion for a session',
-  request: { body: { required: true, ...json(assertionBody) } },
+  request: { body: jsonBody(assertionBody) },
   responses: { 200: sessionResponse, 429: rateLimited, ...problemResponses },
 });
 
@@ -115,11 +110,10 @@ export function registerPasskeys(
   });
   app.use(finishPasskeyRegistration.path, smallBody);
   app.use(finishPasskeySignIn.path, smallBody);
-  const privatePasskeys: MiddlewareHandler<AppEnv> = async (c, next) => {
+  app.use('/api/v1/passkeys/*', async (c: Context<AppEnv>, next) => {
     c.header('Cache-Control', 'private, no-store');
     return requirePerson(c) ?? next();
-  };
-  app.use('/api/v1/passkeys/*', privatePasskeys);
+  });
   app.openapi(startPasskeyRegistration, async (c) => {
     const result = await auth.startRegistration(
       c.var.ctx,

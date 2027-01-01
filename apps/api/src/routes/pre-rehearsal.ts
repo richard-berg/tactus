@@ -7,9 +7,14 @@ import {
 } from '@tactus/notify';
 import { authorizeAttendanceReport } from '../reports.ts';
 import type { AppEnv } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  okResponses,
+} from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
-import { issueCodeMessage, problem, problemResponses } from '../problems.ts';
+import { issueCodeMessage, problem } from '../problems.ts';
 
 const route = createOrgRoute({
   method: 'get',
@@ -22,19 +27,10 @@ const route = createOrgRoute({
     params: OrgParams,
     query: z.object({ eventId: z.uuid().optional() }),
   },
-  responses: {
-    200: {
-      description: 'Expected attendance and response lists.',
-      content: {
-        'application/json': {
-          schema: z
-            .object(PreRehearsalDashboard.shape)
-            .openapi('PreRehearsalDashboard'),
-        },
-      },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object(PreRehearsalDashboard.shape).openapi('PreRehearsalDashboard'),
+    'Expected attendance and response lists.',
+  ),
 });
 
 export function registerPreRehearsal(app: OpenAPIHono<AppEnv>) {

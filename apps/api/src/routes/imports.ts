@@ -49,9 +49,16 @@ import {
 } from '@tactus/import/api';
 import type { SecretWriter } from '@tactus/secrets';
 import type { Context } from 'hono';
-import { commandContext, type AppEnv } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
-import { orgRead, requireOrg } from '../org.ts';
+import type { AppEnv } from '../context.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  jsonContent,
+  jsonBody,
+  okResponses,
+} from '../openapi.ts';
+import { orgRead, orgWriteContext, requireOrg } from '../org.ts';
 import { problemResponses } from '../problems.ts';
 import {
   checkReviewIds,
@@ -75,12 +82,6 @@ const sourceParams = OrgParams.extend({ sourceId: z.uuid().toLowerCase() });
 const runParams = OrgParams.extend({ runId: z.uuid().toLowerCase() });
 const accepted = { 202: { description: 'Accepted.' }, ...problemResponses };
 
-function json<T extends z.ZodType>(schema: T) {
-  return { 'application/json': { schema } };
-}
-function body<T extends z.ZodType>(schema: T) {
-  return { required: true as const, content: json(schema) };
-}
 function named<T extends z.ZodType>(name: string, schema: T) {
   return schema.clone().openapi(name);
 }
@@ -152,11 +153,9 @@ export function registerImports(
     command: CommandDefinition<string, I, O>,
     input: unknown,
   ) {
-    const ctx = requireOrg(c);
-    await ctx.permissions.assert('admin:write');
     return runCommand(
       c.var.pool,
-      { ...commandContext(ctx, ctx.org.id), source: 'admin', imports },
+      { ...(await orgWriteContext(c, 'admin:write')), imports },
       command,
       input,
     );
@@ -225,10 +224,7 @@ export function registerImports(
       tags,
       summary: 'Read the import profile',
       request: { params: OrgParams },
-      responses: {
-        200: { description: 'Import profile.', content: json(profile) },
-        ...problemResponses,
-      },
+      responses: okResponses(profile, 'Import profile.'),
     }),
     async (c) => {
       const { org } = requireOrg(c);
@@ -246,11 +242,8 @@ export function registerImports(
       operationId: 'putImportProfile',
       tags,
       summary: 'Create or update the import profile',
-      request: { params: OrgParams, body: body(EnsureImportProfileInput) },
-      responses: {
-        200: { description: 'Saved profile.', content: json(profile) },
-        ...problemResponses,
-      },
+      request: { params: OrgParams, body: jsonBody(EnsureImportProfileInput) },
+      responses: okResponses(profile, 'Saved profile.'),
     }),
     async (c) => {
       const input = c.req.valid('json');
@@ -267,13 +260,7 @@ export function registerImports(
       tags,
       summary: 'List connectors and their org flags',
       request: { params: OrgParams },
-      responses: {
-        200: {
-          description: 'Import connectors.',
-          content: json(ImportConnectors),
-        },
-        ...problemResponses,
-      },
+      responses: okResponses(ImportConnectors, 'Import connectors.'),
     }),
     async (c) => {
       const { org, permissions } = requireOrg(c);
@@ -298,13 +285,10 @@ export function registerImports(
       tags,
       summary: 'List configured sources and connection status',
       request: { params: OrgParams },
-      responses: {
-        200: {
-          description: 'Sources without credentials or references.',
-          content: json(z.object({ items: z.array(sources.source) })),
-        },
-        ...problemResponses,
-      },
+      responses: okResponses(
+        z.object({ items: z.array(sources.source) }),
+        'Sources without credentials or references.',
+      ),
     }),
     async (c) => {
       const { org } = requireOrg(c);
@@ -325,9 +309,12 @@ export function registerImports(
       operationId: 'createImportSource',
       tags,
       summary: 'Configure an import source',
-      request: { params: OrgParams, body: body(sources.create) },
+      request: { params: OrgParams, body: jsonBody(sources.create) },
       responses: {
-        201: { description: 'Created source.', content: json(sources.source) },
+        201: {
+          description: 'Created source.',
+          content: jsonContent(sources.source),
+        },
         ...problemResponses,
       },
     }),
@@ -348,11 +335,8 @@ export function registerImports(
       operationId: 'updateImportSource',
       tags,
       summary: 'Edit a source label or configuration',
-      request: { params: sourceParams, body: body(sources.update) },
-      responses: {
-        200: { description: 'Updated source.', content: json(sources.source) },
-        ...problemResponses,
-      },
+      request: { params: sourceParams, body: jsonBody(sources.update) },
+      responses: okResponses(sources.source, 'Updated source.'),
     }),
     async (c) => {
       const { sourceId } = c.req.valid('param');
@@ -380,7 +364,7 @@ export function registerImports(
       operationId: 'putImportSourceCredentials',
       tags,
       summary: 'Replace write-only credentials and queue a connection check',
-      request: { params: sourceParams, body: body(ImportCredentialsBody) },
+      request: { params: sourceParams, body: jsonBody(ImportCredentialsBody) },
       responses: {
         204: { description: 'Credentials replaced.' },
         ...problemResponses,
@@ -499,15 +483,10 @@ export function registerImports(
       tags,
       summary: 'List import runs, newest first',
       request: { params: OrgParams, query: ImportRunsQuery },
-      responses: {
-        200: {
-          description: 'Run history.',
-          content: json(
-            importPage(named('ImportRunSummary', ImportRunSummary)),
-          ),
-        },
-        ...problemResponses,
-      },
+      responses: okResponses(
+        importPage(named('ImportRunSummary', ImportRunSummary)),
+        'Run history.',
+      ),
     }),
     async (c) => {
       const { org } = requireOrg(c);
@@ -526,9 +505,9 @@ export function registerImports(
       operationId: 'startImportRun',
       tags,
       summary: 'Start an evaluation import',
-      request: { params: OrgParams, body: body(StartImportRunInput) },
+      request: { params: OrgParams, body: jsonBody(StartImportRunInput) },
       responses: {
-        201: { description: 'Created run.', content: json(run) },
+        201: { description: 'Created run.', content: jsonContent(run) },
         ...problemResponses,
       },
     }),
@@ -550,13 +529,10 @@ export function registerImports(
       tags,
       summary: 'Read progress and counts for one import run',
       request: { params: runParams },
-      responses: {
-        200: {
-          description: 'Poll every two seconds during an active run.',
-          content: json(run),
-        },
-        ...problemResponses,
-      },
+      responses: okResponses(
+        run,
+        'Poll every two seconds during an active run.',
+      ),
     }),
     async (c) => c.json(await showRun(c, c.req.valid('param').runId), 200),
   );
@@ -569,13 +545,10 @@ export function registerImports(
       tags,
       summary: 'Page through available identity clusters for this import',
       request: { params: runParams, query: ImportReviewClustersQuery },
-      responses: {
-        200: {
-          description: 'Identity targets for local search by an administrator.',
-          content: json(clusterPage),
-        },
-        ...problemResponses,
-      },
+      responses: okResponses(
+        clusterPage,
+        'Identity targets for local search by an administrator.',
+      ),
     }),
     async (c) => {
       const { org } = requireOrg(c);
@@ -601,13 +574,10 @@ export function registerImports(
           kind: reviews.item.shape.kind.optional(),
         }),
       },
-      responses: {
-        200: {
-          description: 'Proposals and matching saved answers.',
-          content: json(reviewPage),
-        },
-        ...problemResponses,
-      },
+      responses: okResponses(
+        reviewPage,
+        'Proposals and matching saved answers.',
+      ),
     }),
     async (c) => {
       const { org } = requireOrg(c);
@@ -627,7 +597,7 @@ export function registerImports(
       operationId: 'recordImportDecisions',
       tags,
       summary: 'Record a batch of review answers and repeat mapping',
-      request: { params: runParams, body: body(decisions) },
+      request: { params: runParams, body: jsonBody(decisions) },
       responses: accepted,
     }),
     async (c) => {
@@ -661,7 +631,7 @@ export function registerImports(
       operationId: 'resetImportDecisions',
       tags,
       summary: 'Remove saved answers and repeat mapping',
-      request: { params: runParams, body: body(ResetImportDecisionsBody) },
+      request: { params: runParams, body: jsonBody(ResetImportDecisionsBody) },
       responses: accepted,
     }),
     async (c) => {

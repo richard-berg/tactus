@@ -23,9 +23,14 @@ import {
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { AppEnv } from '../context.ts';
 import { field } from '../fields.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  okResponses,
+} from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
-import { issueCodeMessage, problem, problemResponses } from '../problems.ts';
+import { issueCodeMessage, problem } from '../problems.ts';
 import { EventSummary, productionEvents } from './schedule.ts';
 
 const {
@@ -165,13 +170,7 @@ const getRoster = createOrgRoute({
   summary:
     'List active roster entries and event overrides by effective section',
   request,
-  responses: {
-    200: {
-      description: 'Roster and section definitions.',
-      content: { 'application/json': { schema: RosterView } },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(RosterView, 'Roster and section definitions.'),
 });
 const getAttendance = createOrgRoute({
   method: 'get',
@@ -180,13 +179,10 @@ const getAttendance = createOrgRoute({
   operationId: 'getProductionAttendance',
   summary: 'Show attendance and RSVPs by person and event',
   request,
-  responses: {
-    200: {
-      description: 'One cell per event in start time and ID order.',
-      content: { 'application/json': { schema: AttendanceGrid } },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    AttendanceGrid,
+    'One cell per event in start time and ID order.',
+  ),
 });
 
 const MAX_EVENTS = 200;

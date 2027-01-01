@@ -30,7 +30,7 @@ const Concurrency = z
   .pipe(z.number().int().min(1).max(32))
   .default(5);
 
-export interface WorkerOptions {
+interface WorkerOptions {
   reports?: ReportKindRegistry;
   notifyConfig?: NotifyConfig;
   sendNotification?: NotificationSender;

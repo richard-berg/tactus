@@ -14,10 +14,16 @@ import {
   REMINDER_OUTCOMES,
   ReminderRuleInput,
 } from '@tactus/domain';
-import type { Context } from 'hono';
-import { commandContext, type AppEnv } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
-import { orgRead, requireOrg } from '../org.ts';
+import type { AppEnv } from '../context.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  jsonContent,
+  jsonBody,
+  okResponses,
+} from '../openapi.ts';
+import { orgRead, orgWriteContext, requireOrg } from '../org.ts';
 import { problemResponses } from '../problems.ts';
 import { template, show as showTemplate } from './message-templates.ts';
 
@@ -60,10 +66,8 @@ const params = OrgParams.extend({ ruleId: z.uuid() });
 const tags = ['notify'];
 const path = `${ORG_PATH_PREFIX}reminder-rules` as const;
 const item = `${path}/{ruleId}` as const;
-function json<T extends z.ZodType>(schema: T) {
-  return { 'application/json': { schema } };
-}
-const body = { required: true, content: json(input) };
+
+const body = jsonBody(input);
 const install = createOrgRoute({
   method: 'post',
   path: `${path}/presets`,
@@ -72,12 +76,12 @@ const install = createOrgRoute({
   summary: 'Install a reminder preset as an editable rule and template',
   request: {
     params: OrgParams,
-    body: { required: true, content: json(InstallReminderPresetInput) },
+    body: jsonBody(InstallReminderPresetInput),
   },
   responses: {
     201: {
       description: 'Installed preset.',
-      content: json(z.object({ rule, template })),
+      content: jsonContent(z.object({ rule, template })),
     },
     ...problemResponses,
   },
@@ -89,13 +93,7 @@ const list = createOrgRoute({
   operationId: 'listReminderRules',
   summary: 'List reminder rules',
   request: { params: OrgParams },
-  responses: {
-    200: {
-      description: 'Rules.',
-      content: json(z.object({ items: z.array(rule) })),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(z.object({ items: z.array(rule) }), 'Rules.'),
 });
 const get = createOrgRoute({
   method: 'get',
@@ -104,10 +102,7 @@ const get = createOrgRoute({
   operationId: 'getReminderRule',
   summary: 'Read a reminder rule',
   request: { params },
-  responses: {
-    200: { description: 'Rule.', content: json(rule) },
-    ...problemResponses,
-  },
+  responses: okResponses(rule, 'Rule.'),
 });
 const create = createOrgRoute({
   method: 'post',
@@ -117,7 +112,7 @@ const create = createOrgRoute({
   summary: 'Create a reminder rule',
   request: { params: OrgParams, body },
   responses: {
-    201: { description: 'Created rule.', content: json(rule) },
+    201: { description: 'Created rule.', content: jsonContent(rule) },
     ...problemResponses,
   },
 });
@@ -128,10 +123,7 @@ const update = createOrgRoute({
   operationId: 'updateReminderRule',
   summary: 'Replace a reminder rule',
   request: { params, body },
-  responses: {
-    200: { description: 'Updated rule.', content: json(rule) },
-    ...problemResponses,
-  },
+  responses: okResponses(rule, 'Updated rule.'),
 });
 const remove = createOrgRoute({
   method: 'delete',
@@ -155,15 +147,10 @@ const runs = createOrgRoute({
       limit: z.coerce.number().int().min(1).max(100).default(50),
     }),
   },
-  responses: {
-    200: {
-      description: 'Runs.',
-      content: json(
-        z.object({ items: z.array(run), nextCursor: z.uuid().nullable() }),
-      ),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object({ items: z.array(run), nextCursor: z.uuid().nullable() }),
+    'Runs.',
+  ),
 });
 
 type Read = Pick<CommandTx, 'query'>;
@@ -175,17 +162,12 @@ export async function requireRule(db: Read, orgId: string, ruleId: string) {
   if (!row) throw new CommandNotFound();
   return row;
 }
-async function writeContext(c: Context<AppEnv>) {
-  const ctx = requireOrg(c);
-  await ctx.permissions.assert('comms:write');
-  return { ...commandContext(ctx, ctx.org.id), source: 'admin' as const };
-}
 
 export function registerReminderRules(app: OpenAPIHono<AppEnv>) {
   app.openapi(install, async (c) => {
     const result = await runCommand(
       c.var.pool,
-      await writeContext(c),
+      await orgWriteContext(c, 'comms:write'),
       installReminderPresetCommand,
       c.req.valid('json'),
     );
@@ -218,7 +200,7 @@ export function registerReminderRules(app: OpenAPIHono<AppEnv>) {
   app.openapi(create, async (c) => {
     const row = await runCommand(
       c.var.pool,
-      await writeContext(c),
+      await orgWriteContext(c, 'comms:write'),
       createReminderRuleCommand,
       c.req.valid('json'),
     );
@@ -228,7 +210,7 @@ export function registerReminderRules(app: OpenAPIHono<AppEnv>) {
     const { ruleId } = c.req.valid('param');
     const row = await runCommand(
       c.var.pool,
-      await writeContext(c),
+      await orgWriteContext(c, 'comms:write'),
       updateReminderRuleCommand,
       { ...c.req.valid('json'), ruleId },
     );
@@ -238,7 +220,7 @@ export function registerReminderRules(app: OpenAPIHono<AppEnv>) {
     const { ruleId } = c.req.valid('param');
     await runCommand(
       c.var.pool,
-      await writeContext(c),
+      await orgWriteContext(c, 'comms:write'),
       deleteReminderRuleCommand,
       { ruleId },
     );

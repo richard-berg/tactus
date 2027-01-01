@@ -439,10 +439,7 @@ const getThing = createOrgRoute({
   tags: ['things'],
   summary: 'Get a thing',
   request: { params: OrgParams.extend({ thingId: z.uuid() }) },
-  responses: {
-    200: { description: 'The thing.', content: { 'application/json': { schema: ThingSchema } } },
-    ...problemResponses, // documents 4XX and 5XX as application/problem+json
-  },
+  responses: okResponses(ThingSchema, 'The thing.'),
 });
 app.openapi(getThing, (c) => c.json(thing, 200));
 ```
@@ -450,8 +447,8 @@ app.openapi(getThing, (c) => c.json(thing, 200));
 - Build org operations with `createOrgRoute()`, `ORG_PATH_PREFIX` and `OrgParams` from [`src/openapi.ts`](src/openapi.ts). Import `z` from `@hono/zod-openapi`.
 - Register resource parameters in [`PARAM_RESOURCES`](src/cross-tenant/resources.ts). Use one name per resource across the API, ending in `Id` for a UUID or `Ids` for a UUID array. Declare each path placeholder as a required parameter. The harness supplies `orgId` in the path. It cannot also be a query parameter.
 - Add a [`REQUEST_BUILDERS`](src/cross-tenant/requests.ts) entry for each operation with a body or a required non-resource query parameter. Call the supplied ID function for each reference so the harness can substitute another org's IDs. Never add to [`CROSS_TENANT_EXEMPT`](src/cross-tenant/exemptions.ts) without operator approval.
-- Spread `problemResponses` into every route's `responses`.
-- A JSON request body must set `required: true`.
+- Use `okResponses(schema, description)` for a JSON 200 and the standard 4XX and 5XX problems. For other status codes, use `content: jsonContent(schema)` on JSON responses and spread `problemResponses` into the response map.
+- Use `body: jsonBody(schema)` to set the media type and `required: true` on JSON request bodies.
 - Don't pass a per-route validation hook. The app's default hook produces the 415 and 422 problems.
 - The spec-conventions test in [`src/openapi.test.ts`](src/openapi.test.ts) fails an operation whose path doesn't start with `/api/v1/`, whose `operationId` is missing, duplicated, or not camelCase, that has no tag or summary, whose request body isn't required, or that doesn't declare 4XX and 5XX `application/problem+json` responses referencing `#/components/schemas/Problem`. The cross-tenant test generator (#22) relies on these conventions.
 - Then regenerate the client (below).

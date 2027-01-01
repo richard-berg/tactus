@@ -8,8 +8,9 @@ description: Checklist for adding an HTTP API operation in apps/api (createRoute
 Reference: `apps/api/README.md`, sections "Adding a route", "Problems", and "Regenerating the client".
 
 1. **Contract first:** write the request and response Zod schemas (from `@hono/zod-openapi`'s `z`) before the handler.
-2. `createRoute({ method, path: '/api/v1/…', operationId: 'camelCase', tags: [...], summary, request, responses: { 200: {...}, ...problemResponses } })`.
-   - The path always starts with `/api/v1/`. `operationId` is unique camelCase. A JSON body sets `required: true`.
+2. `createRoute({ method, path: '/api/v1/…', operationId: 'camelCase', tags: [...], summary, request, responses: okResponses(schema, 'Description.') })`.
+   - The path always starts with `/api/v1/`. `operationId` is unique camelCase. Use `jsonBody(schema)` for a required JSON request body.
+   - `okResponses` includes the standard problem responses. For other success codes, spread `problemResponses` into the response map and use `jsonContent(schema)` for JSON content.
    - Don't pass a per-route validation hook.
 3. **Handler:** writes go through `runCommand(pool, ctx, command, input)`, reads through `withReadTransaction(pool, ctx, fn)`. A route never writes with Drizzle directly.
 4. **Errors map to problems automatically** (`CommandRejected` → 409/422 `command-rejected`, etc.). Another org's resource is **404**.

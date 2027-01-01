@@ -18,10 +18,14 @@ import {
 import { and, eq, gt, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { AppEnv } from '../context.ts';
 import { field } from '../fields.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  okResponses,
+} from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
 import { PageQuery, page, pageSchema } from '../pagination.ts';
-import { problemResponses } from '../problems.ts';
 
 const { season, production, event, eventType } = schema;
 
@@ -147,13 +151,6 @@ const EventQuery = PageQuery.extend({
   },
 );
 
-function responses<T extends z.ZodType>(schema: T, description: string) {
-  return {
-    200: { description, content: { 'application/json': { schema } } },
-    ...problemResponses,
-  };
-}
-
 const listSeasons = createOrgRoute({
   method: 'get',
   path: `${ORG_PATH_PREFIX}seasons`,
@@ -161,7 +158,7 @@ const listSeasons = createOrgRoute({
   tags: ['schedule'],
   summary: 'List seasons with inclusive local dates',
   request: { params: OrgParams, query: PageQuery },
-  responses: responses(SeasonsPage, 'Seasons in ID order.'),
+  responses: okResponses(SeasonsPage, 'Seasons in ID order.'),
 });
 const listProductions = createOrgRoute({
   method: 'get',
@@ -173,7 +170,7 @@ const listProductions = createOrgRoute({
     params: OrgParams,
     query: PageQuery.extend({ seasonId: z.uuid().optional() }),
   },
-  responses: responses(ProductionsPage, 'Productions in ID order.'),
+  responses: okResponses(ProductionsPage, 'Productions in ID order.'),
 });
 const getProduction = createOrgRoute({
   method: 'get',
@@ -182,7 +179,7 @@ const getProduction = createOrgRoute({
   tags: ['schedule'],
   summary: 'Show a production and its events',
   request: { params: OrgParams.extend({ productionId: z.uuid() }) },
-  responses: responses(
+  responses: okResponses(
     ProductionDetail,
     'Production with events in start time and ID order.',
   ),
@@ -195,7 +192,7 @@ const listEvents = createOrgRoute({
   summary:
     'List events overlapping [from, to) within a window of at most 400 days',
   request: { params: OrgParams, query: EventQuery },
-  responses: responses(EventsPage, 'Events in ID order.'),
+  responses: okResponses(EventsPage, 'Events in ID order.'),
 });
 const getEvent = createOrgRoute({
   method: 'get',
@@ -204,7 +201,7 @@ const getEvent = createOrgRoute({
   tags: ['schedule'],
   summary: 'Show an event with its production and last schedule change',
   request: { params: OrgParams.extend({ eventId: z.uuid() }) },
-  responses: responses(EventDetail, 'Event details.'),
+  responses: okResponses(EventDetail, 'Event details.'),
 });
 
 // A left join produces NULL for an empty span or a missing anchor.

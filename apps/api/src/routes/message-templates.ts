@@ -23,8 +23,15 @@ import {
   TEMPLATE_KINDS,
 } from '@tactus/domain';
 import { commandContext, type AppDeps, type AppEnv } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
-import { orgRead, requireOrg } from '../org.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  jsonContent,
+  jsonBody,
+  okResponses,
+} from '../openapi.ts';
+import { orgRead, orgWriteContext, requireOrg } from '../org.ts';
 import { problemResponses } from '../problems.ts';
 import { hourlyLimitResponse } from '../rate-limit/http.ts';
 import { createPostgresRateLimiter } from '../rate-limit/index.ts';
@@ -61,19 +68,13 @@ const catalog = z
   })
   .openapi('MergeFieldCatalog');
 
-function json<T extends z.ZodType>(schema: T) {
-  return { 'application/json': { schema } };
-}
 const previewRequest = {
   params: OrgParams,
-  body: {
-    required: true,
-    content: json(
-      z
-        .strictObject(PreviewMessageTemplateInput.shape)
-        .openapi('PreviewMessageTemplateInput'),
-    ),
-  },
+  body: jsonBody(
+    z
+      .strictObject(PreviewMessageTemplateInput.shape)
+      .openapi('PreviewMessageTemplateInput'),
+  ),
 };
 const list = createOrgRoute({
   method: 'get',
@@ -82,13 +83,10 @@ const list = createOrgRoute({
   tags,
   summary: 'List up to 500 message templates by name',
   request: { params: OrgParams },
-  responses: {
-    200: {
-      description: 'Message templates.',
-      content: json(z.object({ items: z.array(template).max(500) })),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object({ items: z.array(template).max(500) }),
+    'Message templates.',
+  ),
 });
 const get = createOrgRoute({
   method: 'get',
@@ -97,10 +95,7 @@ const get = createOrgRoute({
   tags,
   summary: 'Read a message template',
   request: { params },
-  responses: {
-    200: { description: 'Message template.', content: json(template) },
-    ...problemResponses,
-  },
+  responses: okResponses(template, 'Message template.'),
 });
 const create = createOrgRoute({
   method: 'post',
@@ -110,17 +105,17 @@ const create = createOrgRoute({
   summary: 'Create a message template',
   request: {
     params: OrgParams,
-    body: {
-      required: true,
-      content: json(
-        z
-          .strictObject(MessageTemplateInput.shape)
-          .openapi('MessageTemplateInput'),
-      ),
-    },
+    body: jsonBody(
+      z
+        .strictObject(MessageTemplateInput.shape)
+        .openapi('MessageTemplateInput'),
+    ),
   },
   responses: {
-    201: { description: 'Created message template.', content: json(template) },
+    201: {
+      description: 'Created message template.',
+      content: jsonContent(template),
+    },
     ...problemResponses,
   },
 });
@@ -132,15 +127,9 @@ const update = createOrgRoute({
   summary: 'Replace a template name and content, keeping its kind',
   request: {
     params,
-    body: {
-      required: true,
-      content: json(MessageTemplateInput.omit({ kind: true })),
-    },
+    body: jsonBody(MessageTemplateInput.omit({ kind: true })),
   },
-  responses: {
-    200: { description: 'Updated message template.', content: json(template) },
-    ...problemResponses,
-  },
+  responses: okResponses(template, 'Updated message template.'),
 });
 const remove = createOrgRoute({
   method: 'delete',
@@ -161,13 +150,10 @@ const catalogs = createOrgRoute({
   tags,
   summary: 'List merge field catalogs by kind and field path',
   request: { params: OrgParams },
-  responses: {
-    200: {
-      description: 'Catalogs for editor autocomplete.',
-      content: json(z.object({ items: z.array(catalog) })),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object({ items: z.array(catalog) }),
+    'Catalogs for editor autocomplete.',
+  ),
 });
 const preview = createOrgRoute({
   method: 'post',
@@ -177,15 +163,10 @@ const preview = createOrgRoute({
   'x-tactus-time-travel-read': true,
   summary: 'Preview a saved template or draft for one member',
   request: previewRequest,
-  responses: {
-    200: {
-      description: 'Rendered message.',
-      content: json(
-        z.strictObject(RenderedPreview.shape).openapi('RenderedPreview'),
-      ),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.strictObject(RenderedPreview.shape).openapi('RenderedPreview'),
+    'Rendered message.',
+  ),
 });
 const testSend = createOrgRoute({
   method: 'post',
@@ -197,7 +178,7 @@ const testSend = createOrgRoute({
   responses: {
     202: {
       description: 'Sent to the author or captured for evaluation.',
-      content: json(
+      content: jsonContent(
         z.object({
           outcome: TemplateTestOutcome,
           capturedMailId: z.uuid().nullable(),
@@ -229,10 +210,6 @@ export function show({
   };
 }
 
-function adminContext(ctx: ReturnType<typeof requireOrg>) {
-  return { ...commandContext(ctx, ctx.org.id), source: 'admin' as const };
-}
-
 export function registerMessageTemplates(
   app: OpenAPIHono<AppEnv>,
   deps: AppDeps,
@@ -262,22 +239,18 @@ export function registerMessageTemplates(
     return c.json(show(row), 200);
   });
   app.openapi(create, async (c) => {
-    const ctx = requireOrg(c);
-    await ctx.permissions.assert('comms:write');
     const result = await runCommand(
       c.var.pool,
-      adminContext(ctx),
+      await orgWriteContext(c, 'comms:write'),
       createMessageTemplateCommand,
       c.req.valid('json'),
     );
     return c.json(show(result.template), 201);
   });
   app.openapi(update, async (c) => {
-    const ctx = requireOrg(c);
-    await ctx.permissions.assert('comms:write');
     const result = await runCommand(
       c.var.pool,
-      adminContext(ctx),
+      await orgWriteContext(c, 'comms:write'),
       updateMessageTemplateCommand,
       {
         ...c.req.valid('json'),
@@ -287,11 +260,9 @@ export function registerMessageTemplates(
     return c.json(show(result.template), 200);
   });
   app.openapi(remove, async (c) => {
-    const ctx = requireOrg(c);
-    await ctx.permissions.assert('comms:write');
     await runCommand(
       c.var.pool,
-      adminContext(ctx),
+      await orgWriteContext(c, 'comms:write'),
       deleteMessageTemplateCommand,
       { templateId: c.req.valid('param').templateId },
     );
@@ -353,7 +324,7 @@ export function registerMessageTemplates(
     if (!mailDomain) throw new MailSendError('config');
     const result = await runCommand(
       c.var.pool,
-      adminContext(ctx),
+      { ...commandContext(ctx, ctx.org.id), source: 'admin' },
       testSendMessageTemplateCommand,
       c.req.valid('json'),
       {

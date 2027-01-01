@@ -20,8 +20,6 @@ import { OrgParams } from './openapi.ts';
 import { livePermissions, requestPermissions } from './permissions.ts';
 import { problem, toValidationErrors } from './problems.ts';
 
-export { hasLoginAccess };
-
 interface Membership {
   readonly org: OrgContext;
   readonly orgPersonId: string;
@@ -82,6 +80,16 @@ export function requireOrg(c: Context<AppEnv>): RequestContext &
   if (actor.kind !== 'person' || !org || !orgPersonId || !permissions)
     throw new CommandNotFound();
   return { ...ctx, actor, org, orgPersonId, permissions };
+}
+
+/** Check the route capability before handing off to the command's own authorization. */
+export async function orgWriteContext(
+  c: Context<AppEnv>,
+  capability: 'admin:write' | 'comms:write',
+) {
+  const ctx = requireOrg(c);
+  await ctx.permissions.assert(capability);
+  return { ...commandContext(ctx, ctx.org.id), source: 'admin' as const };
 }
 
 /** Authorize at the wall clock before running the domain query. */

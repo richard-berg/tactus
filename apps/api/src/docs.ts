@@ -4,7 +4,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { AppEnv } from './context.ts';
 import { problem } from './problems.ts';
 
-export const DOCS_PATH = '/api/docs';
+const DOCS_PATH = '/api/docs';
 const ASSETS_PATH = `${DOCS_PATH}/assets`;
 
 /**
@@ -15,7 +15,7 @@ export const DOCS_CSP =
   "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** Reads the spec embedded in the page and starts Swagger UI with no validator and no "Try it out". */
-export const DOCS_INIT_JS = `'use strict';
+const DOCS_INIT_JS = `'use strict';
 (function () {
   var spec = JSON.parse(document.getElementById('openapi-spec').textContent);
   window.ui = SwaggerUIBundle({

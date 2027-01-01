@@ -20,11 +20,15 @@ import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { field } from '../fields.ts';
 import type { AppEnv } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  okResponses,
+} from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
 import { PageQuery, page, pageSchema } from '../pagination.ts';
 import { livePermissions } from '../permissions.ts';
-import { problemResponses } from '../problems.ts';
 
 const {
   orgPerson: person,
@@ -155,13 +159,7 @@ const listPeople = createOrgRoute({
   tags: ['people'],
   summary: 'List people with current section assignments',
   request: { params: OrgParams, query: PageQuery },
-  responses: {
-    200: {
-      description: 'Directory in ID order.',
-      content: { 'application/json': { schema: PeoplePage } },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(PeoplePage, 'Directory in ID order.'),
 });
 
 const getPerson = createOrgRoute({
@@ -171,13 +169,10 @@ const getPerson = createOrgRoute({
   tags: ['people'],
   summary: 'Get a person, section history, groups and positions',
   request: { params: OrgParams.extend({ orgPersonId: z.uuid() }) },
-  responses: {
-    200: {
-      description: 'Profile with contact information for admins only.',
-      content: { 'application/json': { schema: PersonDetail } },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    PersonDetail,
+    'Profile with contact information for admins only.',
+  ),
 });
 
 const profile = {

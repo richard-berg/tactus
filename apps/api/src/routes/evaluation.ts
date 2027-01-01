@@ -11,9 +11,16 @@ import {
   CAPTURED_MAIL_REASONS,
   MAIL_ALLOWLIST_LIMIT,
 } from '@tactus/domain';
-import { commandContext, type AppEnv } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
-import { orgRead, requireOrg } from '../org.ts';
+import type { AppEnv } from '../context.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  jsonContent,
+  jsonBody,
+  okResponses,
+} from '../openapi.ts';
+import { orgRead, orgWriteContext, requireOrg } from '../org.ts';
 import { problemResponses } from '../problems.ts';
 
 const address = z.email().max(254);
@@ -55,10 +62,6 @@ const CapturedMail = z
   })
   .openapi('CapturedMail');
 
-function json<T extends z.ZodType>(schema: T) {
-  return { 'application/json': { schema } };
-}
-
 const allowlistPath = `${ORG_PATH_PREFIX}mail-allowlist` as const;
 const outboxPath = `${ORG_PATH_PREFIX}captured-mail` as const;
 const tags = ['evaluation'];
@@ -70,17 +73,12 @@ const listMailAllowlist = createOrgRoute({
   tags,
   summary: 'List addresses allowed to receive evaluation mail',
   request: { params: OrgParams },
-  responses: {
-    200: {
-      description: 'Allowed addresses.',
-      content: json(
-        z.object({
-          items: z.array(MailAllowlistEntry).max(MAIL_ALLOWLIST_LIMIT),
-        }),
-      ),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object({
+      items: z.array(MailAllowlistEntry).max(MAIL_ALLOWLIST_LIMIT),
+    }),
+    'Allowed addresses.',
+  ),
 });
 const addMailAllowlistEntry = createOrgRoute({
   method: 'post',
@@ -90,16 +88,16 @@ const addMailAllowlistEntry = createOrgRoute({
   summary: 'Allow an address to receive evaluation mail',
   request: {
     params: OrgParams,
-    body: {
-      required: true,
-      content: json(z.object({ address, note: note.optional() })),
-    },
+    body: jsonBody(z.object({ address, note: note.optional() })),
   },
   responses: {
-    201: { description: 'Address added.', content: json(MailAllowlistEntry) },
+    201: {
+      description: 'Address added.',
+      content: jsonContent(MailAllowlistEntry),
+    },
     200: {
       description: 'Address already listed.',
-      content: json(MailAllowlistEntry),
+      content: jsonContent(MailAllowlistEntry),
     },
     ...problemResponses,
   },
@@ -129,18 +127,13 @@ const listCapturedMail = createOrgRoute({
       reason: reason.optional(),
     }),
   },
-  responses: {
-    200: {
-      description: 'Captured messages, including replay output.',
-      content: json(
-        z.object({
-          items: z.array(CapturedMailSummary),
-          nextCursor: z.uuid().nullable(),
-        }),
-      ),
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object({
+      items: z.array(CapturedMailSummary),
+      nextCursor: z.uuid().nullable(),
+    }),
+    'Captured messages, including replay output.',
+  ),
 });
 const getCapturedMail = createOrgRoute({
   method: 'get',
@@ -149,10 +142,7 @@ const getCapturedMail = createOrgRoute({
   tags,
   summary: 'Read a captured message',
   request: { params: OrgParams.extend({ capturedMailId: z.uuid() }) },
-  responses: {
-    200: { description: 'Captured message.', content: json(CapturedMail) },
-    ...problemResponses,
-  },
+  responses: okResponses(CapturedMail, 'Captured message.'),
 });
 
 function showEntry({
@@ -176,22 +166,18 @@ export function registerEvaluation(app: OpenAPIHono<AppEnv>) {
     return c.json({ items: entries.map(showEntry) }, 200);
   });
   app.openapi(addMailAllowlistEntry, async (c) => {
-    const ctx = requireOrg(c);
-    await ctx.permissions.assert('admin:write');
     const result = await runCommand(
       c.var.pool,
-      { ...commandContext(ctx, ctx.org.id), source: 'admin' },
+      await orgWriteContext(c, 'admin:write'),
       addMailAllowlistEntryCommand,
       c.req.valid('json'),
     );
     return c.json(showEntry(result.entry), result.created ? 201 : 200);
   });
   app.openapi(removeMailAllowlistEntry, async (c) => {
-    const ctx = requireOrg(c);
-    await ctx.permissions.assert('admin:write');
     await runCommand(
       c.var.pool,
-      { ...commandContext(ctx, ctx.org.id), source: 'admin' },
+      await orgWriteContext(c, 'admin:write'),
       removeMailAllowlistEntryCommand,
       { entryId: c.req.valid('param').mailAllowlistEntryId },
     );

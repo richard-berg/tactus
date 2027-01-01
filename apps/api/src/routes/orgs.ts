@@ -8,10 +8,15 @@ import {
   ROLE_CAPABILITIES,
 } from '@tactus/domain';
 import { commandContext, type AppEnv, type OrgContext } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  okResponses,
+} from '../openapi.ts';
 import { accessibleOrg, orgRead, requireOrg } from '../org.ts';
 import { attendanceScope } from '../reports.ts';
-import { problem, problemResponses } from '../problems.ts';
+import { problem } from '../problems.ts';
 
 const OrgSummary = z
   .object({
@@ -24,54 +29,40 @@ const OrgSummary = z
   })
   .openapi('OrgSummary');
 
-export const listMyOrgs = createRoute({
+const listMyOrgs = createRoute({
   method: 'get',
   path: '/api/v1/me/orgs',
   operationId: 'listMyOrgs',
   tags: ['orgs'],
   summary: 'List the organizations the signed-in person can access',
-  responses: {
-    200: {
-      description: 'Accessible organizations sorted by name.',
-      content: {
-        'application/json': {
-          schema: z.object({ items: z.array(OrgSummary) }),
-        },
-      },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object({ items: z.array(OrgSummary) }),
+    'Accessible organizations sorted by name.',
+  ),
 });
 
-export const getMyOrgMembership = createOrgRoute({
+const getMyOrgMembership = createOrgRoute({
   method: 'get',
   path: `${ORG_PATH_PREFIX}me`,
   operationId: 'getMyOrgMembership',
   tags: ['orgs'],
   summary: 'Get my membership and organization-wide capabilities',
   request: { params: OrgParams },
-  responses: {
-    200: {
-      description: 'Membership in this organization.',
-      content: {
-        'application/json': {
-          schema: z
-            .object({
-              org: OrgSummary,
-              orgPersonId: z.uuid(),
-              displayName: z.string(),
-              // A navigation hint only. The report operations check each event.
-              productionAttendance: z.boolean().optional(),
-              capabilities: z.array(
-                z.enum(ROLE_CAPABILITIES.org_admin).openapi('Capability'),
-              ),
-            })
-            .openapi('OrgMembership'),
-        },
-      },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z
+      .object({
+        org: OrgSummary,
+        orgPersonId: z.uuid(),
+        displayName: z.string(),
+        // A navigation hint only. The report operations check each event.
+        productionAttendance: z.boolean().optional(),
+        capabilities: z.array(
+          z.enum(ROLE_CAPABILITIES.org_admin).openapi('Capability'),
+        ),
+      })
+      .openapi('OrgMembership'),
+    'Membership in this organization.',
+  ),
 });
 
 const byName = new Intl.Collator('en', { sensitivity: 'base' });

@@ -11,12 +11,17 @@ import {
   normalizeAttendancePolicy,
 } from '@tactus/domain';
 import { and, eq, gt } from 'drizzle-orm';
-import { commandContext, type AppEnv } from '../context.ts';
+import type { AppEnv } from '../context.ts';
 import { field } from '../fields.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
-import { orgRead, requireOrg } from '../org.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  jsonBody,
+  okResponses,
+} from '../openapi.ts';
+import { orgRead, orgWriteContext, requireOrg } from '../org.ts';
 import { PageQuery, page, pageSchema } from '../pagination.ts';
-import { problemResponses } from '../problems.ts';
 
 const { ensemble } = schema;
 const tags = ['attendance'];
@@ -24,13 +29,6 @@ const path =
   `${ORG_PATH_PREFIX}ensembles/{ensembleId}/attendance-policy` as const;
 const params = OrgParams.extend({ ensembleId: z.uuid() });
 const policy = z.object(AttendancePolicy.shape).openapi('AttendancePolicy');
-
-function responses<T extends z.ZodType>(schema: T, description: string) {
-  return {
-    200: { description, content: { 'application/json': { schema } } },
-    ...problemResponses,
-  };
-}
 
 // The picker includes ensembles with no productions and no ladder yet.
 export const AttendancePolicyEnsemblesPage = pageSchema(
@@ -50,7 +48,7 @@ const list = createOrgRoute({
   tags,
   summary: 'List ensembles for policy configuration',
   request: { params: OrgParams, query: PageQuery },
-  responses: responses(
+  responses: okResponses(
     AttendancePolicyEnsemblesPage,
     'Ensembles in the current organization, in ID order.',
   ),
@@ -63,7 +61,7 @@ const get = createOrgRoute({
   operationId: 'getAttendancePolicy',
   summary: 'Read the attendance ladder for an ensemble',
   request: { params },
-  responses: responses(
+  responses: okResponses(
     z.object({ policy: z.union([policy, z.null()]) }),
     'Attendance policy, or null if not configured.',
   ),
@@ -77,18 +75,13 @@ const put = createOrgRoute({
   summary: 'Create or replace an ensemble’s attendance ladder',
   request: {
     params,
-    body: {
-      required: true,
-      content: {
-        'application/json': {
-          schema: z
-            .strictObject(AttendancePolicyInput.shape)
-            .openapi('AttendancePolicyInput'),
-        },
-      },
-    },
+    body: jsonBody(
+      z
+        .strictObject(AttendancePolicyInput.shape)
+        .openapi('AttendancePolicyInput'),
+    ),
   },
-  responses: responses(z.object({ policy }), 'Configured attendance policy.'),
+  responses: okResponses(z.object({ policy }), 'Configured attendance policy.'),
 });
 
 export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
@@ -131,13 +124,12 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
   });
 
   app.openapi(put, async (c) => {
-    const ctx = requireOrg(c);
+    const ctx = await orgWriteContext(c, 'admin:write');
     const { ensembleId } = c.req.valid('param');
-    await ctx.permissions.assert('admin:write');
     const input = c.req.valid('json');
     const { ladderId } = await runCommand(
       c.var.pool,
-      { ...commandContext(ctx, ctx.org.id), source: 'admin' },
+      ctx,
       configureAttendancePolicyCommand,
       { ...input, ensembleId },
     );

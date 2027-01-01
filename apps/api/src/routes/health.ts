@@ -1,10 +1,8 @@
 import { createRoute, z, type OpenAPIHono } from '@hono/zod-openapi';
 import type { AppEnv } from '../context.ts';
-import { problemResponses } from '../problems.ts';
+import { okResponses } from '../openapi.ts';
 
-export const HealthSchema = z
-  .object({ status: z.literal('ok') })
-  .openapi('Health');
+const HealthSchema = z.object({ status: z.literal('ok') }).openapi('Health');
 
 export const getHealth = createRoute({
   method: 'get',
@@ -14,13 +12,7 @@ export const getHealth = createRoute({
   summary: 'Check that the API is up',
   description:
     'Liveness only: it never touches the database and reports no version or dependency details.',
-  responses: {
-    200: {
-      description: 'The API is up.',
-      content: { 'application/json': { schema: HealthSchema } },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(HealthSchema, 'The API is up.'),
 });
 
 export function registerHealth(app: OpenAPIHono<AppEnv>): void {

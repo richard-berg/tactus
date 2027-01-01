@@ -7,11 +7,11 @@ import {
 import type { MiddlewareHandler } from 'hono';
 import type { AppEnv } from './context.ts';
 import { CROSS_TENANT_EXEMPT } from './cross-tenant/exemptions.ts';
-import { PROBLEM_CONTENT_TYPE } from './problems.ts';
+import { PROBLEM_CONTENT_TYPE, problemResponses } from './problems.ts';
 
 export const AS_OF_HEADER = 'Tactus-As-Of';
 export const AS_OF_LIMIT = 64;
-export const OPENAPI_INFO = {
+const OPENAPI_INFO = {
   title: 'Tactus API',
   version: '1.0.0',
   description:
@@ -21,10 +21,29 @@ const AS_OF_REF = '#/components/parameters/TactusAsOf';
 
 /** Hono includes this marker in the matched handlers before running any validators. */
 export const postRead: MiddlewareHandler = (_c, next) => next();
-export const API_PREFIX = '/api/v1/';
+const API_PREFIX = '/api/v1/';
 
 export const ORG_PATH_PREFIX = '/api/v1/orgs/{orgId}/';
 export const OrgParams = z.object({ orgId: z.uuid() });
+
+export function jsonContent<T extends z.ZodType>(schema: T) {
+  return { 'application/json': { schema } };
+}
+
+export function jsonBody<T extends z.ZodType>(schema: T) {
+  return { required: true as const, content: jsonContent(schema) };
+}
+
+/** For operations with a single JSON success response at status 200. */
+export function okResponses<T extends z.ZodType>(
+  schema: T,
+  description: string,
+) {
+  return {
+    200: { description, content: jsonContent(schema) },
+    ...problemResponses,
+  };
+}
 
 /** Keep the full path and response types while marking the operation for cross-tenant tests. */
 export function createOrgRoute<
@@ -91,7 +110,7 @@ interface OperationLike {
   operationId?: string;
   tags?: string[];
   summary?: string;
-  requestBody?: unknown;
+  requestBody?: { required?: unknown };
   responses?: Record<string, unknown>;
 }
 
@@ -222,7 +241,7 @@ export function checkSpecConventions(
       problems.push(`${where}: needs at least one tag`);
     }
     if (!op.summary) problems.push(`${where}: needs a summary`);
-    if (op.requestBody !== undefined && !isRequired(op.requestBody)) {
+    if (op.requestBody !== undefined && op.requestBody.required !== true) {
       problems.push(`${where}: requestBody must be required`);
     }
     for (const range of ['4XX', '5XX']) {
@@ -239,10 +258,6 @@ export function checkSpecConventions(
       problems.push(`${id}: cross-tenant exemption requires a reason`);
   }
   return problems;
-}
-
-function isRequired(body: unknown): boolean {
-  return (body as { required?: unknown }).required === true;
 }
 
 function refsProblem(response: unknown): boolean {

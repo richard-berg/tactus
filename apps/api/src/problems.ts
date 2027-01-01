@@ -31,14 +31,14 @@ export const problemTypes = {
 
 export type ProblemSlug = keyof typeof problemTypes;
 
-export const PROBLEM_TYPE_BASE = 'https://jointactus.com/problems/';
+const PROBLEM_TYPE_BASE = 'https://jointactus.com/problems/';
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
 
 export function problemTypeUri(slug: ProblemSlug): string {
   return `${PROBLEM_TYPE_BASE}${slug}`;
 }
 
-export const ValidationErrorSchema = z.object({
+const ValidationErrorSchema = z.object({
   pointer: z.string().openapi({
     description:
       'RFC 6901 JSON Pointer under a location root: /body, /query, /path, or /headers.',
@@ -82,8 +82,8 @@ export const ProblemSchema = z
   })
   .openapi('Problem');
 
-export type Problem = z.infer<typeof ProblemSchema>;
-export type ValidationError = z.infer<typeof ValidationErrorSchema>;
+type Problem = z.infer<typeof ProblemSchema>;
+type ValidationError = z.infer<typeof ValidationErrorSchema>;
 
 const problemContent = {
   [PROBLEM_CONTENT_TYPE]: { schema: ProblemSchema },
@@ -136,7 +136,7 @@ const LOCATIONS: Record<string, string> = {
 };
 
 /** RFC 6901: `~` becomes `~0` and `/` becomes `~1`. */
-export function escapePointerToken(token: string): string {
+function escapePointerToken(token: string): string {
   return token.replaceAll('~', '~0').replaceAll('/', '~1');
 }
 

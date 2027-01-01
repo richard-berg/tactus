@@ -10,25 +10,22 @@ import {
 } from '@tactus/commands';
 import { PipelineView } from '@tactus/domain';
 import { canViewPipeline } from '@tactus/notify';
-import type { Context } from 'hono';
-import { commandContext, type AppEnv } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
-import { orgRead, requireOrg } from '../org.ts';
-import { problemResponses } from '../problems.ts';
+import type { AppEnv } from '../context.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  jsonBody,
+  okResponses,
+} from '../openapi.ts';
+import { orgRead, orgWriteContext, requireOrg } from '../org.ts';
 
 const path = `${ORG_PATH_PREFIX}reports/pipeline` as const;
 const tags = ['reports'];
-const responses = {
-  200: {
-    description: 'Productions and ordered live audiences.',
-    content: {
-      'application/json': {
-        schema: z.object(PipelineView.shape).openapi('PipelineView'),
-      },
-    },
-  },
-  ...problemResponses,
-};
+const responses = okResponses(
+  z.object(PipelineView.shape).openapi('PipelineView'),
+  'Productions and ordered live audiences.',
+);
 const get = createOrgRoute({
   method: 'get',
   path,
@@ -50,14 +47,7 @@ const install = createOrgRoute({
   summary: 'Append missing pipeline presets',
   request: {
     params: OrgParams,
-    body: {
-      required: true,
-      content: {
-        'application/json': {
-          schema: z.strictObject(InstallPipelinePresetsInput.shape),
-        },
-      },
-    },
+    body: jsonBody(z.strictObject(InstallPipelinePresetsInput.shape)),
   },
 });
 const set = createOrgRoute({
@@ -69,22 +59,9 @@ const set = createOrgRoute({
   summary: 'Replace the ordered pipeline sections',
   request: {
     params: OrgParams,
-    body: {
-      required: true,
-      content: {
-        'application/json': {
-          schema: z.strictObject(SetPipelineSectionsInput.shape),
-        },
-      },
-    },
+    body: jsonBody(z.strictObject(SetPipelineSectionsInput.shape)),
   },
 });
-
-async function writeContext(c: Context<AppEnv>) {
-  const ctx = requireOrg(c);
-  await ctx.permissions.assert('admin:write');
-  return { ...commandContext(ctx, ctx.org.id), source: 'admin' as const };
-}
 
 export function registerPipeline(app: OpenAPIHono<AppEnv>) {
   app.openapi(get, async (c) => {
@@ -98,7 +75,7 @@ export function registerPipeline(app: OpenAPIHono<AppEnv>) {
   app.openapi(install, async (c) => {
     const { view } = await runCommand(
       c.var.pool,
-      await writeContext(c),
+      await orgWriteContext(c, 'admin:write'),
       installPipelinePresetsCommand,
       c.req.valid('json'),
     );
@@ -107,7 +84,7 @@ export function registerPipeline(app: OpenAPIHono<AppEnv>) {
   app.openapi(set, async (c) => {
     const { view } = await runCommand(
       c.var.pool,
-      await writeContext(c),
+      await orgWriteContext(c, 'admin:write'),
       setPipelineSectionsCommand,
       c.req.valid('json'),
     );

@@ -30,7 +30,7 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
-export interface App {
+interface App {
   fetch(
     request: Request,
     env: HttpBindings | Http2Bindings,

@@ -4,9 +4,14 @@ import { RehearsalDebrief, AttendancePolicyOverride } from '@tactus/domain';
 import { buildRehearsalDebrief, InvalidDebriefEvent } from '@tactus/notify';
 import { authorizeAttendanceReport } from '../reports.ts';
 import type { AppEnv } from '../context.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  okResponses,
+} from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
-import { issueCodeMessage, problem, problemResponses } from '../problems.ts';
+import { issueCodeMessage, problem } from '../problems.ts';
 
 const route = createOrgRoute({
   method: 'get',
@@ -26,17 +31,10 @@ const route = createOrgRoute({
       countProjected: z.enum(['true', 'false']).optional(),
     }),
   },
-  responses: {
-    200: {
-      description: 'Rehearsal attendance and production risk.',
-      content: {
-        'application/json': {
-          schema: z.object(RehearsalDebrief.shape).openapi('RehearsalDebrief'),
-        },
-      },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    z.object(RehearsalDebrief.shape).openapi('RehearsalDebrief'),
+    'Rehearsal attendance and production risk.',
+  ),
 });
 
 export function registerRehearsalDebrief(app: OpenAPIHono<AppEnv>) {

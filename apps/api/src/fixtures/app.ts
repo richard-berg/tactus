@@ -170,10 +170,10 @@ const thing = createRoute({
   },
 });
 
-export class FixtureFailure extends Error {}
+class FixtureFailure extends Error {}
 
 /** Each command error (#28), keyed by the fixture route that throws it. */
-export const COMMAND_ERRORS = {
+const COMMAND_ERRORS = {
   'time-travel': () => new TimeTravelActiveError(),
   input: () =>
     new CommandInputError([

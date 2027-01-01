@@ -3,6 +3,7 @@ import { SessionInfoSchema, type Auth } from '../auth/auth.ts';
 import { authLimits, type AuthLimit } from '../auth/limits.ts';
 import { requirePerson, sessionHeaders } from '../auth/middleware.ts';
 import type { AppEnv } from '../context.ts';
+import { jsonContent, jsonBody } from '../openapi.ts';
 import { problem, problemResponses } from '../problems.ts';
 
 const email = z.string().trim().max(254).pipe(z.email().toLowerCase());
@@ -35,7 +36,7 @@ export const rateLimited = {
 
 export const sessionResponse = {
   description: 'The signed-in person and session.',
-  content: { 'application/json': { schema: SessionInfoSchema } },
+  content: jsonContent(SessionInfoSchema),
 };
 
 export const requestEmailCode = createRoute({
@@ -45,10 +46,7 @@ export const requestEmailCode = createRoute({
   tags: ['auth'],
   summary: 'Request an email sign-in code',
   request: {
-    body: {
-      required: true,
-      content: { 'application/json': { schema: requestBody } },
-    },
+    body: jsonBody(requestBody),
   },
   responses: {
     202: { description: 'The request was accepted.' },
@@ -64,10 +62,7 @@ export const verifyEmailCode = createRoute({
   tags: ['auth'],
   summary: 'Exchange an email code for a session',
   request: {
-    body: {
-      required: true,
-      content: { 'application/json': { schema: verifyBody } },
-    },
+    body: jsonBody(verifyBody),
   },
   responses: {
     200: sessionResponse,
@@ -76,7 +71,7 @@ export const verifyEmailCode = createRoute({
   },
 });
 
-export const getSession = createRoute({
+const getSession = createRoute({
   method: 'get',
   path: '/api/v1/session',
   operationId: 'getSession',
@@ -88,7 +83,7 @@ export const getSession = createRoute({
   },
 });
 
-export const signOut = createRoute({
+const signOut = createRoute({
   method: 'delete',
   path: '/api/v1/session',
   operationId: 'signOut',

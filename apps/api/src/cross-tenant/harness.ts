@@ -124,7 +124,7 @@ export interface Tenant {
   tokens: ReadonlySet<string>;
 }
 
-export interface Environment {
+interface Environment {
   a: Tenant;
   b: Tenant;
   cookie: string;
@@ -188,7 +188,7 @@ function normalize(response: Response, text: string) {
   return JSON.stringify([response.status, [...headers], body]);
 }
 
-export interface Verdict {
+interface Verdict {
   failures: string[];
 }
 

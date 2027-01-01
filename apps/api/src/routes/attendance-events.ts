@@ -4,11 +4,15 @@ import { countsForAttendance, schema } from '@tactus/db';
 import { and, eq, gt, inArray, lte } from 'drizzle-orm';
 import type { AppEnv } from '../context.ts';
 import { field } from '../fields.ts';
-import { createOrgRoute, OrgParams, ORG_PATH_PREFIX } from '../openapi.ts';
+import {
+  createOrgRoute,
+  OrgParams,
+  ORG_PATH_PREFIX,
+  okResponses,
+} from '../openapi.ts';
 import { orgRead, requireOrg } from '../org.ts';
 import { PageQuery, page, pageSchema } from '../pagination.ts';
 import { attendanceScope } from '../reports.ts';
-import { problemResponses } from '../problems.ts';
 
 const { event, eventType, production } = schema;
 export const AttendanceReportEventsPage = pageSchema(
@@ -36,16 +40,10 @@ const route = createOrgRoute({
       period: z.enum(['past', 'upcoming']).optional(),
     }),
   },
-  responses: {
-    200: {
-      description:
-        'Event choices in ID order. Defaults to past events. Upcoming includes in-progress events.',
-      content: {
-        'application/json': { schema: AttendanceReportEventsPage },
-      },
-    },
-    ...problemResponses,
-  },
+  responses: okResponses(
+    AttendanceReportEventsPage,
+    'Event choices in ID order. Defaults to past events. Upcoming includes in-progress events.',
+  ),
 });
 
 export function registerAttendanceEvents(app: OpenAPIHono<AppEnv>) {
