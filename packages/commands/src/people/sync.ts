@@ -27,7 +27,8 @@ import { operatorOnly } from './policies.ts';
 import { managePerson } from '../permissions/directory.ts';
 import {
   changedColumns,
-  differingColumns,
+  changedUnits,
+  orderedUnits,
   tenantOf,
   type ProfileColumns,
 } from './profile.ts';
@@ -37,25 +38,9 @@ const { orgPerson, person, platformOperator } = schema;
 type OrgPersonRow = typeof orgPerson.$inferSelect;
 type PersonRow = typeof person.$inferSelect;
 
-/** The profile columns of each shareable unit; `name` covers the three name parts. */
-const UNIT_COLUMNS = Object.fromEntries(
-  SHARED_PROFILE_FIELDS.map((unit) => [
-    unit,
-    (Object.keys(PROFILE_FIELD_UNITS) as ProfileFieldKey[]).filter(
-      (key) => PROFILE_FIELD_UNITS[key] === unit,
-    ),
-  ]),
-) as Record<SharedProfileField, ProfileFieldKey[]>;
-
 const SharedFields = z
   .array(z.enum(SHARED_PROFILE_FIELDS))
-  .transform((fields) => inOrder(fields));
-
-/** `fields` without duplicates, in `SHARED_PROFILE_FIELDS` order. */
-function inOrder(fields: Iterable<string>): SharedProfileField[] {
-  const set = new Set(fields);
-  return SHARED_PROFILE_FIELDS.filter((field) => set.has(field));
-}
+  .transform(orderedUnits);
 
 /** Refuses with `CommandForbidden` unless the actor is the person `personId`. */
 export function selfOnly(ctx: { actor: Actor }, personId: string | null): void {
@@ -96,20 +81,15 @@ function copyFrom(
   to: OrgPersonRow,
   units: readonly SharedProfileField[],
 ): { set: Partial<ProfileColumns>; changed: SharedProfileField[] } {
-  const overridden = new Set(to.overriddenFields);
   const values: Partial<ProfileColumns> = {};
-  for (const unit of units) {
-    if (overridden.has(unit)) continue;
-    for (const key of UNIT_COLUMNS[unit]) {
+  for (const key of Object.keys(PROFILE_FIELD_UNITS) as ProfileFieldKey[]) {
+    const unit = PROFILE_FIELD_UNITS[key];
+    if (units.includes(unit) && !to.overriddenFields.includes(unit)) {
       Object.assign(values, { [key]: from[key] });
     }
   }
-  const set = differingColumns(to, values);
-  const changed = inOrder(
-    (Object.keys(set) as ProfileFieldKey[]).map(
-      (key) => PROFILE_FIELD_UNITS[key],
-    ),
-  );
+  const set = changedColumns(to, values);
+  const changed = changedUnits(set);
   return { set, changed };
 }
 
@@ -140,7 +120,7 @@ export async function linkPerson(
     throw new CommandRejected('already_linked', { status: 409 });
   }
   const from = await findPerson(tx, args.personId);
-  const sharedFields = inOrder(args.sharedFields);
+  const sharedFields = orderedUnits(args.sharedFields);
   const { set } = copyFrom(from, target, sharedFields);
   try {
     await tx
@@ -174,8 +154,8 @@ export const linkOrgPersonCommand = defineCommand({
   input: LinkOrgPersonInput,
   system: ['seed.synthetic'],
   // This operation can copy profile fields before the account holder has confirmed sharing.
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
-  handler: (tx, ctx, input) => linkPerson(tx, ctx, input),
+  authorize: operatorOnly,
+  handler: linkPerson,
 });
 
 export const SetSharingInput = z.object({
@@ -199,7 +179,9 @@ export async function setSharing(
   const before = new Set(target.sharedFields);
   const after = new Set<string>(input.sharedFields);
   const shared = input.sharedFields.filter((f) => !before.has(f));
-  const unshared = inOrder(target.sharedFields).filter((f) => !after.has(f));
+  const unshared = orderedUnits(target.sharedFields).filter(
+    (f) => !after.has(f),
+  );
   if (shared.length === 0 && unshared.length === 0) {
     return { shared, unshared };
   }
@@ -322,16 +304,12 @@ export type UpdateProfileInput = z.infer<typeof UpdateProfileInput>;
  */
 export async function updateProfile(
   tx: CommandTx,
-  ctx: HandlerContext,
+  _ctx: HandlerContext,
   input: UpdateProfileInput,
 ): Promise<{ changed: SharedProfileField[]; synced: number }> {
   const current = await findPerson(tx, input.personId);
   const set: Partial<PersonRow> = changedColumns(current, input.patch ?? {});
-  const changed = inOrder(
-    (Object.keys(set) as ProfileFieldKey[]).map(
-      (key) => PROFILE_FIELD_UNITS[key],
-    ),
-  );
+  const changed = changedUnits(set);
   if (input.timeZone !== undefined && input.timeZone !== current.timeZone) {
     set.timeZone = input.timeZone;
   }
@@ -399,7 +377,7 @@ export type DeletePersonInput = z.infer<typeof DeletePersonInput>;
  */
 export async function deletePerson(
   tx: CommandTx,
-  ctx: HandlerContext,
+  _ctx: HandlerContext,
   input: DeletePersonInput,
 ): Promise<{ unlinked: number }> {
   const target = await findPerson(tx, input.personId);

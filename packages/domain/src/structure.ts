@@ -3,6 +3,7 @@
 // Every error message here is fixed text that never quotes the input.
 import { Temporal } from '@tactus/clock';
 import { z } from 'zod';
+import { isoDate } from './iso-date.ts';
 import { patchOf } from './patch.ts';
 
 /** The `ensemble` columns `ensemble.update` may change, as `ensemble.changed` names them. */
@@ -45,19 +46,8 @@ export const SectionAbbreviation = z
   .min(1, { error: 'Invalid abbreviation' })
   .max(20, { error: 'Invalid abbreviation' });
 
-function isPlainDate(value: string): boolean {
-  try {
-    Temporal.PlainDate.from(value, { overflow: 'reject' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** An ISO calendar date, `YYYY-MM-DD`. */
-export const IsoDate = z.iso
-  .date({ error: 'Invalid date' })
-  .refine(isPlainDate, { error: 'Invalid date' });
+export const IsoDate = isoDate('Invalid date');
 
 function isInstant(value: string): boolean {
   try {

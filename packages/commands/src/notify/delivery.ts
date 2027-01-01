@@ -208,13 +208,6 @@ async function finish(
   return status;
 }
 
-// ADR-031 will meter actual outbound recipients here, in the sending transaction.
-const recordOutboundEmail: (
-  tx: CommandTx,
-  orgId: string,
-  count: number,
-) => Promise<void> = () => Promise.resolve();
-
 export async function sendNotificationDelivery(
   tx: CommandTx,
   ctx: HandlerContext,
@@ -271,7 +264,7 @@ export async function sendNotificationDelivery(
       errorKind: 'gate_error',
       errorCode: null,
     });
-  if (outcome.status === 'sent') await recordOutboundEmail(tx, orgId, 1);
+  // ADR-031 will meter sent mail here in the sending transaction.
   await finish(tx, ctx, deliveryId, outcome);
   return outcome.status === 'failed' ? outcome : outcome.status;
 }

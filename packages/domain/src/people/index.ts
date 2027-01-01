@@ -3,6 +3,7 @@
 // input, so a rejected email or phone number can't reach a log through a validation error.
 import { Temporal } from '@tactus/clock';
 import { z } from 'zod';
+import { isoDate } from '../iso-date.ts';
 import { Phone } from './phone.ts';
 
 /** An org's lifecycle (ADR-024). Only `evaluation` → `live` (#58). */
@@ -112,15 +113,6 @@ export const PostalAddress = z.object({
 });
 export type PostalAddress = z.infer<typeof PostalAddress>;
 
-function isPlainDate(value: string): boolean {
-  try {
-    Temporal.PlainDate.from(value, { overflow: 'reject' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const profileShape = {
   givenName: text(100, 'Invalid given name').min(1, {
     error: 'Invalid given name',
@@ -144,9 +136,7 @@ const profileShape = {
   phone: Phone,
   address: PostalAddress,
   /** An ISO date, `YYYY-MM-DD`. */
-  birthday: z.iso
-    .date({ error: 'Invalid birthday' })
-    .refine(isPlainDate, { error: 'Invalid birthday' }),
+  birthday: isoDate('Invalid birthday'),
   bio: text(2000, 'Invalid bio'),
 };
 

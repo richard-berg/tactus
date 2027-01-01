@@ -15,9 +15,9 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 import type { ClientBase } from 'pg';
 import type { AnyTenantTable } from './conventions.ts';
+import { instantOf, type At } from './sql-values.ts';
 import { ROLES } from './roles.ts';
 import {
-  encodeInstant,
   encodeInstantRange,
   truncateInstant,
   type InstantRange,
@@ -28,13 +28,8 @@ const GUARD_FUNCTION = 'public.tactus_fact_guard';
 const GUARD_TRIGGER = 'fact_guard';
 
 /** `column @> $at::timestamptz`: the fact holds at `at`. `at` may be an SQL expression, such as an outer query's column. */
-export function activeAt(
-  column: AnyPgColumn | SQL,
-  at: Temporal.Instant | SQL,
-): SQL {
-  return is(at, SQL)
-    ? sql`${column} @> ${at}`
-    : sql`${column} @> ${encodeInstant(at)}::timestamptz`;
+export function activeAt(column: AnyPgColumn | SQL, at: At): SQL {
+  return sql`${column} @> ${instantOf(at)}`;
 }
 
 /** `column && $range::tstzrange`: the fact holds at some point in `range`. */

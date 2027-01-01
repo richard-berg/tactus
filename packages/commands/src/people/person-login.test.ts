@@ -417,6 +417,24 @@ dbTest(
   },
 );
 
+test('profile patches and synchronized rows compare dates and addresses by value', () => {
+  const fields = {
+    givenName: 'Synthetic',
+    birthday: '2000-02-29',
+    address: { lines: ['1 Example Way'], country: 'US' },
+  };
+  const current = profileColumns(fields);
+  const patch = ProfileFieldsPatch.parse(fields);
+  expect(changedColumns(current, patch)).toEqual({});
+  expect(changedColumns(current, profileColumns(fields))).toEqual({});
+  expect(
+    changedColumns(current, { birthday: undefined, address: null }),
+  ).toEqual({ address: null });
+  expect(changedColumns(current, { birthday: null })).toEqual({
+    birthday: null,
+  });
+});
+
 test('profile projection excludes authentication fields', () => {
   const input = CreatePersonInput.parse({
     givenName: 'Synthetic',

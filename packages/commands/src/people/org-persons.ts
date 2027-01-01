@@ -3,14 +3,10 @@
 import { schema, uuidv7 } from '@tactus/db';
 import {
   CustomValuesPatch,
-  ORG_PERSON_UPDATED_FIELDS,
-  PROFILE_FIELD_UNITS,
   ProfileFields,
   ProfileFieldsPatch,
-  SHARED_PROFILE_FIELDS,
   type CustomValues,
   type OrgPersonUpdatedField,
-  type ProfileFieldKey,
 } from '@tactus/domain';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -22,7 +18,12 @@ import {
 import { defineCommand, type CommandTx } from '../define.ts';
 import { CommandNotFound } from '../errors.ts';
 import { addPerson, editPerson } from '../permissions/directory.ts';
-import { changedColumns, profileColumns, tenantOf } from './profile.ts';
+import {
+  changedColumns,
+  changedUnits,
+  profileColumns,
+  tenantOf,
+} from './profile.ts';
 
 const { orgPerson } = schema;
 
@@ -104,12 +105,7 @@ export async function updateOrgPerson(
   const [current] = await tx.select().from(orgPerson).where(where);
   if (!current) throw new CommandNotFound();
   const set = changedColumns(current, input.patch ?? {});
-  const units = new Set<OrgPersonUpdatedField>(
-    (Object.keys(set) as ProfileFieldKey[]).map(
-      (key) => PROFILE_FIELD_UNITS[key],
-    ),
-  );
-  const shared = SHARED_PROFILE_FIELDS.filter((field) => units.has(field));
+  const shared = changedUnits(set);
   let custom: ReturnType<typeof customPatch>;
   if (input.custom !== undefined) {
     const merged = await validateCustomValues(
@@ -124,9 +120,10 @@ export async function updateOrgPerson(
       merged,
       Object.keys(input.custom),
     );
-    if (custom) units.add('custom');
   }
-  const changed = ORG_PERSON_UPDATED_FIELDS.filter((field) => units.has(field));
+  const changed: OrgPersonUpdatedField[] = custom
+    ? [...shared, 'custom']
+    : shared;
   if (changed.length === 0) return { changed };
   const overrides =
     ctx.actor.kind === 'system' || shared.length === 0

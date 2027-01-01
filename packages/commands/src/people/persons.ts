@@ -53,6 +53,6 @@ export const createPersonCommand = defineCommand({
   scope: 'platform',
   input: CreatePersonInput,
   system: ['seed.synthetic', 'job.auth.bootstrap_people'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: operatorOnly,
   handler: createPerson,
 });

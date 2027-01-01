@@ -2,17 +2,14 @@
 // twins of `absencePoints()` and `weightedCredit()` in @tactus/domain), the counted-marks subquery #62
 // and #119 sum, and `recordedAsOf()`, the one definition of "recorded by this instant" (K6). Built
 // only with the `sql` template; every value is a bound parameter.
-import type { Temporal, TimeTravel } from '@tactus/clock';
+import type { TimeTravel } from '@tactus/clock';
 import type { AbsenceRounding } from '@tactus/domain';
-import { is, SQL, sql, type SQLWrapper } from 'drizzle-orm';
+import { type SQL, sql, type SQLWrapper } from 'drizzle-orm';
 import { attendance, attendanceValueDef } from '../schema/attendance.ts';
 import { orgSettings } from '../schema/people.ts';
 import { event, eventType, production } from '../schema/schedule.ts';
-import { encodeInstant } from '../temporal.ts';
+import { instantOf, type At } from '../sql-values.ts';
 import { effectiveWeight } from './schedule.ts';
-
-const roundingOf = (rounding: AbsenceRounding | SQLWrapper) =>
-  typeof rounding === 'string' ? sql`${rounding}::text` : rounding;
 
 /**
  * `(1 − credit) × weight` in `numeric`, floored when `rounding` is `'floor'`; 0 when credit is NULL.
@@ -23,8 +20,9 @@ export function absencePointsSql(
   weight: SQLWrapper,
   rounding: AbsenceRounding | SQLWrapper,
 ): SQL<string> {
+  const mode = typeof rounding === 'string' ? sql`${rounding}::text` : rounding;
   return sql<string>`(case when ${credit} is null then 0::numeric
-    when ${roundingOf(rounding)} = 'floor' then floor((1 - ${credit}) * ${weight})
+    when ${mode} = 'floor' then floor((1 - ${credit}) * ${weight})
     else (1 - ${credit}) * ${weight} end)`;
 }
 
@@ -113,10 +111,9 @@ export function recordedAsOf(
     | { value: SQLWrapper; source: SQLWrapper }
     | { attendanceValueDefId: SQLWrapper }
   ),
-  at: Temporal.Instant | SQL,
+  at: At,
 ): SQL {
-  const instant = is(at, SQL) ? at : sql`${encodeInstant(at)}::timestamptz`;
-  const recorded = sql`${table.recordedAt} <= ${instant}`;
+  const recorded = sql`${table.recordedAt} <= ${instantOf(at)}`;
   return 'value' in table
     ? sql`(${recorded} or ${table.source} = 'import')`
     : sql`(${recorded})`;

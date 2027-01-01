@@ -1,12 +1,7 @@
 // Shared lookups and timing resolution for the schedule commands (#32).
 import { Temporal } from '@tactus/clock';
 import { getOrg, schema, truncateInstant } from '@tactus/db';
-import {
-  allDayRange,
-  IanaTimeZone,
-  type EventTiming,
-  type InvitationMode,
-} from '@tactus/domain';
+import { allDayRange, IanaTimeZone, type EventTiming } from '@tactus/domain';
 import { and, eq, sql } from 'drizzle-orm';
 import type { CommandTx } from '../define.ts';
 import { CommandNotFound, CommandRejected } from '../errors.ts';
@@ -135,10 +130,6 @@ export async function requireSeason(
     .where(and(eq(season.orgId, orgId), eq(season.id, seasonId)));
   if (!row) throw new CommandNotFound();
 }
-
-/** A stored invitation-mode column, as the domain type. */
-export const asMode = (value: string | null): InvitationMode | null =>
-  value as InvitationMode | null;
 
 /** An event's stored timing columns. */
 export interface ResolvedTiming {

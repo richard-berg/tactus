@@ -12,7 +12,7 @@ import {
   type AttendancePolicy,
   type EscalationScope,
 } from '@tactus/domain';
-import { asc, and, eq, is, SQL, sql } from 'drizzle-orm';
+import { asc, and, eq, type SQL, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../facts.ts';
 import { domainEvent } from '../schema/domain-event.ts';
 import { rsvp } from '../schema/attendance.ts';
@@ -21,6 +21,7 @@ import {
   escalationStep,
 } from '../schema/attendance-policy.ts';
 import { event, eventType, production } from '../schema/schedule.ts';
+import { instantOf, uuidOf, type At, type Ref } from '../sql-values.ts';
 import { encodeInstant, type InstantRange } from '../temporal.ts';
 import {
   absencePointsSql,
@@ -29,11 +30,8 @@ import {
   recordedAsOf,
   timeTravelFilter,
 } from './attendance.ts';
-import { effectiveRosterStatuses, type At, type Ref } from './rosters.ts';
+import { effectiveRosterStatuses } from './rosters.ts';
 import { effectiveWeight } from './schedule.ts';
-
-const instantOf = (at: At): SQL =>
-  is(at, SQL) ? at : sql`${encodeInstant(at)}::timestamptz`;
 
 /**
  * Decision 3: `'past'` once the event has ended, `'in_progress'` from its start, else `'future'`.
@@ -110,9 +108,7 @@ export function policyScopeEvents(opts: {
   at: At;
   windowDays: number | null;
 }): SQL {
-  const anchor = is(opts.anchorEventId, SQL)
-    ? opts.anchorEventId
-    : sql`${opts.anchorEventId}::uuid`;
+  const anchor = uuidOf(opts.anchorEventId);
   const at = instantOf(opts.at);
   const within = {
     production: sql`ps_event.production_id = ps_anchor.production_id`,
@@ -176,7 +172,7 @@ export function policyFacts(opts: {
   });
   const visible = (table: Parameters<typeof recordedAsOf>[0]) =>
     opts.timeTravel === undefined
-      ? recordedAsOf(table, instantOf(opts.at))
+      ? recordedAsOf(table, opts.at)
       : (timeTravelFilter(table, opts.timeTravel) ?? sql`true`);
   const markAsOf = visible({
     recordedAt: sql`pf_counted.recorded_at`,

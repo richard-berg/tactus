@@ -1,10 +1,12 @@
 // Shared profile-field plumbing for `person` and `org_person` rows.
 import { Temporal } from '@tactus/clock';
-import type {
-  PostalAddress,
-  ProfileFieldKey,
-  ProfileFields,
-  ProfileFieldsPatch,
+import {
+  PROFILE_FIELD_UNITS,
+  SHARED_PROFILE_FIELDS,
+  type PostalAddress,
+  type ProfileFieldKey,
+  type ProfileFields,
+  type ProfileFieldsPatch,
 } from '@tactus/domain';
 import type { HandlerContext } from '../context.ts';
 import { CommandMisuseError } from '../errors.ts';
@@ -22,9 +24,6 @@ export interface ProfileColumns {
   bio: string | null;
 }
 
-const date = (value: string | null | undefined) =>
-  value == null ? null : Temporal.PlainDate.from(value);
-
 /** A validated `ProfileFields` as columns; absent fields are NULL. */
 export function profileColumns(fields: ProfileFields): ProfileColumns {
   return {
@@ -35,7 +34,8 @@ export function profileColumns(fields: ProfileFields): ProfileColumns {
     email: fields.email ?? null,
     phone: fields.phone ?? null,
     address: fields.address ?? null,
-    birthday: date(fields.birthday),
+    birthday:
+      fields.birthday == null ? null : Temporal.PlainDate.from(fields.birthday),
     bio: fields.bio ?? null,
   };
 }
@@ -52,51 +52,56 @@ function sameAddress(a: PostalAddress | null, b: PostalAddress | null) {
   );
 }
 
-function same<K extends ProfileFieldKey>(
-  key: K,
-  a: ProfileColumns[K],
-  b: ProfileColumns[K],
-): boolean {
-  if (key === 'address') {
-    return sameAddress(a as PostalAddress | null, b as PostalAddress | null);
-  }
-  if (key === 'birthday') {
-    const [x, y] = [
-      a as Temporal.PlainDate | null,
-      b as Temporal.PlainDate | null,
-    ];
-    return x === null || y === null ? x === y : x.equals(y);
-  }
-  return a === b;
-}
-
-/** The columns `patch` actually changes in `current`, and their values. */
+// Sync supplies column values, while submitted patches carry ISO birthdays.
 export function changedColumns(
   current: ProfileColumns,
-  patch: ProfileFieldsPatch,
+  patch: ProfileFieldsPatch | Partial<ProfileColumns>,
 ): Partial<ProfileColumns> {
-  const changes: Partial<Record<ProfileFieldKey, unknown>> = {};
-  for (const key of Object.keys(patch) as ProfileFieldKey[]) {
-    const raw = patch[key];
-    if (raw === undefined) continue;
-    const value = key === 'birthday' ? date(raw as string | null) : raw;
-    if (!same(key, current[key], value as never)) changes[key] = value;
+  const changes: Partial<ProfileColumns> = {};
+  for (const key of Object.keys(PROFILE_FIELD_UNITS) as ProfileFieldKey[]) {
+    if (!Object.hasOwn(patch, key)) continue;
+    if (key === 'address') {
+      const value = patch.address;
+      if (value !== undefined && !sameAddress(current.address, value))
+        changes.address = value;
+    } else if (key === 'birthday') {
+      const raw = patch.birthday;
+      if (raw === undefined) continue;
+      const value =
+        typeof raw === 'string' ? Temporal.PlainDate.from(raw) : raw;
+      if (
+        value === null
+          ? current.birthday !== null
+          : !current.birthday?.equals(value)
+      )
+        changes.birthday = value;
+    } else if (key === 'givenName') {
+      if (
+        patch.givenName !== undefined &&
+        patch.givenName !== current.givenName
+      )
+        changes.givenName = patch.givenName;
+    } else {
+      const value = patch[key];
+      if (value !== undefined && value !== current[key]) changes[key] = value;
+    }
   }
-  return changes as Partial<ProfileColumns>;
+  return changes;
 }
 
-/** The columns of `values` (column-typed, as rows hold them) that differ from `current`. */
-export function differingColumns(
-  current: ProfileColumns,
-  values: Partial<ProfileColumns>,
-): Partial<ProfileColumns> {
-  const changes: Partial<Record<ProfileFieldKey, unknown>> = {};
-  for (const key of Object.keys(values) as ProfileFieldKey[]) {
-    const value = values[key];
-    if (value === undefined) continue;
-    if (!same(key, current[key], value as never)) changes[key] = value;
-  }
-  return changes as Partial<ProfileColumns>;
+/** Keep shared fields in canonical order and drop duplicates. */
+export function orderedUnits(fields: Iterable<string>) {
+  const set = new Set(fields);
+  return SHARED_PROFILE_FIELDS.filter((field) => set.has(field));
+}
+
+/** A name edit counts once even if several parts changed. */
+export function changedUnits(set: Partial<ProfileColumns>) {
+  return orderedUnits(
+    (Object.keys(set) as ProfileFieldKey[]).map(
+      (key) => PROFILE_FIELD_UNITS[key],
+    ),
+  );
 }
 
 /** The tenant of an org-scoped operation. */

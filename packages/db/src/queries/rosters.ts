@@ -5,9 +5,9 @@
 //
 // Each builder's internal aliases carry its own prefix (`rea_`, `ers_`, `es_`, `evs_`), so a caller's
 // column expression passed as `at` or a `Ref` can't be captured by an inner alias of the same name.
-import type { Temporal } from '@tactus/clock';
 import type { RosterCategory } from '@tactus/domain';
-import { is, SQL, sql, type SQLWrapper } from 'drizzle-orm';
+import { type SQL, sql, type SQLWrapper } from 'drizzle-orm';
+import { filterId, type At, type Ref } from '../sql-values.ts';
 import { activeAt, overlaps } from '../facts.ts';
 import type { InstantRange } from '../temporal.ts';
 import {
@@ -20,17 +20,7 @@ import { event, production } from '../schema/schedule.ts';
 import { ensemble, sectionAssignment } from '../schema/structure.ts';
 import { productionAnchors, productionSpans } from './schedule.ts';
 
-/** A bound ID, or an SQL expression such as an outer query's column. */
-export type Ref = string | SQL;
-
-/** A bound instant, or an SQL `timestamptz` expression such as an outer query's column. */
-export type At = Temporal.Instant | SQL;
-
-const ref = (value: Ref): SQL => (is(value, SQL) ? value : sql`${value}::uuid`);
-
-/** `and <column> = <ref>`, or nothing when `value` is undefined. */
-const filter = (column: SQL, value: Ref | undefined): SQL =>
-  value === undefined ? sql`` : sql`and ${column} = ${ref(value)}`;
+export type { At, Ref } from '../sql-values.ts';
 
 /**
  * A parenthesized subquery of `(org_person_id, production_id, roster_state_def_id, category)`: the
@@ -88,7 +78,7 @@ export function effectiveRosterStatuses(
   } = {},
 ): SQL {
   const at = opts.at ?? sql`ers_event.starts_at`;
-  const tenant = (column: SQL) => filter(column, opts.orgId);
+  const tenant = (column: SQL) => filterId(column, opts.orgId);
   const entryAt = (alias: string) =>
     sql`${sql.identifier(alias)}.org_id = ers_event.org_id
       and ${sql.identifier(alias)}.production_id = ers_event.production_id
@@ -117,9 +107,9 @@ export function effectiveRosterStatuses(
       ${tenant(sql`ers_state.org_id`)}
     where ers_event.production_id is not null
       ${tenant(sql`ers_event.org_id`)}
-      ${filter(sql`ers_event.id`, opts.eventId)}
-      ${filter(sql`ers_event.production_id`, opts.productionId)}
-      ${filter(sql`ers_person.org_person_id`, opts.orgPersonId)})`;
+      ${filterId(sql`ers_event.id`, opts.eventId)}
+      ${filterId(sql`ers_event.production_id`, opts.productionId)}
+      ${filterId(sql`ers_person.org_person_id`, opts.orgPersonId)})`;
 }
 
 /**
@@ -155,7 +145,7 @@ export function effectiveRosterCategory(
 export function effectiveSections(
   opts: { productionId?: Ref; orgPersonId?: Ref; orgId?: SQL } = {},
 ): SQL {
-  const tenant = (column: SQL) => filter(column, opts.orgId);
+  const tenant = (column: SQL) => filterId(column, opts.orgId);
   const assignment = (alias: string) =>
     sql`${sql.identifier(alias)}.org_id = es_prod.org_id
       and ${sql.identifier(alias)}.ensemble_id = es_prod.ensemble_id
@@ -193,8 +183,8 @@ export function effectiveSections(
     ) es_span on true
     where true
       ${tenant(sql`es_prod.org_id`)}
-      ${filter(sql`es_prod.id`, opts.productionId)}
-      ${filter(sql`es_person.org_person_id`, opts.orgPersonId)})`;
+      ${filterId(sql`es_prod.id`, opts.productionId)}
+      ${filterId(sql`es_person.org_person_id`, opts.orgPersonId)})`;
 }
 
 /** The scalar form of `effectiveSections()`: the person's effective section in the production, or NULL. */
@@ -220,7 +210,7 @@ export function effectiveSection(
 export function eventSections(
   opts: { eventId?: Ref; at?: At; orgId?: SQL } = {},
 ): SQL {
-  const tenant = (column: SQL) => filter(column, opts.orgId);
+  const tenant = (column: SQL) => filterId(column, opts.orgId);
   const at = opts.at ?? sql`evs_event.starts_at`;
   const sections = effectiveSections({
     productionId: sql`evs_event.production_id`,
@@ -230,7 +220,7 @@ export function eventSections(
       from ${event} evs_event
       join lateral ${sections} evs_section on true
       where evs_event.production_id is not null ${tenant(sql`evs_event.org_id`)}
-        ${filter(sql`evs_event.id`, opts.eventId)}
+        ${filterId(sql`evs_event.id`, opts.eventId)}
     union all
     select evs_a.org_person_id, evs_event.id as event_id, evs_a.section_id
       from ${event} evs_event
@@ -241,5 +231,5 @@ export function eventSections(
         and ${activeAt(sql`evs_a.valid_during`, at)}
       where evs_event.production_id is null ${tenant(sql`evs_event.org_id`)}
         ${tenant(sql`evs_ensemble.org_id`)} ${tenant(sql`evs_a.org_id`)}
-        ${filter(sql`evs_event.id`, opts.eventId)})`;
+        ${filterId(sql`evs_event.id`, opts.eventId)})`;
 }

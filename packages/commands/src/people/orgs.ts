@@ -99,7 +99,7 @@ export const createOrgCommand = defineCommand({
   scope: 'platform',
   input: CreateOrgInput,
   system: ['seed.synthetic'],
-  authorize: (tx, ctx) => operatorOnly(tx, ctx),
+  authorize: operatorOnly,
   handler: createOrg,
 });
 
