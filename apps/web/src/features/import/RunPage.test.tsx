@@ -5,11 +5,8 @@ import { IntlProvider } from 'react-intl';
 import { expect, test } from 'vitest';
 import { OrgContext } from '../../org/index.ts';
 import { TimeTravelContext } from '../../time-travel/hooks.ts';
-import {
-  CommandButton,
-  CommandGroup,
-  createTimeTravelState,
-} from '../../time-travel/index.ts';
+import { CommandButton, CommandGroup } from '../../time-travel/index.ts';
+import { createTimeTravelState } from '../../time-travel/state.ts';
 import type { RunSummary } from './queries.ts';
 import { WipeNotice, wipeNoticeId } from './RunPage.tsx';
 

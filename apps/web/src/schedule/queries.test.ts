@@ -62,6 +62,26 @@ test('a long season follows each cursor and keeps starts only once in local date
   ]);
 });
 
+test('malformed schedule IDs do not issue requests for any detail resource', async () => {
+  const requests: Request[] = [];
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      requests.push(request);
+      return Promise.resolve(Response.json({}));
+    },
+  });
+  const client = new QueryClient();
+  const missing = await Promise.all([
+    client.query(productionQuery(api, orgId, 'invalid')),
+    client.query(eventQuery(api, orgId, 'invalid')),
+    client.query(attendanceQuery(api, orgId, 'invalid')),
+    client.query(rosterQuery(api, orgId, 'invalid')),
+  ]);
+  expect(missing).toEqual([null, null, null, null]);
+  expect(requests).toHaveLength(0);
+});
+
 test('denied and missing schedule resources route to the corresponding shell views', async () => {
   const api = (status: number) =>
     createApiClient({

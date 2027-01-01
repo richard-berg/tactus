@@ -222,8 +222,26 @@ export function pipelineMutation(
 ) {
   return mutationOptions({
     ...editorOptions,
-    mutationFn: (next: 'install' | PipelineView['sections']) =>
-      updatePipeline(api, orgId, next),
+    mutationFn: async (next: 'install' | PipelineView['sections']) => {
+      const params = { path: { orgId } };
+      if (next === 'install')
+        return result(
+          await api.POST('/api/v1/orgs/{orgId}/reports/pipeline/presets', {
+            params,
+            body: {},
+          }),
+        );
+      const sections = next.map(({ groupId, emphasis }) => ({
+        groupId,
+        emphasis,
+      }));
+      return result(
+        await api.PUT(pipelineSectionsPath, {
+          params,
+          body: { sections },
+        }),
+      );
+    },
     onSuccess: () =>
       refreshQueries(client, {
         queryKey: orgQueryKey(orgId, 'reports', 'pipeline'),
@@ -233,26 +251,4 @@ export function pipelineMutation(
       'pipeline',
     ]),
   });
-}
-
-async function updatePipeline(
-  api: ApiClient,
-  orgId: string,
-  next: 'install' | PipelineView['sections'],
-) {
-  const params = { path: { orgId } };
-  if (next === 'install')
-    return result(
-      await api.POST('/api/v1/orgs/{orgId}/reports/pipeline/presets', {
-        params,
-        body: {},
-      }),
-    );
-  const sections = next.map(({ groupId, emphasis }) => ({ groupId, emphasis }));
-  return result(
-    await api.PUT(pipelineSectionsPath, {
-      params,
-      body: { sections },
-    }),
-  );
 }

@@ -8,7 +8,7 @@ export const ApiContext = createContext<ApiClient | undefined>(undefined);
 /** The injected clock: the only way a component reads the time (ADR-024). */
 export function useClock(): Clock {
   const clock = useContext(ClockContext);
-  if (clock === undefined) throw new Error('no ClockProvider above');
+  if (clock === undefined) throw new Error('no clock provider above');
   return clock;
 }
 

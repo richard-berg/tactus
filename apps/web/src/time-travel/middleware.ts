@@ -6,7 +6,7 @@ type Middleware = Parameters<ApiClient['use']>[number];
 const HEADER = 'Tactus-As-Of';
 const ORG_PATH =
   /^\/api\/v1\/orgs\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\//i;
-export const TIME_TRAVEL_EXEMPT: ReadonlySet<string> = new Set([
+const TIME_TRAVEL_EXEMPT: ReadonlySet<string> = new Set([
   'post /api/v1/orgs/{orgId}/replays',
 ]);
 

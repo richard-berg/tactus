@@ -3,7 +3,6 @@ import { createContext, useContext } from 'react';
 import type { OrgMembership, OrgSummary } from './queries.ts';
 
 export { orgQueryKey, type OrgSummary } from './queries.ts';
-export { requireCapability } from './guards.ts';
 
 export const OrgContext = createContext<{
   membership: OrgMembership;

@@ -106,7 +106,10 @@ export function problemMessage(problem: Problem): MessageDescriptor {
   return messages[isKnown(slug) ? slug : 'unknown'];
 }
 
-/** What people quote to support. */
-export function requestId(problem: Problem): string {
-  return problem.instance.replace(/^urn:uuid:/, '');
+/** The API returns Retry-After in seconds. Never promise a shorter wait. */
+export function retryMinutes(retryAfter: string | null | undefined): number {
+  const seconds = Number(retryAfter);
+  return Number.isSafeInteger(seconds) && seconds > 0
+    ? Math.ceil(seconds / 60)
+    : 1;
 }

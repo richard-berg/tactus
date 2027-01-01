@@ -18,7 +18,6 @@ function failed(status: number): never {
 }
 
 const options = { gcTime: 0, retry: false } as const;
-const detailOptions = { ...orgAccessOptions, gcTime: 0 } as const;
 
 export function seasonsQuery(api: ApiClient, orgId: string) {
   return queryOptions({
@@ -112,40 +111,45 @@ export function standaloneQuery(
   });
 }
 
-export function productionQuery(
-  api: ApiClient,
+function detailQuery<T>(
   orgId: string,
-  productionId: string,
+  resource: 'production' | 'event' | 'attendance' | 'roster',
+  id: string,
+  read: (signal: AbortSignal) => Promise<{ data?: T; response: Response }>,
 ) {
   return queryOptions({
-    ...detailOptions,
-    queryKey: orgQueryKey(orgId, 'production', productionId),
+    ...orgAccessOptions,
+    gcTime: 0,
+    queryKey: orgQueryKey(orgId, resource, id),
     queryFn: async ({ signal }) => {
-      if (!z.uuid().safeParse(productionId).success) return null;
-      const { data, response } = await api.GET(
-        '/api/v1/orgs/{orgId}/productions/{productionId}',
-        { params: { path: { orgId, productionId } }, signal },
-      );
+      if (!z.uuid().safeParse(id).success) return null;
+      const { data, response } = await read(signal);
       if (response.status === 404) return null;
       return data ?? failed(response.status);
     },
   });
 }
 
+export function productionQuery(
+  api: ApiClient,
+  orgId: string,
+  productionId: string,
+) {
+  return detailQuery(orgId, 'production', productionId, (signal) =>
+    api.GET('/api/v1/orgs/{orgId}/productions/{productionId}', {
+      params: { path: { orgId, productionId } },
+      signal,
+    }),
+  );
+}
+
 export function eventQuery(api: ApiClient, orgId: string, eventId: string) {
-  return queryOptions({
-    ...detailOptions,
-    queryKey: orgQueryKey(orgId, 'event', eventId),
-    queryFn: async ({ signal }) => {
-      if (!z.uuid().safeParse(eventId).success) return null;
-      const { data, response } = await api.GET(
-        '/api/v1/orgs/{orgId}/events/{eventId}',
-        { params: { path: { orgId, eventId } }, signal },
-      );
-      if (response.status === 404) return null;
-      return data ?? failed(response.status);
-    },
-  });
+  return detailQuery(orgId, 'event', eventId, (signal) =>
+    api.GET('/api/v1/orgs/{orgId}/events/{eventId}', {
+      params: { path: { orgId, eventId } },
+      signal,
+    }),
+  );
 }
 
 export function attendanceQuery(
@@ -153,19 +157,12 @@ export function attendanceQuery(
   orgId: string,
   productionId: string,
 ) {
-  return queryOptions({
-    ...detailOptions,
-    queryKey: orgQueryKey(orgId, 'attendance', productionId),
-    queryFn: async ({ signal }) => {
-      if (!z.uuid().safeParse(productionId).success) return null;
-      const { data, response } = await api.GET(
-        '/api/v1/orgs/{orgId}/productions/{productionId}/attendance',
-        { params: { path: { orgId, productionId } }, signal },
-      );
-      if (response.status === 404) return null;
-      return data ?? failed(response.status);
-    },
-  });
+  return detailQuery(orgId, 'attendance', productionId, (signal) =>
+    api.GET('/api/v1/orgs/{orgId}/productions/{productionId}/attendance', {
+      params: { path: { orgId, productionId } },
+      signal,
+    }),
+  );
 }
 
 export function rosterQuery(
@@ -173,17 +170,10 @@ export function rosterQuery(
   orgId: string,
   productionId: string,
 ) {
-  return queryOptions({
-    ...detailOptions,
-    queryKey: orgQueryKey(orgId, 'roster', productionId),
-    queryFn: async ({ signal }) => {
-      if (!z.uuid().safeParse(productionId).success) return null;
-      const { data, response } = await api.GET(
-        '/api/v1/orgs/{orgId}/productions/{productionId}/roster',
-        { params: { path: { orgId, productionId } }, signal },
-      );
-      if (response.status === 404) return null;
-      return data ?? failed(response.status);
-    },
-  });
+  return detailQuery(orgId, 'roster', productionId, (signal) =>
+    api.GET('/api/v1/orgs/{orgId}/productions/{productionId}/roster', {
+      params: { path: { orgId, productionId } },
+      signal,
+    }),
+  );
 }

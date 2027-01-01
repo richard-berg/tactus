@@ -32,10 +32,8 @@ export interface Snapshot {
 }
 
 export interface TimeTravelState {
-  get(orgId: string): Temporal.Instant | null;
   set(orgId: string, instant: Temporal.Instant): void;
   clear(orgId: string, notice?: MessageDescriptor): void;
-  applied(orgId: string): Temporal.Instant | null;
   subscribe: (listener: () => void) => () => void;
   snapshot(orgId: string): Snapshot;
   echo(
@@ -122,8 +120,6 @@ export function createTimeTravelState(
 
   return {
     snapshot,
-    get: (id) => snapshot(id).asOf,
-    applied: (id) => snapshot(id).applied,
     set(id, instant) {
       change(
         id,

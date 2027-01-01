@@ -91,6 +91,11 @@ test.each([
 });
 
 test.each([
+  [null, '1 minute'],
+  ['invalid', '1 minute'],
+  ['0', '1 minute'],
+  ['-60', '1 minute'],
+  ['60.5', '1 minute'],
   ['1', '1 minute'],
   ['60', '1 minute'],
   ['61', '2 minutes'],

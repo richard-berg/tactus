@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import type { MessageDescriptor } from 'react-intl';
-import { problemMessage } from '../../problems.ts';
+import { problemMessage, retryMinutes } from '../../problems.ts';
 import { m } from './messages.ts';
 import { r } from './review/messages.ts';
 import { useApi } from '../../app/context.ts';
@@ -45,14 +45,10 @@ function failed(error: unknown, response?: Response): Failure {
   const fields = Array.isArray(error.errors)
     ? error.errors.map((entry) => entry.pointer)
     : [];
-  const seconds = Number(response?.headers.get('Retry-After'));
   return {
     message,
     fields,
-    minutes:
-      Number.isSafeInteger(seconds) && seconds > 0
-        ? Math.ceil(seconds / 60)
-        : 1,
+    minutes: retryMinutes(response?.headers.get('Retry-After')),
   };
 }
 

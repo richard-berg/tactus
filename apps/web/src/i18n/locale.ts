@@ -7,7 +7,7 @@ function match(tag: string, supported: readonly string[]): string | undefined {
   return find(tag) ?? find(tag.split('-')[0] ?? '');
 }
 
-export interface LocaleInput {
+interface LocaleInput {
   /** The person's UI locale, which overrides the org's (ADR-032). */
   person?: string | null;
   org?: string | null;

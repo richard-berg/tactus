@@ -4,7 +4,7 @@ import {
   FormattedMessage,
   type MessageDescriptor,
 } from 'react-intl';
-import { problemMessage, requestId } from '../problems.ts';
+import { problemMessage, retryMinutes } from '../problems.ts';
 
 // Typed as a plain descriptor: react-intl can't infer `{id}` from the literal.
 const requestIdMessage: MessageDescriptor = defineMessage({
@@ -20,19 +20,23 @@ export function ProblemNotice({
   problem: Problem;
   retryAfter?: string | null;
 }) {
-  const seconds = Number(retryAfter);
-  const minutes =
-    Number.isSafeInteger(seconds) && seconds > 0 ? Math.ceil(seconds / 60) : 1;
   return (
     <div className="text-muted">
       <p>
-        <FormattedMessage {...problemMessage(problem)} values={{ minutes }} />
+        <FormattedMessage
+          {...problemMessage(problem)}
+          values={{ minutes: retryMinutes(retryAfter) }}
+        />
       </p>
       <p className="break-all">
         <FormattedMessage
           {...requestIdMessage}
           values={{
-            id: <span data-i18n-exempt>{requestId(problem)}</span>,
+            id: (
+              <span data-i18n-exempt>
+                {problem.instance.replace(/^urn:uuid:/, '')}
+              </span>
+            ),
           }}
         />
       </p>

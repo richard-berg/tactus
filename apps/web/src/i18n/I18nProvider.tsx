@@ -5,7 +5,7 @@ import { textDirection } from './locale.ts';
 export type Messages =
   Record<string, string> | Record<string, MessageFormatElement[]>;
 
-export type IntlErrorHandler = (error: Error) => void;
+type IntlErrorHandler = (error: Error) => void;
 
 /** For tests: a missing translation or a formatting error fails the test. */
 export const throwIntlError: IntlErrorHandler = (error) => {

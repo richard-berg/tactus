@@ -70,7 +70,7 @@ export function supported(field: Field): boolean {
 }
 
 export type Value = string | number | boolean | null | RecordValue | Value[];
-export interface RecordValue {
+interface RecordValue {
   [key: string]: Value;
 }
 

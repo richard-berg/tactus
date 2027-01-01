@@ -5,7 +5,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { IntlProvider } from 'react-intl';
 import { test, expect, vi } from 'vitest';
-import { ClockProvider } from '../app/AppProviders.tsx';
+import { ClockContext } from '../app/context.ts';
 import { createSignInState } from '../auth/session.ts';
 import { requireOrg } from '../org/guards.ts';
 import { OrgContext, orgQueryKey } from '../org/index.ts';
@@ -56,18 +56,18 @@ test('only canonical per-org selections persist, with microsecond precision; ses
   const unsubscribe = state.subscribe(listener);
   state.set(ORG_A, past.add({ nanoseconds: 999 }));
   expect(storage.getItem('tactus.asOf.' + ORG_A)).toBe(stored);
-  expect(state.get(ORG_B)).toBeNull();
+  expect(state.snapshot(ORG_B).asOf).toBeNull();
   unsubscribe();
   state.set(ORG_B, wall.now());
   expect(listener).toHaveBeenCalledOnce();
   const reloaded = createTimeTravelState(storage);
-  expect(reloaded.get(ORG_A)?.equals(past)).toBe(true);
-  expect(reloaded.applied(ORG_A)).toBeNull();
+  expect(reloaded.snapshot(ORG_A).asOf?.equals(past)).toBe(true);
+  expect(reloaded.snapshot(ORG_A).applied).toBeNull();
   reloaded.reset();
   expect(storage.length).toBe(1);
   expect(storage.getItem('other')).toBe('source');
   storage.setItem('tactus.asOf.' + ORG_A, 'invalid');
-  expect(createTimeTravelState(storage).get(ORG_A)).toBeNull();
+  expect(createTimeTravelState(storage).snapshot(ORG_A).asOf).toBeNull();
   expect(storage.getItem('tactus.asOf.' + ORG_A)).toBeNull();
 });
 
@@ -84,14 +84,14 @@ test('blocked storage cannot break reads, in-memory selection, exit or sign-out'
     clear: blocked,
   };
   const state = createTimeTravelState(storage);
-  expect(state.get(ORG_A)).toBeNull();
+  expect(state.snapshot(ORG_A).asOf).toBeNull();
   state.set(ORG_A, past);
-  expect(state.get(ORG_A)?.equals(past)).toBe(true);
+  expect(state.snapshot(ORG_A).asOf?.equals(past)).toBe(true);
   state.clear(ORG_A);
-  expect(state.get(ORG_A)).toBeNull();
+  expect(state.snapshot(ORG_A).asOf).toBeNull();
   state.set(ORG_B, past);
   state.reset();
-  expect(state.get(ORG_B)).toBeNull();
+  expect(state.snapshot(ORG_B).asOf).toBeNull();
 });
 
 function setup(fetch: (request: Request) => Promise<Response>) {
@@ -113,7 +113,7 @@ test('only scoped GET and POST requests for this org receive an RFC 3339 header'
     );
   });
   await api.GET(path, { params });
-  expect(state.applied(ORG_A)?.equals(past)).toBe(true);
+  expect(state.snapshot(ORG_A).applied?.equals(past)).toBe(true);
   const body = { address: 'probe@example.test' };
   await api.POST('/api/v1/orgs/{orgId}/mail-allowlist', { params, body });
   await api.GET('/api/v1/health');
@@ -155,13 +155,13 @@ test.each([null, '2026-10-23 22:00:00.000000+00', 'bad'])(
       ),
     );
     await api.GET(path, { params });
-    expect(state.applied(ORG_A)?.equals(past)).toBe(true);
+    expect(state.snapshot(ORG_A).applied?.equals(past)).toBe(true);
     value = echo;
     await expect(api.GET(path, { params })).rejects.toBeInstanceOf(
       UnconfirmedTimeTravel,
     );
     expect(state.snapshot(ORG_A).mismatch).toBe(true);
-    expect(state.applied(ORG_A)?.toString() ?? null).toBe(
+    expect(state.snapshot(ORG_A).applied?.toString() ?? null).toBe(
       echo?.startsWith('2026') ? '2026-10-23T22:00:00Z' : null,
     );
   },
@@ -203,7 +203,7 @@ test.each([
     await expect(api.GET(path, { params })).rejects.toBeInstanceOf(
       StaleTimeTravelResponse,
     );
-    expect(state.get(ORG_A)).toBeNull();
+    expect(state.snapshot(ORG_A).asOf).toBeNull();
     expect(state.snapshot(ORG_A).notice?.id).toBe(id);
     expect(announce()).toMatch(/aria-live="polite"[^>]*><\/div>/);
     state.dismiss(ORG_A);
@@ -224,7 +224,7 @@ test('validation elsewhere leaves the selection intact and the problem body read
     Promise.resolve(problem(422, '/body/address')),
   );
   expect((await api.GET(path, { params })).error?.status).toBe(422);
-  expect(state.get(ORG_A)?.equals(past)).toBe(true);
+  expect(state.snapshot(ORG_A).asOf?.equals(past)).toBe(true);
   expect(state.snapshot(ORG_A).notice).toBeNull();
 });
 
@@ -310,13 +310,13 @@ test('the rendering clock and read-only hook follow the selected org while the i
   };
   const render = () =>
     renderToStaticMarkup(
-      <ClockProvider clock={wall}>
+      <ClockContext value={wall}>
         <TimeTravelContext value={state}>
           <OrgContext value={{ membership, capabilities: new Set() }}>
             <Probe />
           </OrgContext>
         </TimeTravelContext>
-      </ClockProvider>,
+      </ClockContext>,
     );
   state.set(ORG_B, past);
   expect(render()).toBe(wall.now().toString() + ' false');
