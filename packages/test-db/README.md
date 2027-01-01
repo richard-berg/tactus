@@ -48,6 +48,8 @@ dbTest('reads as org A', async ({ db }) => {
 - `fileDb` gives a test file its own clone with the same API and cleanup as `freshDb`. Use it for expensive shared fixtures when the tests leave the seed data unchanged. Set up the data once with a file-scoped fixture. Keep tests that change it on separate `freshDb` clones.
 - None of the fixtures can act as a superuser, so RLS always applies to `tactus_app`. Tenant tables force RLS, so it applies to the migrator as well.
 
+Within this package, [app-fixtures.ts](src/app-fixtures.ts) provides a shared setup for tests that exercise constraints. For example, `const seeded = seededWith(seedSchedule)` gives the suite a `seeded(freshDb)` helper that returns the migrator and app clients. Use `asApp(app, orgId, fn)` to roll back an assertion even on success. For a single SQL statement, `errorOf(app, orgId, text, params)` returns the Postgres error or `undefined` on success. Tests that need a commit can use `asTenant()`.
+
 ## What's inside
 
 - The image is `postgres:17-alpine`, the oldest supported version ([ADR-004](../../docs/technical-design.md#adr-004-database-postgres-17-shared-schema-multi-tenancy)), pinned by digest in [src/global-setup.ts](src/global-setup.ts). Renovate updates the digest but never the major version.

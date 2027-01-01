@@ -35,7 +35,8 @@ import {
   seedPolicyScenarios,
   SYNTHETIC_NOW,
 } from './fixtures/index.ts';
-import { dbTest, type FreshDb } from './index.ts';
+import { seededWith } from './app-fixtures.ts';
+import { dbTest } from './index.ts';
 
 const FOREIGN_KEY_VIOLATION = '23503';
 const CHECK_VIOLATION = '23514';
@@ -45,11 +46,7 @@ const LADDER = '01920000-0000-7000-8000-00000000e001';
 const LADDER_B = '01920000-0000-7000-8000-00000000e002';
 const STEP = '01920000-0000-7000-8000-00000000e011';
 
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await seedPolicyScenarios(migrator);
-  return { migrator, app: await freshDb.app() };
-}
+const seeded = seededWith(seedPolicyScenarios);
 
 const insertLadder = (
   client: Client,

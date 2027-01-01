@@ -26,16 +26,15 @@ import type { Client } from 'pg';
 import { describe, expect, test } from 'vitest';
 import {
   asTenant,
-  createSyntheticTables,
   ORG_A,
   ORG_B,
-  seedSyntheticRows,
   SYNTHETIC_ACTOR,
   syntheticChild,
   syntheticRows,
   withNow,
 } from './fixtures/index.ts';
-import { dbTest, type FreshDb } from './index.ts';
+import { seededSyntheticTables as seeded } from './app-fixtures.ts';
+import { dbTest } from './index.ts';
 
 const INSUFFICIENT_PRIVILEGE = '42501';
 const RAISE_EXCEPTION = 'P0001';
@@ -63,14 +62,6 @@ if (childA1.privateNote !== SENSITIVE) {
 }
 
 type AuditRow = typeof schema.auditLog.$inferSelect;
-
-/** The synthetic tables with the full recipe, seeded for both orgs. */
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await createSyntheticTables(migrator);
-  await seedSyntheticRows(migrator);
-  return { migrator, app: await freshDb.app() };
-}
 
 /** Runs `fn` in a committed transaction as SYNTHETIC_ACTOR, with REQUEST and `now`. */
 async function write<T>(

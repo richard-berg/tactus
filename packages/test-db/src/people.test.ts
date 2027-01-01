@@ -42,7 +42,8 @@ import {
   SYNTHETIC_REQUEST_ID,
   withNow,
 } from './fixtures/index.ts';
-import { dbTest, type FreshDb } from './index.ts';
+import { seededWith } from './app-fixtures.ts';
+import { dbTest } from './index.ts';
 
 const INSUFFICIENT_PRIVILEGE = '42501';
 const CHECK_VIOLATION = '23514';
@@ -54,11 +55,7 @@ const LINKED_IN_B = ORG_B_PEOPLE[0]?.id ?? '';
 const NEW_ORG_PERSON = '01920000-0000-7000-8000-0000000004c1';
 const NEW_ORG_PERSON_2 = '01920000-0000-7000-8000-0000000004c2';
 
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await seedOrgs(migrator);
-  return { migrator, app: await freshDb.app() };
-}
+const seeded = seededWith(seedOrgs);
 
 /**
  * Runs `fn` as the app in a transaction with `orgId` as the tenant (or none) and `actor`, then rolls

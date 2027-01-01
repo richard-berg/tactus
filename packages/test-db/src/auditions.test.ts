@@ -8,13 +8,10 @@ import {
   checkSchema,
   schema,
   sensitiveColumns,
-  setSessionContext,
 } from '@tactus/db';
 import { AUDITION_CATEGORIES } from '@tactus/domain';
 import { sql } from 'drizzle-orm';
-import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import type { Client } from 'pg';
 import { describe, expect, test } from 'vitest';
 import {
   asTenant,
@@ -33,13 +30,11 @@ import {
   ORG_B_SEASONS,
   ORG_B_SECTIONS,
   seedAuditions,
-  SYNTHETIC_ACTOR,
   SYNTHETIC_AUDITION_STAGES,
   SYNTHETIC_AUDITIONS,
-  SYNTHETIC_NOW,
-  SYNTHETIC_REQUEST_ID,
 } from './fixtures/index.ts';
-import { dbTest, type FreshDb } from './index.ts';
+import { asApp, errorOf, seededWith } from './app-fixtures.ts';
+import { dbTest } from './index.ts';
 
 const FOREIGN_KEY_VIOLATION = '23503';
 const UNIQUE_VIOLATION = '23505';
@@ -52,48 +47,7 @@ const NEW_ID = '01920000-0000-7000-8000-0000000024f1';
 const S = ORG_A_AUDITION_STAGES;
 const SEASON = ORG_A_SEASONS['2026-27'];
 
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await seedAuditions(migrator);
-  return { migrator, app: await freshDb.app() };
-}
-
-/** Runs `fn` as the app in a transaction with `orgId` as the tenant, then rolls back. */
-async function asApp<T>(
-  app: Client,
-  orgId: string,
-  fn: (db: NodePgDatabase<typeof schema>) => Promise<T>,
-): Promise<T> {
-  await app.query('begin');
-  try {
-    await setSessionContext(app, {
-      orgId,
-      actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-      requestId: SYNTHETIC_REQUEST_ID,
-      now: SYNTHETIC_NOW,
-    });
-    return await fn(drizzle({ client: app, schema }));
-  } finally {
-    await app.query('rollback');
-  }
-}
-
-type PgError = { code?: string; constraint?: string };
-
-/** Runs `text` as the app in a rolled-back transaction and returns its error, if any. */
-async function errorOf(
-  app: Client,
-  orgId: string,
-  text: string,
-  params: unknown[] = [],
-): Promise<PgError | undefined> {
-  return asApp(app, orgId, () =>
-    app.query(text, params).then(
-      () => undefined,
-      (error: unknown) => error as PgError,
-    ),
-  );
-}
+const seeded = seededWith(seedAuditions);
 
 const insertAudition = (
   orgId: string,

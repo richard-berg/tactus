@@ -12,12 +12,10 @@ import {
   leaveCoveredEvents,
   onApprovedLeave,
   schema,
-  setSessionContext,
   type InstantRange,
 } from '@tactus/db';
 import { dateRangeToInstants, LEAVE_STATUSES } from '@tactus/domain';
 import { sql } from 'drizzle-orm';
-import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Client } from 'pg';
 import { describe, expect } from 'vitest';
 import {
@@ -35,13 +33,12 @@ import {
   ORG_B_LEAVES,
   ORG_B_PEOPLE,
   seedLeave,
-  SYNTHETIC_ACTOR,
   SYNTHETIC_LEAVE_MARKS,
   SYNTHETIC_LEAVES,
   SYNTHETIC_NOW,
-  SYNTHETIC_REQUEST_ID,
 } from './fixtures/index.ts';
-import { dbTest, type FreshDb } from './index.ts';
+import { asApp, seededWith } from './app-fixtures.ts';
+import { dbTest } from './index.ts';
 
 const FOREIGN_KEY_VIOLATION = '23503';
 const CHECK_VIOLATION = '23514';
@@ -61,31 +58,7 @@ const W = ORG_A_EVENTS.winter;
 const id = (n: number) =>
   `01920000-0000-7000-8000-0000000034${n.toString(16).padStart(2, '0')}`;
 
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await seedLeave(migrator);
-  return { migrator, app: await freshDb.app() };
-}
-
-/** Runs `fn` as the app in a transaction with `orgId` as the tenant, then rolls back. */
-async function asApp<T>(
-  app: Client,
-  orgId: string,
-  fn: (db: NodePgDatabase<typeof schema>) => Promise<T>,
-): Promise<T> {
-  await app.query('begin');
-  try {
-    await setSessionContext(app, {
-      orgId,
-      actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-      requestId: SYNTHETIC_REQUEST_ID,
-      now: SYNTHETIC_NOW,
-    });
-    return await fn(drizzle({ client: app, schema }));
-  } finally {
-    await app.query('rollback');
-  }
-}
+const seeded = seededWith(seedLeave);
 
 type PgError = { code?: string; constraint?: string };
 

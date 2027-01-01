@@ -12,15 +12,14 @@ import { describe, expect } from 'vitest';
 import { connect } from './config.ts';
 import {
   asTenant,
-  createSyntheticTables,
   ORG_A,
   ORG_B,
-  seedSyntheticRows,
   SYNTHETIC_NOW,
   syntheticParent,
   syntheticRows,
 } from './fixtures/index.ts';
-import { dbTest, type FreshDb } from './index.ts';
+import { seededSyntheticTables as seeded } from './app-fixtures.ts';
+import { dbTest } from './index.ts';
 
 const INSUFFICIENT_PRIVILEGE = '42501';
 // A missing grant also raises 42501, so check the message names RLS.
@@ -47,14 +46,6 @@ const [parentA1, parentA2, parentB1, parentB2] = syntheticRows.parents;
 const [childA1, , childB1] = syntheticRows.children;
 if (!parentA1 || !parentA2 || !parentB1 || !parentB2 || !childA1 || !childB1) {
   throw new Error('the synthetic rows changed shape');
-}
-
-/** The synthetic tables, created as the migrations would and seeded for both orgs. */
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await createSyntheticTables(migrator);
-  await seedSyntheticRows(migrator);
-  return { migrator, app: await freshDb.app() };
 }
 
 const select = async (

@@ -10,11 +10,10 @@ import {
   schema,
   seasonContaining,
   sectionSubtree,
-  setSessionContext,
 } from '@tactus/db';
 import { seasonRange } from '@tactus/domain';
 import { sql } from 'drizzle-orm';
-import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client } from 'pg';
 import { describe, expect, test } from 'vitest';
 import {
@@ -31,16 +30,14 @@ import {
   ORG_B_SEASON_STARTS,
   ORG_B_SECTIONS,
   seedStructure,
-  SYNTHETIC_ACTOR,
   SYNTHETIC_ENSEMBLES,
-  SYNTHETIC_NOW,
   SYNTHETIC_ORGS,
-  SYNTHETIC_REQUEST_ID,
   SYNTHETIC_SEASONS,
   SYNTHETIC_SECTION_ASSIGNMENTS,
   SYNTHETIC_SECTIONS,
 } from './fixtures/index.ts';
-import { dbTest, describeNoOverlap, type FreshDb } from './index.ts';
+import { asApp, beginAsApp, errorOf, seededWith } from './app-fixtures.ts';
+import { dbTest, describeNoOverlap } from './index.ts';
 
 const FOREIGN_KEY_VIOLATION = '23503';
 const CHECK_VIOLATION = '23514';
@@ -68,47 +65,7 @@ const NEW_ID_2 = '01920000-0000-7000-8000-0000000006f2';
 const NEW_ID_3 = '01920000-0000-7000-8000-0000000006f3';
 const S = ORG_A_SECTIONS;
 
-async function seeded(freshDb: FreshDb, options?: { assignments?: boolean }) {
-  const migrator = await freshDb.migrator();
-  await seedStructure(migrator, options);
-  return { migrator, app: await freshDb.app() };
-}
-
-/** Runs `fn` as the app in a transaction with `orgId` as the tenant, then rolls back. */
-async function asApp<T>(
-  app: Client,
-  orgId: string,
-  fn: (db: NodePgDatabase<typeof schema>) => Promise<T>,
-): Promise<T> {
-  await app.query('begin');
-  try {
-    await setSessionContext(app, {
-      orgId,
-      actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-      requestId: SYNTHETIC_REQUEST_ID,
-      now: SYNTHETIC_NOW,
-    });
-    return await fn(drizzle({ client: app, schema }));
-  } finally {
-    await app.query('rollback');
-  }
-}
-
-/** Runs `text` as the app in a rolled-back transaction and returns its error, if any. */
-async function errorOf(
-  app: Client,
-  orgId: string,
-  text: string,
-  params: unknown[] = [],
-): Promise<{ code?: string; message?: string; detail?: string } | undefined> {
-  return asApp(app, orgId, () =>
-    app.query(text, params).then(
-      () => undefined,
-      (error: unknown) =>
-        error as { code?: string; message?: string; detail?: string },
-    ),
-  );
-}
+const seeded = seededWith(seedStructure);
 
 const insertSection = (
   orgId: string,
@@ -459,17 +416,8 @@ describe('invariant 45: same ensemble, and no cycles in the section hierarchy', 
     async ({ freshDb }) => {
       const { migrator } = await seeded(freshDb);
       const [first, second] = [await freshDb.app(), await freshDb.app()];
-      const begin = async (client: Client) => {
-        await client.query('begin');
-        await setSessionContext(client, {
-          orgId: ORG_A,
-          actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-          requestId: SYNTHETIC_REQUEST_ID,
-          now: SYNTHETIC_NOW,
-        });
-      };
-      await begin(first);
-      await begin(second);
+      await beginAsApp(first, ORG_A);
+      await beginAsApp(second, ORG_A);
       await first.query(...setParent(S.upper, S.lower));
       // Blocks on the ensemble lock until the first commits, then sees its change.
       const blocked = second.query(...setParent(S.lower, S.upper)).then(

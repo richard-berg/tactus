@@ -14,12 +14,11 @@ import {
   eventSections,
   rosterEntriesAt,
   schema,
-  setSessionContext,
 } from '@tactus/db';
 import { OVERRIDE_CATEGORIES, ROSTER_CATEGORIES } from '@tactus/domain';
 import { sql, type SQL } from 'drizzle-orm';
-import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import type { Client } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import type { Client, DatabaseError } from 'pg';
 import { describe, expect } from 'vitest';
 import {
   asTenant,
@@ -40,17 +39,15 @@ import {
   seedRosters,
   seedSchedule,
   SPRING_ROSTER_CHANGE,
-  SYNTHETIC_ACTOR,
   SYNTHETIC_EVENTS,
-  SYNTHETIC_NOW,
   SYNTHETIC_PRODUCTIONS,
-  SYNTHETIC_REQUEST_ID,
   SYNTHETIC_ROSTER_ENTRIES,
   SYNTHETIC_ROSTER_EVENT_OVERRIDES,
   SYNTHETIC_ROSTER_STATES,
   SYNTHETIC_SECTION_OVERRIDES,
 } from './fixtures/index.ts';
-import { dbTest, describeNoOverlap, type FreshDb } from './index.ts';
+import { asApp, errorOf, seededWith } from './app-fixtures.ts';
+import { dbTest, describeNoOverlap } from './index.ts';
 
 const FOREIGN_KEY_VIOLATION = '23503';
 const NOT_NULL_VIOLATION = '23502';
@@ -82,48 +79,7 @@ const ORG_A_EVENT_IDS = SYNTHETIC_EVENTS.filter((e) => e.orgId === ORG_A).map(
   (e) => e.id,
 );
 
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await seedRosters(migrator);
-  return { migrator, app: await freshDb.app() };
-}
-
-/** Runs `fn` as the app in a transaction with `orgId` as the tenant, then rolls back. */
-async function asApp<T>(
-  app: Client,
-  orgId: string,
-  fn: (db: NodePgDatabase<typeof schema>) => Promise<T>,
-): Promise<T> {
-  await app.query('begin');
-  try {
-    await setSessionContext(app, {
-      orgId,
-      actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-      requestId: SYNTHETIC_REQUEST_ID,
-      now: SYNTHETIC_NOW,
-    });
-    return await fn(drizzle({ client: app, schema }));
-  } finally {
-    await app.query('rollback');
-  }
-}
-
-type PgError = { code?: string; constraint?: string };
-
-/** Runs `text` as the app in a rolled-back transaction and returns its error, if any. */
-async function errorOf(
-  app: Client,
-  orgId: string,
-  text: string,
-  params: unknown[] = [],
-): Promise<PgError | undefined> {
-  return asApp(app, orgId, () =>
-    app.query(text, params).then(
-      () => undefined,
-      (error: unknown) => error as PgError,
-    ),
-  );
-}
+const seeded = seededWith(seedRosters);
 
 /** Runs `text` as the migrator with `orgId` as the tenant, and commits. */
 const write = (
@@ -450,7 +406,7 @@ describe('roster entries', () => {
           }
         }).then(
           () => undefined,
-          (error: unknown) => (error as PgError).code,
+          (error: unknown) => (error as DatabaseError).code,
         );
       const bass = (id: string, productionId: string, range: string) =>
         insertEntry(ORG_A, id, A_BASS, productionId, A.yes, range);

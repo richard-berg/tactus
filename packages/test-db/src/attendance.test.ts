@@ -10,7 +10,6 @@ import {
   countedAttendance,
   recordedAsOf,
   schema,
-  setSessionContext,
   weightedCreditSql,
 } from '@tactus/db';
 import {
@@ -39,15 +38,13 @@ import {
   ORG_B_EVENTS,
   ORG_B_PEOPLE,
   seedAttendance,
-  SYNTHETIC_ACTOR,
   SYNTHETIC_ATTENDANCE,
   SYNTHETIC_ATTENDANCE_VALUES,
   SYNTHETIC_EVENTS,
-  SYNTHETIC_NOW,
-  SYNTHETIC_REQUEST_ID,
   SYNTHETIC_RSVPS,
 } from './fixtures/index.ts';
-import { dbTest, type FreshDb } from './index.ts';
+import { asApp, beginAsApp, seededWith } from './app-fixtures.ts';
+import { dbTest } from './index.ts';
 
 const FOREIGN_KEY_VIOLATION = '23503';
 const CHECK_VIOLATION = '23514';
@@ -72,35 +69,7 @@ const V = ORG_A_ATTENDANCE_VALUES;
 const SPRING = ORG_A_EVENTS.spring;
 const WINTER = ORG_A_EVENTS.winter;
 
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await seedAttendance(migrator);
-  return { migrator, app: await freshDb.app() };
-}
-
-async function begin(app: Client, orgId: string) {
-  await app.query('begin');
-  await setSessionContext(app, {
-    orgId,
-    actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-    requestId: SYNTHETIC_REQUEST_ID,
-    now: SYNTHETIC_NOW,
-  });
-}
-
-/** Runs `fn` as the app in a transaction with `orgId` as the tenant, then rolls back. */
-async function asApp<T>(
-  app: Client,
-  orgId: string,
-  fn: (db: NodePgDatabase<typeof schema>) => Promise<T>,
-): Promise<T> {
-  await begin(app, orgId);
-  try {
-    return await fn(drizzle({ client: app, schema }));
-  } finally {
-    await app.query('rollback');
-  }
-}
+const seeded = seededWith(seedAttendance);
 
 type PgError = { code?: string; constraint?: string; message?: string };
 
@@ -464,8 +433,8 @@ describe('the attendance guard (invariants 5, 6, and 19)', () => {
       await seeded(freshDb);
       const [canceller, marker] = [await freshDb.app(), await freshDb.app()];
       // The cancellation first: the mark waits for it, then sees it.
-      await begin(canceller, ORG_A);
-      await begin(marker, ORG_A);
+      await beginAsApp(canceller, ORG_A);
+      await beginAsApp(marker, ORG_A);
       await canceller.query(...cancel(SPRING.rehearsal1));
       const blocked = marker.query(...insertMark()).then(
         () => undefined,
@@ -477,8 +446,8 @@ describe('the attendance guard (invariants 5, 6, and 19)', () => {
       );
       await marker.query('rollback');
       // The mark first: the cancellation waits until it commits, so the mark predates it.
-      await begin(marker, ORG_A);
-      await begin(canceller, ORG_A);
+      await beginAsApp(marker, ORG_A);
+      await beginAsApp(canceller, ORG_A);
       await marker.query(...insertMark({ event: SPRING.rehearsal2 }));
       let cancelled = false;
       const waiting = canceller.query(...cancel(SPRING.rehearsal2)).then(() => {

@@ -7,15 +7,13 @@ import {
   ROLES,
   schema,
   sensitiveColumns,
-  setSessionContext,
 } from '@tactus/db';
 import {
   CUSTOM_FIELD_ENTITIES,
   CUSTOM_FIELD_TYPES,
   CUSTOM_FIELD_VISIBILITY,
 } from '@tactus/domain';
-import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import type { Client } from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { describe, expect } from 'vitest';
 import {
   asTenant,
@@ -25,58 +23,17 @@ import {
   ORG_A_PEOPLE,
   ORG_B,
   seedCustomFields,
-  SYNTHETIC_ACTOR,
   SYNTHETIC_CUSTOM_FIELDS,
-  SYNTHETIC_NOW,
-  SYNTHETIC_REQUEST_ID,
 } from './fixtures/index.ts';
-import { dbTest, type FreshDb } from './index.ts';
+import { asApp, errorOf, seededWith } from './app-fixtures.ts';
+import { dbTest } from './index.ts';
 
 const CHECK_VIOLATION = '23514';
 const UNIQUE_VIOLATION = '23505';
 
 const NEW_ID = '01920000-0000-7000-8000-0000000008f1';
 
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await seedCustomFields(migrator);
-  return { migrator, app: await freshDb.app() };
-}
-
-/** Runs `fn` as the app in a transaction with `orgId` as the tenant, then rolls back. */
-async function asApp<T>(
-  app: Client,
-  orgId: string,
-  fn: (db: NodePgDatabase<typeof schema>) => Promise<T>,
-): Promise<T> {
-  await app.query('begin');
-  try {
-    await setSessionContext(app, {
-      orgId,
-      actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-      requestId: SYNTHETIC_REQUEST_ID,
-      now: SYNTHETIC_NOW,
-    });
-    return await fn(drizzle({ client: app, schema }));
-  } finally {
-    await app.query('rollback');
-  }
-}
-
-/** Runs `text` as the app in a rolled-back transaction and returns its error, if any. */
-async function errorOf(
-  app: Client,
-  orgId: string,
-  text: string,
-  params: unknown[] = [],
-): Promise<{ code?: string; constraint?: string } | undefined> {
-  return asApp(app, orgId, () =>
-    app.query(text, params).then(
-      () => undefined,
-      (error: unknown) => error as { code?: string; constraint?: string },
-    ),
-  );
-}
+const seeded = seededWith(seedCustomFields);
 
 const insertDef = (
   orgId: string,

@@ -11,7 +11,6 @@ import {
   checkTimeRangeCoverage,
   getOrgSettings,
   schema,
-  setSessionContext,
 } from '@tactus/db';
 import {
   AUDIENCE_REFRESH_STATUSES,
@@ -22,7 +21,7 @@ import {
   seasonRange,
 } from '@tactus/domain';
 import { and, eq, type SQL } from 'drizzle-orm';
-import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client } from 'pg';
 import { describe, expect, test } from 'vitest';
 import {
@@ -40,16 +39,15 @@ import {
   ORG_B_PRODUCTIONS,
   PLACEHOLDER_EXPRESSION,
   seedTaxonomy,
-  SYNTHETIC_ACTOR,
   SYNTHETIC_GROUP_MEMBERSHIPS,
   SYNTHETIC_GROUPS,
   SYNTHETIC_NOW,
   SYNTHETIC_POSITION_HOLDERS,
   SYNTHETIC_POSITIONS,
-  SYNTHETIC_REQUEST_ID,
   SYNTHETIC_ROLE_ASSIGNMENTS,
 } from './fixtures/index.ts';
-import { dbTest, describeNoOverlap, type FreshDb } from './index.ts';
+import { asApp, beginAsApp, errorOf, seededWith } from './app-fixtures.ts';
+import { dbTest, describeNoOverlap } from './index.ts';
 
 const FOREIGN_KEY_VIOLATION = '23503';
 const CHECK_VIOLATION = '23514';
@@ -81,51 +79,7 @@ const NEW_ID = '01920000-0000-7000-8000-000000000ef1';
 const G = ORG_A_GROUPS;
 const P = ORG_A_POSITIONS;
 
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await seedTaxonomy(migrator);
-  return { migrator, app: await freshDb.app() };
-}
-
-/** Starts a transaction as the app with `orgId` as the tenant. The caller commits or rolls back. */
-async function begin(app: Client, orgId: string) {
-  await app.query('begin');
-  await setSessionContext(app, {
-    orgId,
-    actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-    requestId: SYNTHETIC_REQUEST_ID,
-    now: SYNTHETIC_NOW,
-  });
-}
-
-/** Runs `fn` as the app in a transaction with `orgId` as the tenant, then rolls back. */
-async function asApp<T>(
-  app: Client,
-  orgId: string,
-  fn: (db: NodePgDatabase<typeof schema>) => Promise<T>,
-): Promise<T> {
-  await begin(app, orgId);
-  try {
-    return await fn(drizzle({ client: app, schema }));
-  } finally {
-    await app.query('rollback');
-  }
-}
-
-/** Runs `text` as the app in a rolled-back transaction and returns its error, if any. */
-async function errorOf(
-  app: Client,
-  orgId: string,
-  text: string,
-  params: unknown[] = [],
-): Promise<{ code?: string; constraint?: string } | undefined> {
-  return asApp(app, orgId, () =>
-    app.query(text, params).then(
-      () => undefined,
-      (error: unknown) => error as { code?: string; constraint?: string },
-    ),
-  );
-}
+const seeded = seededWith(seedTaxonomy);
 
 const OPEN = '[2027-01-01 00:00:00+00,)';
 
@@ -567,8 +521,8 @@ describe('invariant 3: role assignments', () => {
            values ($1, $2, $3, 'section_leader', $4, $5::tstzrange)`,
           [ORG_A, id, A_ALTO, G.board, OPEN],
         );
-      await begin(first, ORG_A);
-      await begin(second, ORG_A);
+      await beginAsApp(first, ORG_A);
+      await beginAsApp(second, ORG_A);
       await grant(first, NEW_ID);
       // Blocks on the first transaction's uncommitted row, then conflicts once it commits.
       const pending = grant(

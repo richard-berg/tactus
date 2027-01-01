@@ -14,7 +14,6 @@ import {
   productionSpans,
   schema,
   sensitiveColumns,
-  setSessionContext,
 } from '@tactus/db';
 import {
   allDayRange,
@@ -42,15 +41,13 @@ import {
   ORG_B_PRODUCTIONS,
   ORG_B_SEASONS,
   seedSchedule,
-  SYNTHETIC_ACTOR,
   SYNTHETIC_EVENT_TYPES,
   SYNTHETIC_EVENTS,
-  SYNTHETIC_NOW,
   SYNTHETIC_PRODUCTIONS,
-  SYNTHETIC_REQUEST_ID,
   asTenant,
 } from './fixtures/index.ts';
-import { dbTest, type FreshDb } from './index.ts';
+import { asApp, errorOf, seededWith } from './app-fixtures.ts';
+import { dbTest } from './index.ts';
 
 const FOREIGN_KEY_VIOLATION = '23503';
 const CHECK_VIOLATION = '23514';
@@ -62,46 +59,7 @@ const T = ORG_A_EVENT_TYPES;
 const P = ORG_A_PRODUCTIONS;
 const E = ORG_A_EVENTS;
 
-async function seeded(freshDb: FreshDb) {
-  const migrator = await freshDb.migrator();
-  await seedSchedule(migrator);
-  return { migrator, app: await freshDb.app() };
-}
-
-/** Runs `fn` as the app in a transaction with `orgId` as the tenant, then rolls back. */
-async function asApp<T>(
-  app: Client,
-  orgId: string,
-  fn: (db: NodePgDatabase<typeof schema>) => Promise<T>,
-): Promise<T> {
-  await app.query('begin');
-  try {
-    await setSessionContext(app, {
-      orgId,
-      actor: { kind: 'person', id: SYNTHETIC_ACTOR },
-      requestId: SYNTHETIC_REQUEST_ID,
-      now: SYNTHETIC_NOW,
-    });
-    return await fn(drizzle({ client: app, schema }));
-  } finally {
-    await app.query('rollback');
-  }
-}
-
-/** Runs `text` as the app in a rolled-back transaction and returns its error, if any. */
-async function errorOf(
-  app: Client,
-  orgId: string,
-  text: string,
-  params: unknown[] = [],
-): Promise<{ code?: string; constraint?: string } | undefined> {
-  return asApp(app, orgId, () =>
-    app.query(text, params).then(
-      () => undefined,
-      (error: unknown) => error as { code?: string; constraint?: string },
-    ),
-  );
-}
+const seeded = seededWith(seedSchedule);
 
 const insertProduction = (
   orgId: string,
