@@ -31,7 +31,6 @@ export const CUSTOM_FIELD_OPTION_TYPES = [
 
 /** Who may see a field's values (C11). A `sensitive` field is always `admins`. */
 export const CUSTOM_FIELD_VISIBILITY = ['members', 'admins'] as const;
-export type CustomFieldVisibility = (typeof CUSTOM_FIELD_VISIBILITY)[number];
 
 /** The `custom_field_def` columns `custom_field.update` may change, as `custom_field.updated` names them. */
 export const CUSTOM_FIELD_UPDATABLE_FIELDS = [

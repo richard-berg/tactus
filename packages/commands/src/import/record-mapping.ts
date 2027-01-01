@@ -32,42 +32,6 @@ export const MappingReviewItem = z.strictObject({
 
 export type MappingReviewItem = z.infer<typeof MappingReviewItem>;
 
-/**
- * Call at the typed mapping boundary with the registered review kind.
- * The command independently validates the JSON storage contract.
- */
-export function validateMappingReviewItem<P, V>(
-  kind: {
-    kind: string;
-    proposal: z.ZodType<P>;
-    value: z.ZodType<V>;
-  },
-  item: Omit<MappingReviewItem, 'kind' | 'proposal' | 'defaultValue'> & {
-    proposal: P;
-    defaultValue: V;
-  },
-): MappingReviewItem {
-  const proposal = kind.proposal.safeParse(item.proposal);
-  const defaultValue = kind.value.safeParse(item.defaultValue);
-
-  if (!proposal.success || !defaultValue.success) {
-    throw new CommandRejected('invalid_review_item', { status: 422 });
-  }
-
-  const checked = MappingReviewItem.safeParse({
-    ...item,
-    kind: kind.kind,
-    proposal: proposal.data,
-    defaultValue: defaultValue.data,
-  });
-
-  if (!checked.success) {
-    throw new CommandRejected('invalid_review_item', { status: 422 });
-  }
-
-  return checked.data;
-}
-
 export const RecordMappingInput = z.strictObject({
   runId: z.uuid(),
   mappingId: z.uuid().optional(),

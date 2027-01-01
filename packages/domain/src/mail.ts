@@ -103,7 +103,6 @@ export const OutboundMailSchema = MailEnvelopeSchema.safeExtend({
   to: z.array(recipient).min(1).max(MAX_RECIPIENTS),
 });
 export type OutboundMail = z.infer<typeof OutboundMailSchema>;
-export type AllowedHeader = keyof NonNullable<OutboundMail['headers']>;
 
 export interface SendResult {
   /** SES's MessageId, or the SMTP Message-ID. */

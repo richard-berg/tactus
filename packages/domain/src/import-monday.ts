@@ -134,4 +134,3 @@ export const MondayRecords = {
   'monday.roster_item': MondayRosterItem,
   'monday.audition_item': MondayAuditionItem,
 };
-export type MondayRecordKind = keyof typeof MondayRecords;

@@ -13,9 +13,6 @@ export const LEAVE_STATUSES = [
 ] as const;
 export type LeaveStatus = (typeof LEAVE_STATUSES)[number];
 
-/** The statuses that block another leave over the same dates (decision 3). */
-export const ACTIVE_LEAVE_STATUSES = ['requested', 'approved'] as const;
-
 const TRANSITIONS: Readonly<Record<LeaveStatus, readonly LeaveStatus[]>> = {
   requested: ['approved', 'denied', 'withdrawn'],
   approved: ['withdrawn', 'denied'],

@@ -13,7 +13,6 @@ export { createSmtpMailProvider, type SmtpMailProvider } from './smtp.ts';
 export {
   MailConfigError,
   MailSendError,
-  type AllowedHeader,
   type MailAddress,
   type MailDeps,
   type MailErrorCode,

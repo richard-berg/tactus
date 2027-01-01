@@ -29,7 +29,6 @@ export const PRODUCTION_CREATE_STATES = [
   'polling',
   'confirmed',
 ] as const satisfies readonly ProductionState[];
-export type ProductionCreateState = (typeof PRODUCTION_CREATE_STATES)[number];
 
 export const EVENT_STATUSES = ['scheduled', 'tentative', 'cancelled'] as const;
 export type EventStatus = (typeof EVENT_STATUSES)[number];

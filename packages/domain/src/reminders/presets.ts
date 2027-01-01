@@ -12,7 +12,6 @@ export const REMINDER_PRESET_KEYS = [
   'welcome_new',
   'welcome_returner',
 ] as const;
-export type ReminderPreset = (typeof REMINDER_PRESET_KEYS)[number];
 
 const common = z.strictObject({
   replyToPositionId: z.uuid().nullable().optional(),

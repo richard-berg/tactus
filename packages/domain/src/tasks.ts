@@ -18,10 +18,6 @@ export interface TaskDefinition<
   readonly schema: z.ZodObject<S>;
 }
 
-/** What a caller passes to `tx.enqueue()` for `task`. */
-export type TaskPayload<T> =
-  T extends TaskDefinition<string, infer S> ? z.input<z.ZodObject<S>> : never;
-
 /**
  * Defines a job type. Its payload follows the same rule as events (`assertPayloadShape()`, C2),
  * because graphile-worker's tables have no RLS or audit trail. Throws a `TypeError` at definition

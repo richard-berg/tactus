@@ -91,7 +91,7 @@ const BAD: [string, Partial<OutboundMail> | Record<string, unknown>][] = [
   ],
   ['an empty text', { text: '' }],
   [
-    'a header outside AllowedHeader',
+    'a header outside the allowlist',
     { headers: { Bcc: 'x@example.test' } as Record<string, string> },
   ],
   [

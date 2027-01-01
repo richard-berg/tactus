@@ -3,7 +3,6 @@ import { AppError, type Logger } from '@tactus/observability';
 
 import type { MailErrorCode, OutboundMail, SendResult } from '@tactus/domain';
 export type {
-  AllowedHeader,
   MailAddress,
   MailErrorCode,
   MailOrigin,

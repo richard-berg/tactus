@@ -32,7 +32,6 @@ export {
   MappingReviewItem,
   RecordMappingInput,
   recordMappingCommand,
-  validateMappingReviewItem,
 } from './record-mapping.ts';
 
 export { MappingGuard } from './mapping-guard.ts';

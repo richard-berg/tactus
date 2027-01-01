@@ -234,7 +234,6 @@ export const operandSchema = z.discriminatedUnion('kind', [
   performedSchema,
 ]);
 export type Operand = z.infer<typeof operandSchema>;
-export type OperandKind = Operand['kind'];
 
 export const exprSchema: z.ZodType<ExprNode> = z.lazy(() =>
   z.discriminatedUnion('kind', [

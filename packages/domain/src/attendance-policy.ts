@@ -18,7 +18,6 @@ export type PolicyPhase = (typeof POLICY_PHASES)[number];
 
 /** `marked`: absent after a prior "no" RSVP; `awol`: without one (decision 6). */
 export const ABSENCE_KINDS = ['marked', 'awol'] as const;
-export type AbsenceKind = (typeof ABSENCE_KINDS)[number];
 
 /** The credit an RSVP projects for a future event (R4). Other values project nothing. */
 export const RSVP_PROJECTED_CREDIT = { no: '0', partial: '0.5' } as const;

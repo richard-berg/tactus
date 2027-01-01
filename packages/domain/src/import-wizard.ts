@@ -21,7 +21,6 @@ export const ACTIVE_RUN_STATUSES = [
   'awaiting_review',
   'committing',
 ] as const satisfies readonly ImportRunStatus[];
-export type ActiveRunStatus = (typeof ACTIVE_RUN_STATUSES)[number];
 
 const transitions: Record<ImportRunStatus, readonly ImportRunStatus[]> = {
   queued: ['fetching', 'cancelled'],

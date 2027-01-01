@@ -81,10 +81,6 @@ export function failImport(error: unknown): never {
       });
     }
 
-    if (error.code === 'invalid_review_item') {
-      throw new ImportError('unexpected_response');
-    }
-
     conflict();
   }
 

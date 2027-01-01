@@ -12,7 +12,6 @@ export {
   MAX_TASK_NAME_LENGTH,
   TASK_NAME_PATTERN,
   type TaskDefinition,
-  type TaskPayload,
 } from '@tactus/domain';
 
 export interface EnqueueOptions {

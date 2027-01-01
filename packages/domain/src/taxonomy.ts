@@ -7,7 +7,6 @@ import { IsoInstant } from './structure.ts';
 
 /** `manual` groups have memberships; `expression` groups have an audience expression (#40). */
 export const GROUP_KINDS = ['manual', 'expression'] as const;
-export type GroupKind = (typeof GROUP_KINDS)[number];
 
 /** `audience_refresh.status` (#40). */
 export const AUDIENCE_REFRESH_STATUSES = ['ok', 'failed'] as const;
