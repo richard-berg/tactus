@@ -1,4 +1,4 @@
-// Read helpers for people and orgs (#30). Each takes any Drizzle executor (a `CommandTx`, a read
+// Database helpers for people and orgs (#30). Each takes any Drizzle executor (a `CommandTx`, a read
 // transaction's database, or a fixture's) and binds every value.
 import type { Clock, Temporal } from '@tactus/clock';
 import {
@@ -24,6 +24,20 @@ import {
 import { SESSION_SETTINGS, type Actor } from './session.ts';
 import { encodeInstant } from './temporal.ts';
 import { uuidv7 } from './uuid.ts';
+
+// Serialize reads of the link, sharing and override state with writes to the org's copy.
+// Unlike a row lock this leaves no-op commands without an XID (invariant 41). Use at most
+// 256 locks per org in a single seed or import transaction, as for RSVPs.
+export async function lockOrgProfile(
+  tx: DbExecutor,
+  orgId: string,
+  orgPersonId: string,
+) {
+  const scope = `tactus.org_profile:${orgId.toLowerCase()}`;
+  await tx.execute(sql`
+    select pg_advisory_xact_lock(hashtext(${scope}::text), hashtext(${orgPersonId.toLowerCase()}::text) & 255)
+  `);
+}
 
 /** The current tenant, `tactus.org_id`, as the RLS policy reads it. */
 const currentOrgId = sql`public.tactus_org_id()`;

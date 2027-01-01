@@ -12,7 +12,7 @@ import {
   type ProfileFieldKey,
   type SharedProfileField,
 } from '@tactus/domain';
-import { orgsOfPerson, schema, type Actor } from '@tactus/db';
+import { lockOrgProfile, orgsOfPerson, schema, type Actor } from '@tactus/db';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { HandlerContext } from '../context.ts';
@@ -28,7 +28,6 @@ import { managePerson } from '../permissions/directory.ts';
 import {
   changedColumns,
   changedUnits,
-  lockOrgProfile,
   orderedUnits,
   tenantOf,
   type ProfileColumns,
@@ -57,7 +56,7 @@ export function selfOnly(ctx: { actor: Actor }, personId: string | null): void {
 async function findPerson(
   tx: CommandTx,
   personId: string,
-  lock?: 'share' | 'update',
+  lock?: 'share' | 'no key update' | 'update',
 ): Promise<PersonRow> {
   const query = tx.select().from(person).where(eq(person.id, personId));
   const [row] = await (lock ? query.for(lock) : query);
@@ -326,7 +325,8 @@ export async function updateProfile(
   _ctx: HandlerContext,
   input: UpdateProfileInput,
 ): Promise<{ changed: SharedProfileField[]; synced: number }> {
-  const current = await findPerson(tx, input.personId);
+  // Compute the diff after any earlier edit has committed, including duplicate edits.
+  const current = await findPerson(tx, input.personId, 'no key update');
   const set: Partial<PersonRow> = changedColumns(current, input.patch ?? {});
   const changed = changedUnits(set);
   if (input.timeZone !== undefined && input.timeZone !== current.timeZone) {
@@ -342,7 +342,6 @@ export async function updateProfile(
     set.hideDeclinedEvents = input.hideDeclinedEvents;
   }
   if (Object.keys(set).length === 0) return { changed, synced: 0 };
-  // Another edit can change a different part of the shared name while this update waits.
   const [updated] = await tx
     .update(person)
     .set(set)

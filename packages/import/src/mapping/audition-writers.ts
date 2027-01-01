@@ -10,7 +10,7 @@ import {
   updateCustomField,
   updateOrgPerson,
 } from '@tactus/commands';
-import { schema } from '@tactus/db';
+import { lockOrgProfile, schema } from '@tactus/db';
 import { CreateAuditionStageDefInput, CustomFieldLabel } from '@tactus/domain';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -80,15 +80,14 @@ export const auditionWriters: readonly EntityWriter<unknown>[] = [
     input: applicantProfileInput,
     async write(tx, ctx, { refs, input }) {
       const { orgPersonId } = resolve(personRef, refs);
-      // Protect the read/check/update from an administrator's concurrent edit.
+      // Take the same lock as updateOrgPerson before locking the row.
+      if (ctx.orgId === null) throw new CommandNotFound();
+      await lockOrgProfile(tx, ctx.orgId, orgPersonId);
       const [current] = await tx
         .select({ bio: orgPerson.bio, custom: orgPerson.custom })
         .from(orgPerson)
         .where(
-          and(
-            eq(orgPerson.orgId, sql`tactus_org_id()`),
-            eq(orgPerson.id, orgPersonId),
-          ),
+          and(eq(orgPerson.orgId, ctx.orgId), eq(orgPerson.id, orgPersonId)),
         )
         .for('update');
       if (!current) throw new CommandNotFound();

@@ -8,7 +8,8 @@ description: Checklist for adding an HTTP API operation in apps/api (createRoute
 Reference: `apps/api/README.md`, sections "Adding a route", "Problems", and "Regenerating the client".
 
 1. **Contract first:** write the request and response Zod schemas (from `@hono/zod-openapi`'s `z`) before the handler.
-2. `createRoute({ method, path: '/api/v1/…', operationId: 'camelCase', tags: [...], summary, request, responses: okResponses(schema, 'Description.') })`.
+2. For platform routes use `createRoute({ method, path: '/api/v1/…', operationId: 'camelCase', tags: [...], summary, request, responses: okResponses(schema, 'Description.') })`.
+   - For tenant routes use `createOrgRoute()`, a path starting with `ORG_PATH_PREFIX` and `request: { params: OrgParams }`. Extend `OrgParams` for additional path parameters.
    - The path always starts with `/api/v1/`. `operationId` is unique camelCase. Use `jsonBody(schema)` for a required JSON request body.
    - `okResponses` includes the standard problem responses. For other success codes, spread `problemResponses` into the response map and use `jsonContent(schema)` for JSON content.
    - Don't pass a per-route validation hook.

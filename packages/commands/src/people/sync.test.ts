@@ -482,6 +482,34 @@ describe('person.update_profile (invariant 47)', () => {
     );
   }
 
+  dbTest(
+    'a waiting duplicate profile edit writes and emits only once across both calls',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const patch = { email: 'updated@example.test' };
+      const { firstWrite, edit } = concurrentWrites(
+        pool,
+        platform(LINKED),
+        updateProfileCommand,
+        { personId: PERSON_LINKED, patch },
+        () => update(pool, { patch }),
+      );
+      expect(await Promise.all([firstWrite, edit])).toEqual([
+        { changed: ['email'], synced: 1 },
+        { changed: [], synced: 0 },
+      ]);
+      const { rows } = await migrator.query(
+        `select 1 from global_audit_log
+         where table_name = 'person' and row_id = $1 and op = 'update'`,
+        [PERSON_LINKED],
+      );
+      expect(rows).toHaveLength(1);
+      expect(await eventsOf(migrator, ORG_A)).toMatchObject([
+        { type: 'org_person.profile_synced' },
+      ]);
+    },
+  );
+
   for (const override of [false, true]) {
     dbTest(
       override
