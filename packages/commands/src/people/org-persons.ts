@@ -21,6 +21,7 @@ import { addPerson, editPerson } from '../permissions/directory.ts';
 import {
   changedColumns,
   changedUnits,
+  lockOrgProfile,
   profileColumns,
   tenantOf,
 } from './profile.ts';
@@ -102,6 +103,7 @@ export async function updateOrgPerson(
     eq(orgPerson.orgId, orgId),
     eq(orgPerson.id, input.orgPersonId),
   );
+  await lockOrgProfile(tx, orgId, input.orgPersonId);
   const [current] = await tx.select().from(orgPerson).where(where);
   if (!current) throw new CommandNotFound();
   const set = changedColumns(current, input.patch ?? {});

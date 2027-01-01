@@ -32,6 +32,7 @@ import {
   deletePersonCommand,
   linkOrgPersonCommand,
   setSharingCommand,
+  updateOrgPersonCommand,
   updateProfileCommand,
 } from './index.ts';
 
@@ -135,6 +136,38 @@ const rejection = async (promise: Promise<unknown>) => {
   return error as CommandRejected;
 };
 
+// Start the second command after the first has written, then hold the first
+// transaction open until Postgres confirms the second is blocked on it.
+function concurrentWrites<I, O, T>(
+  pool: Pool,
+  ctx: CommandContext,
+  first: CommandDefinition<string, I, O, DomainEvent>,
+  input: I,
+  second: () => Promise<T>,
+) {
+  const written = Promise.withResolvers<undefined>();
+  const holdFirst = defineCommand({
+    ...first,
+    async handler(tx, ctx, patch) {
+      const result = await first.handler(tx, ctx, patch);
+      written.resolve(undefined);
+      const waiters = async () => {
+        const { rows } = await tx.execute(sql`
+          select 1 from pg_locks
+          where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+        `);
+        return rows;
+      };
+      await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
+      return result;
+    },
+  });
+  return {
+    firstWrite: runCommand(pool, ctx, holdFirst, input),
+    edit: written.promise.then(second),
+  };
+}
+
 test('the registry lists every #115 command', () => {
   expect(commands).toEqual(
     expect.arrayContaining([
@@ -222,6 +255,80 @@ describe('org_person.link', () => {
           overriddenFields: ['phone'],
         }),
       );
+    },
+  );
+
+  dbTest(
+    'a link waiting on a profile edit copies the committed value',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const email = 'updated@example.test';
+      const { firstWrite, edit } = concurrentWrites(
+        pool,
+        platform(UNLINKED),
+        updateProfileCommand,
+        { personId: PERSON_UNLINKED, patch: { email } },
+        () =>
+          run(
+            pool,
+            linkOrgPersonCommand,
+            {
+              orgPersonId: A_ALTO,
+              personId: PERSON_UNLINKED,
+              sharedFields: ['email'],
+            },
+            inOrg(),
+          ),
+      );
+      await Promise.all([firstWrite, edit]);
+      expect(await orgPersonOf(migrator, ORG_A, A_ALTO)).toMatchObject({
+        personId: PERSON_UNLINKED,
+        email,
+      });
+      expect(await eventsOf(migrator, ORG_A)).toMatchObject([
+        { type: 'org_person.linked' },
+      ]);
+    },
+  );
+
+  dbTest(
+    'a concurrent link to another account cannot replace the first link',
+    async ({ freshDb }) => {
+      const { migrator, pool } = await seeded(freshDb);
+      const input = {
+        orgPersonId: A_ALTO,
+        personId: PERSON_UNLINKED,
+        sharedFields: ['email' as const],
+      };
+      const { firstWrite, edit } = concurrentWrites(
+        pool,
+        inOrg(),
+        linkOrgPersonCommand,
+        input,
+        () =>
+          run(
+            pool,
+            linkOrgPersonCommand,
+            { ...input, personId: SYNTHETIC_OPERATOR },
+            inOrg(),
+          ),
+      );
+      await Promise.all([
+        expect(firstWrite).resolves.toBeUndefined(),
+        expect(edit).rejects.toMatchObject({
+          code: 'already_linked',
+          status: 409,
+        }),
+      ]);
+      expect(await orgPersonOf(migrator, ORG_A, A_ALTO)).toMatchObject({
+        personId: PERSON_UNLINKED,
+        email: 'unlinked@example.test',
+      });
+      expect(await linksOf(migrator, PERSON_UNLINKED)).toEqual([ORG_A]);
+      expect(await linksOf(migrator, SYNTHETIC_OPERATOR)).toEqual([]);
+      expect(await eventsOf(migrator, ORG_A)).toMatchObject([
+        { type: 'org_person.linked', payload: input },
+      ]);
     },
   );
 
@@ -317,36 +424,62 @@ describe('person.update_profile (invariant 47)', () => {
     },
   );
 
-  // Hold the first write until the family name edit has read the old person
-  // and Postgres sees it waiting to update that row.
-  function editFamilyNameDuring<I, O>(
-    pool: Pool,
-    first: CommandDefinition<string, I, O, DomainEvent>,
-    input: I,
-  ) {
-    const written = Promise.withResolvers<undefined>();
-    const holdFirst = defineCommand({
-      ...first,
-      async handler(tx, ctx, patch) {
-        const result = await first.handler(tx, ctx, patch);
-        written.resolve(undefined);
-        const waiters = async () => {
-          const { rows } = await tx.execute(sql`
-            select 1 from pg_locks
-            where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
-          `);
-          return rows;
+  for (const unshare of [true, false]) {
+    dbTest(
+      unshare
+        ? 'a profile edit waiting on an unshare keeps the last shared email'
+        : 'a profile edit waiting on an admin override keeps the local email',
+      async ({ freshDb }) => {
+        const { migrator, pool } = await seeded(freshDb);
+        const localEdit = {
+          orgPersonId: A_LIN,
+          patch: { email: 'local@example.test' },
         };
-        await expect.poll(waiters, { timeout: 5000 }).toHaveLength(1);
-        return result;
+        const editEmail = () =>
+          update(pool, { patch: { email: 'new@example.test' } });
+        const { firstWrite, edit } = unshare
+          ? concurrentWrites(
+              pool,
+              inOrg(ORG_A, LINKED),
+              setSharingCommand,
+              { orgPersonId: A_LIN, sharedFields: ['name'] },
+              editEmail,
+            )
+          : concurrentWrites(
+              pool,
+              inOrg(),
+              updateOrgPersonCommand,
+              localEdit,
+              editEmail,
+            );
+        const [, result] = await Promise.all([firstWrite, edit]);
+        expect(result).toEqual({ changed: ['email'], synced: 0 });
+        expect((await personOf(migrator, PERSON_LINKED))?.email).toBe(
+          'new@example.test',
+        );
+        expect(await orgPersonOf(migrator, ORG_A, A_LIN)).toMatchObject({
+          email: unshare ? 'linked@example.test' : localEdit.patch.email,
+          sharedFields: unshare ? ['name'] : ['name', 'email'],
+          overriddenFields: unshare ? [] : ['email'],
+        });
+        expect(await eventsOf(migrator, ORG_A)).toMatchObject([
+          unshare
+            ? {
+                type: 'org_person.sharing_changed',
+                payload: {
+                  orgPersonId: A_LIN,
+                  shared: [],
+                  unshared: ['email'],
+                },
+              }
+            : {
+                type: 'org_person.updated',
+                payload: { orgPersonId: A_LIN, changed: ['email'] },
+              },
+        ]);
+        expect(await eventsOf(migrator, ORG_B)).toEqual([]);
       },
-    });
-    return {
-      firstWrite: runCommand(pool, platform(LINKED), holdFirst, input),
-      edit: written.promise.then(() =>
-        update(pool, { patch: { familyName: 'Updated' } }),
-      ),
-    };
+    );
   }
 
   for (const override of [false, true]) {
@@ -368,13 +501,15 @@ describe('person.update_profile (invariant 47)', () => {
           });
         }
 
-        const { firstWrite, edit } = editFamilyNameDuring(
+        const { firstWrite, edit } = concurrentWrites(
           pool,
+          platform(LINKED),
           updateProfileCommand,
           {
             personId: PERSON_LINKED,
             patch: { givenName: 'Lindsey' },
           },
+          () => update(pool, { patch: { familyName: 'Updated' } }),
         );
         const change = { changed: ['name'], synced: override ? 1 : 2 };
         expect(await Promise.all([firstWrite, edit])).toEqual([change, change]);
@@ -409,12 +544,12 @@ describe('person.update_profile (invariant 47)', () => {
     'a profile edit waiting on account deletion rejects with not_found and syncs neither org',
     async ({ freshDb }) => {
       const { migrator, pool } = await seeded(freshDb);
-      const { firstWrite, edit } = editFamilyNameDuring(
+      const { firstWrite, edit } = concurrentWrites(
         pool,
+        platform(LINKED),
         deletePersonCommand,
-        {
-          personId: PERSON_LINKED,
-        },
+        { personId: PERSON_LINKED },
+        () => update(pool, { patch: { familyName: 'Updated' } }),
       );
       await Promise.all([
         expect(firstWrite).resolves.toEqual({ unlinked: 2 }),

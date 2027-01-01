@@ -28,6 +28,7 @@ import { managePerson } from '../permissions/directory.ts';
 import {
   changedColumns,
   changedUnits,
+  lockOrgProfile,
   orderedUnits,
   tenantOf,
   type ProfileColumns,
@@ -53,17 +54,23 @@ export function selfOnly(ctx: { actor: Actor }, personId: string | null): void {
   }
 }
 
-async function findPerson(tx: CommandTx, personId: string): Promise<PersonRow> {
-  const [row] = await tx.select().from(person).where(eq(person.id, personId));
+async function findPerson(
+  tx: CommandTx,
+  personId: string,
+  lock?: 'share' | 'update',
+): Promise<PersonRow> {
+  const query = tx.select().from(person).where(eq(person.id, personId));
+  const [row] = await (lock ? query.for(lock) : query);
   if (!row) throw new CommandNotFound();
   return row;
 }
 
-async function findOrgPerson(
+async function lockAndReadOrgPerson(
   tx: CommandTx,
   orgId: string,
   orgPersonId: string,
 ): Promise<OrgPersonRow> {
+  await lockOrgProfile(tx, orgId, orgPersonId);
   const [row] = await tx
     .select()
     .from(orgPerson)
@@ -115,11 +122,13 @@ export async function linkPerson(
   args: LinkPersonArgs,
 ): Promise<void> {
   const orgId = tenantOf(ctx);
-  const target = await findOrgPerson(tx, orgId, args.orgPersonId);
+  // Lock the account before the org copy, as in profile edits and account deletion.
+  // Otherwise an edit can miss the new link while we copy the previous profile.
+  const from = await findPerson(tx, args.personId, 'share');
+  const target = await lockAndReadOrgPerson(tx, orgId, args.orgPersonId);
   if (target.personId !== null) {
     throw new CommandRejected('already_linked', { status: 409 });
   }
-  const from = await findPerson(tx, args.personId);
   const sharedFields = orderedUnits(args.sharedFields);
   const { set } = copyFrom(from, target, sharedFields);
   try {
@@ -174,8 +183,14 @@ export async function setSharing(
   ctx: HandlerContext,
   input: SetSharingInput,
 ): Promise<{ shared: SharedProfileField[]; unshared: SharedProfileField[] }> {
-  const target = await findOrgPerson(tx, tenantOf(ctx), input.orgPersonId);
+  const target = await lockAndReadOrgPerson(
+    tx,
+    tenantOf(ctx),
+    input.orgPersonId,
+  );
   if (target.personId === null) throw new CommandNotFound();
+  // Authorization can predate a wait for an unlink and a new link.
+  selfOnly(ctx, target.personId);
   const before = new Set(target.sharedFields);
   const after = new Set<string>(input.sharedFields);
   const shared = input.sharedFields.filter((f) => !before.has(f));
@@ -237,7 +252,11 @@ export async function clearOverride(
   ctx: HandlerContext,
   input: ClearOverrideInput,
 ): Promise<{ fields: SharedProfileField[] }> {
-  const target = await findOrgPerson(tx, tenantOf(ctx), input.orgPersonId);
+  const target = await lockAndReadOrgPerson(
+    tx,
+    tenantOf(ctx),
+    input.orgPersonId,
+  );
   const overridden = new Set(target.overriddenFields);
   const fields = input.fields.filter((f) => overridden.has(f));
   if (fields.length === 0) return { fields };
@@ -334,7 +353,7 @@ export async function updateProfile(
   let synced = 0;
   for (const { orgId, orgPersonId } of await orgsOfPerson(tx, updated.id)) {
     synced += await tx.forOrg(orgId, async (otx) => {
-      const target = await findOrgPerson(otx, orgId, orgPersonId);
+      const target = await lockAndReadOrgPerson(otx, orgId, orgPersonId);
       const shared = new Set(target.sharedFields);
       const copy = copyFrom(
         updated,
@@ -380,7 +399,7 @@ export async function deletePerson(
   _ctx: HandlerContext,
   input: DeletePersonInput,
 ): Promise<{ unlinked: number }> {
-  const target = await findPerson(tx, input.personId);
+  const target = await findPerson(tx, input.personId, 'update');
   const [operator] = await tx
     .select({ personId: platformOperator.personId })
     .from(platformOperator)
@@ -391,6 +410,7 @@ export async function deletePerson(
   const links = await orgsOfPerson(tx, target.id);
   for (const { orgId, orgPersonId } of links) {
     await tx.forOrg(orgId, async (otx) => {
+      await lockOrgProfile(otx, orgId, orgPersonId);
       await otx
         .update(orgPerson)
         .set({ personId: null, sharedFields: [] })

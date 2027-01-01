@@ -8,6 +8,8 @@ import {
   type ProfileFields,
   type ProfileFieldsPatch,
 } from '@tactus/domain';
+import { sql } from 'drizzle-orm';
+import type { CommandTx } from '../define.ts';
 import type { HandlerContext } from '../context.ts';
 import { CommandMisuseError } from '../errors.ts';
 
@@ -102,6 +104,20 @@ export function changedUnits(set: Partial<ProfileColumns>) {
       (key) => PROFILE_FIELD_UNITS[key],
     ),
   );
+}
+
+// Serialize reads of the link, sharing and override state with writes to the org's copy.
+// Unlike a row lock this leaves no-op commands without an XID (invariant 41). Use at most
+// 256 locks per org in a single seed or import transaction, as for RSVPs.
+export async function lockOrgProfile(
+  tx: CommandTx,
+  orgId: string,
+  orgPersonId: string,
+) {
+  const scope = `tactus.org_profile:${orgId.toLowerCase()}`;
+  await tx.execute(sql`
+    select pg_advisory_xact_lock(hashtext(${scope}::text), hashtext(${orgPersonId.toLowerCase()}::text) & 255)
+  `);
 }
 
 /** The tenant of an org-scoped operation. */
