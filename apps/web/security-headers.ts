@@ -26,3 +26,11 @@ export const SPA_HEADERS: Readonly<Record<string, string>> = {
     'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=()',
   'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
 };
+
+/** Exact Workers static asset header file, also checked by the release verifier. */
+export function staticHeaders() {
+  const lines = Object.entries(SPA_HEADERS).map(
+    ([name, value]) => '  ' + name + ': ' + value,
+  );
+  return ['/*', ...lines, ''].join('\n');
+}
