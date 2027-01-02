@@ -12,6 +12,11 @@ import { getAttendancePolicy, schema } from '@tactus/db';
 import {
   AttendancePolicy,
   AttendancePolicyInput,
+  AttendanceConditions,
+  AttendanceConditionLeaf,
+  MAX_ESCALATION_STEPS,
+  AUDIENCE_LIMITS,
+  type AttendanceCondition,
   stepFor,
   displayName,
   normalizeAttendancePolicy,
@@ -103,6 +108,95 @@ export const AttendanceThresholdPreview = z
   })
   .openapi('AttendanceThresholdPreview');
 
+const previewScope = z.strictObject({
+  ensembleId: z.uuid().toLowerCase(),
+  scope: AttendancePolicyInput.shape.scope,
+  windowDays: AttendancePolicyInput.shape.windowDays,
+});
+
+// Preserve the recursive contract for generated clients without recursively
+// parsing unbounded user input. AttendanceConditions checks complexity first.
+const child = z
+  .custom<AttendanceCondition>(
+    (value) => value !== null && typeof value === 'object',
+  )
+  .openapi({
+    type: 'object',
+    allOf: [{ $ref: '#/components/schemas/AttendanceCondition' }],
+  });
+const condition = z
+  .union([
+    AttendanceConditionLeaf,
+    z.strictObject({
+      kind: z.enum(['and', 'or']),
+      of: z.array(child).min(1).max(AUDIENCE_LIMITS.maxChildren),
+    }),
+    z.strictObject({ kind: z.literal('not'), of: child }),
+  ])
+  .openapi('AttendanceCondition')
+  .transform((value, ctx) => {
+    const validated = AttendanceConditions.safeParse([value]);
+    if (!validated.success || !validated.data[0]) {
+      ctx.addIssue({ code: 'custom', message: 'Invalid attendance condition' });
+      return z.NEVER;
+    }
+    return validated.data[0];
+  });
+
+const count = z.int().nonnegative();
+export const ConditionPreview = z
+  .object({
+    asOf: z.iso.datetime(),
+    entered: count,
+    exited: count,
+    matched: count,
+    // Only disclose individual outcomes to readers of the whole directory.
+    people: z.array(
+      z.object({
+        id: field(z.uuid(), orgPerson.id),
+        displayName: field(
+          z.string(),
+          orgPerson.givenName,
+          orgPerson.preferredName,
+          orgPerson.familyName,
+        ),
+        reached: z.boolean(),
+        matched: z.boolean(),
+        facts: z.array(
+          z.object({
+            matched: z.boolean(),
+            numerator: z.string(),
+            denominator: z.string(),
+          }),
+        ),
+      }),
+    ),
+  })
+  .openapi('AttendanceConditionPreview');
+
+const tryCondition = createOrgRoute({
+  method: 'post',
+  path: `${ORG_PATH_PREFIX}events/{eventId}/attendance-policy/condition-preview`,
+  tags,
+  operationId: 'previewAttendanceCondition',
+  summary:
+    'Compare a single rule with an effective attendance step without saving',
+  request: {
+    params: OrgParams.extend({ eventId: z.uuid() }),
+    body: jsonBody(
+      z.strictObject({
+        expectedScope: previewScope,
+        position: z.int().min(1).max(MAX_ESCALATION_STEPS),
+        condition,
+      }),
+    ),
+  },
+  responses: okResponses(
+    ConditionPreview,
+    'Step changes and comparison facts in expression order.',
+  ),
+});
+
 const preview = createOrgRoute({
   method: 'post',
   path: `${ORG_PATH_PREFIX}events/{eventId}/attendance-policy/threshold-preview`,
@@ -114,13 +208,7 @@ const preview = createOrgRoute({
     body: jsonBody(
       z.strictObject({
         thresholds: z.array(threshold).max(100),
-        expectedScope: z
-          .strictObject({
-            ensembleId: z.uuid().toLowerCase(),
-            scope: AttendancePolicyInput.shape.scope,
-            windowDays: AttendancePolicyInput.shape.windowDays,
-          })
-          .optional(),
+        expectedScope: previewScope.optional(),
       }),
     ),
   },
@@ -146,6 +234,81 @@ const put = createOrgRoute({
   },
   responses: okResponses(z.object({ policy }), 'Configured attendance policy.'),
 });
+
+type PreviewDb = Parameters<typeof evaluateAttendancePolicy>[0];
+
+async function previewEvaluation(
+  db: PreviewDb,
+  ctx: ReturnType<typeof requireOrg>,
+  eventId: string,
+  expectedScope: z.infer<typeof previewScope> | undefined,
+  condition?: AttendanceCondition,
+) {
+  const evaluation = await evaluateAttendancePolicy(
+    db,
+    {
+      orgId: ctx.org.id,
+      clock: ctx.clock,
+      timeTravel: ctx.timeTravel,
+    },
+    {
+      anchorEventId: eventId,
+      ...(condition ? { conditions: [condition] } : {}),
+    },
+  );
+  // A production can move after the picker loaded. Check the ensemble
+  // and the actual scope inside the same snapshot as the evaluated facts.
+  if (expectedScope) {
+    let ensembleId = evaluation.ladder?.ensembleId;
+    if (!ensembleId && evaluation.scope.productionId) {
+      const [anchor] = await db
+        .select({ ensembleId: production.ensembleId })
+        .from(production)
+        .where(
+          and(
+            eq(production.orgId, ctx.org.id),
+            eq(production.id, evaluation.scope.productionId),
+          ),
+        );
+      ensembleId = anchor?.ensembleId;
+    }
+    if (ensembleId !== expectedScope.ensembleId) throw new CommandNotFound();
+    if (
+      evaluation.scope.kind !== expectedScope.scope ||
+      evaluation.scope.windowDays !== expectedScope.windowDays
+    )
+      throw new CommandRejected('policy_scope_changed');
+  }
+  return evaluation;
+}
+
+async function previewNames(
+  db: PreviewDb,
+  orgId: string,
+  grants: ReturnType<typeof livePermissions>,
+  ids: string[],
+) {
+  const people: { id: string; displayName: string }[] = [];
+  if (
+    ids.length &&
+    (await grants.can('admin:read')) &&
+    (await grants.can('people:read'))
+  ) {
+    const rows = await db
+      .select({
+        id: orgPerson.id,
+        givenName: orgPerson.givenName,
+        preferredName: orgPerson.preferredName,
+        familyName: orgPerson.familyName,
+      })
+      .from(orgPerson)
+      .where(and(eq(orgPerson.orgId, orgId), inArray(orgPerson.id, ids)))
+      .orderBy(orgPerson.id);
+    for (const row of rows)
+      people.push({ id: row.id, displayName: displayName(row) });
+  }
+  return people;
+}
 
 export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
   app.openapi(list, async (c) => {
@@ -186,6 +349,70 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
     return c.json({ policy: result }, 200);
   });
 
+  app.openapi(tryCondition, async (c) => {
+    const ctx = requireOrg(c);
+    const { eventId } = c.req.valid('param');
+    const { position, condition, expectedScope } = c.req.valid('json');
+    const result = await orgRead(c, null, async (db) => {
+      const grants = livePermissions(db, ctx);
+      await grants.assert('admin:write');
+      await grants.assert('attendance:read');
+      const evaluation = await previewEvaluation(
+        db,
+        ctx,
+        eventId,
+        expectedScope,
+        condition,
+      );
+      let entered = 0,
+        exited = 0,
+        matched = 0;
+      const relevant = new Map<string, (typeof evaluation.people)[number]>();
+      for (const person of evaluation.people) {
+        const reached = (person.stepPosition ?? 0) >= position;
+        const outcome = person.conditions?.results[0];
+        if (!outcome) throw new Error('Condition result unavailable.');
+        if (outcome.matched) matched++;
+        if (!reached && outcome.matched) entered++;
+        if (reached && !outcome.matched) exited++;
+        if (reached || outcome.matched)
+          relevant.set(person.orgPersonId, person);
+      }
+      const names = await previewNames(db, ctx.org.id, grants, [
+        ...relevant.keys(),
+      ]);
+      const people = names.map((name) => {
+        const person = relevant.get(name.id);
+        const explanation = person?.conditions;
+        const outcome = explanation?.results[0];
+        if (!person || !explanation || !outcome)
+          throw new Error('Condition details unavailable.');
+        return {
+          ...name,
+          reached: (person.stepPosition ?? 0) >= position,
+          matched: outcome.matched,
+          facts: outcome.leaves.map((leaf) => {
+            const value = explanation.evidence[leaf.evidenceIndex];
+            if (!value) throw new Error('Condition evidence unavailable.');
+            return {
+              matched: leaf.matched,
+              numerator: value.numerator,
+              denominator: value.denominator,
+            };
+          }),
+        };
+      });
+      return {
+        asOf: Temporal.Instant.from(evaluation.asOf).toString(),
+        matched,
+        entered,
+        exited,
+        people,
+      };
+    });
+    return c.json(result, 200);
+  });
+
   app.openapi(preview, async (c) => {
     const ctx = requireOrg(c);
     const { eventId } = c.req.valid('param');
@@ -199,39 +426,12 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
       await grants.assert('admin:write');
       await grants.assert('attendance:read');
       assertStepThresholds(proposed);
-      const evaluation = await evaluateAttendancePolicy(
+      const evaluation = await previewEvaluation(
         db,
-        {
-          orgId: ctx.org.id,
-          clock: ctx.clock,
-          timeTravel: ctx.timeTravel,
-        },
-        { anchorEventId: eventId },
+        ctx,
+        eventId,
+        expectedScope,
       );
-      // A production can move after the picker loaded. Check the ensemble
-      // and the actual scope inside the same snapshot as the evaluated facts.
-      if (expectedScope) {
-        let ensembleId = evaluation.ladder?.ensembleId;
-        if (!ensembleId && evaluation.scope.productionId) {
-          const [anchor] = await db
-            .select({ ensembleId: production.ensembleId })
-            .from(production)
-            .where(
-              and(
-                eq(production.orgId, ctx.org.id),
-                eq(production.id, evaluation.scope.productionId),
-              ),
-            );
-          ensembleId = anchor?.ensembleId;
-        }
-        if (ensembleId !== expectedScope.ensembleId)
-          throw new CommandNotFound();
-        if (
-          evaluation.scope.kind !== expectedScope.scope ||
-          evaluation.scope.windowDays !== expectedScope.windowDays
-        )
-          throw new CommandRejected('policy_scope_changed');
-      }
       const current = evaluation.ladder?.steps ?? [];
       const steps = Array.from(
         { length: Math.max(current.length, proposed.length) },
@@ -258,27 +458,7 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
       const ids = [
         ...new Set(steps.flatMap((step) => [...step.entered, ...step.exited])),
       ];
-      const people: { id: string; displayName: string }[] = [];
-      if (
-        ids.length &&
-        (await grants.can('admin:read')) &&
-        (await grants.can('people:read'))
-      ) {
-        const rows = await db
-          .select({
-            id: orgPerson.id,
-            givenName: orgPerson.givenName,
-            preferredName: orgPerson.preferredName,
-            familyName: orgPerson.familyName,
-          })
-          .from(orgPerson)
-          .where(
-            and(eq(orgPerson.orgId, ctx.org.id), inArray(orgPerson.id, ids)),
-          )
-          .orderBy(orgPerson.id);
-        for (const row of rows)
-          people.push({ id: row.id, displayName: displayName(row) });
-      }
+      const people = await previewNames(db, ctx.org.id, grants, ids);
       return {
         asOf: Temporal.Instant.from(evaluation.asOf).toString(),
         steps,

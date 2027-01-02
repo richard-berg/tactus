@@ -3463,6 +3463,207 @@
           "steps"
         ]
       },
+      "AttendanceConditionPreview": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "entered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "exited": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "reached": {
+                  "type": "boolean"
+                },
+                "matched": {
+                  "type": "boolean"
+                },
+                "facts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "matched": {
+                        "type": "boolean"
+                      },
+                      "numerator": {
+                        "type": "string"
+                      },
+                      "denominator": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["matched", "numerator", "denominator"]
+                  }
+                }
+              },
+              "required": ["id", "displayName", "reached", "matched", "facts"]
+            }
+          }
+        },
+        "required": ["asOf", "entered", "exited", "matched", "people"]
+      },
+      "AttendanceCondition": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["absencePoints"]
+              },
+              "op": {
+                "type": "string",
+                "enum": ["lt", "lte", "eq", "gte", "gt"]
+              },
+              "n": {
+                "type": "string",
+                "pattern": "^\\d{1,7}(\\.\\d{1,5})?$"
+              }
+            },
+            "required": ["kind", "op", "n"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["rate"]
+              },
+              "weighted": {
+                "type": "boolean"
+              },
+              "op": {
+                "type": "string",
+                "enum": ["lt", "lte", "eq", "gte", "gt"]
+              },
+              "n": {
+                "type": "string",
+                "pattern": "^(0(\\.\\d{1,5})?|1(\\.0{1,5})?)$"
+              }
+            },
+            "required": ["kind", "op", "n"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["consecutiveAbsences"]
+              },
+              "run": {
+                "type": "string",
+                "enum": ["current", "longest"]
+              },
+              "op": {
+                "type": "string",
+                "enum": ["lt", "lte", "eq", "gte", "gt"]
+              },
+              "n": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              }
+            },
+            "required": ["kind", "run", "op", "n"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["absences"]
+              },
+              "category": {
+                "type": "string",
+                "enum": ["any", "unmarked", "marked", "awol"]
+              },
+              "mandatoryOnly": {
+                "type": "boolean"
+              },
+              "op": {
+                "type": "string",
+                "enum": ["lt", "lte", "eq", "gte", "gt"]
+              },
+              "n": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              }
+            },
+            "required": ["kind", "category", "op", "n"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["and", "or"]
+              },
+              "of": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/AttendanceCondition"
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 50
+              }
+            },
+            "required": ["kind", "of"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["not"]
+              },
+              "of": {
+                "type": "object",
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/AttendanceCondition"
+                  }
+                ]
+              }
+            },
+            "required": ["kind", "of"],
+            "additionalProperties": false
+          }
+        ]
+      },
       "AttendanceThresholdPreview": {
         "type": "object",
         "properties": {
@@ -9909,6 +10110,111 @@
                     }
                   },
                   "required": ["policy"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/condition-preview": {
+      "post": {
+        "tags": ["attendance"],
+        "operationId": "previewAttendanceCondition",
+        "summary": "Compare a single rule with an effective attendance step without saving",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "eventId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedScope": {
+                    "type": "object",
+                    "properties": {
+                      "ensembleId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "scope": {
+                        "type": "string",
+                        "enum": ["production", "season", "rolling_window"]
+                      },
+                      "windowDays": {
+                        "type": ["integer", "null"],
+                        "minimum": 1,
+                        "maximum": 366
+                      }
+                    },
+                    "required": ["ensembleId", "scope", "windowDays"],
+                    "additionalProperties": false
+                  },
+                  "position": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                  },
+                  "condition": {
+                    "$ref": "#/components/schemas/AttendanceCondition"
+                  }
+                },
+                "required": ["expectedScope", "position", "condition"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Step changes and comparison facts in expression order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceConditionPreview"
                 }
               }
             }

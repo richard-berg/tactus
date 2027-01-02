@@ -466,6 +466,53 @@ test('invalid pipeline groups explain how to repair the section list without res
   expect(writes).toEqual(['POST', 'PUT']);
 });
 
+test('advanced attendance conditions are optional, keyboard accessible and temporary', async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto(appUrl(policy));
+  await page.getByLabel('Ensemble').selectOption(POLICY_ENSEMBLE);
+  const impact = page.getByRole('region', { name: 'Threshold impact' });
+  const event = impact.getByRole('combobox', { name: 'Event' });
+  await event.selectOption(POLICY_EVENTS.lateFree.r3);
+  const writes: string[] = [];
+  page.on('request', (req) => {
+    if (req.method() !== 'GET' && req.url().endsWith('/attendance-policy'))
+      writes.push(req.method());
+  });
+  const rules = impact.locator('details');
+  await rules.locator('summary').press('Enter');
+  await rules.getByLabel('Compare with step').selectOption('4');
+  const kind = rules.getByRole('combobox', { name: 'Condition', exact: true });
+  await kind.first().selectOption('and');
+  await button(page, 'Add condition').click();
+  await kind.nth(2).selectOption('not');
+  await kind.nth(3).selectOption('rate');
+  const percentage = rules.getByLabel('Percentage (0–100)');
+  await percentage.fill('101');
+  await expect(rules.getByRole('alert')).toBeVisible();
+  await expect(rules.getByText('Test rule')).toHaveCount(0);
+  await rules.getByLabel('Comparison').last().selectOption('gte');
+  await percentage.fill('75');
+  await percentage.press('Enter');
+  await button(page, 'Test rule').press('Enter');
+  await expect(rules.getByText('Synthetic Alto 1')).toBeVisible();
+  // Both November events have ended in the browser fixture. Their two
+  // missing marks count alongside the two October absences.
+  await expect(rules.getByText('Comparison 1 · Met · 4')).toBeVisible();
+  await expect(
+    rules.getByText('Comparison 2 · Not met · 0.5 / 5', { exact: true }),
+  ).toBeVisible();
+  await check(page, 'attendance-rule');
+  await percentage.fill('50');
+  await expect(rules.getByText('Synthetic Alto 1')).toHaveCount(0);
+  await rules.getByRole('button', { name: 'Remove condition 1.2' }).click();
+  await expect(percentage).toHaveCount(0);
+  await event.selectOption(POLICY_EVENTS.retreat.retreat);
+  await expect(rules.getByLabel('Compare with step')).toHaveValue('1');
+  expect(writes).toEqual([]);
+});
+
 test('threshold impact stays in one ensemble and leaves the draft unsaved', async ({
   page,
   problems,

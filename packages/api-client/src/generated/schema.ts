@@ -575,6 +575,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/condition-preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Compare a single rule with an effective attendance step without saving */
+    post: operations['previewAttendanceCondition'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/threshold-preview': {
     parameters: {
       query?: never;
@@ -2253,6 +2270,70 @@ export interface components {
         guidance: string;
       }[];
     };
+    AttendanceConditionPreview: {
+      /** Format: date-time */
+      asOf: string;
+      entered: number;
+      exited: number;
+      matched: number;
+      people: {
+        /** Format: uuid */
+        id: string;
+        displayName: string;
+        reached: boolean;
+        matched: boolean;
+        facts: {
+          matched: boolean;
+          numerator: string;
+          denominator: string;
+        }[];
+      }[];
+    };
+    AttendanceCondition:
+      | {
+          /** @enum {string} */
+          kind: 'absencePoints';
+          /** @enum {string} */
+          op: 'lt' | 'lte' | 'eq' | 'gte' | 'gt';
+          n: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'rate';
+          weighted?: boolean;
+          /** @enum {string} */
+          op: 'lt' | 'lte' | 'eq' | 'gte' | 'gt';
+          n: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'consecutiveAbsences';
+          /** @enum {string} */
+          run: 'current' | 'longest';
+          /** @enum {string} */
+          op: 'lt' | 'lte' | 'eq' | 'gte' | 'gt';
+          n: number;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'absences';
+          /** @enum {string} */
+          category: 'any' | 'unmarked' | 'marked' | 'awol';
+          mandatoryOnly?: boolean;
+          /** @enum {string} */
+          op: 'lt' | 'lte' | 'eq' | 'gte' | 'gt';
+          n: number;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'and' | 'or';
+          of: components['schemas']['AttendanceCondition'][];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'not';
+          of: components['schemas']['AttendanceCondition'];
+        };
     AttendanceThresholdPreview: {
       /** Format: date-time */
       asOf: string;
@@ -5414,6 +5495,64 @@ export interface operations {
           'application/json': {
             policy: components['schemas']['AttendancePolicy'];
           };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  previewAttendanceCondition: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        eventId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          expectedScope: {
+            /** Format: uuid */
+            ensembleId: string;
+            /** @enum {string} */
+            scope: 'production' | 'season' | 'rolling_window';
+            windowDays: number | null;
+          };
+          position: number;
+          condition: components['schemas']['AttendanceCondition'];
+        };
+      };
+    };
+    responses: {
+      /** @description Step changes and comparison facts in expression order. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AttendanceConditionPreview'];
         };
       };
       /** @description Client error */

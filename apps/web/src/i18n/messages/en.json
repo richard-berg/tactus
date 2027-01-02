@@ -2459,6 +2459,178 @@
     "defaultMessage": "Set a threshold to see who may need a check-in.",
     "description": "An ensemble without a risk threshold."
   },
+  "reports.rule.absence-points": {
+    "defaultMessage": "Absence points",
+    "description": "Measure in a read-only attendance comparison."
+  },
+  "reports.rule.absences": {
+    "defaultMessage": "Absence count",
+    "description": "Measure in a read-only attendance comparison."
+  },
+  "reports.rule.add": {
+    "defaultMessage": "Add condition",
+    "description": "Control or feedback for the attendance rule editor."
+  },
+  "reports.rule.and": {
+    "defaultMessage": "All of these (AND)",
+    "description": "Boolean operator in a group of attendance rules."
+  },
+  "reports.rule.any": {
+    "defaultMessage": "All absences",
+    "description": "Filter for counting absences by notice or event."
+  },
+  "reports.rule.awol": {
+    "defaultMessage": "Without notice",
+    "description": "Filter for counting absences by notice or event."
+  },
+  "reports.rule.category": {
+    "defaultMessage": "Absence category",
+    "description": "Filter for counting absences by notice or event."
+  },
+  "reports.rule.comparison": {
+    "defaultMessage": "Comparison",
+    "description": "Comparison with the threshold entered by the administrator."
+  },
+  "reports.rule.consecutive-absences": {
+    "defaultMessage": "Consecutive absences",
+    "description": "Measure in a read-only attendance comparison."
+  },
+  "reports.rule.current": {
+    "defaultMessage": "Current",
+    "description": "Consecutive absence streak counted up to the selected event."
+  },
+  "reports.rule.empty": {
+    "defaultMessage": "No attendance credit to compare",
+    "description": "Evidence for a single comparison, before Boolean operators."
+  },
+  "reports.rule.enter": {
+    "defaultMessage": "Entering",
+    "description": "Who reaches this step under the proposed and effective rules."
+  },
+  "reports.rule.eq": {
+    "defaultMessage": "Exactly",
+    "description": "Comparison with the threshold entered by the administrator."
+  },
+  "reports.rule.exit": {
+    "defaultMessage": "Leaving",
+    "description": "Who reaches this step under the proposed and effective rules."
+  },
+  "reports.rule.fact": {
+    "defaultMessage": "Comparison {index, number} · {result} · {value}",
+    "description": "Evidence for a single comparison, before Boolean operators."
+  },
+  "reports.rule.facts": {
+    "defaultMessage": "Comparisons are shown in rule order, before any NOT is applied.",
+    "description": "Evidence for a single comparison, before Boolean operators."
+  },
+  "reports.rule.group": {
+    "defaultMessage": "Rule {path}",
+    "description": "The path identifies a nested rule, for example 1.2."
+  },
+  "reports.rule.gt": {
+    "defaultMessage": "More than",
+    "description": "Comparison with the threshold entered by the administrator."
+  },
+  "reports.rule.gte": {
+    "defaultMessage": "At least",
+    "description": "Comparison with the threshold entered by the administrator."
+  },
+  "reports.rule.hint": {
+    "defaultMessage": "Compare one rule with a step in the policy that applies to this event. This preview is temporary. Saving the policy leaves the rule out.",
+    "description": "Disclosure for a temporary attendance simulation."
+  },
+  "reports.rule.invalid": {
+    "defaultMessage": "Check the rule values. Counts must be whole numbers. Enter percentages from 0 to 100 with up to three decimal places.",
+    "description": "Control or feedback for the attendance rule editor."
+  },
+  "reports.rule.longest": {
+    "defaultMessage": "Longest",
+    "description": "Consecutive absence streak counted up to the selected event."
+  },
+  "reports.rule.lt": {
+    "defaultMessage": "Less than",
+    "description": "Comparison with the threshold entered by the administrator."
+  },
+  "reports.rule.lte": {
+    "defaultMessage": "At most",
+    "description": "Comparison with the threshold entered by the administrator."
+  },
+  "reports.rule.mandatory": {
+    "defaultMessage": "Mandatory events only",
+    "description": "Filter for counting absences by notice or event."
+  },
+  "reports.rule.marked": {
+    "defaultMessage": "With notice",
+    "description": "Filter for counting absences by notice or event."
+  },
+  "reports.rule.measure": {
+    "defaultMessage": "Condition",
+    "description": "Measure in a read-only attendance comparison."
+  },
+  "reports.rule.no": {
+    "defaultMessage": "Not met",
+    "description": "Evidence for a single comparison, before Boolean operators."
+  },
+  "reports.rule.not": {
+    "defaultMessage": "Opposite of this (NOT)",
+    "description": "Boolean operator in a group of attendance rules."
+  },
+  "reports.rule.or": {
+    "defaultMessage": "Any of these (OR)",
+    "description": "Boolean operator in a group of attendance rules."
+  },
+  "reports.rule.percent": {
+    "defaultMessage": "Percentage (0–100)",
+    "description": "Input to an attendance comparison."
+  },
+  "reports.rule.preview": {
+    "defaultMessage": "Test rule",
+    "description": "Control or feedback for the attendance rule editor."
+  },
+  "reports.rule.rate": {
+    "defaultMessage": "Attendance percentage",
+    "description": "Measure in a read-only attendance comparison."
+  },
+  "reports.rule.remove": {
+    "defaultMessage": "Remove condition {path}",
+    "description": "The path identifies a nested rule, for example 1.2."
+  },
+  "reports.rule.run": {
+    "defaultMessage": "Streak",
+    "description": "Consecutive absence streak counted up to the selected event."
+  },
+  "reports.rule.stay": {
+    "defaultMessage": "Still matches",
+    "description": "Who reaches this step under the proposed and effective rules."
+  },
+  "reports.rule.step": {
+    "defaultMessage": "Compare with step",
+    "description": "A numbered step in the effective escalation ladder."
+  },
+  "reports.rule.title": {
+    "defaultMessage": "Try an advanced rule",
+    "description": "Disclosure for a temporary attendance simulation."
+  },
+  "reports.rule.totals": {
+    "defaultMessage": "{matched, number} match · {entered, number} entering · {exited, number} leaving",
+    "description": "Who reaches this step under the proposed and effective rules."
+  },
+  "reports.rule.unmarked": {
+    "defaultMessage": "No attendance mark",
+    "description": "Filter for counting absences by notice or event."
+  },
+  "reports.rule.value": {
+    "defaultMessage": "Value",
+    "description": "Input to an attendance comparison."
+  },
+  "reports.rule.weighted": {
+    "defaultMessage": "Use event weights",
+    "description": "Input to an attendance comparison."
+  },
+  "reports.rule.yes": {
+    "defaultMessage": "Met",
+    "description": "Evidence for a single comparison, before Boolean operators."
+  },
   "reports.schedule": {
     "defaultMessage": "View schedule",
     "description": "Open this organization’s schedule."

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
+import { RulePreview } from './RulePreview.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { formatInstant, formatNumber } from '../format/index.ts';
 import { useCan, useOrg } from '../org/index.ts';
@@ -206,6 +207,11 @@ function EventPreview({
           thresholds={thresholds}
         />
       )}
+      <RulePreview
+        key={JSON.stringify([event.id, scope, baseline])}
+        eventId={event.id}
+        scope={scope}
+      />
     </>
   );
 }

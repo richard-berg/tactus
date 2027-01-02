@@ -1,3 +1,4 @@
+import './validation.ts';
 // The composition root: the only place the clock, query client, API client, and router are created.
 import { createApiClient } from '@tactus/api-client';
 import { SystemClock } from '@tactus/clock';

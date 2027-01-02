@@ -6,11 +6,12 @@ import { MAX_ESCALATION_STEPS } from './attendance-policy-settings.ts';
 import { AUDIENCE_LIMITS, COMPARISON_OPS } from './audience/index.ts';
 import { addDecimals, PRODUCT_SCALE, scaled } from './decimal.ts';
 
+export { AUDIENCE_LIMITS, COMPARISON_OPS };
 export const ABSENCE_KINDS = ['marked', 'awol'] as const;
 const op = z.enum(COMPARISON_OPS);
 const decimal = z.string().regex(/^\d{1,7}(\.\d{1,5})?$/);
 const count = z.int().min(0).max(1_000_000);
-const leaf = z.discriminatedUnion('kind', [
+export const AttendanceConditionLeaf = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('absencePoints'), op, n: decimal }),
   z.strictObject({
     kind: z.literal('rate'),
@@ -32,7 +33,7 @@ const leaf = z.discriminatedUnion('kind', [
     n: count,
   }),
 ]);
-type Leaf = z.infer<typeof leaf>;
+type Leaf = z.infer<typeof AttendanceConditionLeaf>;
 export type AttendanceCondition =
   | Leaf
   | { kind: 'and' | 'or'; of: AttendanceCondition[] }
@@ -45,7 +46,7 @@ const expression: z.ZodType<AttendanceCondition> = z.lazy(() =>
       of: z.array(expression).min(1).max(AUDIENCE_LIMITS.maxChildren),
     }),
     z.strictObject({ kind: z.literal('not'), of: expression }),
-    leaf,
+    AttendanceConditionLeaf,
   ]),
 );
 

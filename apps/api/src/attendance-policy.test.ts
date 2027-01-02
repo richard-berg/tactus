@@ -33,6 +33,7 @@ import { AttendanceReportEventsPage } from './routes/attendance-events.ts';
 import {
   AttendancePolicyEnsemblesPage,
   AttendanceThresholdPreview,
+  ConditionPreview,
 } from './routes/attendance-policy.ts';
 
 afterEach(() => {
@@ -70,6 +71,116 @@ function put(body: unknown, headers = {}) {
     body: JSON.stringify(body),
   };
 }
+
+dbTest(
+  'rule previews explain changes without saving or leaking the source events',
+  async ({ freshDb }) => {
+    const { admin, member, db } = await setup(freshDb);
+    const path = `events/${POLICY_EVENTS.lateFree.r3}/attendance-policy/condition-preview`;
+    const leaf = { kind: 'absencePoints', op: 'gte', n: '2' };
+    const expectedScope = {
+      ensembleId: POLICY_ENSEMBLE,
+      scope: 'production',
+      windowDays: null,
+    };
+    const preview = (condition: unknown, overrides = {}) => ({
+      ...put({ condition, position: 2, expectedScope, ...overrides }),
+      method: 'POST',
+    });
+    expect((await admin(policy, put(preset))).status).toBe(200);
+    const counts = () =>
+      asTenant(
+        db,
+        ORG_A,
+        async () =>
+          (
+            await db.query<{
+              writes: string;
+              events: string;
+              versions: string;
+            }>(
+              'select (select count(*) from audit_log where org_id=$1) as writes, (select count(*) from domain_event where org_id=$1) as events, (select count(*) from attendance_policy_version where org_id=$1) as versions',
+              [ORG_A],
+            )
+          ).rows,
+      );
+    const initial = await counts();
+    const nested = {
+      kind: 'and',
+      of: [
+        leaf,
+        { kind: 'not', of: { kind: 'absencePoints', op: 'gt', n: '2' } },
+      ],
+    };
+    const response = await admin(path, preview(nested));
+    expect(response.status).toBe(200);
+    const raw: unknown = await response.json();
+    const result = ConditionPreview.parse(raw);
+    expect(raw).toEqual(result);
+    expect(result).toMatchObject({
+      entered: 1,
+      exited: 0,
+      matched: 1,
+      people: [
+        {
+          id: POLICY_PEOPLE.alto1,
+          reached: false,
+          matched: true,
+          facts: [
+            { matched: true, numerator: '2', denominator: '1' },
+            { matched: false, numerator: '2', denominator: '1' },
+          ],
+        },
+      ],
+    });
+    const exits = await admin(
+      path,
+      preview({ ...leaf, n: '10' }, { position: 1 }),
+    );
+    expect(await exits.json()).toMatchObject({
+      entered: 0,
+      exited: 1,
+      matched: 0,
+    });
+    expect((await member(path, preview(nested))).status).toBe(403);
+    expect(
+      (
+        await admin(
+          path,
+          preview(leaf, {
+            expectedScope: {
+              ...expectedScope,
+              ensembleId: ORG_B_ENSEMBLES.chorus,
+            },
+          }),
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await admin(
+          path,
+          preview(leaf, {
+            expectedScope: { ...expectedScope, scope: 'season' },
+          }),
+        )
+      ).status,
+    ).toBe(409);
+    let tooDeep: unknown = leaf;
+    for (let n = 0; n < 20; n++) tooDeep = { kind: 'not', of: tooDeep };
+    for (const invalid of [
+      tooDeep,
+      { kind: 'or', of: [] },
+      { kind: 'not' },
+      { kind: 'not', of: { ...leaf, secret: 'synthetic-private' } },
+    ]) {
+      const rejected = await admin(path, preview(invalid));
+      expect(rejected.status).toBe(422);
+      expect(await rejected.text()).not.toContain('synthetic-private');
+    }
+    expect(await counts()).toEqual(initial);
+  },
+);
 
 dbTest(
   'preview counts every crossed threshold and never changes the saved ladder',

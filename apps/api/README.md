@@ -281,6 +281,10 @@ Administrators with org-wide attendance read access can POST `{ "thresholds": ["
 
 Event choices include the production’s directory-class `ensembleId`. Pass `expectedScope` with the chosen `ensembleId`, `scope` and `windowDays` to guard against a move or edit after loading the picker. The server checks them in the evaluation snapshot. An ensemble mismatch returns 404. A changed scope or rolling window returns 409 `policy_scope_changed`. The `people` array contains directory display names for changed IDs only, and is empty unless the caller has both `people:read` and `admin:read` on the org. Keep results private to the authorized viewer.
 
+For a single step, POST to `/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/condition-preview` with `position` (1–10), the same `expectedScope` (required here) and a [condition](../../packages/domain/src/attendance-conditions.ts). For example, `{"kind":"rate","op":"lt","n":"0.75"}` matches attendance credit below 75%. The server validates nesting and complexity before evaluation. It uses the same current administrator and attendance grants, scope check and read snapshot as the threshold preview.
+
+The response counts who matches the rule, newly enters or leaves the step compared with the effective ladder. A position above the current ladder compares against an empty step. With both directory grants, `people` contains the union of people reaching either result. Comparison facts are in depth-first order before Boolean operators, with exact numerators and denominators. An empty rate has denominator zero. All IDs, names, outcomes and facts here are directory data. No event list or note is returned. This operation cannot save rules, enqueue actions or send mail.
+
 Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy`. Unknown and foreign ensembles return the same 404.
 
 | Operation | Current org permission | Result |

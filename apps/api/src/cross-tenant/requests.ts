@@ -64,6 +64,17 @@ export const REQUEST_BUILDERS: Readonly<
   resetImportDecisions: (id) => ({
     body: { reviewItemIds: [id('importReviewItem')] },
   }),
+  previewAttendanceCondition: (id) => ({
+    body: {
+      position: 1,
+      expectedScope: {
+        ensembleId: id('ensemble'),
+        scope: 'production',
+        windowDays: null,
+      },
+      condition: { kind: 'absencePoints', op: 'gte', n: '2' },
+    },
+  }),
   previewAttendanceThresholds: () => ({ body: { thresholds: ['2', '3'] } }),
   putAttendancePolicy: () => ({ body: ATTENDANCE_POLICY_PRESETS.cantori }),
   installReminderPreset: (ids) => ({
