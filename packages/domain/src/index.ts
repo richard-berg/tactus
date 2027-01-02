@@ -27,3 +27,4 @@ export * from './scheduling.ts';
 export * from './reports/pre-rehearsal.ts';
 export * from './reports/pipeline.ts';
 export * from './reports/debrief.ts';
+export * from './participation-outbox.ts';
