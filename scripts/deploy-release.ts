@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { type Clock, SystemClock } from '../packages/clock/src/index.ts';
+import { checkCompatibility } from './release-compatibility.ts';
 import { checkArtifact } from './deploy-artifact.ts';
 import { deploymentInventory, inventory } from './infra-inventory.ts';
 
@@ -199,6 +200,17 @@ export async function checkRelease(
   }
 
   const plan = target(env, data, record, release, artifact.digest);
+  checkCompatibility(
+    gate,
+    {
+      environment: plan.environment,
+      runId,
+      attempt,
+      target: { release, digest: artifact.digest },
+    },
+    JSON.parse(env.COMPATIBILITY_RECORD ?? 'null'),
+    JSON.parse(env.OBSERVED_SCHEMA ?? 'null'),
+  );
   if (gate === 'target') return plan;
   return { digest: artifact.digest, ...promotion(plan, env, observed, clock) };
 }
