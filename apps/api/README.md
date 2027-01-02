@@ -281,6 +281,8 @@ Administrators with org-wide attendance read access can POST `{ "thresholds": ["
 
 Event choices include the production’s directory-class `ensembleId`. Pass `expectedScope` with the chosen `ensembleId`, `scope` and `windowDays` to guard against a move or edit after loading the picker. The server checks them in the evaluation snapshot. An ensemble mismatch returns 404. A changed scope or rolling window returns 409 `policy_scope_changed`. The `people` array contains directory display names for changed IDs only, and is empty unless the caller has both `people:read` and `admin:read` on the org. Keep results private to the authorized viewer.
 
+[D16–17](../../docs/decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) distinguish read-only comparison from adoption. A threshold preview never changes an existing production or authorizes communications.
+
 Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy`. Unknown and foreign ensembles return the same 404.
 
 | Operation | Current org permission | Result |
@@ -290,7 +292,7 @@ Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-poli
 
 `PUT` accepts `AttendancePolicyInput`. Thresholds are exact decimal strings. Both operations return normalized thresholds, so `"0003.50"` reads back as `"3.5"`. Use a null at-risk threshold to disable the at-risk list. Only rolling windows take a day count. The body may contain zero to ten steps. Shape errors return 422 `validation-failed`. Rule violations return 422 `command-rejected` with a stable code and a zero-based `details.stepIndex` for a non-increasing threshold. A write with `Tactus-As-Of` returns 409.
 
-The policy GET returns the version effective at the selected instant (#377). Before the first configuration it returns null. A rehearsal debrief also respects [production adoption](../../docs/domain-model.md#escalation). For a ladder preserved on upgrade, reads before the known baseline return 409 `policy_history_unavailable`. No read reconstructs steps from the audit log. This PUT configures immediately and leaves existing productions grandfathered for production-scoped edits.
+The policy GET returns the version effective at the selected instant (#377). Before the first configuration it returns null. A rehearsal debrief also respects [production adoption](../../docs/domain-model.md#escalation). For a ladder preserved on upgrade, reads before the known baseline return 409 `policy_history_unavailable`. No read reconstructs steps from the audit log. This PUT configures immediately and leaves existing productions grandfathered for production-scoped edits. Scheduling and explicit adoption are command options pending the #379 impact preview.
 
 `GET /api/v1/orgs/{orgId}/ensembles` (`listAttendancePolicyEnsembles`) requires `admin:write` and returns [ID-ordered pages](#read-conventions) of `id`, `name` and `isDefault`, including ensembles without productions. The editor loads all pages and places the default ensemble first.
 
