@@ -1,8 +1,20 @@
-import { EdgeApiOrigin, SENTRY_PLACEHOLDER_DSN } from '@tactus/domain/edge';
+import {
+  browserReportingEnvironment,
+  EdgeApiOrigin,
+  SENTRY_PLACEHOLDER_DSN,
+} from '@tactus/domain/edge';
 import { z } from 'zod';
 
 const MAX_BYTES = 200 * 1024;
-const headerSchema = z.looseObject({ dsn: z.literal(SENTRY_PLACEHOLDER_DSN) });
+// Keep only protocol fields. SDK metadata can contain request and trace data.
+const headerSchema = z.object({
+  dsn: z.literal(SENTRY_PLACEHOLDER_DSN),
+  event_id: z
+    .string()
+    .regex(/^[a-f0-9]{32}$/)
+    .optional(),
+  sent_at: z.iso.datetime().optional(),
+});
 
 // Only the operator's binding supplies the key, authority and numeric project.
 // Reject passwords, extra path components and URL parser normalization tricks.
@@ -17,7 +29,10 @@ const ingest = z.string().transform((dsn, ctx) => {
 });
 
 function empty(status: number, retryAfter?: string | null): Response {
-  const headers = new Headers({ 'Cache-Control': 'no-store' });
+  const headers = new Headers({
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+  });
   if (status === 429 && retryAfter && /^\d+$/.test(retryAfter))
     headers.set('Retry-After', retryAfter);
   if (status === 405) headers.set('Allow', 'POST');
@@ -68,7 +83,15 @@ export async function sentryTunnel(
   dsn: string | undefined,
 ): Promise<Response> {
   if (request.method !== 'POST') return empty(405);
-  if (dsn === undefined) return empty(204);
+  const target = new URL(request.url);
+  const origin = request.headers.get('Origin');
+  if (
+    dsn === undefined ||
+    target.protocol !== 'https:' ||
+    browserReportingEnvironment(target.host) === 'local' ||
+    (origin !== null && origin !== target.origin)
+  )
+    return empty(204);
   const url = ingest.safeParse(dsn);
   if (!url.success) return empty(502);
   try {
@@ -81,6 +104,7 @@ export async function sentryTunnel(
       body,
       headers: { 'Content-Type': 'application/x-sentry-envelope' },
       credentials: 'omit',
+      referrerPolicy: 'no-referrer',
       redirect: 'manual',
       cache: 'no-store',
       signal: request.signal,

@@ -10,6 +10,7 @@ export {
 } from './marks.ts';
 export type { ImportAttendanceInput, WriteLeaveMarkInput } from './marks.ts';
 export {
+  assertStepThresholds,
   ConfigureAttendancePolicyInput,
   configureAttendancePolicy,
   configureAttendancePolicyCommand,

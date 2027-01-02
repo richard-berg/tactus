@@ -1,9 +1,15 @@
 // The transports' settings, checked by parseMailConfig() and again by each factory, so a config
 // built in code can't skip a rule. An error names the environment variable, never its value.
+import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { MailConfigError } from './types.ts';
 
-export interface SesConfig {
+interface DeliveryConfig {
+  /** Present only for staging. Reopened for every network attempt. */
+  stagingPolicyFile?: string;
+}
+
+export interface SesConfig extends DeliveryConfig {
   /** Such as `us-east-1`. */
   region: string;
   /** A static key limited to `ses:SendEmail` (W1). */
@@ -14,7 +20,7 @@ export interface SesConfig {
   allowedFromDomains: string[];
 }
 
-export interface SmtpConfig {
+export interface SmtpConfig extends DeliveryConfig {
   host: string;
   port: number;
   security: 'tls' | 'starttls' | 'none';
@@ -38,13 +44,24 @@ const domains = z.array(domain).min(1);
 /** Printable ASCII without spaces, as keys and host names are. */
 const word = z.string().regex(/^[\x21-\x7e]+$/);
 
-const sesSchema = z.object({
-  region: z.string().regex(/^[a-z]{2}-[a-z]+-\d$/),
-  accessKeyId: word,
-  secretAccessKey: word,
-  namePrefix: z.string().regex(/^[a-z0-9-]{1,20}$/),
-  allowedFromDomains: domains,
-});
+const policyFile = z.string().refine(isAbsolute);
+const sesSchema = z
+  .object({
+    region: z.string().regex(/^[a-z]{2}-[a-z]+-\d$/),
+    accessKeyId: word,
+    secretAccessKey: word,
+    namePrefix: z.string().regex(/^[a-z0-9-]{1,20}$/),
+    stagingPolicyFile: z.exactOptional(policyFile),
+    allowedFromDomains: domains,
+  })
+  // The deployed staging identity can also be used by the operator CLI.
+  // Omitting TACTUS_ENV must never turn that identity into a local sender.
+  .refine(
+    (config) =>
+      config.namePrefix !== 'tactus-staging' ||
+      config.stagingPolicyFile !== undefined,
+    { path: ['stagingPolicyFile'] },
+  );
 
 const smtpSchema = z
   .object({
@@ -54,6 +71,7 @@ const smtpSchema = z
     user: z.exactOptional(z.string().min(1)),
     password: z.exactOptional(z.string().min(1)),
     allowInsecure: z.exactOptional(z.boolean()),
+    stagingPolicyFile: z.exactOptional(policyFile),
     allowedFromDomains: domains,
   })
   .superRefine((config, context) => {
@@ -72,6 +90,7 @@ const smtpSchema = z
   });
 
 const VARIABLES: Record<string, string> = {
+  stagingPolicyFile: 'TACTUS_STAGING_MAIL_POLICY_FILE',
   region: 'TACTUS_SES_REGION',
   accessKeyId: 'TACTUS_SES_ACCESS_KEY_ID',
   secretAccessKey: 'TACTUS_SES_SECRET_ACCESS_KEY',
@@ -107,13 +126,15 @@ export function parseMailConfig(
     (value === undefined ? {} : { [key]: value }) as Partial<Record<K, V>>;
 
   const provider = read('TACTUS_MAIL_PROVIDER');
+  const environment = env['TACTUS_ENV'] ?? 'local';
   if (
-    provider !== 'ses' &&
-    provider !== 'smtp' &&
-    !(provider === 'dev' && read('TACTUS_ENV') === 'preview')
+    (provider !== 'dev' && provider !== 'ses' && provider !== 'smtp') ||
+    (environment === 'preview') !== (provider === 'dev')
   ) {
     throw new MailConfigError('TACTUS_MAIL_PROVIDER');
   }
+  if (!['local', 'staging', 'production', 'preview'].includes(environment))
+    throw new MailConfigError('TACTUS_ENV');
   const allowedFromDomains = (read('TACTUS_MAIL_FROM_DOMAINS') ?? '')
     .split(',')
     .map((part) => part.trim())
@@ -128,8 +149,18 @@ export function parseMailConfig(
     };
   }
 
+  const path = read('TACTUS_STAGING_MAIL_POLICY_FILE');
+  if (
+    environment === 'staging'
+      ? !policyFile.safeParse(path).success
+      : path !== undefined
+  )
+    throw new MailConfigError('TACTUS_STAGING_MAIL_POLICY_FILE');
+  const restrictions = optional('stagingPolicyFile', path);
+
   if (provider === 'ses') {
     const config = checkSesConfig({
+      ...restrictions,
       region: read('TACTUS_SES_REGION'),
       accessKeyId: read('TACTUS_SES_ACCESS_KEY_ID'),
       secretAccessKey: read('TACTUS_SES_SECRET_ACCESS_KEY'),
@@ -142,6 +173,7 @@ export function parseMailConfig(
   const port = read('TACTUS_SMTP_PORT') ?? '';
   const insecure = read('TACTUS_SMTP_ALLOW_INSECURE');
   const config = checkSmtpConfig({
+    ...restrictions,
     host: read('TACTUS_SMTP_HOST'),
     port: /^\d{1,5}$/.test(port) ? Number(port) : undefined,
     security: read('TACTUS_SMTP_SECURITY'),

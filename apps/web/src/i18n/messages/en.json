@@ -1,4 +1,40 @@
 {
+  "attendance.warning-busy": {
+    "defaultMessage": "Checking this change…",
+    "description": "The server is rechecking permissions and the warning."
+  },
+  "attendance.warning-cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Dismiss the warning without proceeding."
+  },
+  "attendance.warning-changed": {
+    "defaultMessage": "This change is no longer available. Close this warning and refresh the page.",
+    "description": "Generic response when access or the proposal has changed."
+  },
+  "attendance.warning-close": {
+    "defaultMessage": "Close",
+    "description": "Dismiss the warning after an attempted change."
+  },
+  "attendance.warning-continue": {
+    "defaultMessage": "Continue",
+    "description": "Proceed with the proposed change after reviewing the warning."
+  },
+  "attendance.warning-explanation": {
+    "defaultMessage": "Continuing records an override and notifies the leaders or administrators your choir selected.",
+    "description": "Consequences of continuing after an attendance warning."
+  },
+  "attendance.warning-retry": {
+    "defaultMessage": "Try again",
+    "description": "Repeat the same operation after losing the response."
+  },
+  "attendance.warning-title": {
+    "defaultMessage": "Attendance policy warning",
+    "description": "Heading for a warning before confirming an authorized change."
+  },
+  "attendance.warning-uncertain": {
+    "defaultMessage": "We couldn’t confirm the result. Try again to check the same change.",
+    "description": "A failed request may have reached the server."
+  },
   "auth.add": {
     "defaultMessage": "Add a passkey",
     "description": "Register a new passkey."
@@ -118,6 +154,134 @@
   "auth.verifying": {
     "defaultMessage": "Signing in…",
     "description": "Waiting for the code check."
+  },
+  "demo.admin": {
+    "defaultMessage": "Admin",
+    "description": "Administrator persona."
+  },
+  "demo.admin-body": {
+    "defaultMessage": "Start with a member import. Set up sections, create your first production, then invite members.",
+    "description": "Onboarding sequence for administrators."
+  },
+  "demo.admin-heading": {
+    "defaultMessage": "Prepare a concert cycle",
+    "description": "Administrator walkthrough heading."
+  },
+  "demo.answer": {
+    "defaultMessage": "Your RSVP",
+    "description": "Member response field."
+  },
+  "demo.blocked": {
+    "defaultMessage": "Changes are disabled in this demo. Switch views to follow the same rehearsal across roles.",
+    "description": "Why the primary action is unavailable."
+  },
+  "demo.code": {
+    "defaultMessage": "If a sign-in code is missing, check your spam folder and the spelling of your address before requesting another code.",
+    "description": "Common sign-in recovery steps."
+  },
+  "demo.current": {
+    "defaultMessage": "Concert cycle",
+    "description": "Production name label."
+  },
+  "demo.edit": {
+    "defaultMessage": "Update RSVP",
+    "description": "Disabled member action."
+  },
+  "demo.fiction": {
+    "defaultMessage": "Fictional choir · Read-only demo",
+    "description": "Persistent label on every walkthrough page."
+  },
+  "demo.help": {
+    "defaultMessage": "Where can I get help?",
+    "description": "Expandable support guide."
+  },
+  "demo.invite": {
+    "defaultMessage": "Invite members",
+    "description": "Disabled admin action."
+  },
+  "demo.leader": {
+    "defaultMessage": "Section leader",
+    "description": "Section leader persona."
+  },
+  "demo.leader-body": {
+    "defaultMessage": "Review the replies for this event. A partial RSVP means the singer expects to attend only part of the rehearsal.",
+    "description": "How a leader interprets the reply counts."
+  },
+  "demo.leader-heading": {
+    "defaultMessage": "Check rehearsal replies",
+    "description": "Section leader walkthrough heading."
+  },
+  "demo.maybe": {
+    "defaultMessage": "Maybe",
+    "description": "Possible attendance."
+  },
+  "demo.member": {
+    "defaultMessage": "Member",
+    "description": "Member persona."
+  },
+  "demo.member-body": {
+    "defaultMessage": "Check the time and your reply. If your plans change, update your RSVP so your section leader can plan ahead.",
+    "description": "How a member uses the rehearsal page."
+  },
+  "demo.member-heading": {
+    "defaultMessage": "Plan your next rehearsal",
+    "description": "Member walkthrough heading."
+  },
+  "demo.missing": {
+    "defaultMessage": "No reply yet",
+    "description": "No response from the demonstration member."
+  },
+  "demo.no": {
+    "defaultMessage": "No",
+    "description": "Negative RSVP."
+  },
+  "demo.notfound": {
+    "defaultMessage": "This view is unavailable",
+    "description": "Unknown walkthrough page heading."
+  },
+  "demo.organizer": {
+    "defaultMessage": "For rehearsal questions, contact your choir’s designated help person. Your choir can also confirm which email address to use for sign-in.",
+    "description": "Member support guidance."
+  },
+  "demo.partial": {
+    "defaultMessage": "Partial",
+    "description": "Partial RSVP."
+  },
+  "demo.rehearsal": {
+    "defaultMessage": "Next rehearsal",
+    "description": "Featured event label."
+  },
+  "demo.remind": {
+    "defaultMessage": "Send reminder",
+    "description": "Disabled leader action."
+  },
+  "demo.responses": {
+    "defaultMessage": "{count, plural, one {# reply} other {# replies}}",
+    "description": "Total RSVP responses to a rehearsal."
+  },
+  "demo.restart": {
+    "defaultMessage": "Return to the member view",
+    "description": "Recovery link on the missing page."
+  },
+  "demo.season": {
+    "defaultMessage": "Season",
+    "description": "Season label."
+  },
+  "demo.sections": {
+    "defaultMessage": "Voice parts",
+    "description": "Top-level sections of the featured ensemble."
+  },
+  "demo.switch": {
+    "defaultMessage": "View as",
+    "description": "Accessible label for the persona navigation."
+  },
+  "demo.virtual": {
+    "defaultMessage": "Virtual",
+    "description": "Remote attendance."
+  },
+  "demo.yes": {
+    "defaultMessage": "Yes",
+    "description": "Affirmative RSVP."
   },
   "errorpage.failed": {
     "defaultMessage": "Something went wrong. Reload the page to try again.",
@@ -2575,6 +2739,14 @@
     "defaultMessage": "Add step",
     "description": "Append a new step."
   },
+  "settings.attendance-policy.compared": {
+    "defaultMessage": "Compared on {date} · {zone}",
+    "description": "The instant of the compared attendance facts."
+  },
+  "settings.attendance-policy.comparing": {
+    "defaultMessage": "Comparing thresholds…",
+    "description": "Announce the pending comparison."
+  },
   "settings.attendance-policy.create": {
     "defaultMessage": "Create a ladder",
     "description": "Jump to the policy fields."
@@ -2586,6 +2758,14 @@
   "settings.attendance-policy.ensemble": {
     "defaultMessage": "Ensemble",
     "description": "Ensemble whose policy is being edited."
+  },
+  "settings.attendance-policy.entered": {
+    "defaultMessage": "Entering · {count, number}",
+    "description": "Count of people who would reach a step."
+  },
+  "settings.attendance-policy.exited": {
+    "defaultMessage": "Leaving · {count, number}",
+    "description": "Count of people who would no longer reach a step."
   },
   "settings.attendance-policy.guidance": {
     "defaultMessage": "Guidance",
@@ -2615,6 +2795,14 @@
     "defaultMessage": "Add an ensemble before setting an attendance policy.",
     "description": "No ensemble is configured."
   },
+  "settings.attendance-policy.no-events": {
+    "defaultMessage": "No past events track attendance for this ensemble.",
+    "description": "No matching event can anchor this preview."
+  },
+  "settings.attendance-policy.no-step": {
+    "defaultMessage": "No step",
+    "description": "The old or proposed ladder omits this step."
+  },
   "settings.attendance-policy.optional": {
     "defaultMessage": "Leave blank to turn off the at-risk list.",
     "description": "The at-risk threshold can be empty."
@@ -2634,6 +2822,18 @@
   "settings.attendance-policy.preset-ready": {
     "defaultMessage": "Preset loaded. Save to apply it to this ensemble.",
     "description": "Confirmation that only the local draft has changed."
+  },
+  "settings.attendance-policy.preview": {
+    "defaultMessage": "Preview changes",
+    "description": "Run a read-only comparison before saving."
+  },
+  "settings.attendance-policy.preview-heading": {
+    "defaultMessage": "Threshold impact",
+    "description": "Heading for a read-only comparison."
+  },
+  "settings.attendance-policy.preview-hint": {
+    "defaultMessage": "Compare absence points so far in the selected event’s current scope. This preview leaves your policy unchanged and sends no messages.",
+    "description": "Scope and side effects of the current preview."
   },
   "settings.attendance-policy.production": {
     "defaultMessage": "One production",
@@ -2663,6 +2863,10 @@
     "defaultMessage": "Count points over",
     "description": "Period over which absence points accumulate."
   },
+  "settings.attendance-policy.scope-changed": {
+    "defaultMessage": "Only threshold changes in the current scope can be previewed. Restore the saved scope and window, or reload the policy.",
+    "description": "The scope or rolling period has changed."
+  },
   "settings.attendance-policy.season": {
     "defaultMessage": "One season",
     "description": "Count by season."
@@ -2674,6 +2878,10 @@
   "settings.attendance-policy.step-name": {
     "defaultMessage": "Step name",
     "description": "Name of a single escalation step."
+  },
+  "settings.attendance-policy.threshold-change": {
+    "defaultMessage": "Absence points · {current} → {proposed}",
+    "description": "Current and proposed thresholds for this step."
   },
   "settings.attendance-policy.title": {
     "defaultMessage": "Attendance policy",

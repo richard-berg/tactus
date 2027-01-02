@@ -8,6 +8,9 @@ export const attendancePolicyConfigured = defineEvent(
     ladderId: z.uuid(),
     ensembleId: z.uuid(),
     stepCount: z.int(),
+    versionId: z.uuid().optional(),
+    effectiveAt: z.iso.datetime().optional(),
+    adoptedProductionIds: z.array(z.uuid()).optional(),
   },
 );
 

@@ -432,6 +432,13 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 - **Public form submissions** create or match an OrgPerson (e.g., an audition inquiry creates an applicant).
 - **Auditions (interview, 2026-11-01):** the voice part and `inquired_at` come from the Monday board. The stage, voice part, and dates are `directory`; only the notes are `sensitive`, readable with `auditions:read_sensitive` (§5).
 
+**Task assignment rules (#85, #86, #380).** The [domain contract](../packages/domain/src/task-assignment.ts) accepts an assignment and personal completion facts. Keep the owner, deadlines and completion history private. It excludes case text and evidence. No workflow, event, API, table or permission is activated by these rules.
+
+- Resolve `taskAssigneeAudience()` with the tenant's validated audience catalog. Use the relevant instant for a position so the obligation follows the office. A vacancy matches nobody. Pass only server-resolved members for this tenant, task and instant to `taskStatusAt()`.
+- From the inclusive assignment instant, every current assignee matches `assigned` and exactly one of `done` and `not_done`. An incomplete task also matches `overdue` strictly after its due instant. Count authorized completions from assignment through the evaluation instant, including late completions. A completed shared task stays complete across office turnover.
+- A future command must check permissions at the wall clock, lock the obligation and recheck membership before applying `taskCompletionDecision()`. The shared key omits individual ownership using a null person ID. Preserve the actual completer on the completion. Enforce uniqueness for shared keys as well as individual keys in storage.
+- Visibility, retention of case data, delegation, reopening, and whether an audience's membership is live or frozen need decisions before persistence. The `task` audience operand still awaits tenant-backed data and compilation.
+
 **Built (2026-11, #36):** the tables are `audition_stage_def` and `audition`, forced-RLS tenant tables with the audit recipe; see "Auditions" in [`packages/db/README.md`](../packages/db/README.md#auditions) and [`packages/commands/README.md`](../packages/commands/README.md#auditions).
 - **Stages** are org-named, unique per org, each with a fixed category (`inquiry`, `scheduled`, `auditioned`, `accepted`, `waitlisted`, `declined`, `withdrawn`). **A stage's category can't change once any audition uses it** (`audition_stage_in_use`), as for roster states (§3); its name and order can.
 - **One audition per `(org_person, ensemble, season)`** (the unique index `audition_key`). A person who re-inquires in the same season moves the same audition back through the stages; the stage history is the audit log and `audition.stage_changed` events.
@@ -536,7 +543,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 10. **Scopes**, around an anchor event: `production` (its production's counted events), `season` (those of every production in the same ensemble and season), and `rolling_window` (the ensemble's counted events starting in `[at − window_days days, at]`, a day being 24 hours; nothing is projected).
 11. With **no ladder**, the scope is the production, with no steps and no at-risk threshold.
 
-**Policy visibility (#137).** Under time travel, the editor treats the ladder as absent before its first recorded `attendance_policy.configured` event. From that instant, the current definition applies. A definition without a recorded creation event stays visible. Edits do not create historical versions. Historical reports still use the current policy to evaluate the visible attendance facts (ADR-024).
+**Policy versions (2027-01-02, #377).** Each configuration saves the complete ladder and ordered steps in `attendance_policy_version`. A version applies from its inclusive effective instant. Later revisions win ties. Read the effective version at the report instant and check permissions at the wall clock. A first configuration covers existing productions. Later production-scoped changes grandfather existing productions unless an administrator explicitly selects them in `attendance_policy_adoption`. Season and rolling rules follow the ensemble. A pre-upgrade ladder has a baseline at migration only. Earlier definitions are unavailable. Saving and comparing versions initiate no follow-up or delivery.
 
 ## 10. Import, evaluation, and reports (ADR-024)
 

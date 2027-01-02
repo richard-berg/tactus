@@ -119,6 +119,24 @@ For each pin use a fresh, never reused UUIDv7 and explicit expiry. Supply indepe
 
 Renew before expiry by submitting the same ID and verified pair with a later expiry. Recheck the entire budget using the replacement reservation, which must cover at least the previous estimate. On expiry match the complete returned pin identity and expiry against current ownership before reclaiming compute. This model never deletes a database. Future rollout must separately prove isolated credentials, database and mail boundaries, expiry enforcement, suspension and cleanup against disposable resources. Pinning never authorizes deployment or access to real data.
 
+## Backup and recovery
+
+**Offline only (#48).** The [proposed bucket](modules/backups/main.tf) remains disconnected. The [synthetic drill](../apps/api/src/bin/recovery-drill.test.ts) copies a fixed inventory of global and tenant fixture rows, including empty parts, to a second disposable Postgres database. It uses one read-only source snapshot, create-only in-memory objects, checksums and a final completion marker. It compares the restored contents and runs the [full verifier](../apps/api/src/bin/verify-restore.ts) for posture, forced RLS, audit coverage, migrations and per-tenant counts. It exercises missing and substituted parts, interruption, retry, nonempty targets and lost rows under the second tenant. Both databases start from migrated test templates. Audit triggers regenerate audit rows. This leaves full schema, sequence and audit-history portability, hosted delivery and provider PITR unproved.
+
+Run `pnpm --filter @tactus/api exec vitest run src/bin/recovery-drill.test.ts --maxWorkers=1` with Docker, then `pnpm exec vitest run scripts/recovery-evidence.test.ts`. The [evidence checks](../scripts/recovery-evidence.ts) take fresh, independently collected observations. Keep IDs opaque and internal. Report only statuses, timing, counts and pre-credit recovery cost per environment in cents to #382. The synthetic amounts are test inputs. Actual archive storage, request, egress, restore compute, retention and alert costs remain unknown. Reserve recovery and alerts ahead of previews, pins and shared staging. Escalate capacity gaps to the operator within the combined $10 budget.
+
+### Before activation
+
+1. Require operator approval for recovery, access, spending and retention changes. Dormant environments need no schedules. For enabled environments, use dedicated projects and verified direct TLS. Restrict the export identity to its own credential, read-only tenant-scoped database access and creation of unique objects. Deny read, overwrite, deletion, role administration and RLS bypass. Exclude runtime identities from backups. Keep the backup invoker limited to starting and observing fixed jobs.
+2. Schedule the UTC 08:00 export with two retries and wait for verified completion. Record a success only after verifying the complete archive with the marker published last. Include every table, tenant and empty part, schema and sequences at one consistent snapshot. Exclude role passwords. Alert on any failed execution and after 26 hours without success. Investigate retries and missed nights, protect the last known good archive and quantify possible loss from the last successful snapshot. Losing the database can also lose its audit log.
+3. Check seven consecutive daily recovery points in staging and fourteen in production. Use the 08:00 UTC day boundary and allow until 10:00 for the latest scheduled point. Monitor actual expiry. Require exactly 35 days of locked retention, deletion scheduled at age 36 days, no versioning and no soft delete. Lock only after a successful isolated drill and separate approval of the irreversible change. Verify denied overwrite and deletion using a disposable object.
+4. In staging only, use a fixed isolated restore job with exclusive staging dump reads. Keep database and provider credentials outside CI. Verify monthly and on demand with two synthetic tenants on a new empty target, using the matching snapshot manifest. Treat `full` as requiring all verifier checks with zero skipped tables and exact expected tenants. A mismatch blocks retention locking and real imports.
+5. For supplemental PITR, commit two distinct synthetic markers bracketing a recovery instant and check fresh provider history. Verify a separate isolated target for the selected instant, including the earlier marker and excluding the later one. Record actual history limits. A documented unavailable window yields `dump_only` after a good dump drill. A failed or missing attempt inside the window fails the drill. Clean up only drill-created resources and credentials on every exit, alert on failure and keep PITR separate from dump verification.
+
+### Production recovery
+
+The operator must keep production backups, recovery jobs and new targets inside the production project. Never restore to previews, staging or a runner. Freeze writes, preserve the original target, and select a verified dump or verified point within available history. Restore into a fresh isolated target. Compare the expected tenant inventory, contents, sequence state, migrations, roles, RLS and audit coverage before changing secrets. Reconcile any data loss with the operator. After approval switch credentials and traffic together and verify reads and writes. If verification fails, stop traffic, reconcile any intervening writes and restore the prior target and matching secret versions before reopening. Revoke obsolete credentials and review cleanup after confirming recovery.
+
 ## Edge
 
 The [Worker and SPA configuration](../apps/edge/README.md) is for offline review (#148). No infrastructure root provisions the edge routes, DNS records, secret or grants. The Cloud Run environment leaves the optional origin lock and client IP trust unset. Deployment and activation need separate review. Verify the trusted Worker before enabling the API lock, then verify direct access is blocked before trusting its client IP header.
@@ -141,7 +159,24 @@ The operator approved one offline [audit declaration](modules/alerts/audit.tf). 
 
 The secret alert filter suppresses notifications only for the 15 [reviewed reader and secret pairs](modules/gcp-env/tests/iam.tftest.hcl) in the selected project. These reads remain in scope for auditing. Both the account email and the full version path must match. The proposal recognizes the project's ID or number and a positive version number or `latest`. Unfamiliar paths can cause extra alerts. No exceptions cover backup or drill jobs (#48), deployer reads of `edge-secret` (#148), import credentials or R2. Review exact workloads, targets and environments before adding any. A compromised approved identity can still perform expected operations silently. Review every Apply plan and correlate approvals with audit history.
 
+### Database alert rehearsal
+
+Exercise the [offline classifier](../scripts/database-alerts.ts) with
+`pnpm exec vitest run scripts/database-alerts.test.ts`. The [synthetic cases](../scripts/database-alerts.test.ts)
+cover the four pending database alerts in both environments. No source adapter,
+email channel or audit permission is installed. Keep all production data blocked.
+
+- Bind each environment to an independently verified project, branch and three distinct workload identities. Use opaque UUID references from restricted records. Require direct, verified TLS and a nonprivileged role. The API may use `tactus_app`, the worker may use `tactus_app` and `tactus_worker`, and the migrator may use `tactus_migrator`. Include the worker's application connection as well as its queue connection. These are synthetic expectations for review.
+- `databaseAlerts` returns the matching policy names. An empty array means a recognized workload and role. Null means an audit gap requiring investigation. Alert on pooled or unverified access, bootstrap and emergency sessions, privileged roles, every failed authentication and all administrative changes. The proposal has no exceptions for drills, backups or maintenance. A service account name, application-supplied identifier, role name or secret read cannot establish identity.
+- Normalize at the source before any export. Store actor, temporary subject, event, branch and project references only in restricted evidence. Keep the mapping to actual identities private. Reject unexpected fields, including statements and provider messages. Test every sink with synthetic canaries.
+- For #382, use `databaseAlertEvidence` per environment on isolated probes outside the 300-second rate limit. Match one receipt per expected alert. Require successful pooled access, a successful direct bootstrap owner login and a successful branch change with its administrative alert. Correlate grant, successful emergency login, revocation and denied login for the same temporary subject. Verify existing session termination separately. Include source, collection and receipt times in UTC with millisecond precision.
+- Retain only aggregate latency, count, observed retention days, fixed gap names and monthly monitoring cost in integer thousandths of a US dollar before credits. Include audit ingestion, collector, export, storage and notification charges. Replace the example monitoring reservation in #382 with the combined measured amount, counting shared costs once. Protect alerting under capacity pressure. Unknown costs, coverage or delivery require operator review.
+
+A clean rehearsal still needs an operator assessment of actual attribution, retention, privacy, response latency, rate-limited events, access termination and delivery. Synthetic results never authorize an import, provider change or budget increase.
+
 ### Evidence required before real imports
+
+See the [hosted database comparison](../docs/research/hosted-postgres.md) for documented gaps, synthetic costs and the outstanding operator exercises.
 
 1. Before authorizing rollout, compare the authoritative declaration with existing and inherited audit settings in both projects. Preserve other coverage, including any additional log levels. Stop for operator review if the proposal would reduce coverage. Verify effective Secret Manager data and admin read logging with no exempt principals, log routing, exclusions, retention and viewer permissions.
 2. Verify Neon authentication and administration sources independently on the selected plan. A secret read cannot prove a connection. Require attribution for direct sessions, failures and emergency grants through revocation. Confirm project, branch, workload, actor, role, operation, result and time. Verify each mapping for `tactus_app`, `tactus_worker` and `tactus_migrator`. Require evidence and separate review for maintenance, backup or staging drill exclusions. Owner and emergency use must always alert.
@@ -327,6 +362,22 @@ Before enabling CI, inspect effective access for both projects, including inheri
 - Only the corresponding `default.tflock` objects permit get, create and delete. No other workspace, lookalike path or bootstrap object permits access to its contents. State writes, deletion and restoration are forbidden.
 - A separate list permission supports workspace discovery. [GCS listing is bucket-wide](https://docs.cloud.google.com/storage/docs/access-control/iam#conditions) and can expose names, generations, sizes and other metadata, including bootstrap metadata.
 - Apply is a different identity with broad IAM powers. Never add those permissions to Plan. Gate production changes on operator approval.
+
+### Saved-plan access checks (#44)
+
+**Activation blocked.** The [bootstrap proposal](modules/gcp-bootstrap/main.tf) includes project-wide `roles/storage.admin` and IAM administration for Apply. A separate bucket in that project alone cannot enforce read-only access. Both Plan accounts also trust the shared `infra-plan` environment. The provider maps the workflow reference without enforcing the intended workflow, root or job. Review inherited permissions, escalation paths, job isolation and the private reviewer identity with the operator before activation. This proposal creates no grants.
+
+Run `pnpm exec vitest run scripts/infra-inventory.test.ts` for [synthetic checks](../scripts/infra-inventory.test.ts). The [offline comparison](../scripts/infra-plan-scope.ts) checks one independently verified access record against the complete inventory. Supply the full effective set of saved-plan operations including inherited access. Check state and lock permissions separately against the bootstrap golden tests. Never infer access from a successful request alone.
+
+| Principal | Exact access to `<projectId>-tfplans` for one root, commit, run and attempt |
+| --- | --- |
+| Plan | Create the encrypted plan, report and receipt only if absent. Read each back at its recorded generation. |
+| Authenticated browser or CLI reviewer | Read only the authorized receipt and report at their recorded generations. |
+| Apply | Read those three exact generations after matching review. Only a verified empty staging plan can omit operator approval. |
+
+Use `ifGenerationMatch` of `0` for create and the independently verified generation for reads, including a reviewer's equivalent version selection. Reject listing, replacement, removal, other runs and bootstrap. Production also owns the Cloudflare root. These roles require no R2 administration. Provisioning R2 for either environment needs separate production approval.
+
+The comparison assumes trusted observations of the current main commit, job, identity and review. It cannot verify a token, classify a plan, establish report integrity, check freshness or authorize deployment. Keep the workflow disabled pending the #43 controls, operator review and independent, non-destructive checks of actual effective permissions.
 
 ### GitHub Environments and future delivery
 

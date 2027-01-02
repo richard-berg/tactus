@@ -427,3 +427,59 @@ dbTest(
     }
   },
 );
+
+dbTest(
+  'consent restrictions keep the inbox, exclude unavailable evidence and never requeue an existing run',
+  async ({ freshDb }) => {
+    const { plan, commit, read, jobs, provider } =
+      await setupNotifications(freshDb);
+    const items = await Promise.all(
+      [0, 1, 2, 3].map((index) => plan(index, 'reminders')),
+    );
+    const marker = canary('private-consent');
+    const first = await commit(items, false, undefined, (target) => {
+      const index = items.findIndex(
+        (item) => item.orgPersonId === target.orgPersonId,
+      );
+      if (index === 3) throw new Error(marker);
+      return {
+        tenant: {
+          orgId: ORG_A,
+          enforcement: 'active',
+          withinLimit: true,
+          circuitOpen: false,
+        },
+        suppression: { address: target.address, blocked: index === 2 },
+        consent: {
+          ...target,
+          orgId: ORG_A,
+          defaultEmail: true,
+          emailPreference: null,
+          mandatoryEmail: false,
+          optedOut: index === 1,
+        },
+      };
+    });
+    expect(first.notificationIds).toHaveLength(4);
+    expect(first.deliveryIds).toHaveLength(1);
+    expect(await commit(items)).toEqual({
+      notificationIds: [],
+      deliveryIds: [],
+    });
+    const { notifications, deliveries, events } = await read();
+    expect(notifications).toHaveLength(4);
+    for (const item of items)
+      expect(notifications).toContainEqual(
+        expect.objectContaining({
+          recipientOrgPersonId: item.orgPersonId,
+          payload: item.inbox,
+          email: item === items[0] ? item.mail : null,
+        }),
+      );
+    expect(deliveries).toMatchObject([{ toAddress: 'member0@example.org' }]);
+    const queued = await jobs();
+    expect(queued).toHaveLength(1);
+    expectNoCanaries([events, queued], [marker, 'member0@example.org']);
+    expect(provider.sent).toEqual([]);
+  },
+);

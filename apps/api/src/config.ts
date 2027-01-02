@@ -121,6 +121,7 @@ function parseFrom(value: string, domains: readonly string[]): MailAddress {
 
 const mailVariable = z.enum([
   'TACTUS_MAIL_PROVIDER',
+  'TACTUS_STAGING_MAIL_POLICY_FILE',
   'TACTUS_MAIL_FROM_DOMAINS',
   'TACTUS_SES_REGION',
   'TACTUS_SES_ACCESS_KEY_ID',

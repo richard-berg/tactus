@@ -41,11 +41,28 @@ The guarded client needs a timeout, which is the only one SES sends have.
 
 Pass `OrgMailer` to org senders and only the `platformOnly()` wrapper to authentication. The gate checks the message origin, command tenant and transaction clock, then reads the org status under a shared lock. A concurrent go-live waits for the command.
 
-The gate trims and lowercases addresses for exact matches, preserving plus tags. It de-duplicates across To, Cc and Bcc in that order. Evaluation orgs send only to their allowlist. Live orgs send to everyone. Unknown statuses and replays capture everyone. Filtered messages may contain only Cc or Bcc recipients. A blind copy stays blind.
+The gate trims and lowercases addresses for exact matches, preserving plus tags. It de-duplicates across To, Cc and Bcc in that order. Evaluation orgs send only to their allowlist. Live orgs pass every recipient to the transport. The [staging policy](#staging-delivery) still applies. Unknown statuses and replays capture everyone. Filtered messages may contain only Cc or Bcc recipients. A blind copy stays blind.
 
 The result contains `sentTo`, `capturedTo`, `capturedMailId` and the transport result `send`. Pass `replay: { asOf }` for a replay and use a stable opaque delivery ID for retries. The gate stores the captured subset before sending. On error, abort the command or roll back to a savepoint taken before the gate call so the capture rolls back too. A repeated key reuses the capture ID within that org. The key does not deduplicate transport sends.
 
 Org admins can inspect the current outbox even when viewing a past instant. Treat captured addresses, headers and bodies as personal data. Show HTML only as escaped source. Never put sensitive fields in a message.
+
+## Staging delivery
+
+With `TACTUS_ENV=staging`, configure `TACTUS_STAGING_MAIL_POLICY_FILE` for every process that sends mail, including the API, worker and test CLI. The hosted `tactus-staging` SES prefix also requires this policy and cannot use implicit local defaults. Supply an absolute path to an operator-controlled, read-only UTF-8 JSON file. For example, a synthetic sandbox policy might contain
+
+```json
+{
+  "recipients": ["reviewer@example.test"],
+  "sandbox": ["reviewer@example.test", "other@example.test"]
+}
+```
+
+`recipients` is the staging allowlist. `sandbox` lists verified recipients while provider restrictions apply. Only after the operator verifies that the provider is outside its sandbox may they set `"sandbox": "disabled"`. The staging list remains mandatory. Both lists use the same exact mailbox normalization as evaluation. An empty list permits nobody.
+
+The SMTP and SES transports read a fresh snapshot immediately before each provider handoff, including retries, login codes and live org mail. Every To, Cc and Bcc remaining after any org filtering must pass both checks. A denied address rejects the entire remaining envelope with `rejected`. A missing path fails configuration. An unreadable file, missing field or invalid entry blocks delivery with `config`. Neither error includes the path, addresses or file contents.
+
+Keep addresses private as personal data. Never store the file in source, images, plan summaries or logs. Update it atomically on every active instance. Revocation affects the next read and cannot recall an in-flight handoff. Verify the read-only mount and propagation separately before activating staging mail. Org administrators cannot grant staging access.
 
 ## Messages
 
@@ -110,6 +127,8 @@ Each send logs one record: `info` `mail sent` with `provider`, `origin`, `orgId`
 
 | Variable | Notes |
 | --- | --- |
+| `TACTUS_ENV` | `local` (default), `production`, `staging` or `preview`. Previews refuse network providers. |
+| `TACTUS_STAGING_MAIL_POLICY_FILE` | Absolute path required for staging delivery only. See [staging delivery](#staging-delivery). |
 | `TACTUS_MAIL_PROVIDER` | Required. Use `ses` or `smtp` for delivery. Only the API accepts `dev` for [preview capture](../../apps/api/README.md#preview-mail-inactive) with explicit `TACTUS_ENV=preview`. |
 | `TACTUS_MAIL_FROM_DOMAINS` | Comma-separated domains; required |
 | `TACTUS_SES_REGION` | Such as `us-east-1`; required for `ses` |

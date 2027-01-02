@@ -26,6 +26,7 @@ import {
   panel,
   quiet,
 } from '../reports/Report.tsx';
+import { ThresholdPreview } from '../reports/ThresholdPreview.tsx';
 import { Loading } from '../schedule/Events.tsx';
 import { PageHeading } from '../shell/PageHeading.tsx';
 import { PageError } from '../shell/Shell.tsx';
@@ -384,6 +385,14 @@ function Editor({ ensembleId }: { ensembleId: string }) {
           </CommandButton>
         </fieldset>
       ))}
+      {!disabled && (steps.length > 0 || Boolean(data?.steps.length)) && (
+        <ThresholdPreview
+          ensembleId={ensembleId}
+          saved={data}
+          draft={value}
+          invalid={badSteps.includes(true)}
+        />
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <CommandButton
           variant="outline"

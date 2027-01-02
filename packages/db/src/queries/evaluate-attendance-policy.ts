@@ -23,6 +23,7 @@ import { decodeInstant, encodeInstant } from '../temporal.ts';
 import { countsForAttendance } from './attendance.ts';
 import {
   getAttendancePolicy,
+  attendancePolicyByVersion,
   policyFacts,
   policyPhaseSql,
   policyScopeEvents,
@@ -165,6 +166,7 @@ export async function evaluateAttendancePolicy(
   tx: ReadTx,
   ctx: { clock: Clock; timeTravel: TimeTravel | null; orgId: string },
   input: {
+    versionId?: string;
     anchorEventId: string;
     override?: {
       atRiskThreshold?: string | null;
@@ -176,10 +178,16 @@ export async function evaluateAttendancePolicy(
   const now = ctx.clock.now();
   const anchor = await countedAnchor(tx, ctx.orgId, input.anchorEventId);
   if (!anchor || anchor === 'event_not_counted') return anchor;
-  const ladder: AttendancePolicy | null = await getAttendancePolicy(
-    tx,
-    anchor.ensembleId,
-  );
+  const ladder: AttendancePolicy | null =
+    input.versionId !== undefined
+      ? await attendancePolicyByVersion(tx, anchor.ensembleId, input.versionId)
+      : await getAttendancePolicy(
+          tx,
+          anchor.ensembleId,
+          { instant: now },
+          anchor.productionId,
+        );
+  if (input.versionId !== undefined && !ladder) return null;
   const { absenceRounding: rounding } = await getOrgSettings(tx);
   const kind = ladder?.scope ?? 'production';
   const windowDays = ladder?.windowDays ?? null;

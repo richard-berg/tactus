@@ -4,14 +4,18 @@ import { uuidv7 } from '@tactus/db';
 import { ATTENDANCE_POLICY_PRESETS, AttendancePolicy } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
+  asTenant,
   ORG_A,
   ORG_A_ENSEMBLES,
   ORG_A_EVENTS,
   ORG_B_ENSEMBLES,
+  ORG_B_EVENTS,
+  POLICY_PEOPLE,
   POLICY_ENSEMBLE,
   POLICY_EVENTS,
   POLICY_PRODUCTIONS,
   seedPolicyScenarios,
+  seedPolicyVersion,
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';
@@ -26,7 +30,10 @@ import {
 } from './fixtures/org.ts';
 import { problemTypeUri } from './problems.ts';
 import { AttendanceReportEventsPage } from './routes/attendance-events.ts';
-import { AttendancePolicyEnsemblesPage } from './routes/attendance-policy.ts';
+import {
+  AttendancePolicyEnsemblesPage,
+  AttendanceThresholdPreview,
+} from './routes/attendance-policy.ts';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -48,6 +55,7 @@ async function setup(freshDb: FreshDb) {
   const pool = freshDb.appPool({ max: 1 });
   const { app, clock } = setupWithDb({ appPool: () => pool });
   return {
+    db,
     pool,
     clock,
     admin: await orgRequest(app, { personId: ADMIN, orgId: ORG_A }),
@@ -62,6 +70,90 @@ function put(body: unknown, headers = {}) {
     body: JSON.stringify(body),
   };
 }
+
+dbTest(
+  'preview counts every crossed threshold and never changes the saved ladder',
+  async ({ freshDb }) => {
+    const { admin, member, db } = await setup(freshDb);
+    const url = (id: string) =>
+      `events/${id}/attendance-policy/threshold-preview`;
+    const path = url(POLICY_EVENTS.lateFree.r3);
+    const expectedScope = {
+      ensembleId: POLICY_ENSEMBLE,
+      scope: 'production',
+      windowDays: null,
+    };
+    const post = (thresholds: string[], expected = expectedScope) => ({
+      ...put({ thresholds, expectedScope: expected }),
+      method: 'POST',
+    });
+    expect((await admin(policy, put(preset))).status).toBe(200);
+    const saved: unknown = await (await admin(policy)).json();
+    const effects = () =>
+      asTenant(
+        db,
+        ORG_A,
+        async () =>
+          (
+            await db.query<{ writes: string; events: string }>(
+              'select (select count(*) from audit_log where org_id=$1) as writes, (select count(*) from domain_event where org_id=$1) as events',
+              [ORG_A],
+            )
+          ).rows,
+      );
+    const initial = await effects();
+    const body = post(['0.25', '1.50', '2.00']);
+    const response = await admin(path, body);
+    expect(response.status).toBe(200);
+    const alto = POLICY_PEOPLE.alto1;
+    const preview = AttendanceThresholdPreview.parse(await response.json());
+    expect(preview.people).toEqual([
+      { id: alto, displayName: 'Synthetic Alto 1' },
+    ]);
+    expect(preview.steps).toMatchObject([
+      { position: 1, current: '2', proposed: '0.25' },
+      { position: 2 },
+      { position: 3 },
+      { position: 4, proposed: null, entered: [] },
+    ]);
+    expect(preview.steps[0]?.entered).not.toContain(alto);
+    expect(preview.steps[1]?.entered).toContain(alto);
+    expect(preview.steps[2]?.entered).toContain(alto);
+    const cleared = AttendanceThresholdPreview.parse(
+      await (await admin(path, post([]))).json(),
+    );
+    expect(cleared.steps[0]).toMatchObject({
+      position: 1,
+      current: '2',
+      proposed: null,
+      entered: [],
+    });
+    expect(cleared.steps[0]?.exited).toContain(alto);
+    expect((await member(path, body)).status).toBe(403);
+    for (const ensembleId of [ORG_A_ENSEMBLES.chorus, ORG_B_ENSEMBLES.chorus]) {
+      expect(
+        (await admin(path, post(['2'], { ...expectedScope, ensembleId })))
+          .status,
+      ).toBe(404);
+    }
+    const mismatch = await admin(
+      path,
+      post(['2'], { ...expectedScope, scope: 'season' }),
+    );
+    expect(mismatch.status).toBe(409);
+    expect(await mismatch.json()).toMatchObject({
+      code: 'policy_scope_changed',
+    });
+    expect((await admin(url(ORG_B_EVENTS.winter.concert), body)).status).toBe(
+      404,
+    );
+    for (const invalid of [['0'], ['2', '1'], ['2', '2.00']]) {
+      expect((await admin(path, post(invalid))).status).toBe(422);
+    }
+    expect(await (await admin(policy)).json()).toEqual(saved);
+    expect(await effects()).toEqual(initial);
+  },
+);
 
 dbTest(
   'an admin configures an ensemble and reads the preset at and after its creation',
@@ -115,8 +207,8 @@ dbTest(
       expect(get.status).toBe(200);
       expect(await get.json()).toEqual({ policy: saved });
     }
-    // ADR-024 and #62 use the current definition when evaluating a report,
-    // even for an earlier rehearsal. Only the editor checks creation time.
+    // D16: the report and editor both use the definition effective at the
+    // evaluation instant. Before the first save there was no ladder.
     const debrief =
       'reports/rehearsal-debrief?eventId=' + POLICY_EVENTS.atRisk.r4;
     expect(await (await admin(debrief)).json()).toMatchObject({
@@ -124,7 +216,7 @@ dbTest(
     });
     expect(
       await (await admin(debrief, { headers: before })).json(),
-    ).toMatchObject({ production: { atRiskThreshold: '3' } });
+    ).toMatchObject({ production: { atRiskThreshold: null } });
   },
 );
 
@@ -290,6 +382,9 @@ dbTest(
       rows.toSorted((a, b) => Temporal.Instant.compare(b.endsAt, a.endsAt))[0]
         ?.id;
     expect(latest(items)).toBe(POLICY_EVENTS.atRisk.r4);
+    expect(
+      items.find((item) => item.id === POLICY_EVENTS.atRisk.r4)?.ensembleId,
+    ).toBe(POLICY_ENSEMBLE);
     for (const id of [
       ORG_A_EVENTS.social,
       ORG_A_EVENTS.winter.cancelledRehearsal,
@@ -338,5 +433,32 @@ dbTest(
     const report = 'reports/rehearsal-debrief?eventId=';
     expect((await member(report + POLICY_EVENTS.atRisk.r4)).status).toBe(403);
     expect((await member(report + POLICY_EVENTS.marked.r1)).status).toBe(200);
+  },
+);
+
+dbTest(
+  'reports unknown pre-upgrade policy history only to authorized readers',
+  async ({ freshDb }) => {
+    const { admin, member, db } = await setup(freshDb);
+    await asTenant(db, ORG_A, async () => {
+      await db.query(
+        `insert into escalation_ladder(org_id,id,ensemble_id,name,scope,at_risk_threshold)
+      values ($1,$2,$3,'Pre-upgrade','production',3)`,
+        [ORG_A, VALID_ID, POLICY_ENSEMBLE],
+      );
+      await seedPolicyVersion(db, ORG_A, POLICY_ENSEMBLE, SYNTHETIC_NOW, true);
+    });
+    expect((await admin(policy)).status).toBe(200);
+    for (const target of [
+      policy,
+      'reports/rehearsal-debrief?eventId=' + POLICY_EVENTS.atRisk.r4,
+    ]) {
+      expect((await member(target, { headers: before })).status).toBe(403);
+      const result = await admin(target, { headers: before });
+      expect(result.status).toBe(409);
+      expect(await result.json()).toMatchObject({
+        code: 'policy_history_unavailable',
+      });
+    }
   },
 );

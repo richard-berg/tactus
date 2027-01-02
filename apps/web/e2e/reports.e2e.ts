@@ -466,6 +466,65 @@ test('invalid pipeline groups explain how to repair the section list without res
   expect(writes).toEqual(['POST', 'PUT']);
 });
 
+test('threshold impact stays in one ensemble and leaves the draft unsaved', async ({
+  page,
+  problems,
+}) => {
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 422 /,
+  );
+  await signIn(page);
+  await page.goto(appUrl(policy));
+  await page.getByLabel('Ensemble').selectOption(POLICY_ENSEMBLE);
+  const impact = page.getByRole('region', { name: 'Threshold impact' });
+  const event = impact.getByRole('combobox', { name: 'Event' });
+  await event.selectOption(POLICY_EVENTS.retreat.retreat);
+  await expect(
+    event.locator('option[value="' + ORG_A_EVENTS.spring.rehearsal1 + '"]'),
+  ).toHaveCount(0);
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (
+      request.url().endsWith('/attendance-policy') &&
+      request.method() !== 'GET'
+    )
+      writes.push(request.method());
+  });
+  const inputs = page.getByLabel('Absence points', { exact: true });
+  const preview = button(page, 'Preview changes');
+  await inputs.nth(1).fill('1');
+  await preview.click();
+  await expect(impact.getByRole('alert')).toContainText('more absence points');
+  await inputs.nth(0).fill('0.25');
+  await inputs.nth(1).fill('1.5');
+  await inputs.nth(2).fill('2');
+  await expect(impact.getByRole('alert')).toHaveCount(0);
+  await preview.press('Enter');
+  await expect(impact.getByText('Synthetic Bass 1')).toHaveCount(2);
+  await expect(impact.getByText('Entering · 1')).toHaveCount(2);
+  await expect(impact.getByText('Leaving · 0')).toHaveCount(4);
+  await check(page, 'threshold-impact');
+  await inputs.nth(0).fill('6');
+  await expect(impact.getByText('Synthetic Bass 1')).toHaveCount(0);
+  await inputs.nth(1).fill('7');
+  await inputs.nth(2).fill('8');
+  await inputs.nth(3).fill('9');
+  await preview.click();
+  await expect(impact.getByText('Leaving · 1')).toHaveCount(1);
+  await event.selectOption(POLICY_EVENTS.marked.r2);
+  await expect(impact.getByText('Leaving · 1')).toHaveCount(0);
+  await page.getByLabel('Count points over').selectOption('season');
+  await expect(preview).toHaveCount(0);
+  await expect(impact).toContainText('Restore the saved scope');
+  expect(writes).toEqual([]);
+  await asOf(page);
+  await page.reload();
+  await expect(
+    page.getByText(/Viewing Synthetic Alpha as of/).first(),
+  ).toBeVisible();
+  await expect(impact).toHaveCount(0);
+});
+
 test('ensemble editor fills a local draft, marks the refused step and saves through the API', async ({
   page,
   problems,
@@ -583,6 +642,12 @@ test('report and policy pages localize and reflow', async ({ page }) => {
       await expect(guidance).toHaveCount(steps.length);
       for (const [index, step] of steps.entries())
         await expect(guidance.nth(index)).toHaveValue(step.guidance);
+      const impact = page.locator('section[aria-labelledby="preview-heading"]');
+      await impact
+        .getByRole('combobox')
+        .selectOption(POLICY_EVENTS.retreat.retreat);
+      await impact.getByRole('button').click();
+      await expect(impact.locator('ol > li')).toHaveCount(steps.length);
     }
     await expectNoUnlocalizedText(page);
     await expectNoHorizontalScroll(page);

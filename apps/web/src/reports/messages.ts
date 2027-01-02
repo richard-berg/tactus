@@ -381,6 +381,63 @@ export const reports: Record<keyof typeof reportsMessages, MessageDescriptor> =
   reportsMessages;
 
 const policyMessages = defineMessages({
+  previewHeading: {
+    id: 'settings.attendance-policy.preview-heading',
+    defaultMessage: 'Threshold impact',
+    description: 'Heading for a read-only comparison.',
+  },
+  previewHint: {
+    id: 'settings.attendance-policy.preview-hint',
+    defaultMessage:
+      'Compare absence points so far in the selected event’s current scope. This preview leaves your policy unchanged and sends no messages.',
+    description: 'Scope and side effects of the current preview.',
+  },
+  preview: {
+    id: 'settings.attendance-policy.preview',
+    defaultMessage: 'Preview changes',
+    description: 'Run a read-only comparison before saving.',
+  },
+  comparing: {
+    id: 'settings.attendance-policy.comparing',
+    defaultMessage: 'Comparing thresholds…',
+    description: 'Announce the pending comparison.',
+  },
+  compared: {
+    id: 'settings.attendance-policy.compared',
+    defaultMessage: 'Compared on {date} · {zone}',
+    description: 'The instant of the compared attendance facts.',
+  },
+  entered: {
+    id: 'settings.attendance-policy.entered',
+    defaultMessage: 'Entering · {count, number}',
+    description: 'Count of people who would reach a step.',
+  },
+  exited: {
+    id: 'settings.attendance-policy.exited',
+    defaultMessage: 'Leaving · {count, number}',
+    description: 'Count of people who would no longer reach a step.',
+  },
+  noStep: {
+    id: 'settings.attendance-policy.no-step',
+    defaultMessage: 'No step',
+    description: 'The old or proposed ladder omits this step.',
+  },
+  thresholdChange: {
+    id: 'settings.attendance-policy.threshold-change',
+    defaultMessage: 'Absence points · {current} → {proposed}',
+    description: 'Current and proposed thresholds for this step.',
+  },
+  noEvents: {
+    id: 'settings.attendance-policy.no-events',
+    defaultMessage: 'No past events track attendance for this ensemble.',
+    description: 'No matching event can anchor this preview.',
+  },
+  scopeChanged: {
+    id: 'settings.attendance-policy.scope-changed',
+    defaultMessage:
+      'Only threshold changes in the current scope can be previewed. Restore the saved scope and window, or reload the policy.',
+    description: 'The scope or rolling period has changed.',
+  },
   title: {
     id: 'settings.attendance-policy.title',
     defaultMessage: 'Attendance policy',

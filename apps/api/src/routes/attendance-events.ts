@@ -24,6 +24,7 @@ export const AttendanceReportEventsPage = pageSchema(
       endsAt: field(z.iso.datetime(), event.endsAt),
       timeZone: field(z.string(), event.timeZone),
       productionName: field(z.string(), production.name),
+      ensembleId: field(z.uuid(), production.ensembleId),
     })
     .openapi('AttendanceReportEvent'),
 ).openapi('AttendanceReportEventsPage');
@@ -63,6 +64,7 @@ export function registerAttendanceEvents(app: OpenAPIHono<AppEnv>) {
           endsAt: event.endsAt,
           timeZone: event.timeZone,
           productionName: production.name,
+          ensembleId: production.ensembleId,
         })
         .from(event)
         .innerJoin(

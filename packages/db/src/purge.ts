@@ -59,6 +59,8 @@ export const WIPE_POLICY: Policy = {
   leave: 'purge',
   escalation_ladder: 'purge',
   escalation_step: 'purge',
+  attendance_policy_version: 'purge',
+  attendance_policy_adoption: 'purge',
 };
 
 export interface WipeResult {

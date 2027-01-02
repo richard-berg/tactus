@@ -1,5 +1,5 @@
 import {
-  parseAudienceExpression,
+  AudienceExpressionInput,
   prodRefWithoutSubjectSchema,
 } from './audience/index.ts';
 import { WeeklyCadence } from './scheduling.ts';
@@ -158,14 +158,7 @@ export type ReminderTrigger = z.infer<typeof ReminderTrigger>;
 export const ReminderRuleInput = z.strictObject({
   name: sourceText.min(1).max(120),
   trigger: ReminderTrigger,
-  // Bound recursive parsing before invoking Zod on the expression tree.
-  audience: z.record(z.string(), z.unknown()).transform((raw, ctx) => {
-    const result = parseAudienceExpression(raw);
-    if (result.ok) return result.value;
-    for (const { path, code } of result.issues)
-      ctx.addIssue({ code: 'custom', path, message: code });
-    return z.NEVER;
-  }),
+  audience: AudienceExpressionInput,
   templateId: z.uuid(),
   category: ReminderCategory.default('reminders'),
   urgency: ReminderUrgency.default('normal'),

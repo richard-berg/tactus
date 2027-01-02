@@ -22,6 +22,7 @@ import {
   senderIdentity,
   type MergeField,
   type PlannedEmail,
+  type NotificationMailLookup,
 } from '@tactus/notify';
 import { createLogger, redactionPolicy } from '@tactus/observability';
 import { canary, captureLogs } from '@tactus/observability/testing';
@@ -158,6 +159,7 @@ export async function setupNotifications(freshDb: FreshDb, orgId = ORG_A) {
     planned: PlannedEmail[],
     rollback = false,
     runId = run.runId,
+    lookup?: NotificationMailLookup,
   ) =>
     gate.run(async (tx) => {
       const result = await commitPlannedEmails(
@@ -165,6 +167,7 @@ export async function setupNotifications(freshDb: FreshDb, orgId = ORG_A) {
         ctx,
         { ...run, runId },
         planned,
+        lookup,
       );
       if (rollback) throw new Error('Synthetic rollback');
       return result;

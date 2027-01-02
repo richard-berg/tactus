@@ -58,6 +58,39 @@ test.each([undefined, '', 'short', wrong, secret.toUpperCase(), secret + 'x'])(
   },
 );
 
+test.each([
+  ['/dev/mail', 'GET'],
+  ['/api/v1/auth/email-code', 'POST'],
+  ['/api/v1/auth/email-code/verify', 'POST'],
+  ['/api/_sentry', 'POST'],
+])(
+  'a reviewer credential cannot unlock a direct request to %s',
+  async (path, method) => {
+    const { app, logs, connect } = locked();
+    const grant = canary('review-grant');
+    const req = request(path + '?grant=' + grant, {
+      method,
+      headers: {
+        Authorization: 'Bearer ' + grant,
+        Cookie: '__Host-review=' + grant,
+        Referer: 'https://preview.example.test/?grant=' + grant,
+        'X-Forwarded-Host': 'staging.jointactus.com',
+        'Sec-Fetch-Site': 'same-origin',
+      },
+      ...(method === 'POST' ? { body: grant } : {}),
+    });
+    const res = await app.request(req);
+    await expectForbidden(res);
+    expect(res.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(req.bodyUsed).toBe(false);
+    expect(connect).not.toHaveBeenCalled();
+    expectNoCanaries(
+      [logs.records(), Object.fromEntries(res.headers)],
+      [grant],
+    );
+  },
+);
+
 test('rejects duplicate fields before CSRF and body parsing', async () => {
   const { app } = locked();
   const req = request('/api/v1/auth/email-code', {

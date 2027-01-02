@@ -5,6 +5,13 @@ import { AppOrigin } from './app-origin.ts';
 export const SENTRY_TUNNEL = '/api/_sentry';
 export const SENTRY_PLACEHOLDER_DSN = 'https://public@tunnel.invalid/0';
 
+// The browser and tunnel must agree, including on previews with a stray DSN.
+export function browserReportingEnvironment(host: string) {
+  if (host === 'jointactus.com') return 'production';
+  if (host === 'staging.jointactus.com') return 'staging';
+  return 'local';
+}
+
 // Even a local development origin must use TLS to receive the edge credential.
 export const EdgeApiOrigin = AppOrigin.refine((origin) =>
   origin.startsWith('https://'),

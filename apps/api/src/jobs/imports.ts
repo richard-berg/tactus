@@ -9,8 +9,9 @@ import {
 } from '@tactus/import/jobs';
 import { mondayConnector } from '@tactus/import-monday';
 import { objectStoreFromEnv } from '@tactus/object-store';
-import { secretReaderFromEnv } from '@tactus/secrets';
+import { secretReaderFromEnv, type SecretManagerReader } from '@tactus/secrets';
 import { z } from 'zod';
+import { hostedSecrets, type ImportTarget } from '../import-storage.ts';
 import { readDatabaseUrl } from '../bin/database.ts';
 
 type Mapping = Pick<ImportWorkerOptions, 'stages' | 'writers'>;
@@ -90,4 +91,43 @@ export async function prepareLocalImports(
       { ...deps, secrets, objects, http: createGuardedClient },
       flags,
     );
+}
+
+// #47. Only the worker receives the imports bucket. Reject alternate endpoint
+// authorities and SDK configuration before handing any settings to a client.
+export function hostedImportStorage(
+  env: NodeJS.ProcessEnv,
+  target: ImportTarget & { accountId: string },
+  client: SecretManagerReader,
+  openStore = objectStoreFromEnv,
+): Pick<WorkerDeps, 'objects' | 'secrets'> {
+  const secretConfig = hostedSecrets(env, target);
+  const storage = z
+    .object({
+      TACTUS_S3_ENDPOINT: z.literal(
+        'https://' + target.accountId + '.r2.cloudflarestorage.com',
+      ),
+      TACTUS_S3_REGION: z.literal('auto'),
+      TACTUS_S3_BUCKET_IMPORTS: z.literal(
+        'tactus-' + target.environment + '-imports',
+      ),
+      TACTUS_S3_ACCESS_KEY_ID: z.string().regex(/^[!-~]+$/),
+      TACTUS_S3_SECRET_ACCESS_KEY: z.string().regex(/^[!-~]+$/),
+    })
+    .safeParse(env);
+  if (
+    !storage.success ||
+    'createSecret' in client ||
+    'addSecretVersion' in client ||
+    'deleteSecret' in client ||
+    !z
+      .string()
+      .regex(/^[0-9a-f]{32}$/)
+      .safeParse(target.accountId).success ||
+    env.TACTUS_S3_IMPORTS_BUCKET !== undefined ||
+    Object.keys(env).some((key) => key.startsWith('AWS_'))
+  )
+    throw new Error('Invalid hosted import object store');
+  const secrets = secretReaderFromEnv(secretConfig, client);
+  return { secrets, objects: openStore(storage.data, 'imports') };
 }

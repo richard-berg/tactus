@@ -1,0 +1,176 @@
+:root {
+  color-scheme: light dark;
+  color: var(--tactus-color-text);
+  background: var(--tactus-color-bg);
+}
+body {
+  font: var(--tactus-font-size-base) / 1.55 var(--tactus-font-family);
+  max-inline-size: 59rem;
+  padding-inline: clamp(1rem, 5vw, 4rem);
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+header,
+nav,
+dl div {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+header,
+dl div {
+  justify-content: space-between;
+}
+header {
+  padding-block: 1.15rem;
+  border-block-end: 1px solid var(--tactus-color-border);
+  font-size: var(--tactus-font-size-sm);
+}
+strong {
+  color: var(--tactus-color-accent);
+  font-size: var(--tactus-font-size-xl);
+  letter-spacing: -0.04em;
+}
+strong::before {
+  content: '';
+  display: inline-block;
+  inline-size: 1.3rem;
+  block-size: 0.95rem;
+  margin-inline-end: 0.4rem;
+  background: repeating-linear-gradient(
+    to bottom,
+    currentColor 0 9%,
+    transparent 9% 22%
+  );
+  transform: skewY(-15deg);
+}
+h1,
+h2,
+h3,
+p,
+dl {
+  margin: 0;
+}
+h1 {
+  margin-block: clamp(1rem, 4vw, 3rem) 1rem;
+  font-size: clamp(1.6rem, 4.3vw, 2.8rem);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+a,
+summary {
+  color: var(--tactus-color-accent);
+  cursor: pointer;
+  font-weight: 650;
+  line-height: var(--tactus-min-target);
+}
+a:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--tactus-color-focus-ring);
+  outline-offset: 3px;
+}
+nav {
+  gap: 0.2rem;
+}
+nav a {
+  font-size: var(--tactus-font-size-sm);
+  padding-inline: clamp(0.4rem, 1.6vw, 1.1rem);
+  border-radius: var(--tactus-radius-md);
+  text-decoration: none;
+}
+nav a:hover,
+summary:hover {
+  text-decoration: underline;
+}
+[aria-current] {
+  background: var(--tactus-color-accent);
+  color: var(--tactus-color-on-accent);
+}
+.layout {
+  margin-block: 2rem;
+  display: grid;
+  grid-template-columns: 4fr 5fr;
+  gap: clamp(2rem, 6vw, 5rem);
+  align-items: start;
+}
+.guide h2 {
+  font-size: var(--tactus-font-size-xl);
+  letter-spacing: -0.02em;
+}
+.guide p {
+  margin-block: 0.8rem;
+  max-inline-size: 40ch;
+}
+details {
+  border-block-start: 1px solid var(--tactus-color-border);
+  padding-block: 0.6rem;
+  margin-block-start: 1.5rem;
+  font-size: var(--tactus-font-size-sm);
+}
+.card {
+  background: var(--tactus-color-surface);
+  border-radius: var(--tactus-radius-lg);
+  padding: clamp(1rem, 2.5vw, 1.6rem);
+}
+.card h2 {
+  color: var(--tactus-color-accent);
+  font-size: var(--tactus-font-size-sm);
+}
+.date {
+  font-size: var(--tactus-font-size-xl);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+h3 {
+  margin-block-start: 1rem;
+  font-size: var(--tactus-font-size-base);
+}
+dl {
+  margin-block: 1rem;
+}
+dl div {
+  border-block-start: 1px solid var(--tactus-color-border);
+  padding-block: 0.45rem;
+}
+dd {
+  margin: 0;
+  font-weight: 600;
+}
+button {
+  color: var(--tactus-color-text-muted);
+  border: 1px solid var(--tactus-color-border);
+  border-radius: var(--tactus-radius-md);
+  font: inherit;
+  font-weight: 600;
+  min-block-size: var(--tactus-min-target);
+  padding-inline: 1rem;
+  cursor: not-allowed;
+}
+#read-only {
+  margin-block-start: 0.6rem;
+  color: var(--tactus-color-text-muted);
+  font-size: var(--tactus-font-size-sm);
+}
+@media (max-width: 45rem) {
+  .layout {
+    grid-template-columns: 1fr;
+    gap: 0.8rem;
+    margin-block: 1rem;
+  }
+  details {
+    margin-block-start: 0.8rem;
+    padding-block: 0;
+  }
+  .guide p,
+  dl {
+    font-size: var(--tactus-font-size-sm);
+  }
+  .date {
+    font-size: var(--tactus-font-size-lg);
+  }
+  header {
+    padding-block: 0.8rem;
+  }
+}
