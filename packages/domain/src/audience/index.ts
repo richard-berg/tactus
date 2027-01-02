@@ -372,3 +372,14 @@ export function parseAudienceExpression(
     ? { ok: false, issues }
     : { ok: true, value: parsed.data };
 }
+
+// Bound recursive parsing before invoking Zod on the expression tree.
+export const AudienceExpressionInput = z
+  .record(z.string(), z.unknown())
+  .transform((raw, ctx) => {
+    const result = parseAudienceExpression(raw);
+    if (result.ok) return result.value;
+    for (const { path, code } of result.issues)
+      ctx.addIssue({ code: 'custom', path, message: code });
+    return z.NEVER;
+  });

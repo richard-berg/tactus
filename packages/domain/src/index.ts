@@ -23,6 +23,7 @@ export * from './structure.ts';
 export * from './taxonomy.ts';
 export * from './mail.ts';
 export * from './tasks.ts';
+export * from './task-assignment.ts';
 export * from './scheduling.ts';
 export * from './reports/pre-rehearsal.ts';
 export * from './reports/pipeline.ts';
