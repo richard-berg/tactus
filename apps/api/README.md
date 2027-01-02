@@ -191,6 +191,30 @@ node dist/worker.js --once   # processes the due jobs, then exits
 - At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
 - [`src/worker.ts`](src/worker.ts) creates the clock, logger and notification sender. [`src/run-worker.ts`](src/run-worker.ts) starts the job runner. Only they may import `@tactus/commands/jobs`.
 
+### On-demand worker policy (#383)
+
+[The planner](src/jobs/wakeup.ts) runs on an injected wall clock and makes no database or provider calls. Hosted activation belongs to #123. The two existing worker entrypoints retain their queue and cron behavior.
+
+1. For one environment and compatible worker pool, call `scheduleWake` separately for each pending occurrence. Supply only its org ID (null for platform work), urgency, first eligible instant, latest safe wake and optional advanced tolerance. Use the queue's current `run_at`, including retry backoff, or the scheduled fire instant of an eligible periodic occurrence. Preserve the original instant through reconciliation. Keep locks, backfill eligibility, deduplication and authorization with the queue and task owners. Exclude exhausted, cancelled and already claimed jobs.
+2. Reserve time for startup and processing when setting `wakeBy`. The planner shortens the default delay to meet that limit. It rejects explicit tolerances outside either bound. Classify interactive imports and any queued login or urgent deliveries as urgent. Inline login mail stays inline.
+3. Recompute `planWorkerWake` on admission, change, last completion, timer expiry and recovery from a missed wake. Replace the previous alarm with `checkAt`. A null result needs no timer. Sleeping pools wake at the earliest deadline. Active pools accept work as soon as eligible. Stop only after ten idle seconds with no eligible work. Keep the original idle start until activity resumes.
+4. Admit the whole returned batch. Its indices refer only to this snapshot. Dispatch one job per org per round, in deadline order with urgency breaking ties. Overdue work keeps its place ahead of newer deadlines. Recheck the authoritative queue and all delivery gates at execution. Never persist a snapshot across requests.
+
+| Urgency | Default delay | Maximum explicit delay |
+| --- | ---: | ---: |
+| Urgent | 0 s | 0 s |
+| Normal | 15 s | 60 s |
+| Low | 60 s | 300 s |
+
+These initial values are for synthetic evaluation. The limits bound intentional batching delay. Capacity exhaustion, missed signals and cold starts require separate monitoring. Before activation, #123 must prove durable queue signals, replacement alarms, periodic discovery without an idle database poll, recovery and fair dispatch under load. Starting `--once` alone cannot supply periodic scheduling or enforce this order.
+
+[The deterministic trace](src/jobs/wakeup.test.ts) compares seven jobs across two orgs and the platform. It assumes immediate startup, one second of service per job, database suspension 30 seconds after disconnect, 20 micro-USD per worker second and 100 micro-USD per database wake. These synthetic rates measure sensitivity only. Verify actual rates and the combined budget separately.
+
+| Policy | Jobs per consecutive worker wake | Database wakes | Worker idle | Maximum admission delay | Estimated cost before credits |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Zero tolerance | 1, 1, 2, 1, 1, 1 | 4 | 65 s | 0 s | 1,840 micro-USD |
+| Defaults | 2, 2, 2, 1 | 3 | 45 s | 60 s | 1,340 micro-USD |
+
 ### Local imports
 
 The [worker](src/run-worker.ts) registers all five [import handlers](src/jobs/imports.ts) alongside its existing tasks only when `TACTUS_IMPORT_WORKER=local` and `TACTUS_ENV=local` are explicit. Both worker modes use the normal `tactus_app` pool for commands. Invalid local settings stop startup before either pool opens. Leave this feature off in Compose, previews and hosted environments.
