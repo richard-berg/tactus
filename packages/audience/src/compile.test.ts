@@ -1,7 +1,11 @@
 import { sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, test } from 'vitest';
-import { compileAudience, resolvedShape } from './compile.ts';
+import {
+  compileAudience,
+  compileExplanation,
+  resolvedShape,
+} from './compile.ts';
 import { AudienceError, type ResolvedExpr } from './types.ts';
 import {
   compilerCases,
@@ -11,6 +15,28 @@ import {
 import { id } from './fixtures/catalog.ts';
 
 describe('compiler SQL security contract', () => {
+  test.each(compilerCases)(
+    '%s: explaining one person binds tenant, person and literals without changing query shape',
+    (_name, root) => {
+      const first = compileExplanation(
+        { version: 1, root },
+        { ...compilerContext, orgPersonId: id(901) },
+      );
+      const second = compileExplanation(
+        { version: 1, root: changeLiterals(root) },
+        { ...compilerContext, orgId: id(999), orgPersonId: id(902) },
+      );
+      expect(first.text).toBe(second.text);
+      expect(first.params).toContain(id(901));
+      expect(first.params).toContain(compilerContext.orgId);
+      expect(first.text).toMatch(
+        /"op"\."org_id" = \$\d+::uuid and "op"\."id" = \$\d+::uuid/,
+      );
+      for (const value of first.params)
+        if (typeof value === 'string' && value !== 'floor')
+          expect(first.text).not.toContain(value);
+    },
+  );
   test.each(compilerCases)(
     '%s: exact SQL, literal invariance, and numbered bound parameters',
     (name, root) => {

@@ -83,6 +83,8 @@ their tables and implementations exist.
   membership statement, returning sorted distinct OrgPerson IDs.
 - `isAudienceMember(client, expr, { orgId, now, orgPersonId, subject? })`: restrict
   that statement to one person, live, without consuming user AST depth limits.
+- `explainAudience(client, expr, { orgId, now, orgPersonId, subject? })`: explain
+  one person's live membership. Returns `null` for missing or foreign people.
 - `isInExpressionGroup(client, { orgId, groupId, orgPersonId, at })`: evaluate a
   group's expression live; return false for manual, unknown, and foreign groups.
   Expression errors propagate, so permission callers must fail closed.
@@ -100,6 +102,29 @@ roles, custom fields, rosters, RSVP/non-response event and production targets,
 attendance, and audition stages (#120), and `attendanceScore`, `performed`, and
 `atFact` (#119). An `atFact` time outside `performed.where` can only come from a
 hand-built resolved tree, and throws `invalidTree`.
+
+## Why a person matched (#86)
+
+Use `explainAudience` inside an authorized read transaction. Check current
+permissions to inspect **every** operand for this person, even for a historical
+evaluation. A boolean result may reveal personal information. Keep results
+request-local and out of diagnostics. There is no new public endpoint.
+
+The compiler evaluates each operand once for the selected person in a single
+statement after catalog resolution. The same SQL predicates drive ordinary
+membership and explanations. As with attendance conditions (#378), `matched`
+gives the root answer and `leaves` gives each operand's own `matched` value in
+depth-first input order, before negation. Every branch is represented. For
+`A OR NOT B`, answers `false, false` yield a root match. An expression group
+or a `performed` history filter is one operand. Neither group definitions,
+per-production details nor custom field values are returned.
+
+[Postgres tests](src/explain.test.ts) cover tenant refusal and recovery,
+half-open section and group membership, rates, attendance categories and
+mark visibility. [Compiler tests](src/compile.test.ts) cover bound parameters
+and stable SQL across the existing operand catalog. Version 1 still rejects
+Task and Engaged until their models and evaluation rules are implemented.
+Consecutive absences and mandatory-event conditions remain with #378.
 
 ## History operands (#119)
 

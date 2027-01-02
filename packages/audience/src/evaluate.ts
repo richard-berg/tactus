@@ -22,7 +22,7 @@ import {
 import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pg-proxy';
 import type { ClientBase } from 'pg';
-import { compileAudience } from './compile.ts';
+import { compileAudience, compileExplanation } from './compile.ts';
 import { resolveAudience } from './resolve.ts';
 import { AudienceError, type AudienceCatalog } from './types.ts';
 import { kindNodes } from './walk.ts';
@@ -322,19 +322,55 @@ export async function loadAudienceCatalog(
   };
 }
 
+async function resolveForEvaluation(
+  client: ClientBase | AudienceExecutor,
+  expr: AudienceExpression,
+  ctx: EvaluationContext,
+) {
+  const catalog = await loadAudienceCatalog(client, { orgId: ctx.orgId, expr });
+  if (ctx.defaultEnsembleId) catalog.defaultEnsembleId = ctx.defaultEnsembleId;
+  return resolveAudience(expr, {
+    catalog,
+    now: ctx.now,
+    ...(ctx.subject ? { subject: ctx.subject } : {}),
+  });
+}
+
+export interface AudienceExplanation {
+  matched: boolean;
+  /** Depth-first input order, including failed branches. */
+  leaves: { matched: boolean }[];
+}
+
+/** Caller must be authorized to inspect each operand for this person,
+ * not just the final membership decision. An invisible person returns null. */
+export async function explainAudience(
+  client: ClientBase | AudienceExecutor,
+  expr: AudienceExpression,
+  ctx: EvaluationContext & { orgPersonId: string },
+): Promise<AudienceExplanation | null> {
+  const resolved = await resolveForEvaluation(client, expr, ctx);
+  const query = compileExplanation(resolved, ctx);
+  type Row = { matched: boolean; leaves: boolean[] };
+  const result =
+    'select' in client
+      ? await client.execute<Row>(query.query)
+      : await client.query<Row>(query.text, query.params);
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    matched: row.matched,
+    leaves: row.leaves.map((matched) => ({ matched })),
+  };
+}
+
 async function evaluate(
   client: ClientBase | AudienceExecutor,
   expr: AudienceExpression,
   ctx: EvaluationContext,
   orgPersonId?: string,
 ): Promise<string[]> {
-  const catalog = await loadAudienceCatalog(client, { orgId: ctx.orgId, expr });
-  if (ctx.defaultEnsembleId) catalog.defaultEnsembleId = ctx.defaultEnsembleId;
-  const resolved = resolveAudience(expr, {
-    catalog,
-    now: ctx.now,
-    ...(ctx.subject ? { subject: ctx.subject } : {}),
-  });
+  const resolved = await resolveForEvaluation(client, expr, ctx);
   // The singleton restriction is compiler-owned, not user input, so it doesn't consume AST limits.
   const root =
     orgPersonId === undefined
