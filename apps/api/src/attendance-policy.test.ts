@@ -4,6 +4,8 @@ import { uuidv7 } from '@tactus/db';
 import { ATTENDANCE_POLICY_PRESETS, AttendancePolicy } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
+  asTenant,
+  seedPolicyVersion,
   ORG_A,
   ORG_A_ENSEMBLES,
   ORG_A_EVENTS,
@@ -48,6 +50,7 @@ async function setup(freshDb: FreshDb) {
   const pool = freshDb.appPool({ max: 1 });
   const { app, clock } = setupWithDb({ appPool: () => pool });
   return {
+    db,
     pool,
     clock,
     admin: await orgRequest(app, { personId: ADMIN, orgId: ORG_A }),
@@ -115,8 +118,8 @@ dbTest(
       expect(get.status).toBe(200);
       expect(await get.json()).toEqual({ policy: saved });
     }
-    // ADR-024 and #62 use the current definition when evaluating a report,
-    // even for an earlier rehearsal. Only the editor checks creation time.
+    // D16: the report and editor both use the definition effective at the
+    // evaluation instant. Before the first save there was no ladder.
     const debrief =
       'reports/rehearsal-debrief?eventId=' + POLICY_EVENTS.atRisk.r4;
     expect(await (await admin(debrief)).json()).toMatchObject({
@@ -124,7 +127,7 @@ dbTest(
     });
     expect(
       await (await admin(debrief, { headers: before })).json(),
-    ).toMatchObject({ production: { atRiskThreshold: '3' } });
+    ).toMatchObject({ production: { atRiskThreshold: null } });
   },
 );
 
@@ -338,5 +341,32 @@ dbTest(
     const report = 'reports/rehearsal-debrief?eventId=';
     expect((await member(report + POLICY_EVENTS.atRisk.r4)).status).toBe(403);
     expect((await member(report + POLICY_EVENTS.marked.r1)).status).toBe(200);
+  },
+);
+
+dbTest(
+  'reports unknown pre-upgrade policy history only to authorized readers',
+  async ({ freshDb }) => {
+    const { admin, member, db } = await setup(freshDb);
+    await asTenant(db, ORG_A, async () => {
+      await db.query(
+        `insert into escalation_ladder(org_id,id,ensemble_id,name,scope,at_risk_threshold)
+      values ($1,$2,$3,'Pre-upgrade','production',3)`,
+        [ORG_A, VALID_ID, POLICY_ENSEMBLE],
+      );
+      await seedPolicyVersion(db, ORG_A, POLICY_ENSEMBLE, SYNTHETIC_NOW, true);
+    });
+    expect((await admin(policy)).status).toBe(200);
+    for (const target of [
+      policy,
+      'reports/rehearsal-debrief?eventId=' + POLICY_EVENTS.atRisk.r4,
+    ]) {
+      expect((await member(target, { headers: before })).status).toBe(403);
+      const result = await admin(target, { headers: before });
+      expect(result.status).toBe(409);
+      expect(await result.json()).toMatchObject({
+        code: 'policy_history_unavailable',
+      });
+    }
   },
 );

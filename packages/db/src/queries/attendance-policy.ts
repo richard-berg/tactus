@@ -9,12 +9,11 @@ import type { TimeTravel } from '@tactus/clock';
 import {
   normalizeAttendancePolicy,
   type AbsenceRounding,
-  type AttendancePolicy,
+  AttendancePolicy,
   type EscalationScope,
 } from '@tactus/domain';
 import { asc, and, eq, type SQL, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../facts.ts';
-import { domainEvent } from '../schema/domain-event.ts';
 import { rsvp } from '../schema/attendance.ts';
 import {
   escalationLadder,
@@ -235,24 +234,11 @@ export function policyScores(opts: Parameters<typeof policyFacts>[0]): SQL {
       or (pf_fact.expected and pf_fact.phase = 'past'))`;
 }
 
-/** The ensemble's ladder in the current tenant with its steps, or null. */
-export async function getAttendancePolicy(
+/** The legacy projection. Use only for edit deduplication and rollback checks. */
+export async function getConfiguredAttendancePolicy(
   db: DbExecutor,
   ensembleId: string,
-  timeTravel: TimeTravel | null = null,
 ): Promise<AttendancePolicy | null> {
-  // The first configuration establishes when a ladder exists. As with other
-  // definitions, keep the current steps after creation. No audit snapshots
-  // or historical content are needed. Imported definitions without a known
-  // creation event stay visible.
-  const visible =
-    timeTravel &&
-    sql`coalesce((
-    select min(${domainEvent.occurredAt}) from ${domainEvent}
-    where ${domainEvent.orgId} = ${escalationLadder.orgId}
-      and ${domainEvent.type} = 'attendance_policy.configured'
-      and ${domainEvent.payload}->>'ladderId' = ${escalationLadder.id}::text
-  ) <= ${instantOf(timeTravel.instant)}, true)`;
   // One statement, so a concurrent replacement can't mix two ladders' rows.
   const rows = await db
     .select({ ladder: escalationLadder, step: escalationStep })
@@ -268,7 +254,6 @@ export async function getAttendancePolicy(
       and(
         eq(escalationLadder.orgId, sql`public.tactus_org_id()`),
         eq(escalationLadder.ensembleId, ensembleId),
-        visible ?? undefined,
       ),
     )
     .orderBy(asc(escalationStep.position));
@@ -294,4 +279,81 @@ export async function getAttendancePolicy(
           ],
     ),
   });
+}
+
+/** Existing settings were preserved on upgrade, but no prior definitions were recorded. */
+export class PolicyHistoryUnavailable extends Error {
+  constructor() {
+    super('Attendance policy history is unavailable');
+  }
+}
+
+/** Compare a specific version only inside its own tenant and ensemble. */
+export async function attendancePolicyByVersion(
+  db: DbExecutor,
+  ensembleId: string,
+  versionId: string,
+) {
+  const {
+    rows: [row],
+  } = await db.execute<{ definition: unknown }>(sql`
+    select v.definition from public.attendance_policy_version v
+    join public.escalation_ladder l on l.org_id=v.org_id and l.id=v.ladder_id
+    where v.org_id=public.tactus_org_id() and l.ensemble_id=${ensembleId}::uuid
+      and v.id=${versionId}::uuid`);
+  return row
+    ? normalizeAttendancePolicy(AttendancePolicy.parse(row.definition))
+    : null;
+}
+
+/**
+ * Use the evaluation instant. Production-scoped edits apply to new productions
+ * and explicitly adopted ones. Unknown creation times count as existing.
+ */
+export async function getAttendancePolicy(
+  db: DbExecutor,
+  ensembleId: string,
+  timeTravel: TimeTravel | null = null,
+  productionId?: string,
+): Promise<AttendancePolicy | null> {
+  const at = timeTravel
+    ? instantOf(timeTravel.instant)
+    : sql`current_setting('tactus.now')::timestamptz`;
+  const applies =
+    productionId === undefined
+      ? sql`true`
+      : sql`(
+    v.definition->>'scope' <> 'production'
+    or v.ordinal = 1
+    or exists (
+      select 1 from public.attendance_policy_adoption a
+      where a.org_id=v.org_id and a.version_id=v.id and a.production_id=${productionId}::uuid
+    )
+    or exists (
+      select 1 from public.domain_event e
+      where e.org_id=v.org_id and e.type='production.created'
+        and e.payload->>'productionId'=${productionId}::uuid::text
+        and e.occurred_at >= v.effective_at
+    )
+  )`;
+  const {
+    rows: [row],
+  } = await db.execute<{ definition: unknown; unavailable: boolean }>(sql`
+    with versions as (
+      select v.*, row_number() over (order by v.effective_at, v.revision) as ordinal
+      from public.attendance_policy_version v
+      join public.escalation_ladder l on l.org_id=v.org_id and l.id=v.ladder_id
+      where v.org_id=public.tactus_org_id() and l.ensemble_id=${ensembleId}::uuid
+    )
+    select (exists(select 1 from versions where baseline and effective_at > ${at})
+      or (not exists(select 1 from versions) and exists(
+        select 1 from public.escalation_ladder l
+        where l.org_id=public.tactus_org_id() and l.ensemble_id=${ensembleId}::uuid
+      ))) as unavailable,
+      (select v.definition from versions v where v.effective_at <= ${at} and ${applies}
+       order by v.effective_at desc, v.revision desc limit 1) as definition`);
+  if (!row || row.unavailable) throw new PolicyHistoryUnavailable();
+  return row.definition
+    ? normalizeAttendancePolicy(AttendancePolicy.parse(row.definition))
+    : null;
 }

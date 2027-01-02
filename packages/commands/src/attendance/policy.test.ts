@@ -101,7 +101,10 @@ const query = <T>(migrator: Client, text: string, params: unknown[] = []) =>
 
 const configure = (
   pool: Pool,
-  patch: Partial<AttendancePolicyInput> = {},
+  patch: Partial<AttendancePolicyInput> & {
+    effectiveAt?: string;
+    adoptProductionIds?: string[];
+  } = {},
   ensembleId: string = POLICY_ENSEMBLE,
   ctx: CommandContext = inOrg(),
 ) =>
@@ -316,7 +319,10 @@ describe('parity with cantori-attendance', () => {
       expect(none.people.filter((p) => p.atRisk)).toEqual([]);
 
       // The ladder's own flag applies when nothing overrides it.
-      await configure(pool, { atRiskCountsProjected: false });
+      await configure(pool, {
+        atRiskCountsProjected: false,
+        adoptProductionIds: [POLICY_PRODUCTIONS.atRisk],
+      });
       const ladder = await evaluate(pool, E.atRisk.r4);
       expect(five.filter((id) => person(ladder, id).atRisk)).toEqual([
         H.tenor1,
@@ -375,7 +381,8 @@ describe('parity with cantori-attendance', () => {
       `events and scores share a snapshot across cancellation${timeTravel ? ' under time travel' : ''}`,
       async ({ freshDb }) => {
         const { pool } = await seeded(freshDb);
-        await configure(pool);
+        // Keep the policy active for both snapshot instants.
+        await configure(pool, { effectiveAt: '2026-10-01T00:00:00Z' });
         const { r1, r2, now, f1 } = E.marked;
         const eventIds = [r1, r2, now, f1];
         const instant = timeTravel?.instant ?? SYNTHETIC_NOW;
@@ -650,7 +657,7 @@ describe('attendance scoring cutoffs', () => {
       expect(await scopeEvents(E.retreat.retreat)).toEqual([r1]);
 
       await reopen(pool, start);
-      await configure(pool);
+      await configure(pool, { adoptProductionIds: [productionId] });
       expect(
         (await evaluate(pool, r2)).events.map((event) => event.eventId),
       ).toEqual(Object.values(E.marked));

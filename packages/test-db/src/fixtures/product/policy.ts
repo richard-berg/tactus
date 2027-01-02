@@ -3,8 +3,8 @@
 // rolling-window scopes see nothing else. People are named by role; times are around `SYNTHETIC_NOW`
 // (2026-10-31T12:34Z). Fixed UUIDv7 IDs, all synthetic. Written directly as the migrator, inside
 // `asTenant()`, because @tactus/test-db can't depend on @tactus/commands. It writes no ladder.
-import { Temporal } from '@tactus/clock';
-import { schema } from '@tactus/db';
+import { FixedClock, Temporal } from '@tactus/clock';
+import { schema, uuidv7 } from '@tactus/db';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Client, PoolClient } from 'pg';
 import { asTenant } from '../index.ts';
@@ -343,4 +343,30 @@ export async function seedPolicyScenarios(
     await db.insert(schema.attendance).values(marks()).onConflictDoNothing();
     await db.insert(schema.rsvp).values(rsvps()).onConflictDoNothing();
   });
+}
+
+/** Capture a directly seeded ladder with the real snapshot trigger, inside asTenant(). */
+export async function seedPolicyVersion(
+  client: Client | PoolClient,
+  orgId: string,
+  ensembleId: string,
+  effectiveAt: Temporal.Instant,
+  baseline = false,
+) {
+  await client.query(
+    `insert into attendance_policy_version
+    (org_id, id, ladder_id, revision, recorded_at, effective_at, baseline)
+    select l.org_id, $5, l.id,
+      1 + coalesce((select max(v.revision) from attendance_policy_version v
+        where v.org_id=l.org_id and v.ladder_id=l.id),0),
+      current_setting('tactus.now')::timestamptz, $3, $4
+    from escalation_ladder l where l.org_id=$1 and l.ensemble_id=$2`,
+    [
+      orgId,
+      ensembleId,
+      effectiveAt.toString(),
+      baseline,
+      uuidv7(new FixedClock(effectiveAt)),
+    ],
+  );
 }

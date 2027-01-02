@@ -536,7 +536,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 10. **Scopes**, around an anchor event: `production` (its production's counted events), `season` (those of every production in the same ensemble and season), and `rolling_window` (the ensemble's counted events starting in `[at − window_days days, at]`, a day being 24 hours; nothing is projected).
 11. With **no ladder**, the scope is the production, with no steps and no at-risk threshold.
 
-**Policy visibility (#137).** Under time travel, the editor treats the ladder as absent before its first recorded `attendance_policy.configured` event. From that instant, the current definition applies. A definition without a recorded creation event stays visible. Edits do not create historical versions. Historical reports still use the current policy to evaluate the visible attendance facts (ADR-024).
+**Policy versions (2027-01-02, #377).** Each configuration saves the complete ladder and ordered steps in `attendance_policy_version`. A version applies from its inclusive effective instant. Later revisions win ties. Read the effective version at the report instant and check permissions at the wall clock. A first configuration covers existing productions. Later production-scoped changes grandfather existing productions unless an administrator explicitly selects them in `attendance_policy_adoption`. Season and rolling rules follow the ensemble. A pre-upgrade ladder has a baseline at migration only. Earlier definitions are unavailable. Saving and comparing versions initiate no follow-up or delivery.
 
 ## 10. Import, evaluation, and reports (ADR-024)
 

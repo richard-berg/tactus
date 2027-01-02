@@ -4,6 +4,7 @@ import { ATTENDANCE_POLICY_PRESETS } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
+  seedPolicyVersion,
   ORG_A,
   ORG_A_ATTENDANCE_VALUES as values,
   ORG_A_EVENT_TYPES,
@@ -61,6 +62,12 @@ async function seedWithLadder(freshDb: FreshDb, stepCount?: number) {
         ladderId,
         position: i + 1,
       })),
+    );
+    await seedPolicyVersion(
+      client,
+      orgId,
+      POLICY_ENSEMBLE,
+      instant('2026-10-01T00:00Z'),
     );
   });
   return client;
@@ -246,12 +253,13 @@ dbTest(
         { points: '2', pointsAfter: '3' },
       ]);
     });
-    await asTenant(client, orgId, () =>
-      client.query(
+    await asTenant(client, orgId, async () => {
+      await client.query(
         "update escalation_ladder set scope='season' where org_id=$1 and ensemble_id=$2",
         [orgId, POLICY_ENSEMBLE],
-      ),
-    );
+      );
+      await seedPolicyVersion(client, orgId, POLICY_ENSEMBLE, SYNTHETIC_NOW);
+    });
     await asTenant(app, orgId, async () => {
       const tx = drizzle({ client: app });
       const ctx = context();
@@ -313,6 +321,12 @@ dbTest(
       await client.query(
         "update escalation_ladder set scope='rolling_window', window_days=14 where org_id=$1 and ensemble_id=$2",
         [orgId, POLICY_ENSEMBLE],
+      );
+      await seedPolicyVersion(
+        client,
+        orgId,
+        POLICY_ENSEMBLE,
+        instant('2026-10-01T00:00Z'),
       );
       await client.query(
         'update attendance_value_def set flag_in_debrief=true where org_id=$1 and id=$2',
