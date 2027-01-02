@@ -67,11 +67,14 @@ export function recordSesRequests() {
       MessageId: `synthetic-message-${String(transport.requests.length)}`,
     }),
   );
-  const { send } = createSesMailProvider(
+  const provider = createSesMailProvider(
     sesConfig,
     testDeps(transport.fetch).deps,
   );
-  return { send, requests: transport.requests };
+  return {
+    send: (message: OutboundMail) => provider.send(message),
+    requests: transport.requests,
+  };
 }
 
 export const smtpConfig = (port: number) => ({
