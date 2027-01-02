@@ -13,7 +13,9 @@ const target = z.strictObject({
   ...scope,
   origin: EdgeApiOrigin.refine((origin) => {
     const host = new URL(origin).hostname;
-    return host !== 'run.app' && !host.endsWith('.run.app');
+    return (
+      !host.endsWith('.') && host !== 'run.app' && !host.endsWith('.run.app')
+    );
   }),
   repository: z.literal('tactus-project/tactus'),
   sameRepository: z.literal(true),

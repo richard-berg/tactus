@@ -92,6 +92,7 @@ test('review link carries no authority, cannot bind a direct origin, and expires
   expect(previewLink(target)).toBe(target.origin + '/');
   for (const origin of [
     'https://pr-42---direct.run.app',
+    'https://pr-42---direct.run.app.',
     target.origin + '/?invite=SYNTHETIC',
     target.origin + '/#SYNTHETIC',
     'https://SYNTHETIC@pr-42.preview.example.test',
@@ -153,6 +154,7 @@ test('cross-PR and direct origin requests stay denied even with a valid session'
   for (const host of [
     'pr-43.preview.example.test',
     'pr-42---direct.run.app',
+    'pr-42---direct.run.app.',
     'pr-42.preview.example.test.evil.test',
   ]) {
     for (const path of paths) {
