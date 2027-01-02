@@ -52,7 +52,44 @@ printf 'Authorization: Bearer %s\n' "$STATE_TOKEN" |
   jq -e --arg b "$bucket" --arg n "$prefix/default.tfstate" '
     .bucket == $b and .name == $n and (.size | tonumber > 0) and (.generation | tonumber > 0)
   ' >/dev/null 2>&1
+# Separate private bucket, immutable creates. The current object's generation
+# must match even when a noncurrent generation is still readable.
+plans="${bucket%-tfstate}-tfplans"
+base="$root-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+report="$RUNNER_TEMP/$base.txt"
+store="https://storage.googleapis.com"
+token=$STATE_TOKEN
 unset STATE_TOKEN
+request() {
+  printf 'Authorization: Bearer %s\n' "$token" |
+    curl --disable --silent --fail --max-time 60 --header @- "$@"
+}
+save() {
+  local object=$1 file=$2 content=$3
+  request --header "Content-Type: $content" --data-binary "@$file" \
+    "$store/upload/storage/v1/b/$plans/o?uploadType=media&name=$object&ifGenerationMatch=0" |
+    jq -er --arg b "$plans" --arg o "$object" '
+      select(.bucket == $b and .name == $o and (.size | tonumber > 0)) |
+      .generation | select(test("^[1-9][0-9]*$"))' 2>/dev/null
+}
+load() {
+  local object=$1 generation=$2 file=$3
+  [[ ! -e $file && ! -L $file ]]
+  request "$store/storage/v1/b/$plans/o/$object?alt=media&ifGenerationMatch=$generation" > "$file"
+  [[ -s $file ]]
+}
+if [[ $operation == apply ]]; then
+  [[ ${PLAN_RECEIPT:-} =~ ^([1-9][0-9]*):([1-9][0-9]*):([0-9a-f]{64}):([0-9]{10})$ ]]
+  generation=${BASH_REMATCH[1]}
+  review=${BASH_REMATCH[2]}
+  expected=${BASH_REMATCH[3]}
+  created=${BASH_REMATCH[4]}
+  now=$(date -u +%s)
+  (( created <= now && now - created < 86400 ))
+  load "$base.tfplan" "$generation" "$plan"
+  load "$base.txt" "$review" "$report"
+  [[ $(sha256sum < "$report") == "$expected  -" ]]
+fi
 
 tofu -chdir="$dir" init -input=false -lockfile=readonly \
   -backend-config="bucket=$bucket" -backend-config="prefix=$prefix" >/dev/null 2>&1
@@ -67,22 +104,55 @@ jq -e 'keys == ["encrypted_data","encryption_version","meta"] and
        .encryption_version == "v0" and (.meta | keys == ["key_provider.pbkdf2.ci"]) and
        (.encrypted_data | type == "string" and length > 0)' "$plan" >/dev/null 2>&1
 
-if [[ $operation == apply ]]; then
-  tofu -chdir="$dir" apply -input=false -lock=true -lock-timeout=5m "$plan" >/dev/null 2>&1
-else
-  # Never print raw JSON (includes sensitive values) or provider-controlled
-  # instance keys. Include import even when the resource otherwise has no diff.
-  printf '### %s\n\n' "$root" >> "$GITHUB_STEP_SUMMARY"
+# Recompute this private report from the actual encrypted plan before apply.
+# Values, free text, resource addresses, indices and provider errors stay local.
+if [[ $operation == plan ]]; then
+  created=$(date -u +%s)
+  generation=$(save "$base.tfplan" "$plan" application/octet-stream)
+fi
+[[ $generation =~ ^[1-9][0-9]*$ ]]
+digest=$(sha256sum < "$plan")
+{
+  printf 'Plan %s\nGeneration %s\nCreated %s UTC epoch seconds\nSHA256 %s\n' \
+    "$base" "$generation" "$created" "${digest%% *}"
   tofu -chdir="$dir" show -json "$plan" 2>/dev/null |
-    jq -er '
-      select(.errored == false and .format_version != null) |
-      [ .resource_changes[]? |
+    jq -er --arg root "$root" '
+      select(.errored == false and .format_version != null and (.resource_changes | type == "array")) |
+      # Unknown effects require the operator. Only a fully empty staging
+      # plan without drift, imports or output changes is classified low risk.
+      (if $root == "staging" and .resource_changes == [] and
+        .resource_drift == [] and .output_changes == {} and .complete == true
+       then "Review: empty staging plan" else "Review: operator required" end),
+      ([ .resource_changes[] |
         select(.change.importing or .change.actions != ["no-op"]) |
         if (.type | test("^[a-z0-9_]+$")) and
            (.change.actions | length > 0 and all(. == "create" or . == "update" or . == "delete" or . == "read" or . == "no-op")) and
            (.type != "cloudflare_zone" or (.change.actions == ["no-op"] or .change.actions == ["update"]))
         then "- `\(.type)` " + (if .change.importing then "import " else "" end) + (.change.actions | join(" then "))
         else error("Unexpected resource change") end
-      ] | if length == 0 then "No resource changes." else .[] end
-    ' >> "$GITHUB_STEP_SUMMARY" 2>/dev/null
+      ] | if length == 0 then "No resource changes." else .[] end)
+    ' 2>/dev/null
+} > "$report.local"
+if [[ $operation == apply ]]; then
+  cmp -s "$report.local" "$report"
+  now=$(date -u +%s)
+  (( created <= now && now - created < 86400 ))
+  tofu -chdir="$dir" apply -input=false -lock=true -lock-timeout=5m "$plan" >/dev/null 2>&1
+else
+  review=$(save "$base.txt" "$report.local" text/plain)
+  [[ $review =~ ^[1-9][0-9]*$ ]]
+  # Verify the stored generations against local bytes before requesting review.
+  load "$base.tfplan" "$generation" "$plan.check"
+  load "$base.txt" "$review" "$report.check"
+  cmp -s "$plan" "$plan.check"
+  cmp -s "$report.local" "$report.check"
+  if [[ $root == staging ]]; then
+    risk=operator
+    if grep -qx 'Review: empty staging plan' "$report.local"; then risk=empty; fi
+    printf 'risk=%s\n' "$risk" >> "$GITHUB_OUTPUT"
+  fi
+  checksum=$(sha256sum < "$report.local")
+  printf '%s=%s:%s:%s:%s\n' "$root" "$generation" "$review" "${checksum%% *}" "$created" >> "$GITHUB_OUTPUT"
+  printf '### %s\n\n' "$root" >> "$GITHUB_STEP_SUMMARY"
+  tail -n +6 "$report.local" >> "$GITHUB_STEP_SUMMARY"
 fi

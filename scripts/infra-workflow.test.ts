@@ -148,16 +148,10 @@ test('identity, approval gates and exact saved-plan handoff are scoped to the th
     'timeout-minutes': expect.any(Number) as unknown,
   };
   const stateToken = '${{ steps.auth.outputs.access_token }}';
-  const download = (root: string) => ({
-    uses: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
-    with: {
-      name: root + '-${{ github.run_attempt }}',
-      path: '${{ runner.temp }}',
-    },
-  });
   const apply = (root: string) => ({
     run: 'bash infra/deploy.sh apply ' + root,
     env: {
+      PLAN_RECEIPT: '${{ needs.plan.outputs.' + root + ' }}',
       STATE_TOKEN: stateToken,
       PLAN_KEY:
         root === 'staging'
@@ -192,6 +186,12 @@ test('identity, approval gates and exact saved-plan handoff are scoped to the th
         ...privileged,
         needs: 'inventory',
         environment: 'infra-plan',
+        outputs: {
+          risk: '${{ steps.save.outputs.risk }}',
+          staging: '${{ steps.save.outputs.staging }}',
+          production: '${{ steps.save.outputs.production }}',
+          cloudflare: '${{ steps.save.outputs.cloudflare }}',
+        },
         strategy: {
           'fail-fast': false,
           matrix: {
@@ -221,6 +221,7 @@ test('identity, approval gates and exact saved-plan handoff are scoped to the th
           identity,
           auth,
           {
+            id: 'save',
             run: 'bash infra/deploy.sh plan "$ROOT"',
             env: {
               ROOT: '${{ matrix.root }}',
@@ -230,42 +231,38 @@ test('identity, approval gates and exact saved-plan handoff are scoped to the th
                 "${{ matrix.root == 'cloudflare' && secrets.CLOUDFLARE_API_TOKEN || '' }}",
             },
           },
+        ],
+      },
+      'review-staging': {
+        if: firstAttempt,
+        needs: 'plan',
+        permissions: {},
+        'runs-on': 'ubuntu-latest',
+        'timeout-minutes': 5,
+        environment:
+          "${{ needs.plan.outputs.risk == 'empty' && 'infra-staging' || 'infra-production' }}",
+        steps: [
           {
-            uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
-            with: {
-              name: '${{ matrix.root }}-${{ github.run_attempt }}',
-              path: '${{ runner.temp }}/${{ matrix.root }}.tfplan',
-              'if-no-files-found': 'error',
-              'retention-days': 1,
-            },
+            run: 'test -n "$PLAN_RECEIPT"',
+            env: { PLAN_RECEIPT: '${{ needs.plan.outputs.staging }}' },
           },
         ],
       },
       'apply-staging': {
         ...privileged,
-        needs: 'plan',
+        needs: ['plan', 'review-staging'],
         environment: 'infra-staging',
         env: { PROJECT: 'staging', ACCOUNT: 'tofuServiceAccount' },
-        steps: [
-          checkout,
-          setup,
-          download('staging'),
-          current,
-          identity,
-          auth,
-          apply('staging'),
-        ],
+        steps: [checkout, setup, current, identity, auth, apply('staging')],
       },
       'apply-production': {
         ...privileged,
-        needs: 'apply-staging',
+        needs: ['plan', 'apply-staging'],
         environment: 'infra-production',
         env: { PROJECT: 'production', ACCOUNT: 'tofuServiceAccount' },
         steps: [
           checkout,
           setup,
-          download('production'),
-          download('cloudflare'),
           current,
           identity,
           auth,

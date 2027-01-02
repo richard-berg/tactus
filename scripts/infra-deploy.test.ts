@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -73,8 +74,28 @@ set -eu
 echo "$*" >> calls
 read -r header
 [[ $header == 'Authorization: Bearer canary' ]]
-echo "$METADATA"
-exit "$STATUS"
+url=\${!#}
+case $url in
+  *-tfstate/*) echo "$METADATA"; exit "$STATUS";;
+esac
+bucket="fixture-$PROJECT-tfplans"
+name="$ROOT-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+case $url in
+  *.tfplan*) name+=.tfplan; gen=1234;;
+  *.txt*) name+=.txt; gen=5678;;
+  *) exit 1;;
+esac
+case $url in
+  "https://storage.googleapis.com/upload/storage/v1/b/$bucket/o?uploadType=media&name=$name&ifGenerationMatch=0")
+    [[ ! -f $name.saved ]]
+    cp "\${11#@}" "$name.saved"
+    printf '{"bucket":"%s","name":"%s","generation":"%s","size":"12"}' "$bucket" "$name" "$gen"
+    ;;
+  "https://storage.googleapis.com/storage/v1/b/$bucket/o/$name?alt=media&ifGenerationMatch=$gen")
+    cat "$name.saved"
+    ;;
+  *) exit 1;;
+esac
 `,
     { mode: 0o700 },
   );
@@ -85,7 +106,9 @@ exit "$STATUS"
     size: '10',
     generation: '123',
   };
+  const output = join(cwd, 'output');
   const env = {
+    GITHUB_OUTPUT: output,
     PATH: cwd + ':/usr/bin:/bin',
     GOOGLE_APPLICATION_CREDENTIALS: inventory,
     STATE_TOKEN: 'canary',
@@ -113,11 +136,17 @@ exit "$STATUS"
     }),
   };
   function run(operation = 'plan', overrides: Record<string, string> = {}) {
+    const applyDir = mkdtempSync(join(cwd, 'apply-'));
+    const receipt = existsSync(output)
+      ? readFileSync(output, 'utf8').trim().split('\n').at(-1)?.split('=')[1]
+      : '';
     const result = spawnSync('/bin/bash', [deploy, operation, root], {
       cwd,
       encoding: 'utf8',
       env: {
         ...env,
+        PLAN_RECEIPT: receipt,
+        RUNNER_TEMP: operation === 'apply' ? applyDir : cwd,
         ACCOUNT:
           operation === 'plan'
             ? 'tofuPlanServiceAccount'
@@ -130,9 +159,19 @@ exit "$STATUS"
     expect(result.stdout + result.stderr + calls + summary).not.toContain(
       'canary',
     );
-    return { status: result.status, calls, summary };
+    const receiptAfter = existsSync(output)
+      ? readFileSync(output, 'utf8').trim().split('\n').at(-1)?.split('=')[1]
+      : '';
+    return {
+      status: result.status,
+      calls,
+      summary,
+      applyDir,
+      receipt: receiptAfter ?? '',
+    };
   }
-  return { run, plan, bucket, prefix, state, inventory };
+  const saved = join(cwd, root + '-' + env.GITHUB_SHA + '-100-1');
+  return { run, plan, bucket, prefix, state, inventory, saved, output };
 }
 
 test.each(['staging', 'production', 'cloudflare'])(
@@ -155,18 +194,57 @@ test.each(['staging', 'production', 'cloudflare'])(
       ' -backend-config=prefix=' +
       prefix;
     const flags = ' -input=false -lock=true -lock-timeout=5m ';
+    const base = root + '-' + 'a'.repeat(40) + '-100-1';
+    const plans = bucket.replace('-tfstate', '-tfplans');
+    const path = '--disable --silent --fail --max-time 60 --header @- ';
+    const upload = (type: string, source: string, ext: string) =>
+      path +
+      '--header Content-Type: ' +
+      type +
+      ' --data-binary @' +
+      source +
+      ' https://storage.googleapis.com/upload/storage/v1/b/' +
+      plans +
+      '/o?uploadType=media&name=' +
+      base +
+      ext +
+      '&ifGenerationMatch=0';
+    const load = (ext: string, generation: string) =>
+      path +
+      'https://storage.googleapis.com/storage/v1/b/' +
+      plans +
+      '/o/' +
+      base +
+      ext +
+      '?alt=media&ifGenerationMatch=' +
+      generation;
     expect(planned.calls.trim().split('\n')).toEqual([
       state,
       init,
       dir + ' plan' + flags + '-out=' + plan,
+      upload('application/octet-stream', plan, '.tfplan'),
       dir + ' show -json ' + plan,
+      upload(
+        'text/plain',
+        plan.replace(root + '.tfplan', base + '.txt.local'),
+        '.txt',
+      ),
+      load('.tfplan', '1234'),
+      load('.txt', '5678'),
     ]);
     expect(planned.summary).toContain('No resource changes.');
     const applied = run('apply');
     expect(applied.status).toBe(0);
     expect(
       applied.calls.slice(planned.calls.length).trim().split('\n'),
-    ).toEqual([state, init, dir + ' apply' + flags + plan]);
+    ).toEqual([
+      state,
+      load('.tfplan', '1234'),
+      load('.txt', '5678'),
+      init,
+      dir + ' show -json ' + join(applied.applyDir, root + '.tfplan'),
+      dir + ' apply' + flags + join(applied.applyDir, root + '.tfplan'),
+    ]);
   },
 );
 
@@ -289,3 +367,98 @@ test.each([['create'], ['delete'], ['delete', 'create']])(
     ).toBe(1);
   },
 );
+
+test('stale, missing, substituted and cross-run receipts cannot authorize apply', () => {
+  const { run, saved } = fixture();
+  const { receipt } = run();
+  expect(receipt).toMatch(/^1234:5678:[0-9a-f]{64}:[0-9]{10}$/);
+  for (const change of [
+    { GITHUB_SHA: 'b'.repeat(40) },
+    { GITHUB_RUN_ID: '101' },
+    { PLAN_RECEIPT: '' },
+    { PLAN_RECEIPT: receipt.replace(/^1234/, '4321') },
+    { PLAN_RECEIPT: receipt.replace(':5678:', ':9876:') },
+    { PLAN_RECEIPT: receipt.replace(/[0-9]{10}$/, '1000000000') },
+    { PLAN_RECEIPT: receipt.replace(/[0-9]{10}$/, '9000000000') },
+  ]) {
+    expect(run('apply', change).status).toBe(1);
+  }
+  writeFileSync(
+    saved + '.tfplan.saved',
+    envelope.replace('fixture', 'changed'),
+  );
+  expect(run('apply').status).toBe(1);
+  writeFileSync(saved + '.txt.saved', 'canary');
+  const result = run('apply');
+  expect(result.status).toBe(1);
+  expect(result.calls).not.toContain(' apply ');
+});
+
+test.each([
+  'google_project_iam_member',
+  'cloudflare_r2_bucket',
+  'google_secret_manager_secret',
+  'unknown_resource',
+  'google_storage_bucket',
+  'google_cloud_run_v2_service',
+])(
+  'private review requires the operator for uncertain or consequential changes to %s',
+  (type) => {
+    const { run, saved } = fixture();
+    const result = run('plan', {
+      SHOW: JSON.stringify({
+        errored: false,
+        format_version: '1.2',
+        resource_changes: [
+          {
+            type,
+            address: 'canary',
+            change: {
+              actions: ['delete', 'create'],
+              after: { secret: 'canary' },
+            },
+          },
+        ],
+      }),
+    });
+    expect(result.status).toBe(0);
+    const report = readFileSync(saved + '.txt.saved', 'utf8');
+    expect(report).toContain('Review: operator required');
+    expect(report).not.toContain('canary');
+    expect(result.summary).not.toContain('SHA256');
+  },
+);
+
+test('only a provably empty staging plan avoids operator review', () => {
+  const empty = {
+    errored: false,
+    format_version: '1.2',
+    resource_changes: [],
+    output_changes: {},
+    resource_drift: [],
+    complete: true,
+  };
+  for (const root of ['staging', 'production', 'cloudflare']) {
+    const { run, output, saved } = fixture(root);
+    expect(run('plan', { SHOW: JSON.stringify(empty) }).status).toBe(0);
+    const risk = readFileSync(output, 'utf8');
+    if (root === 'staging') expect(risk).toContain('risk=empty\n');
+    else {
+      expect(risk).not.toContain('risk=empty');
+      expect(readFileSync(saved + '.txt.saved', 'utf8')).toContain(
+        'operator required',
+      );
+    }
+  }
+  for (const patch of [
+    { complete: false },
+    { output_changes: { changed: true } },
+    { resource_drift: [{}] },
+  ]) {
+    const { run, output } = fixture();
+    expect(
+      run('plan', { SHOW: JSON.stringify({ ...empty, ...patch }) }).status,
+    ).toBe(0);
+    expect(readFileSync(output, 'utf8')).toContain('risk=operator\n');
+  }
+});
