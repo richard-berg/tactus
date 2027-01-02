@@ -15,7 +15,7 @@ vi.mock('./index.ts', () => {
 });
 
 dbTest(
-  'staging and SMTP previews never load preview mail or serve its page',
+  'staging has no inbox and a preview with SMTP never starts or loads preview mail',
   async ({ freshDb }) => {
     const clock = new FixedClock(SYNTHETIC_NOW);
     const logger = createLogger({
@@ -32,6 +32,9 @@ dbTest(
         const running = await startApi(
           {
             TACTUS_ENV,
+            ...(TACTUS_ENV === 'staging' && {
+              TACTUS_STAGING_MAIL_POLICY_FILE: '/run/tactus/staging.json',
+            }),
             DATABASE_URL: freshDb.url('app'),
             TACTUS_APP_ORIGIN: 'https://app.example.test',
             TACTUS_AUTH_SECRET: randomBytes(32).toString('hex'),
@@ -46,6 +49,10 @@ dbTest(
           logger,
         );
         try {
+          if (TACTUS_ENV === 'preview') {
+            expect(running).toBeUndefined();
+            continue;
+          }
           const result = created.mock.results.at(-1);
           if (!running || result?.type !== 'return')
             throw new Error('Expected a running app');
@@ -55,7 +62,8 @@ dbTest(
         }
       }
       expect(loaded).not.toHaveBeenCalled();
-      expect(listen).toHaveBeenCalledTimes(2);
+      expect(listen).toHaveBeenCalledTimes(1);
+      expect(created).toHaveBeenCalledTimes(1);
     } finally {
       vi.restoreAllMocks();
     }

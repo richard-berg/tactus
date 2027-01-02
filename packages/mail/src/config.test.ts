@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { testDeps } from './fixtures/mail.ts';
+import { sesConfig, testDeps } from './fixtures/mail.ts';
 import {
   createMailProvider,
+  createSesMailProvider,
   MailConfigError,
   parseMailConfig,
 } from './index.ts';
@@ -76,6 +77,64 @@ describe('parseMailConfig', () => {
         details: { variable: 'TACTUS_MAIL_PROVIDER' },
       }) as Error,
     );
+  });
+
+  for (const env of [SES, SMTP]) {
+    test(`${env.TACTUS_MAIL_PROVIDER} refuses preview, ambiguous environments and missing staging policy`, () => {
+      for (const TACTUS_ENV of ['preview', 'Staging', 'staging ', '']) {
+        expect(() => parseMailConfig({ ...env, TACTUS_ENV })).toThrow(
+          MailConfigError,
+        );
+      }
+      for (const TACTUS_STAGING_MAIL_POLICY_FILE of [
+        undefined,
+        '',
+        'relative/path',
+      ]) {
+        expect(() =>
+          parseMailConfig({
+            ...env,
+            TACTUS_ENV: 'staging',
+            TACTUS_STAGING_MAIL_POLICY_FILE,
+          }),
+        ).toThrow(
+          expect.objectContaining({
+            details: { variable: 'TACTUS_STAGING_MAIL_POLICY_FILE' },
+          }) as Error,
+        );
+      }
+      const file = '/run/tactus/policy.json';
+      expect(() =>
+        parseMailConfig({ ...env, TACTUS_STAGING_MAIL_POLICY_FILE: file }),
+      ).toThrow(MailConfigError);
+      expect(
+        parseMailConfig({
+          ...env,
+          TACTUS_ENV: 'staging',
+          TACTUS_STAGING_MAIL_POLICY_FILE: file,
+        }),
+      ).toMatchObject({
+        stagingPolicyFile: file,
+      });
+    });
+  }
+
+  test('the hosted staging SES identity cannot inherit unrestricted local defaults', () => {
+    const namePrefix = 'tactus-staging';
+    expect(() =>
+      parseMailConfig({ ...SES, TACTUS_SES_NAME_PREFIX: namePrefix }),
+    ).toThrow(MailConfigError);
+    expect(() =>
+      createSesMailProvider({ ...sesConfig, namePrefix }, testDeps().deps),
+    ).toThrow(MailConfigError);
+    expect(
+      parseMailConfig({
+        ...SES,
+        TACTUS_SES_NAME_PREFIX: namePrefix,
+        TACTUS_ENV: 'staging',
+        TACTUS_STAGING_MAIL_POLICY_FILE: '/run/tactus/policy.json',
+      }),
+    ).toMatchObject({ namePrefix });
   });
 
   test('accepts a full SES set', () => {

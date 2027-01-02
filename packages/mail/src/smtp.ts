@@ -1,5 +1,6 @@
 // SMTP through nodemailer: the self-host default, and Mailpit locally (ADR-012, ADR-016).
 import nodemailer from 'nodemailer';
+import { checkStagingRecipients } from './staging.ts';
 import { checkSmtpConfig, type SmtpConfig } from './config.ts';
 import { createProvider } from './provider.ts';
 import {
@@ -49,8 +50,15 @@ export function createSmtpMailProvider(
   config: SmtpConfig,
   deps: MailDeps,
 ): SmtpMailProvider {
-  const { host, port, security, user, password, allowedFromDomains } =
-    checkSmtpConfig(config);
+  const {
+    host,
+    port,
+    security,
+    user,
+    password,
+    allowedFromDomains,
+    stagingPolicyFile,
+  } = checkSmtpConfig(config);
   const transport = nodemailer.createTransport({
     pool: true,
     // The pool would otherwise send again after a dropped connection. Callers retry.
@@ -83,6 +91,8 @@ export function createSmtpMailProvider(
     async deliver(mail, built) {
       // A closed pool never answers.
       if (closed) throw new MailSendError('unavailable');
+      if (stagingPolicyFile !== undefined)
+        await checkStagingRecipients(stagingPolicyFile, mail);
       const to = [...mail.to, ...(mail.cc ?? []), ...(mail.bcc ?? [])];
       let refused: number;
       try {

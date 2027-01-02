@@ -1,6 +1,7 @@
 // Amazon SES v2 SendEmail with the raw message, signed with SigV4 (ADR-012). The request goes
 // through `deps.fetch`: the guarded client in production (W1).
 import { AwsV4Signer } from 'aws4fetch';
+import { checkStagingRecipients } from './staging.ts';
 import { checkSesConfig, type SesConfig } from './config.ts';
 import { createProvider, type Built, type Delivered } from './provider.ts';
 import {
@@ -115,6 +116,8 @@ export function createSesMailProvider(
         .replace(/[-:]/g, ''),
     }).sign();
 
+    if (rest.stagingPolicyFile !== undefined)
+      await checkStagingRecipients(rest.stagingPolicyFile, mail);
     // A network error, a timeout, or a blocked address throws, which is `unavailable`.
     const response = await deps.fetch(
       new Request(url, {
