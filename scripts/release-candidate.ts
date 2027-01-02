@@ -15,6 +15,7 @@ const ci = [
   'migrations',
   'e2e',
   'infra',
+  'image',
 ];
 const scanning = [
   'codeql (javascript-typescript)',
@@ -164,12 +165,16 @@ export function checkReleaseCandidate(
     .filter((rule) => rule.type === 'required_status_checks')
     .flatMap((rule) => rule.parameters?.required_status_checks ?? []);
   const expected = new Set([
-    ...ci.filter((check) => check !== 'infra'),
+    ...ci.filter((check) => check !== 'infra' && check !== 'image'),
     ...scanning,
     'license/cla',
   ]);
   for (const { context, integration_id } of required) {
-    if (context === 'infra' && integration_id === actionsApp) continue;
+    if (
+      (context === 'infra' || context === 'image') &&
+      integration_id === actionsApp
+    )
+      continue;
     if (
       !expected.delete(context) ||
       (context === 'license/cla'

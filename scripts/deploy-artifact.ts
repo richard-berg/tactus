@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { inventory } from './infra-inventory.ts';
 
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const descriptor = z.object({ digest, size: z.int().positive() });
@@ -25,7 +26,7 @@ async function archiveDigest(path: string) {
 
 export async function checkArtifact(
   directory: string,
-  expectedDigest: string,
+  expectedDigest: string | undefined,
   repository: string,
   sha: string,
 ) {
@@ -34,10 +35,13 @@ export async function checkArtifact(
   const sbom = join(directory, 'sbom.spdx.json');
   if (
     !lstatSync(directory).isDirectory() ||
-    ![archive, text, sbom].every((file) => lstatSync(file).isFile()) ||
-    readFileSync(text, 'utf8') !== digest.parse(expectedDigest) + '\n'
+    ![archive, text, sbom].every((file) => lstatSync(file).isFile())
   )
     throw new Error('Invalid image artifact.');
+  const recorded = readFileSync(text, 'utf8');
+  const manifestDigest = digest.parse(expectedDigest ?? recorded.slice(0, -1));
+  if (recorded !== manifestDigest + '\n')
+    throw new Error('Invalid image digest file.');
 
   function member(name: string) {
     return execFileSync('tar', ['--force-local', '-xOf', archive, name], {
@@ -61,7 +65,7 @@ export async function checkArtifact(
     })
     .parse(JSON.parse(member('index.json').toString('utf8')));
   const [manifest] = index.manifests;
-  if (manifest.digest !== expectedDigest)
+  if (manifest.digest !== manifestDigest)
     throw new Error('Unexpected image digest.');
   const image = z
     .object({
@@ -97,4 +101,23 @@ export async function checkArtifact(
     archive: await archiveDigest(archive),
     sbom: sha256(document),
   };
+}
+
+if (import.meta.main) {
+  try {
+    const [directory, candidate] = z
+      .tuple([z.string().min(1), z.string().regex(/^[0-9a-f]{40}$/)])
+      .parse(process.argv.slice(2));
+    const { github } = inventory.parse(
+      JSON.parse(readFileSync('infra/environments.json', 'utf8')),
+    );
+    console.log(
+      JSON.stringify(
+        await checkArtifact(directory, undefined, github.repository, candidate),
+      ),
+    );
+  } catch {
+    console.error('Image artifact preflight failed.');
+    process.exitCode = 1;
+  }
 }

@@ -17,6 +17,7 @@ const ci = [
   'migrations',
   'e2e',
   'infra',
+  'image',
 ];
 const scanning = [
   'codeql (javascript-typescript)',

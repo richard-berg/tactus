@@ -262,7 +262,7 @@ CloudWatch groups events by the [SES configuration set auto-tag](https://docs.aw
 
 **Offline proposal for #45.** No application deployment or database bootstrap workflow is enabled. The [release checks](../scripts/deploy-release.ts) read local files and supplied observations only. They cannot verify GitHub approvals, attestations, project ownership or live state themselves. The checked-in inventory blocks both deployment targets. `infra/deploy.sh` is for OpenTofu only.
 
-The [release candidate preflight](../.github/workflows/release-preflight.yml) can run from reviewed main with a full candidate SHA. It checks that GitHub reports the candidate on main’s history, the required CI and CodeQL jobs at that exact revision, and the CLA status. Its isolated scale job checks out the same SHA with a read-only repository token. Use this as evidence for source and scale only. Tag authority, image provenance, the current image scan and deployment decisions require the protected release controller.
+The [release candidate preflight](../.github/workflows/release-preflight.yml) can run from reviewed main with a full candidate SHA. It checks that GitHub reports the candidate on main’s history, the required CI and CodeQL jobs at that exact revision, and the CLA status. Its isolated scale job checks out the same SHA with a read-only repository token. Select `scan_ci_image` when the CI archive is still retained. This checks the archive and SBOM outside the control checkout and runs the current vulnerability policy. Source and scale preflight can run for older candidates after their CI artifacts expire. The protected release controller still needs to verify tag authority, provenance, compatibility and staging evidence.
 
 ### First release
 

@@ -145,7 +145,7 @@ test('permits an independently appended worker migration and detects its absence
   };
   checkCompatibility('target', job, upgraded, before);
   checkCompatibility('promote', job, upgraded, migrated);
-  expect(() => checkCompatibility('promote', job, upgraded, before)).toThrow(
-    'Release compatibility unverified.',
-  );
+  expect(() => {
+    checkCompatibility('promote', job, upgraded, before);
+  }).toThrow('Release compatibility unverified.');
 });
