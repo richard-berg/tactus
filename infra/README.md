@@ -105,6 +105,20 @@ Coordinate a maintenance window for role rotation. Drain callers, update the mat
 - Before #83, demonstrate restricted emergency access, audited approval and revocation and provider alerts (#125). Test synthetic canaries against provider and server logs for credentials, parameters, statements and failed row values. Provider coverage and retention remain unverified.
 - Prove locked nightly dump retention and a successful isolated restore including per-tenant counts (#48). Record available PITR and test within its window if supported. Resolve control gaps with the operator before importing real data.
 
+### Capacity and candidate pins (#384, #387)
+
+[The offline planner](../scripts/capacity.ts) and [synthetic cases](../scripts/capacity.test.ts) return recommendations only. They have no provider access, create no resources and send no notifications.
+
+Call `planCapacity(clock, estimate, request, verifiedImages)` against one trusted, complete inventory for the current UTC month. Pass `null` for the request to check expiry and existing pressure alone. Refresh before the estimator's exclusive `validUntil` instant, at month rollover and after every change. Serialize decisions and recheck actual costs and resource identities before any future activation.
+
+- Round each estimate up to integer thousandths of USD before credits. Count incurred spend and irrevocable commitments once in `fixed`, split between production Cloud Run, staging Cloud Run and all other services. Include security, backup, recovery, storage, transfer, images, database, logging and mail costs.
+- Each workload reserves remaining avoidable Cloud Run cost in `run` and remaining non-reclaimable expenses in `other`. Count pins, previews and experiments in staging. Charge essential controls to their actual project. Preserve sunk costs and retained data even when compute stops.
+- Reclaim expired compute first. If needed suspend lower-priority workloads, starting with idle previews and experiments, then active previews, then shared staging. Protect active pins, production and essential controls. A proposal cannot displace a peer or higher priority. Denial returns `notifyOperator` and a fixed reason. Escalate without an automatic upgrade or budget increase.
+
+For each pin use a fresh, never reused UUIDv7 and explicit expiry. Supply independently verified release SHA and image digest pairs from the trusted #45 checks, separate from the proposed pin. The resulting target fixes the exact pair, a unique synthetic database name, capture-only mail and zero minimum capacity. A newer staging build leaves prior reservations intact. Pin output carries no staging verification record and cannot replace the [release checks](../scripts/deploy-release.ts).
+
+Renew before expiry by submitting the same ID and verified pair with a later expiry. Recheck the entire budget using the replacement reservation, which must cover at least the previous estimate. On expiry match the complete returned pin identity and expiry against current ownership before reclaiming compute. This model never deletes a database. Future rollout must separately prove isolated credentials, database and mail boundaries, expiry enforcement, suspension and cleanup against disposable resources. Pinning never authorizes deployment or access to real data.
+
 ## Edge
 
 The [Worker and SPA configuration](../apps/edge/README.md) is for offline review (#148). No infrastructure root provisions the edge routes, DNS records, secret or grants. The Cloud Run environment leaves the optional origin lock and client IP trust unset. Deployment and activation need separate review. Verify the trusted Worker before enabling the API lock, then verify direct access is blocked before trusting its client IP header.
@@ -209,6 +223,14 @@ CloudWatch groups events by the [SES configuration set auto-tag](https://docs.aw
 1. Complete the [runtime review](#runtime), verify the bootstrap outputs, account permissions, health endpoint and the environment's `runtime.apiUrl` with the operator. Resolve the first trusted image and initial traffic sequence before activation. Never send application secrets to a placeholder. Provide the verified HTTPS origin as `APPROVED_API_URL` in the matching protected Environment. Keep database URLs in Secret Manager.
 2. Require an exact `true` in the repository variable `TACTUS_STAGING_ENABLED` or `TACTUS_PRODUCTION_ENABLED` before entering the corresponding deployment or bootstrap job. Both default off. Limit jobs to reviewed `main`, serialize changes per environment and require operator approval in production. Production deployment also needs successful staging of this exact build. Keep disabled jobs out of environments and away from credentials.
 3. Once the operator has provisioned the database and seeded verified-TLS URLs, use the future manual `db-bootstrap` in that environment for initial setup and after role credential rotation. Wait for `tactus-db-bootstrap` and verify posture before retrying a blocked migration. Only the in-environment jobs connect to Neon. A missing database stops deployment. Never create or upgrade one during a release.
+
+### Selecting application releases
+
+A protected tag should trigger a trusted dispatch on reviewed main. Keep the workflow and validation tools on that main revision. Build the candidate in an isolated unprivileged job without credentials, even when it is an older commit. A later merge does not invalidate its ancestry or checks. A change to the workflow checkout requires a fresh run. Never execute candidate actions in a privileged job.
+
+A separate trusted collector must load `RELEASE_EVIDENCE` for each gate. Verify tag protection against edits and deletion, creator authority, the current tag target and ancestry in main. Bind the required checks and scale suite to the exact commit and the current vulnerability scan to the digest. An authorized agent may initiate only a prerelease for staging. Stable tags and production approval belong to the operator. Require fresh production approval of this run, attempt, tag, revision and digest.
+
+For stable releases look up a verified prerelease of the same source first. If one exists, fetch its preserved artifact and verify provenance, SBOM and staging evidence again. Run the build validation gate on that archive without rebuilding. An authoritative empty lookup permits the full direct build. A failed lookup must stop. Both paths pass through attestation, compatibility, migration and staging checks before production. Never take these claims from a dispatch input or an artifact. Activation requires operator-approved tag classification and protection, the independent collector, job isolation and integration with #386. The offline checks cannot establish those facts.
 
 ### Schema compatibility before any traffic change
 
