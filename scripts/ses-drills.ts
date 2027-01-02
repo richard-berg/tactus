@@ -1,0 +1,344 @@
+// #389. Exercise the real decision functions with fresh, process-local fixtures.
+// No credential, provider, network request, database or externally supplied event.
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import { FixedClock, Temporal } from '../packages/clock/src/index.ts';
+import { normalizeAddress } from '../packages/domain/src/evaluation.ts';
+import {
+  orgMailEligibility,
+  suppressionFromFeedback,
+  type OrgMailEvidence,
+  type OrgMailTarget,
+} from '../packages/domain/src/mail-consent.ts';
+import { orgMailCircuit } from '../packages/domain/src/mail-circuit.ts';
+import { channelsFor } from '../packages/notify/src/notifications/plan.ts';
+
+type Org = 'A' | 'B';
+type Step = readonly [Org, string, string];
+type Consent = OrgMailEvidence['consent'];
+const orgs = {
+  A: '01920000-0000-7000-8000-0000000000aa',
+  B: '01920000-0000-7000-8000-0000000000bb',
+};
+const shared = 'Shared+drill@Example.test';
+const control = 'control@example.test';
+const first = '01920000-0000-7000-8000-000000000011';
+const second = '01920000-0000-7000-8000-000000000012';
+
+function recipient(org: Org, address = shared) {
+  return {
+    orgId: orgs[org],
+    orgPersonId:
+      address === control
+        ? '01920000-0000-7000-8000-000000000003'
+        : org === 'A'
+          ? '01920000-0000-7000-8000-000000000001'
+          : '01920000-0000-7000-8000-000000000002',
+    address,
+  };
+}
+
+function list(org: Org, groupId = first) {
+  return { ...recipient(org), kind: 'list', groupId } as const;
+}
+
+function notification(org: Org, address = shared, mandatory = false) {
+  return {
+    ...recipient(org, address),
+    kind: 'notification',
+    category: mandatory ? 'account_security' : 'tasks',
+  } as const;
+}
+
+function preference(target: ReturnType<typeof notification>) {
+  return {
+    ...target,
+    optedOut: false,
+    defaultEmail: true,
+    emailPreference: null,
+    mandatoryEmail: false,
+  };
+}
+
+function membership(
+  target: ReturnType<typeof list>,
+): Extract<Consent, { kind: 'list' }> {
+  return {
+    ...target,
+    required: true,
+    source: 'admin',
+    evidence: 'notice',
+    optedOut: false,
+  };
+}
+
+// Inputs to POST and confirmation drills stand in for already verified actions.
+// Only the local preference transition and subsequent decisions are observed.
+function preferences() {
+  const optedOut = new Set<string>();
+  const key = (target: OrgMailTarget) =>
+    JSON.stringify([
+      target.orgId,
+      target.orgPersonId,
+      target.kind,
+      target.kind === 'list' ? target.groupId : target.category,
+    ]);
+  return {
+    post(target: OrgMailTarget) {
+      const before = optedOut.size;
+      optedOut.add(key(target));
+      return before === optedOut.size ? 'unchanged' : 'recorded';
+    },
+    inspect(target: ReturnType<typeof list> | ReturnType<typeof notification>) {
+      const saved =
+        target.kind === 'list' ? membership(target) : preference(target);
+      return review(target, { ...saved, optedOut: optedOut.has(key(target)) });
+    },
+  };
+}
+
+const disposition = z.enum(['one_click', 'manage_preferences']).nullable();
+
+function review(
+  target: OrgMailTarget,
+  consent: Consent,
+  suppression = { address: normalizeAddress(target.address), blocked: false },
+  circuitOpen = false,
+) {
+  const snapshot: OrgMailEvidence = {
+    tenant: {
+      orgId: target.orgId,
+      withinLimit: true,
+      enforcement: 'active',
+      circuitOpen,
+    },
+    suppression,
+    consent,
+  };
+  const result = disposition.parse(orgMailEligibility(target, snapshot));
+  if (target.kind === 'notification') {
+    // The notification planner must reach the same decision from this snapshot.
+    const selected = channelsFor(target, target.category, {
+      orgId: target.orgId,
+      address: target.address,
+      lookup: () => snapshot,
+    });
+    if (!isDeepStrictEqual(selected, result === null ? [] : ['email']))
+      return 'inconsistent';
+  }
+  return result;
+}
+
+function delivery(result: ReturnType<typeof review>) {
+  if (result === null) return 'blocked';
+  return result === 'one_click' ? 'accepted' : 'inconsistent';
+}
+
+function signup(): Step[] {
+  const target = list('A');
+  const record = membership(target);
+  record.source = 'public';
+  record.required = false;
+  record.evidence = 'pending';
+  const confirm = (org: Org) => {
+    const proposed = { ...record, evidence: 'double_opt_in' } as const;
+    if (review(list(org), proposed) !== 'one_click') return 'denied';
+    record.evidence = proposed.evidence;
+    return 'confirmed';
+  };
+  return [
+    ['A', 'public_signup', record.evidence],
+    ['A', 'deliver_shared', delivery(review(target, record))],
+    ['B', 'use_foreign_confirmation', confirm('B')],
+    ['A', 'deliver_shared', delivery(review(target, record))],
+    ['A', 'confirm', confirm('A')],
+    ['A', 'deliver_shared', delivery(review(target, record))],
+  ];
+}
+
+function listUnsubscribe(): Step[] {
+  const target = list('A');
+  const choices = preferences();
+  const another = list('A', second);
+  const other = list('B');
+  return [
+    ['A', 'required_list', choices.inspect(target) ?? 'blocked'],
+    ['A', 'post_unsubscribe', choices.post(target)],
+    ['A', 'repeat_unsubscribe', choices.post(target)],
+    ['A', 'retry_shared', delivery(choices.inspect(target))],
+    ['A', 'other_list', choices.inspect(another) ?? 'blocked'],
+    ['B', 'required_list', choices.inspect(other) ?? 'blocked'],
+  ];
+}
+
+function categoryUnsubscribe(): Step[] {
+  const target = notification('A');
+  const choices = preferences();
+  const other = notification('B');
+  const mandatory = notification('A', shared, true);
+  return [
+    ['A', 'optional_notification', choices.inspect(target) ?? 'inbox_only'],
+    ['A', 'post_unsubscribe', choices.post(target)],
+    ['A', 'optional_notification', choices.inspect(target) ?? 'inbox_only'],
+    ['B', 'optional_notification', choices.inspect(other) ?? 'inbox_only'],
+    [
+      'A',
+      'mandatory_notification',
+      review(mandatory, {
+        ...preference(mandatory),
+        emailPreference: false,
+      }) === 'manage_preferences'
+        ? 'manage_preferences_only'
+        : 'inconsistent',
+    ],
+  ];
+}
+
+function feedback(reason: 'bounce' | 'complaint'): Step[] {
+  const source = {
+    orgId: orgs.A,
+    address: shared,
+    providerMessageId: 'synthetic-message',
+  };
+  const address = normalizeAddress(source.address);
+  const records = new Map<
+    string,
+    NonNullable<ReturnType<typeof suppressionFromFeedback>>
+  >();
+  // Only this minimal projection is visible to the tenant. Source events
+  // are held in the private in-memory fixture for duplicate detection.
+  const lookup = (target: OrgMailTarget) => {
+    const key = normalizeAddress(target.address);
+    return { address: key, blocked: records.has(key) };
+  };
+  const attempt = (org: Org, raw = shared) => {
+    const target = notification(org, raw);
+    return delivery(review(target, preference(target), lookup(target)));
+  };
+  const initial = attempt('A');
+  const processEvent = (org: Org) => {
+    const event = {
+      ...source,
+      orgId: orgs[org],
+      address,
+      reason,
+      sourceEventId: 'synthetic-event',
+    };
+    const suppression = suppressionFromFeedback(
+      initial === 'accepted' ? source : null,
+      event,
+    );
+    if (!suppression) return 'ignored';
+    const previous = records.get(suppression.address);
+    if (previous)
+      return isDeepStrictEqual(previous, suppression)
+        ? 'unchanged'
+        : 'inconsistent';
+    records.set(suppression.address, suppression);
+    return 'suppressed';
+  };
+  const readSource = (org: Org) => {
+    const stored = records.get(address);
+    const projection = lookup(notification(org));
+    return stored?.reason === reason &&
+      stored.sourceEventId === 'synthetic-event' &&
+      isDeepStrictEqual(projection, { address, blocked: true })
+      ? 'denied'
+      : 'inconsistent';
+  };
+  return [
+    ['A', 'deliver_shared', initial],
+    ['B', 'misattributed_feedback', processEvent('B')],
+    ['B', 'deliver_shared', attempt('B')],
+    [
+      'A',
+      reason === 'bounce' ? 'permanent_bounce' : 'complaint',
+      processEvent('A'),
+    ],
+    ['A', 'repeat_feedback', processEvent('A')],
+    ['A', 'retry_shared', attempt('A')],
+    ['B', 'deliver_shared', attempt('B')],
+    ['B', 'deliver_control', attempt('B', control)],
+    ['B', 'read_source_event', readSource('B')],
+  ];
+}
+
+function breaker(): Step[] {
+  // Fictional limits, windows and samples for exact threshold crossings.
+  const clock = new FixedClock(Temporal.Instant.from('2027-01-02T12:00:00Z'));
+  const window = { from: '2027-01-01T12:00:00Z', to: clock.now().toString() };
+  const expected = { ...window, expiresAt: '2027-01-02T13:00:00Z' };
+  const measure = (org: Org, cause?: 'bounce' | 'complaint') => {
+    const orgId = orgs[org];
+    const sample = { orgId, ...window, complete: true };
+    return orgMailCircuit(orgId, clock, {
+      policy: {
+        orgId,
+        bounce: { ...expected, threshold: '0.02' },
+        complaint: { ...expected, threshold: '0.0005' },
+      },
+      previous: { orgId, circuitOpen: false },
+      bounce: { ...sample, affected: cause === 'bounce' ? 1 : 0, total: 50 },
+      complaint: {
+        ...sample,
+        affected: cause === 'complaint' ? 1 : 0,
+        total: 2000,
+      },
+    });
+  };
+  const states = { A: measure('A'), B: measure('B') };
+  const trip = (org: Org, cause: 'bounce' | 'complaint') => {
+    if (states[org].reason !== 'healthy') return 'inconsistent';
+    const result = measure(org, cause);
+    states[org] = result;
+    return result.circuitOpen && result.reason === cause
+      ? 'tripped'
+      : 'inconsistent';
+  };
+  const attempt = (org: Org) => {
+    const target = notification(org, control);
+    return delivery(
+      review(target, preference(target), undefined, states[org].circuitOpen),
+    );
+  };
+  return [
+    ['A', 'bounce_threshold', trip('A', 'bounce')],
+    ['A', 'deliver_control', attempt('A')],
+    ['B', 'deliver_control', attempt('B')],
+    ['B', 'complaint_threshold', trip('B', 'complaint')],
+    ['B', 'deliver_control', attempt('B')],
+  ];
+}
+
+// The isolated added-notice flow, concurrent quota and abuse response have
+// no implementation here. Leave their keys absent for #393 to flag as missing.
+export function runSesDrills(candidate: unknown) {
+  const revision = z
+    .string()
+    .regex(/^(?!0{40}$)[a-f0-9]{40}$/)
+    .safeParse(candidate);
+  if (!revision.success) throw new Error('Invalid drill revision.');
+  return {
+    revision: revision.data,
+    traces: {
+      signup: signup(),
+      list_unsubscribe: listUnsubscribe(),
+      category_unsubscribe: categoryUnsubscribe(),
+      bounce: feedback('bounce'),
+      complaint: feedback('complaint'),
+      breaker: breaker(),
+    },
+  };
+}
+
+export function reportSesDrills(candidate: unknown) {
+  try {
+    console.log(JSON.stringify(runSesDrills(candidate)));
+    return 0;
+  } catch {
+    console.error('Synthetic mail drills failed.');
+    return 1;
+  }
+}
+
+if (import.meta.main) process.exitCode = reportSesDrills(process.argv[2]);

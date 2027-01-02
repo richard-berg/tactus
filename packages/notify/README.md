@@ -195,6 +195,47 @@ breakers and response. Operator decisions on thresholds and recovery remain
 open. A consent result alone never enables delivery, lifts staging restrictions
 or permits a live send during a replay.
 
+### Synthetic mail drills
+
+Run the [local harness](../../scripts/ses-drills.ts) from a clean, independently
+verified candidate checkout. Set `REVISION` to its full lowercase commit SHA.
+The harness checks the format only. The caller must verify the checkout.
+Use Node 26 and the frozen workspace dependencies.
+
+```sh
+pnpm exec vitest run scripts/ses-drills.test.ts
+node --conditions=@tactus/source scripts/ses-drills.ts "$REVISION"
+```
+
+The second command prints a JSON evidence envelope for #389. Once the #393
+checker is available, pipe that output to
+`node scripts/ses-readiness.ts "$REVISION"`. Expect an incomplete result with
+`added_notice`, `quota` and `abuse_response` missing and no failed traces.
+The harness cannot exercise the added-member notice, concurrent quota
+reservation or abuse handling. A successful generator exit only indicates
+that it produced a transcript. Check the observations and inspect the
+implementation at the same revision.
+
+Each trace starts with fresh fixtures. Only the revision and fixed organization
+aliases, stimuli and outcomes enter the report. The shared address and control
+address are synthetic personal data. The local preference records, delivery
+IDs, feedback, samples and private source identifiers stay in memory.
+
+| Trace | What the observed outcomes mean |
+| --- | --- |
+| `signup` | The public-list decision blocks pending membership and rejects another org's confirmation evidence. The fixture changes its local record only after a matching double opt-in decision. |
+| `list_unsubscribe`, `category_unsubscribe` | The fixture records a verified action in a scoped in-memory set. Repeated additions to that set have no effect. The domain decision returns the required link type. For notifications, `inbox_only` means the actual planner omitted email. No inbox row is written. |
+| `bounce`, `complaint` | The fixture supplies classified feedback. Matching, replay and cross-org suppression use the shared address. `read_source_event` is denied when the local tenant lookup returns only the address and block flag while the private record retains the event. |
+| `breaker` | Two healthy tenants receive separate synthetic threshold crossings. Each actual circuit decision feeds the notification planner. The test rates, counts and windows have no operational defaults. |
+
+Here `accepted` means eligible in the local simulation. No provider is invoked.
+These drills assume verified inputs. They cannot establish authentication,
+authorization, HTTP unsubscribe or confirmation, durable state, link rendering,
+SES acceptance, live monitoring or delivery readiness. Keep #77 and all
+existing gates closed pending separate evidence and review. The
+[negative tests](../../scripts/ses-drills.test.ts) exercise broken integration
+and verify that diagnostic details never enter the report.
+
 ## Delivery
 
 Only `job.notify.deliver_email` may send or fail a delivery. The worker locks
