@@ -20,6 +20,7 @@ import {
   pipelineMutation,
   pipelineQuery,
   policyMutation,
+  thresholdPreviewQuery,
   policyQuery,
   type EventChoice,
   type PolicyInput,
@@ -32,6 +33,7 @@ const b = '01920000-0000-7000-8000-000000001372';
 const c = '01920000-0000-7000-8000-000000001373';
 const asOf = '2026-10-31T12:00:00Z';
 const choice: EventChoice = {
+  ensembleId: b,
   id: a,
   title: 'Synthetic rehearsal',
   productionName: 'Synthetic concert',
@@ -359,6 +361,17 @@ test('a focus recheck discards pending picker pages for a revoked production and
 });
 
 const observers = {
+  thresholdPreview: (client, api) =>
+    new QueryObserver(
+      client,
+      thresholdPreviewQuery(
+        api,
+        orgId,
+        a,
+        { ensembleId: b, scope: 'production', windowDays: null },
+        ['2', '3'],
+      ),
+    ),
   debrief: (client, api) =>
     new QueryObserver(client, debriefQuery(api, orgId, a, {})),
   dashboard: (client, api) =>

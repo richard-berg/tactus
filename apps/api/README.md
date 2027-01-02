@@ -245,6 +245,8 @@ interface RequestContext extends TimeContext {
 
 Administrators with org-wide attendance read access can POST `{ "thresholds": ["2", "3"] }` to `/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/threshold-preview`. The result contains directory-class person IDs entering and leaving each position in the anchor's existing scope. Each person reaches all steps through their current position. The preview uses one snapshot, ignores projected points and never saves or initiates actions. This endpoint covers current threshold changes only. Historical comparisons need version selection.
 
+Event choices include the production’s directory-class `ensembleId`. Pass `expectedScope` with the chosen `ensembleId`, `scope` and `windowDays` to guard against a move or edit after loading the picker. The server checks them in the evaluation snapshot. An ensemble mismatch returns 404. A changed scope or rolling window returns 409 `policy_scope_changed`. The `people` array contains directory display names for changed IDs only, and is empty unless the caller has both `people:read` and `admin:read` on the org. Keep results private to the authorized viewer.
+
 Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy`. Unknown and foreign ensembles return the same 404.
 
 | Operation | Current org permission | Result |

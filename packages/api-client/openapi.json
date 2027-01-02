@@ -3345,6 +3345,10 @@
           },
           "productionName": {
             "type": "string"
+          },
+          "ensembleId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
@@ -3353,7 +3357,8 @@
           "startsAt",
           "endsAt",
           "timeZone",
-          "productionName"
+          "productionName",
+          "ensembleId"
         ]
       },
       "AttendancePolicyEnsemblesPage": {
@@ -3465,6 +3470,22 @@
             "type": "string",
             "format": "date-time"
           },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "displayName": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "displayName"]
+            }
+          },
           "steps": {
             "type": "array",
             "items": {
@@ -3507,7 +3528,7 @@
             }
           }
         },
-        "required": ["asOf", "steps"]
+        "required": ["asOf", "people", "steps"]
       },
       "AttendancePolicyInput": {
         "type": "object",
@@ -9958,6 +9979,26 @@
                       "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
                     },
                     "maxItems": 100
+                  },
+                  "expectedScope": {
+                    "type": "object",
+                    "properties": {
+                      "ensembleId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "scope": {
+                        "type": "string",
+                        "enum": ["production", "season", "rolling_window"]
+                      },
+                      "windowDays": {
+                        "type": ["integer", "null"],
+                        "minimum": 1,
+                        "maximum": 366
+                      }
+                    },
+                    "required": ["ensembleId", "scope", "windowDays"],
+                    "additionalProperties": false
                   }
                 },
                 "required": ["thresholds"],

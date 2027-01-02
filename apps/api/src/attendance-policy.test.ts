@@ -29,7 +29,10 @@ import {
 } from './fixtures/org.ts';
 import { problemTypeUri } from './problems.ts';
 import { AttendanceReportEventsPage } from './routes/attendance-events.ts';
-import { AttendancePolicyEnsemblesPage } from './routes/attendance-policy.ts';
+import {
+  AttendancePolicyEnsemblesPage,
+  AttendanceThresholdPreview,
+} from './routes/attendance-policy.ts';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -74,12 +77,17 @@ dbTest(
     const url = (id: string) =>
       `events/${id}/attendance-policy/threshold-preview`;
     const path = url(POLICY_EVENTS.lateFree.r3);
-    const post = (thresholds: string[]) => ({
-      ...put({ thresholds }),
+    const expectedScope = {
+      ensembleId: POLICY_ENSEMBLE,
+      scope: 'production',
+      windowDays: null,
+    };
+    const post = (thresholds: string[], expected = expectedScope) => ({
+      ...put({ thresholds, expectedScope: expected }),
       method: 'POST',
     });
     expect((await admin(policy, put(preset))).status).toBe(200);
-    const saved = await (await admin(policy)).json();
+    const saved: unknown = await (await admin(policy)).json();
     const effects = () =>
       asTenant(
         db,
@@ -97,31 +105,44 @@ dbTest(
     const response = await admin(path, body);
     expect(response.status).toBe(200);
     const alto = POLICY_PEOPLE.alto1;
-    expect(await response.json()).toMatchObject({
-      steps: [
-        {
-          position: 1,
-          current: '2',
-          proposed: '0.25',
-          entered: expect.not.arrayContaining([alto]),
-        },
-        { position: 2, entered: expect.arrayContaining([alto]) },
-        { position: 3, entered: expect.arrayContaining([alto]) },
-        { position: 4, proposed: null, entered: [] },
-      ],
+    const preview = AttendanceThresholdPreview.parse(await response.json());
+    expect(preview.people).toEqual([
+      { id: alto, displayName: 'Synthetic Alto 1' },
+    ]);
+    expect(preview.steps).toMatchObject([
+      { position: 1, current: '2', proposed: '0.25' },
+      { position: 2 },
+      { position: 3 },
+      { position: 4, proposed: null, entered: [] },
+    ]);
+    expect(preview.steps[0]?.entered).not.toContain(alto);
+    expect(preview.steps[1]?.entered).toContain(alto);
+    expect(preview.steps[2]?.entered).toContain(alto);
+    const cleared = AttendanceThresholdPreview.parse(
+      await (await admin(path, post([]))).json(),
+    );
+    expect(cleared.steps[0]).toMatchObject({
+      position: 1,
+      current: '2',
+      proposed: null,
+      entered: [],
     });
-    expect(await (await admin(path, post([]))).json()).toMatchObject({
-      steps: expect.arrayContaining([
-        {
-          position: 1,
-          current: '2',
-          proposed: null,
-          entered: [],
-          exited: expect.arrayContaining([alto]),
-        },
-      ]),
-    });
+    expect(cleared.steps[0]?.exited).toContain(alto);
     expect((await member(path, body)).status).toBe(403);
+    for (const ensembleId of [ORG_A_ENSEMBLES.chorus, ORG_B_ENSEMBLES.chorus]) {
+      expect(
+        (await admin(path, post(['2'], { ...expectedScope, ensembleId })))
+          .status,
+      ).toBe(404);
+    }
+    const mismatch = await admin(
+      path,
+      post(['2'], { ...expectedScope, scope: 'season' }),
+    );
+    expect(mismatch.status).toBe(409);
+    expect(await mismatch.json()).toMatchObject({
+      code: 'policy_scope_changed',
+    });
     expect((await admin(url(ORG_B_EVENTS.winter.concert), body)).status).toBe(
       404,
     );
@@ -360,6 +381,9 @@ dbTest(
       rows.toSorted((a, b) => Temporal.Instant.compare(b.endsAt, a.endsAt))[0]
         ?.id;
     expect(latest(items)).toBe(POLICY_EVENTS.atRisk.r4);
+    expect(
+      items.find((item) => item.id === POLICY_EVENTS.atRisk.r4)?.ensembleId,
+    ).toBe(POLICY_ENSEMBLE);
     for (const id of [
       ORG_A_EVENTS.social,
       ORG_A_EVENTS.winter.cancelledRehearsal,

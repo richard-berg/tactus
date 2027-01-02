@@ -1,6 +1,8 @@
 import { z, type OpenAPIHono } from '@hono/zod-openapi';
+import { Temporal } from '@tactus/clock';
 import {
   CommandNotFound,
+  CommandRejected,
   assertStepThresholds,
   evaluateAttendancePolicy,
   configureAttendancePolicyCommand,
@@ -11,9 +13,10 @@ import {
   AttendancePolicy,
   AttendancePolicyInput,
   stepFor,
+  displayName,
   normalizeAttendancePolicy,
 } from '@tactus/domain';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, inArray } from 'drizzle-orm';
 import type { AppEnv } from '../context.ts';
 import { field } from '../fields.ts';
 import {
@@ -27,7 +30,7 @@ import { orgRead, orgWriteContext, requireOrg } from '../org.ts';
 import { livePermissions } from '../permissions.ts';
 import { PageQuery, page, pageSchema } from '../pagination.ts';
 
-const { ensemble } = schema;
+const { ensemble, orgPerson, production } = schema;
 const tags = ['attendance'];
 const path =
   `${ORG_PATH_PREFIX}ensembles/{ensembleId}/attendance-policy` as const;
@@ -74,6 +77,32 @@ const get = createOrgRoute({
 // A threshold-only proposal reuses the active scope and the exact same facts.
 // A step is reached if the highest attained position is at or above it.
 const threshold = AttendancePolicyInput.shape.steps.element.shape.threshold;
+export const AttendanceThresholdPreview = z
+  .object({
+    asOf: z.iso.datetime(),
+    people: z.array(
+      z.object({
+        id: field(z.uuid(), orgPerson.id),
+        displayName: field(
+          z.string(),
+          orgPerson.givenName,
+          orgPerson.preferredName,
+          orgPerson.familyName,
+        ),
+      }),
+    ),
+    steps: z.array(
+      z.object({
+        position: z.int().positive(),
+        current: threshold.nullable(),
+        proposed: threshold.nullable(),
+        entered: z.array(z.uuid()),
+        exited: z.array(z.uuid()),
+      }),
+    ),
+  })
+  .openapi('AttendanceThresholdPreview');
+
 const preview = createOrgRoute({
   method: 'post',
   path: `${ORG_PATH_PREFIX}events/{eventId}/attendance-policy/threshold-preview`,
@@ -82,23 +111,21 @@ const preview = createOrgRoute({
   summary: 'Compare thresholds in the current attendance scope without saving',
   request: {
     params: OrgParams.extend({ eventId: z.uuid() }),
-    body: jsonBody(z.strictObject({ thresholds: z.array(threshold).max(100) })),
+    body: jsonBody(
+      z.strictObject({
+        thresholds: z.array(threshold).max(100),
+        expectedScope: z
+          .strictObject({
+            ensembleId: z.uuid().toLowerCase(),
+            scope: AttendancePolicyInput.shape.scope,
+            windowDays: AttendancePolicyInput.shape.windowDays,
+          })
+          .optional(),
+      }),
+    ),
   },
   responses: okResponses(
-    z
-      .object({
-        asOf: z.iso.datetime(),
-        steps: z.array(
-          z.object({
-            position: z.int().positive(),
-            current: threshold.nullable(),
-            proposed: threshold.nullable(),
-            entered: z.array(z.uuid()),
-            exited: z.array(z.uuid()),
-          }),
-        ),
-      })
-      .openapi('AttendanceThresholdPreview'),
+    AttendanceThresholdPreview,
     'Per-position changes in reached steps, as organization person IDs.',
   ),
 });
@@ -162,7 +189,8 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
   app.openapi(preview, async (c) => {
     const ctx = requireOrg(c);
     const { eventId } = c.req.valid('param');
-    const proposed = c.req.valid('json').thresholds.map((threshold, i) => ({
+    const { thresholds, expectedScope } = c.req.valid('json');
+    const proposed = thresholds.map((threshold, i) => ({
       position: i + 1,
       threshold,
     }));
@@ -180,6 +208,30 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
         },
         { anchorEventId: eventId },
       );
+      // A production can move after the picker loaded. Check the ensemble
+      // and the actual scope inside the same snapshot as the evaluated facts.
+      if (expectedScope) {
+        let ensembleId = evaluation.ladder?.ensembleId;
+        if (!ensembleId && evaluation.scope.productionId) {
+          const [anchor] = await db
+            .select({ ensembleId: production.ensembleId })
+            .from(production)
+            .where(
+              and(
+                eq(production.orgId, ctx.org.id),
+                eq(production.id, evaluation.scope.productionId),
+              ),
+            );
+          ensembleId = anchor?.ensembleId;
+        }
+        if (ensembleId !== expectedScope.ensembleId)
+          throw new CommandNotFound();
+        if (
+          evaluation.scope.kind !== expectedScope.scope ||
+          evaluation.scope.windowDays !== expectedScope.windowDays
+        )
+          throw new CommandRejected('policy_scope_changed');
+      }
       const current = evaluation.ladder?.steps ?? [];
       const steps = Array.from(
         { length: Math.max(current.length, proposed.length) },
@@ -201,7 +253,37 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
             step.exited.push(person.orgPersonId);
         }
       }
-      return { asOf: evaluation.asOf, steps };
+      // Return only changed names under the same org-wide grants required
+      // to see the entire directory. Without them the UI shows counts.
+      const ids = [
+        ...new Set(steps.flatMap((step) => [...step.entered, ...step.exited])),
+      ];
+      const people: { id: string; displayName: string }[] = [];
+      if (
+        ids.length &&
+        (await grants.can('admin:read')) &&
+        (await grants.can('people:read'))
+      ) {
+        const rows = await db
+          .select({
+            id: orgPerson.id,
+            givenName: orgPerson.givenName,
+            preferredName: orgPerson.preferredName,
+            familyName: orgPerson.familyName,
+          })
+          .from(orgPerson)
+          .where(
+            and(eq(orgPerson.orgId, ctx.org.id), inArray(orgPerson.id, ids)),
+          )
+          .orderBy(orgPerson.id);
+        for (const row of rows)
+          people.push({ id: row.id, displayName: displayName(row) });
+      }
+      return {
+        asOf: Temporal.Instant.from(evaluation.asOf).toString(),
+        steps,
+        people,
+      };
     });
     return c.json(result, 200);
   });

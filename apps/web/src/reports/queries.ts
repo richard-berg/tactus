@@ -252,3 +252,32 @@ export function pipelineMutation(
     ]),
   });
 }
+
+// This POST has no effects. Treat its response like an attendance report,
+// including cancellation and replacing stale reads on a permission refresh.
+export function thresholdPreviewQuery(
+  api: ApiClient,
+  orgId: string,
+  eventId: string,
+  expectedScope: Pick<PolicyInput, 'scope' | 'windowDays'> & {
+    ensembleId: string;
+  },
+  thresholds: string[],
+) {
+  const body = { expectedScope, thresholds };
+  return queryOptions({
+    ...attendanceOptions,
+    queryKey: orgQueryKey(orgId, 'reports', 'threshold-preview', eventId, body),
+    queryFn: async ({ signal }) =>
+      result(
+        await api.POST(
+          '/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/threshold-preview',
+          {
+            params: { path: { orgId, eventId } },
+            body,
+            signal,
+          },
+        ),
+      ),
+  });
+}

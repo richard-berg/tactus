@@ -2575,6 +2575,14 @@
     "defaultMessage": "Add step",
     "description": "Append a new step."
   },
+  "settings.attendance-policy.compared": {
+    "defaultMessage": "Compared on {date} · {zone}",
+    "description": "The instant of the compared attendance facts."
+  },
+  "settings.attendance-policy.comparing": {
+    "defaultMessage": "Comparing thresholds…",
+    "description": "Announce the pending comparison."
+  },
   "settings.attendance-policy.create": {
     "defaultMessage": "Create a ladder",
     "description": "Jump to the policy fields."
@@ -2586,6 +2594,14 @@
   "settings.attendance-policy.ensemble": {
     "defaultMessage": "Ensemble",
     "description": "Ensemble whose policy is being edited."
+  },
+  "settings.attendance-policy.entered": {
+    "defaultMessage": "Entering · {count, number}",
+    "description": "Count of people who would reach a step."
+  },
+  "settings.attendance-policy.exited": {
+    "defaultMessage": "Leaving · {count, number}",
+    "description": "Count of people who would no longer reach a step."
   },
   "settings.attendance-policy.guidance": {
     "defaultMessage": "Guidance",
@@ -2615,6 +2631,14 @@
     "defaultMessage": "Add an ensemble before setting an attendance policy.",
     "description": "No ensemble is configured."
   },
+  "settings.attendance-policy.no-events": {
+    "defaultMessage": "No past events track attendance for this ensemble.",
+    "description": "No matching event can anchor this preview."
+  },
+  "settings.attendance-policy.no-step": {
+    "defaultMessage": "No step",
+    "description": "The old or proposed ladder omits this step."
+  },
   "settings.attendance-policy.optional": {
     "defaultMessage": "Leave blank to turn off the at-risk list.",
     "description": "The at-risk threshold can be empty."
@@ -2634,6 +2658,18 @@
   "settings.attendance-policy.preset-ready": {
     "defaultMessage": "Preset loaded. Save to apply it to this ensemble.",
     "description": "Confirmation that only the local draft has changed."
+  },
+  "settings.attendance-policy.preview": {
+    "defaultMessage": "Preview changes",
+    "description": "Run a read-only comparison before saving."
+  },
+  "settings.attendance-policy.preview-heading": {
+    "defaultMessage": "Threshold impact",
+    "description": "Heading for a read-only comparison."
+  },
+  "settings.attendance-policy.preview-hint": {
+    "defaultMessage": "Compare absence points so far in the selected event’s current scope. This preview leaves your policy unchanged and sends no messages.",
+    "description": "Scope and side effects of the current preview."
   },
   "settings.attendance-policy.production": {
     "defaultMessage": "One production",
@@ -2663,6 +2699,10 @@
     "defaultMessage": "Count points over",
     "description": "Period over which absence points accumulate."
   },
+  "settings.attendance-policy.scope-changed": {
+    "defaultMessage": "Only threshold changes in the current scope can be previewed. Restore the saved scope and window, or reload the policy.",
+    "description": "The scope or rolling period has changed."
+  },
   "settings.attendance-policy.season": {
     "defaultMessage": "One season",
     "description": "Count by season."
@@ -2674,6 +2714,10 @@
   "settings.attendance-policy.step-name": {
     "defaultMessage": "Step name",
     "description": "Name of a single escalation step."
+  },
+  "settings.attendance-policy.threshold-change": {
+    "defaultMessage": "Absence points · {current} → {proposed}",
+    "description": "Current and proposed thresholds for this step."
   },
   "settings.attendance-policy.title": {
     "defaultMessage": "Attendance policy",

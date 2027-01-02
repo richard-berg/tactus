@@ -2221,6 +2221,8 @@ export interface components {
       endsAt: string;
       timeZone: string;
       productionName: string;
+      /** Format: uuid */
+      ensembleId: string;
     };
     AttendancePolicyEnsemblesPage: {
       items: components['schemas']['AttendancePolicyEnsemble'][];
@@ -2254,6 +2256,11 @@ export interface components {
     AttendanceThresholdPreview: {
       /** Format: date-time */
       asOf: string;
+      people: {
+        /** Format: uuid */
+        id: string;
+        displayName: string;
+      }[];
       steps: {
         position: number;
         current: string | null;
@@ -5446,6 +5453,13 @@ export interface operations {
       content: {
         'application/json': {
           thresholds: string[];
+          expectedScope?: {
+            /** Format: uuid */
+            ensembleId: string;
+            /** @enum {string} */
+            scope: 'production' | 'season' | 'rolling_window';
+            windowDays: number | null;
+          };
         };
       };
     };
