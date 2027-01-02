@@ -693,8 +693,12 @@ Grype reads `name` as a regular expression that must match the whole name, so es
 
 ### Third-party credential checks (offline, #84)
 
-[Credential admission](src/credentials/access.ts) intersects a freshly resolved PAT or service account with the current owner's target permissions, credential scopes and data-class ceiling. Expiry uses the wall clock. Credential and org attempts consume separate Postgres buckets, with the tenant in both pseudonymous keys. A credential charge may stand if the org bucket is already exhausted. Use the existing rate-limit response for a refused bucket.
+[Credential admission](src/credentials/access.ts) intersects a freshly resolved PAT or service account with the current owner's target permissions, credential scopes and data-class ceiling. Expiry uses the wall clock. The trusted caller supplies each bucket's capacity and hourly refill rate. There are no default quotas.
+
+An authorized attempt charges the credential first, then the org. Both Postgres bucket keys include the tenant and are pseudonymous. A credential refusal leaves the org budget untouched. An org refusal retains the credential charge. For a limited result, [the HTTP adapter](src/credentials/http.ts) returns a 429 problem with `RateLimit-Policy` and `RateLimit` naming the rejecting bucket (`api.credential` or `api.org`). `Retry-After` gives the wait in whole seconds, rounded up. An org refusal after spending the last credential token uses the longer of the two known waits. Another request may consume the next token first. Authorization and lookup failures disclose no quota details.
 
 The initial webhook projection accepts only subscribed RSVP changes and attendance marks in the credential's org. Each attempt rechecks the credential and owner. The summary contains only directory fields. Notes, internal events, imports and arbitrary payload extensions stay out.
+
+Run `pnpm --filter @tactus/api test -- src/credentials/access.test.ts src/rate-limit/index.test.ts` in the devcontainer for synthetic evidence. The tests race for each last slot against real Postgres, isolate tenants, check the response headers and refill boundaries in process, and exercise scope loss, owner denial and revocation on replay. The credentials and permission lookups are synthetic.
 
 This boundary has no public authentication route or transport. Before activation, review credential storage, issuance and revocation, administrator-only sensitive grants, role resolution, endpoint consent, signed delivery through the guarded client, replay controls, rate settings and abuse response. Never treat a request body as a trusted credential, endpoint, resource classification or source event.

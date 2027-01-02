@@ -14,7 +14,10 @@ import {
   type Capability,
 } from '@tactus/domain';
 import { z } from 'zod';
-import type { RateLimiter, RateLimitPolicy } from '../rate-limit/index.ts';
+import type {
+  createPostgresRateLimiter,
+  RateLimitPolicy,
+} from '../rate-limit/index.ts';
 
 const id = z.uuid().toLowerCase();
 const scope = z.templateLiteral([z.enum(AREAS), ':', z.enum(ACCESS)]);
@@ -38,7 +41,10 @@ interface Context {
     orgId: string,
     owner: { kind: 'pat' | 'service_account'; ownerId: string },
   ): Promise<Pick<Permissions, 'can'>>;
-  limiter: RateLimiter;
+  limiter: Pick<
+    ReturnType<typeof createPostgresRateLimiter>,
+    'consumeWithRefill'
+  >;
   limits: Record<
     'credential' | 'org',
     Pick<RateLimitPolicy, 'capacity' | 'refillPerHour'>
@@ -95,12 +101,32 @@ export async function admitCredential(ctx: Context, request: Request) {
         !(await owner.can('admin:read')))
     )
       return denied;
+    let credentialWait = 0;
     for (const bucket of ['credential', 'org'] as const) {
-      const decision = await ctx.limiter.consume(
-        { ...ctx.limits[bucket], name: 'api.' + bucket },
+      const policy = { ...ctx.limits[bucket], name: 'api.' + bucket };
+      const {
+        allowed,
+        limit,
+        remaining,
+        retryAfterSeconds,
+        nextChargeSeconds,
+      } = await ctx.limiter.consumeWithRefill(
+        policy,
         bucket === 'credential' ? org.data + ':' + current.id : org.data,
       );
-      if (!decision.allowed) return { status: 'limited', decision } as const;
+      if (!allowed)
+        return {
+          status: 'limited',
+          policy,
+          decision: {
+            allowed,
+            limit,
+            remaining,
+            // An org refusal can follow a successful last credential debit.
+            retryAfterSeconds: Math.max(credentialWait, retryAfterSeconds),
+          },
+        } as const;
+      if (bucket === 'credential') credentialWait = nextChargeSeconds;
     }
     return expired() ? denied : ({ status: 'allowed' } as const);
   } catch {

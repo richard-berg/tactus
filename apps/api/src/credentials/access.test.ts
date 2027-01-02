@@ -1,14 +1,20 @@
-import { FixedClock } from '@tactus/clock';
-import { dbTest } from '@tactus/test-db';
+import { FixedClock, timeContext } from '@tactus/clock';
+import { createLogger, redactionPolicy } from '@tactus/observability';
+import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   ORG_A,
   ORG_B,
   SYNTHETIC_ACTOR,
   SYNTHETIC_NOW,
+  SYNTHETIC_REQUEST_ID,
 } from '@tactus/test-db/fixtures';
+import { Hono } from 'hono';
 import { expect, test, vi } from 'vitest';
+import type { AppEnv } from '../context.ts';
+import { problem, problemTypeUri } from '../problems.ts';
 import { createPostgresRateLimiter } from '../rate-limit/index.ts';
 import { admitCredential, projectParticipationWebhook } from './access.ts';
+import { credentialLimitResponse } from './http.ts';
 
 const credentialId = '01920000-0000-7000-8000-000000007f01';
 const eventId = '01920000-0000-7000-8000-000000007f02';
@@ -69,12 +75,13 @@ function fixture() {
       org: { capacity: 2, refillPerHour: 1 },
     },
     limiter: {
-      consume: vi.fn(() =>
+      consumeWithRefill: vi.fn(() =>
         Promise.resolve({
           allowed: true,
           limit: 1,
           remaining: 0,
           retryAfterSeconds: 0,
+          nextChargeSeconds: 3600,
         }),
       ),
     },
@@ -91,7 +98,7 @@ test('the credential only narrows current grants on the affected target', async 
   });
   ctx.can.mockResolvedValue(false);
   expect(await admitCredential(ctx, read)).toEqual({ status: 'denied' });
-  expect(ctx.limiter.consume).toHaveBeenCalledTimes(2);
+  expect(ctx.limiter.consumeWithRefill).toHaveBeenCalledTimes(2);
 });
 
 test('personal profiles also require org-wide admin access on both sides', async () => {
@@ -111,7 +118,7 @@ test('personal profiles also require org-wide admin access on both sides', async
   });
   ctx.can.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   expect(await admitCredential(ctx, request)).toEqual({ status: 'denied' });
-  expect(ctx.limiter.consume).not.toHaveBeenCalled();
+  expect(ctx.limiter.consumeWithRefill).not.toHaveBeenCalled();
   expect(await admitCredential(ctx, request)).toEqual({ status: 'allowed' });
   expect(ctx.can).toHaveBeenLastCalledWith('admin:read');
 });
@@ -217,19 +224,13 @@ test('no internal, foreign, disabled, imported or unsubscribed event reaches pro
 dbTest(
   'credential limits precede the combined org bucket and tenants have separate budgets',
   async ({ freshDb }) => {
-    const base = fixture();
-    const limiter = createPostgresRateLimiter({
-      pool: freshDb.appPool(),
-      wallClock: base.wallClock,
-      secret: new Uint8Array(32),
-    });
+    const base = postgresFixture(freshDb);
     const attempt = (id: string, orgId = ORG_A) =>
       admitCredential(
         {
           ...base,
           credentialId: id,
           orgId,
-          limiter,
           load: () => Promise.resolve({ ...grant, id, orgId }),
         },
         read,
@@ -245,5 +246,188 @@ dbTest(
       decision: { limit: 2 },
     });
     expect(await attempt(credentialId, ORG_B)).toEqual({ status: 'allowed' });
+  },
+);
+
+// In-process transport only. The caller supplies the trusted credential context.
+function request(ctx: Parameters<typeof admitCredential>[0]) {
+  const app = new Hono<AppEnv>();
+  app.get('/', async (c) => {
+    c.set('ctx', {
+      ...timeContext(ctx.wallClock, null),
+      actor: { kind: 'anonymous' },
+      requestId: SYNTHETIC_REQUEST_ID,
+      log: createLogger({ clock: ctx.wallClock, policy: redactionPolicy([]) }),
+    });
+    const admission = await admitCredential(ctx, read);
+    if (admission.status === 'limited')
+      return credentialLimitResponse(c, admission);
+    if (admission.status === 'denied') return problem(c, 'forbidden');
+    return c.body(null, 204);
+  });
+  return app.request('/');
+}
+
+async function expectLimited(
+  res: Response,
+  policy: 'api.credential' | 'api.org',
+  capacity: number,
+  wait: number,
+) {
+  expect(res.status).toBe(429);
+  expect(res.headers.get('Content-Type')).toBe('application/problem+json');
+  expect(await res.json()).toEqual({
+    type: problemTypeUri('rate-limited'),
+    status: 429,
+    title: 'Too many requests',
+    instance: 'urn:uuid:' + SYNTHETIC_REQUEST_ID,
+  });
+  expect(res.headers.get('RateLimit-Policy')).toBe(
+    '"' + policy + '";q=' + String(capacity) + ';w=3600',
+  );
+  expect(res.headers.get('RateLimit')).toBe(
+    '"' + policy + '";a=0;w=' + String(wait),
+  );
+  expect(res.headers.get('Retry-After')).toBe(String(wait));
+}
+
+test('matching capacities do not obscure which policy refused the request', async () => {
+  const ctx = fixture();
+  ctx.limits.org = ctx.limits.credential;
+  const exhausted = {
+    allowed: false,
+    limit: 1,
+    remaining: 0,
+    retryAfterSeconds: 3600,
+    nextChargeSeconds: 3600,
+  };
+  ctx.limiter.consumeWithRefill.mockResolvedValueOnce(exhausted);
+  await expectLimited(await request(ctx), 'api.credential', 1, 3600);
+  expect(ctx.limiter.consumeWithRefill).toHaveBeenCalledTimes(1);
+  ctx.limiter.consumeWithRefill
+    .mockResolvedValueOnce({
+      ...exhausted,
+      allowed: true,
+      retryAfterSeconds: 0,
+    })
+    .mockResolvedValueOnce(exhausted);
+  await expectLimited(await request(ctx), 'api.org', 1, 3600);
+  expect(ctx.limiter.consumeWithRefill).toHaveBeenCalledTimes(3);
+});
+
+test('a limiter failure fails closed without quota details or diagnostics', async () => {
+  const ctx = fixture();
+  ctx.limiter.consumeWithRefill.mockRejectedValue(
+    new Error('synthetic-canary'),
+  );
+  const res = await request(ctx);
+  expect(res.status).toBe(403);
+  expect(await res.text()).not.toContain('synthetic-canary');
+  for (const header of ['RateLimit', 'RateLimit-Policy', 'Retry-After'])
+    expect(res.headers.has(header)).toBe(false);
+});
+
+function postgresFixture(db: FreshDb) {
+  const base = fixture();
+  const limiter = createPostgresRateLimiter({
+    pool: db.appPool(),
+    wallClock: base.wallClock,
+    secret: new Uint8Array(32),
+  });
+  return { ...base, limiter };
+}
+
+dbTest(
+  'concurrent attempts spend one last credential slot and retry only at the refill boundary',
+  async ({ freshDb }) => {
+    const ctx = postgresFixture(freshDb);
+    ctx.limits.credential = { capacity: 2, refillPerHour: 6 };
+    ctx.limits.org = { capacity: 4, refillPerHour: 4 };
+    expect((await request(ctx)).status).toBe(204);
+    const pair = await Promise.all([request(ctx), request(ctx)]);
+    expect(pair.map((res) => res.status).sort()).toEqual([204, 429]);
+    for (const res of pair)
+      if (res.status === 429)
+        await expectLimited(res, 'api.credential', 2, 600);
+
+    const boundary = SYNTHETIC_NOW.add({ minutes: 10 });
+    const now = vi.spyOn(ctx.wallClock, 'now');
+    now.mockReturnValue(boundary.subtract({ microseconds: 1 }));
+    await expectLimited(await request(ctx), 'api.credential', 2, 1);
+    now.mockReturnValue(boundary);
+    expect((await request(ctx)).status).toBe(204);
+  },
+);
+
+dbTest(
+  'different credentials race for the final org slot without draining another tenant',
+  async ({ freshDb }) => {
+    const ctx = postgresFixture(freshDb);
+    ctx.limits.credential = { capacity: 3, refillPerHour: 6 };
+    ctx.limits.org = { capacity: 1, refillPerHour: 2 };
+    const attempt = (id: string, orgId = ORG_A) =>
+      request({
+        ...ctx,
+        credentialId: id,
+        orgId,
+        load: () => Promise.resolve({ ...grant, id, orgId }),
+      });
+    const pair = await Promise.all([attempt(credentialId), attempt(row.id)]);
+    expect(pair.map((res) => res.status).sort()).toEqual([204, 429]);
+    for (const res of pair)
+      if (res.status === 429) await expectLimited(res, 'api.org', 1, 1800);
+    expect((await attempt(credentialId, ORG_B)).status).toBe(204);
+    const now = vi.spyOn(ctx.wallClock, 'now');
+    now.mockReturnValue(SYNTHETIC_NOW.add({ seconds: 1799 }));
+    await expectLimited(await attempt(credentialId), 'api.org', 1, 1);
+    now.mockReturnValue(SYNTHETIC_NOW.add({ seconds: 1800 }));
+    expect((await attempt(credentialId)).status).toBe(204);
+  },
+);
+
+dbTest(
+  'an org refusal after the last credential debit respects the slower credential refill',
+  async ({ freshDb }) => {
+    const ctx = postgresFixture(freshDb);
+    ctx.limits.org = { capacity: 1, refillPerHour: 4 };
+    expect((await request(ctx)).status).toBe(204);
+    ctx.credentialId = row.id;
+    ctx.load.mockResolvedValue({ ...grant, id: row.id });
+    await expectLimited(await request(ctx), 'api.org', 1, 3600);
+    const now = vi.spyOn(ctx.wallClock, 'now');
+    now.mockReturnValue(SYNTHETIC_NOW.add({ minutes: 15 }));
+    await expectLimited(await request(ctx), 'api.credential', 1, 2700);
+    now.mockReturnValue(SYNTHETIC_NOW.add({ hours: 1 }));
+    expect((await request(ctx)).status).toBe(204);
+  },
+);
+
+dbTest(
+  'webhook replay rechecks scope, owner and revocation before spending recovered quota',
+  async ({ freshDb }) => {
+    const ctx = postgresFixture(freshDb);
+    const service = { ...grant, kind: 'service_account' };
+    ctx.load.mockResolvedValue(service);
+    const replay = () => projectParticipationWebhook(ctx, hook, row);
+    expect(await replay()).toMatchObject({ id: row.id });
+    expect(await replay()).toBeNull();
+    vi.spyOn(ctx.wallClock, 'now').mockReturnValue(
+      SYNTHETIC_NOW.add({ hours: 1 }),
+    );
+    ctx.load.mockResolvedValueOnce({
+      ...service,
+      scopes: ['attendance:write'],
+    });
+    expect(await replay()).toBeNull();
+    ctx.can.mockResolvedValueOnce(false);
+    expect(await replay()).toBeNull();
+    ctx.load.mockResolvedValueOnce({ ...service, revokedAt: SYNTHETIC_NOW });
+    expect(await replay()).toBeNull();
+    expect(await replay()).toMatchObject({
+      id: row.id,
+      summary: { answer: 'yes' },
+    });
+    expect(ctx.can).toHaveBeenLastCalledWith('attendance:read', read.target);
+    await expectLimited(await request(ctx), 'api.credential', 1, 3600);
   },
 );
