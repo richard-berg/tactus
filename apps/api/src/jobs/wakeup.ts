@@ -12,7 +12,7 @@ const idleGraceMs = 10_000;
 
 const instant = z.instanceof(Temporal.Instant);
 const Work = z.strictObject({
-  orgId: z.uuid().nullable(), // null is the platform queue
+  orgId: z.uuid().toLowerCase().nullable(), // null is the platform queue
   urgency: z.enum(URGENCIES),
   // The queue's current run_at (including backoff), or one periodic fire instant.
   readyAt: instant,
@@ -33,24 +33,19 @@ export function scheduleWake(request: WakeRequest) {
   if (!parsed.success) throw new TypeError('invalid worker wake request');
   const { orgId, urgency, readyAt, wakeBy, toleranceMs } = parsed.data;
   const limit = delayMs[urgency];
+  const remaining = wakeBy.epochNanoseconds - readyAt.epochNanoseconds;
+  const delay = toleranceMs ?? limit.default;
+  const exceedsDeadline = BigInt(delay) * 1_000_000n > remaining;
   if (
-    Temporal.Instant.compare(readyAt, wakeBy) > 0 ||
-    (toleranceMs !== undefined &&
-      (toleranceMs > limit.max ||
-        Temporal.Instant.compare(
-          readyAt.add({ milliseconds: toleranceMs }),
-          wakeBy,
-        ) > 0))
+    remaining < 0n ||
+    (toleranceMs !== undefined && (delay > limit.max || exceedsDeadline))
   )
     throw new RangeError('invalid worker wake tolerance');
   return {
     orgId,
     urgency,
     readyAt,
-    deadline: earlier(
-      readyAt.add({ milliseconds: toleranceMs ?? limit.default }),
-      wakeBy,
-    ),
+    deadline: exceedsDeadline ? wakeBy : readyAt.add({ milliseconds: delay }),
   } as const;
 }
 

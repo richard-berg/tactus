@@ -209,3 +209,17 @@ test('batching reduces worker and database wakes within the synthetic latency bu
     microUsd: 1340,
   });
 });
+
+test('case variants of the same tenant share a turn', () => {
+  const orgId = '01920000-0000-7000-8000-000000007f02';
+  const jobs = [orgId, orgId.toUpperCase(), ORG_B].map((id) =>
+    scheduleWake(request(0, { orgId: id })),
+  );
+  expect(planWorkerWake(clock(0), busy, jobs).batch).toEqual([0, 2, 1]);
+});
+
+test('clamp before adding a default delay at the end of the instant range', () => {
+  const last = Temporal.Instant.fromEpochMilliseconds(8_640_000_000_000_000);
+  const job = scheduleWake(request(0, { readyAt: last, wakeBy: last }));
+  expect(job.deadline.equals(last)).toBe(true);
+});
