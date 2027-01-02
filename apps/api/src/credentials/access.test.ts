@@ -271,7 +271,7 @@ function request(ctx: Parameters<typeof admitCredential>[0]) {
 async function expectLimited(
   res: Response,
   policy: 'api.credential' | 'api.org',
-  capacity: number,
+  refillPerHour: number,
   wait: number,
 ) {
   expect(res.status).toBe(429);
@@ -283,7 +283,7 @@ async function expectLimited(
     instance: 'urn:uuid:' + SYNTHETIC_REQUEST_ID,
   });
   expect(res.headers.get('RateLimit-Policy')).toBe(
-    '"' + policy + '";q=' + String(capacity) + ';w=3600',
+    '"' + policy + '";q=' + String(refillPerHour) + ';w=3600',
   );
   expect(res.headers.get('RateLimit')).toBe(
     '"' + policy + '";a=0;w=' + String(wait),
@@ -348,12 +348,12 @@ dbTest(
     expect(pair.map((res) => res.status).sort()).toEqual([204, 429]);
     for (const res of pair)
       if (res.status === 429)
-        await expectLimited(res, 'api.credential', 2, 600);
+        await expectLimited(res, 'api.credential', 6, 600);
 
     const boundary = SYNTHETIC_NOW.add({ minutes: 10 });
     const now = vi.spyOn(ctx.wallClock, 'now');
     now.mockReturnValue(boundary.subtract({ microseconds: 1 }));
-    await expectLimited(await request(ctx), 'api.credential', 2, 1);
+    await expectLimited(await request(ctx), 'api.credential', 6, 1);
     now.mockReturnValue(boundary);
     expect((await request(ctx)).status).toBe(204);
   },
@@ -375,11 +375,11 @@ dbTest(
     const pair = await Promise.all([attempt(credentialId), attempt(row.id)]);
     expect(pair.map((res) => res.status).sort()).toEqual([204, 429]);
     for (const res of pair)
-      if (res.status === 429) await expectLimited(res, 'api.org', 1, 1800);
+      if (res.status === 429) await expectLimited(res, 'api.org', 2, 1800);
     expect((await attempt(credentialId, ORG_B)).status).toBe(204);
     const now = vi.spyOn(ctx.wallClock, 'now');
     now.mockReturnValue(SYNTHETIC_NOW.add({ seconds: 1799 }));
-    await expectLimited(await attempt(credentialId), 'api.org', 1, 1);
+    await expectLimited(await attempt(credentialId), 'api.org', 2, 1);
     now.mockReturnValue(SYNTHETIC_NOW.add({ seconds: 1800 }));
     expect((await attempt(credentialId)).status).toBe(204);
   },
@@ -393,7 +393,7 @@ dbTest(
     expect((await request(ctx)).status).toBe(204);
     ctx.credentialId = row.id;
     ctx.load.mockResolvedValue({ ...grant, id: row.id });
-    await expectLimited(await request(ctx), 'api.org', 1, 3600);
+    await expectLimited(await request(ctx), 'api.org', 4, 3600);
     const now = vi.spyOn(ctx.wallClock, 'now');
     now.mockReturnValue(SYNTHETIC_NOW.add({ minutes: 15 }));
     await expectLimited(await request(ctx), 'api.credential', 1, 2700);
@@ -431,3 +431,80 @@ dbTest(
     await expectLimited(await request(ctx), 'api.credential', 1, 3600);
   },
 );
+
+dbTest(
+  'burst capacity above hourly refill allows the burst and advertises the sustained rate for each bucket',
+  async ({ freshDb }) => {
+    const ctx = postgresFixture(freshDb);
+    ctx.limits.credential = { capacity: 2, refillPerHour: 1 };
+    ctx.limits.org = { capacity: 3, refillPerHour: 2 };
+    const attempt = (id: string) =>
+      request({
+        ...ctx,
+        credentialId: id,
+        load: () => Promise.resolve({ ...grant, id }),
+      });
+    expect((await attempt(credentialId)).status).toBe(204);
+    expect((await attempt(credentialId)).status).toBe(204);
+    await expectLimited(await attempt(credentialId), 'api.credential', 1, 3600);
+    expect((await attempt(row.id)).status).toBe(204);
+    await expectLimited(await attempt(eventId), 'api.org', 2, 1800);
+  },
+);
+
+for (const { step, charges } of [
+  { step: 'owner lookup', charges: [] },
+  { step: 'credential refusal', charges: [false] },
+  { step: 'credential debit', charges: [true] },
+  { step: 'org refusal', charges: [true, false] },
+  { step: 'org debit', charges: [true, true] },
+]) {
+  dbTest(
+    'expiry during ' +
+      step +
+      ' stops all later charges and hides quota details',
+    async ({ freshDb }) => {
+      const ctx = postgresFixture(freshDb);
+      ctx.limits.org = { capacity: 1, refillPerHour: 1 };
+      if (step === 'credential refusal')
+        expect((await request(ctx)).status).toBe(204);
+      if (step === 'org refusal') {
+        const other = {
+          ...ctx,
+          credentialId: row.id,
+          load: () => Promise.resolve({ ...grant, id: row.id }),
+        };
+        expect((await request(other)).status).toBe(204);
+      }
+
+      const expiresAt = SYNTHETIC_NOW.add({ seconds: 1 });
+      const clock = vi.spyOn(ctx.wallClock, 'now');
+      ctx.load.mockResolvedValue({ ...grant, expiresAt });
+      if (step === 'owner lookup')
+        ctx.can.mockImplementationOnce(() => {
+          clock.mockReturnValue(expiresAt);
+          return Promise.resolve(true);
+        });
+      const results: boolean[] = [];
+      const res = await request({
+        ...ctx,
+        limiter: {
+          async consumeWithRefill(...args) {
+            const result = await ctx.limiter.consumeWithRefill(...args);
+            results.push(result.allowed);
+            if (results.length === charges.length)
+              clock.mockReturnValue(expiresAt);
+            return result;
+          },
+        },
+      });
+      expect(results).toEqual(charges);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({
+        type: problemTypeUri('forbidden'),
+      });
+      for (const header of ['RateLimit', 'RateLimit-Policy', 'Retry-After'])
+        expect(res.headers.has(header)).toBe(false);
+    },
+  );
+}

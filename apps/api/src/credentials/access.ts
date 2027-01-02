@@ -104,6 +104,9 @@ export async function admitCredential(ctx: Context, request: Request) {
     let credentialWait = 0;
     for (const bucket of ['credential', 'org'] as const) {
       const policy = { ...ctx.limits[bucket], name: 'api.' + bucket };
+      // Permission checks and charges can each outlive the grant. Never
+      // start another debit or expose a refusal after the expiry boundary.
+      if (expired()) return denied;
       const {
         allowed,
         limit,
@@ -114,6 +117,7 @@ export async function admitCredential(ctx: Context, request: Request) {
         policy,
         bucket === 'credential' ? org.data + ':' + current.id : org.data,
       );
+      if (expired()) return denied;
       if (!allowed)
         return {
           status: 'limited',
@@ -128,7 +132,7 @@ export async function admitCredential(ctx: Context, request: Request) {
         } as const;
       if (bucket === 'credential') credentialWait = nextChargeSeconds;
     }
-    return expired() ? denied : ({ status: 'allowed' } as const);
+    return { status: 'allowed' } as const;
   } catch {
     return denied;
   }

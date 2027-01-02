@@ -10,5 +10,10 @@ export function credentialLimitResponse(
   c: Context<AppEnv>,
   { policy, decision }: Extract<Admission, { status: 'limited' }>,
 ) {
-  return hourlyLimitResponse(c, policy, decision);
+  // The bucket's limit is its burst capacity. The one-hour policy advertises
+  // the sustained refill rate, which may be higher or lower.
+  return hourlyLimitResponse(c, policy, {
+    ...decision,
+    limit: policy.refillPerHour,
+  });
 }
