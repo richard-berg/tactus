@@ -100,6 +100,8 @@ export function createWakeController(
           pending = false;
           const snapshot = await sources.snapshot();
           if (isStopped()) return;
+          // A change during the read can invalidate even an urgent occurrence.
+          if (needsRefresh()) continue;
           const { batch, checkAt } = await activate(snapshot);
           if (isStopped()) return;
           if (needsRefresh() || batch.length) continue;

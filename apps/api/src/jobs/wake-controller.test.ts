@@ -135,6 +135,26 @@ test('a failed timer registration keeps its deadline available for recovery', as
   expect(controller.status().scheduled).toBe(true);
 });
 
+test('a cancellation during a read invalidates due work before it can start a drain', async () => {
+  const due = interactive();
+  const { controller, drain, snapshot, queue, schedule } = fixture(due);
+  const reading = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<WorkerOccurrence[]>();
+  snapshot.mockImplementationOnce(() => {
+    reading.resolve(undefined);
+    return release.promise;
+  });
+  const first = controller.notify();
+  await reading.promise;
+  queue[0] = { ...due, cancelled: true };
+  const changed = controller.notify();
+  release.resolve([due]);
+  await Promise.all([first, changed]);
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  expect(drain).not.toHaveBeenCalled();
+  expect(schedule).not.toHaveBeenCalled();
+});
+
 test('changes during reads and drains coalesce into fresh serial snapshots including unsignalled follow-up work', async () => {
   const { controller, drain, snapshot, queue } = fixture();
   const reading = Promise.withResolvers<undefined>();
