@@ -609,6 +609,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/version-preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Compare an event’s effective ladder with a recorded version without saving */
+    post: operations['previewAttendancePolicyVersion'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy/versions': {
     parameters: {
       query?: never;
@@ -2367,6 +2384,18 @@ export interface components {
         entered: string[];
         exited: string[];
       }[];
+    };
+    AttendanceVersionPreview: components['schemas']['AttendanceThresholdPreview'] & {
+      currentScope: {
+        /** @enum {string} */
+        scope: 'production' | 'season' | 'rolling_window';
+        windowDays: number | null;
+      };
+      proposedScope: {
+        /** @enum {string} */
+        scope: 'production' | 'season' | 'rolling_window';
+        windowDays: number | null;
+      };
     };
     AttendancePolicyInput: {
       name: string;
@@ -5661,6 +5690,64 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['AttendanceThresholdPreview'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  previewAttendancePolicyVersion: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        eventId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          expectedScope: {
+            /** Format: uuid */
+            ensembleId: string;
+            /** @enum {string} */
+            scope: 'production' | 'season' | 'rolling_window';
+            windowDays: number | null;
+          };
+          /** Format: uuid */
+          versionId: string;
+        };
+      };
+    };
+    responses: {
+      /** @description People entering or leaving each step across the two attendance scopes. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AttendanceVersionPreview'];
         };
       };
       /** @description Client error */

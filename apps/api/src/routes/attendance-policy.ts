@@ -1,5 +1,5 @@
 import { z, type OpenAPIHono } from '@hono/zod-openapi';
-import { Temporal } from '@tactus/clock';
+import { FixedClock, Temporal } from '@tactus/clock';
 import {
   CommandNotFound,
   CommandRejected,
@@ -218,6 +218,35 @@ const preview = createOrgRoute({
   ),
 });
 
+const period = previewScope.omit({ ensembleId: true });
+export const AttendanceVersionPreview = AttendanceThresholdPreview.extend({
+  currentScope: period,
+  proposedScope: period,
+}).openapi('AttendanceVersionPreview');
+
+const compareVersion = createOrgRoute({
+  method: 'post',
+  path: `${ORG_PATH_PREFIX}events/{eventId}/attendance-policy/version-preview`,
+  tags,
+  'x-tactus-time-travel-read': true,
+  operationId: 'previewAttendancePolicyVersion',
+  summary:
+    'Compare an event’s effective ladder with a recorded version without saving',
+  request: {
+    params: OrgParams.extend({ eventId: z.uuid() }),
+    body: jsonBody(
+      z.strictObject({
+        expectedScope: previewScope,
+        versionId: z.uuid(),
+      }),
+    ),
+  },
+  responses: okResponses(
+    AttendanceVersionPreview,
+    'People entering or leaving each step across the two attendance scopes.',
+  ),
+});
+
 const put = createOrgRoute({
   method: 'put',
   path,
@@ -308,6 +337,50 @@ async function previewNames(
       people.push({ id: row.id, displayName: displayName(row) });
   }
   return people;
+}
+
+type Evaluation = Awaited<ReturnType<typeof previewEvaluation>>;
+
+async function stepChanges(
+  db: PreviewDb,
+  orgId: string,
+  grants: ReturnType<typeof livePermissions>,
+  evaluation: Evaluation,
+  proposed: readonly { threshold: string }[],
+  after: Map<string, number>,
+) {
+  const current = evaluation.ladder?.steps ?? [];
+  const steps = Array.from(
+    { length: Math.max(current.length, proposed.length) },
+    (_, index) => ({
+      position: index + 1,
+      current: current[index]?.threshold ?? null,
+      proposed: proposed[index]?.threshold ?? null,
+      entered: [] as string[],
+      exited: [] as string[],
+    }),
+  );
+  // A wider or narrower scope can add or remove people entirely.
+  const before = new Map(
+    evaluation.people.map((p) => [p.orgPersonId, p.stepPosition ?? 0]),
+  );
+  const changed = new Set<string>();
+  for (const id of new Set([...before.keys(), ...after.keys()])) {
+    const from = before.get(id) ?? 0;
+    const to = after.get(id) ?? 0;
+    if (from === to) continue;
+    changed.add(id);
+    for (const step of steps) {
+      if (from < step.position && to >= step.position) step.entered.push(id);
+      if (from >= step.position && to < step.position) step.exited.push(id);
+    }
+  }
+  const people = await previewNames(db, orgId, grants, [...changed]);
+  return {
+    asOf: Temporal.Instant.from(evaluation.asOf).toString(),
+    steps,
+    people,
+  };
 }
 
 export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
@@ -432,37 +505,70 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
         eventId,
         expectedScope,
       );
-      const current = evaluation.ladder?.steps ?? [];
-      const steps = Array.from(
-        { length: Math.max(current.length, proposed.length) },
-        (_, index) => ({
-          position: index + 1,
-          current: current[index]?.threshold ?? null,
-          proposed: proposed[index]?.threshold ?? null,
-          entered: [] as string[],
-          exited: [] as string[],
-        }),
+      const after = new Map(
+        evaluation.people.map((p) => [
+          p.orgPersonId,
+          stepFor(p.pointsSoFar, proposed) ?? 0,
+        ]),
       );
-      for (const person of evaluation.people) {
-        const before = person.stepPosition ?? 0;
-        const after = stepFor(person.pointsSoFar, proposed) ?? 0;
-        for (const step of steps) {
-          if (before < step.position && after >= step.position)
-            step.entered.push(person.orgPersonId);
-          if (before >= step.position && after < step.position)
-            step.exited.push(person.orgPersonId);
-        }
-      }
-      // Return only changed names under the same org-wide grants required
-      // to see the entire directory. Without them the UI shows counts.
-      const ids = [
-        ...new Set(steps.flatMap((step) => [...step.entered, ...step.exited])),
-      ];
-      const people = await previewNames(db, ctx.org.id, grants, ids);
+      return stepChanges(db, ctx.org.id, grants, evaluation, proposed, after);
+    });
+    return c.json(result, 200);
+  });
+
+  app.openapi(compareVersion, async (c) => {
+    const ctx = requireOrg(c);
+    const { eventId } = c.req.valid('param');
+    const { expectedScope, versionId } = c.req.valid('json');
+    const result = await orgRead(c, null, async (db) => {
+      const grants = livePermissions(db, ctx);
+      await grants.assert('admin:write');
+      await grants.assert('admin:read');
+      await grants.assert('attendance:read');
+      // Both evaluations use the same instant and repeatable-read snapshot.
+      // The alternative is bound to the anchor's own ensemble by the evaluator.
+      const clock = new FixedClock(ctx.clock.now());
+      const context = { orgId: ctx.org.id, clock, timeTravel: ctx.timeTravel };
+      const alternative = await evaluateAttendancePolicy(db, context, {
+        anchorEventId: eventId,
+        versionId,
+      });
+      if (alternative.ladder?.ensembleId !== expectedScope.ensembleId)
+        throw new CommandNotFound();
+      // Check the editor's saved scope, not the draft. A grandfathered
+      // production can legitimately be following an earlier scope.
+      const saved = await getAttendancePolicy(db, expectedScope.ensembleId, {
+        instant: clock.now(),
+      });
+      if (
+        (saved?.scope ?? 'production') !== expectedScope.scope ||
+        (saved?.windowDays ?? null) !== expectedScope.windowDays
+      )
+        throw new CommandRejected('policy_scope_changed');
+      const current = await evaluateAttendancePolicy(db, context, {
+        anchorEventId: eventId,
+      });
+      const after = new Map(
+        alternative.people.map((p) => [p.orgPersonId, p.stepPosition ?? 0]),
+      );
+      const changes = await stepChanges(
+        db,
+        ctx.org.id,
+        grants,
+        current,
+        alternative.ladder.steps,
+        after,
+      );
       return {
-        asOf: Temporal.Instant.from(evaluation.asOf).toString(),
-        steps,
-        people,
+        ...changes,
+        currentScope: {
+          scope: current.scope.kind,
+          windowDays: current.scope.windowDays,
+        },
+        proposedScope: {
+          scope: alternative.scope.kind,
+          windowDays: alternative.scope.windowDays,
+        },
       };
     });
     return c.json(result, 200);

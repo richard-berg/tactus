@@ -206,7 +206,12 @@ export async function evaluateAttendancePolicy(
   if (!anchor || anchor === 'event_not_counted') return anchor;
   const ladder: AttendancePolicy | null =
     input.versionId !== undefined
-      ? await attendancePolicyByVersion(tx, anchor.ensembleId, input.versionId)
+      ? await attendancePolicyByVersion(
+          tx,
+          anchor.ensembleId,
+          input.versionId,
+          now,
+        )
       : await getAttendancePolicy(
           tx,
           anchor.ensembleId,

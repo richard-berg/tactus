@@ -67,6 +67,16 @@ export const REQUEST_BUILDERS: Readonly<
   resetImportDecisions: (id) => ({
     body: { reviewItemIds: [id('importReviewItem')] },
   }),
+  previewAttendancePolicyVersion: (id) => ({
+    body: {
+      versionId: id('attendancePolicyVersion'),
+      expectedScope: {
+        ensembleId: id('ensemble'),
+        scope: 'production',
+        windowDays: null,
+      },
+    },
+  }),
   previewAttendanceCondition: (id) => ({
     body: {
       position: 1,

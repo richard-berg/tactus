@@ -205,6 +205,14 @@ async function seedReports(migratorUrl: string, appUrl: string) {
       ...ATTENDANCE_POLICY_PRESETS.cantori,
       ensembleId: POLICY_ENSEMBLE,
     });
+    // Already recorded at the historical snapshot, with a different future scope.
+    await runCommand(pool, context, configureAttendancePolicyCommand, {
+      ...ATTENDANCE_POLICY_PRESETS.cantori,
+      ensembleId: POLICY_ENSEMBLE,
+      name: 'Synthetic season policy',
+      scope: 'season',
+      effectiveAt: '2032-01-01T00:00:00Z',
+    });
   } finally {
     await pool.end();
   }

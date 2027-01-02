@@ -5,7 +5,7 @@ import {
   runCommand,
   type CommandContext,
 } from '@tactus/commands';
-import { uuidv7 } from '@tactus/db';
+import { encodeInstant, uuidv7 } from '@tactus/db';
 import { ATTENDANCE_POLICY_PRESETS, AttendancePolicy } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
@@ -14,8 +14,10 @@ import {
   ORG_A_ENSEMBLES,
   ORG_A_PRODUCTIONS,
   ORG_B_ENSEMBLES,
+  ORG_B_EVENTS,
   ORG_B_PRODUCTIONS,
   POLICY_ENSEMBLE,
+  POLICY_PEOPLE,
   POLICY_EVENTS,
   POLICY_PRODUCTIONS,
   seedPolicyScenarios,
@@ -33,6 +35,7 @@ import {
   seedOrgLogins,
 } from './fixtures/org.ts';
 import { problemTypeUri } from './problems.ts';
+import { AttendanceVersionPreview } from './routes/attendance-policy.ts';
 import { AttendancePolicyVersionsPage } from './routes/attendance-policy-versions.ts';
 
 afterEach(() => {
@@ -42,6 +45,14 @@ afterEach(() => {
 const preset = ATTENDANCE_POLICY_PRESETS.cantori;
 const policy = `ensembles/${POLICY_ENSEMBLE}/attendance-policy`;
 const path = policy + '/versions';
+const comparison = (eventId: string) =>
+  `events/${eventId}/attendance-policy/version-preview`;
+const preview = comparison(POLICY_EVENTS.lateFree.r3);
+const expectedScope = {
+  ensembleId: POLICY_ENSEMBLE,
+  scope: 'production',
+  windowDays: null,
+};
 const now = SYNTHETIC_NOW.toString();
 const future = SYNTHETIC_NOW.add({ microseconds: 1 }).toString();
 const historical = {
@@ -309,7 +320,158 @@ dbTest(
       roleAssignmentId,
       at: '2026-04-01T00:00:00Z',
     });
+    expect(
+      (
+        await member(
+          preview,
+          post({ versionId: VALID_ID, expectedScope }, headers),
+        )
+      ).status,
+    ).toBe(403);
     for (const init of [{}, { headers }, post(preset)])
       expect((await member(path, init)).status).toBe(403);
+  },
+);
+
+dbTest(
+  'recorded alternatives use both rosters at the same instant and have no side effects',
+  async ({ freshDb }) => {
+    const { admin, versions, db, mail } = await setup(freshDb);
+    expect((await admin(path, post(preset))).status).toBe(200);
+    const season = { ...preset, scope: 'season' };
+    expect(
+      (await admin(path, post({ ...season, effectiveAt: future }))).status,
+    ).toBe(200);
+    const { items } = await versions();
+    const versionId = items.find((v) => v.revision === 2)?.id;
+    const request = { expectedScope, versionId };
+    const prior = await counts(db);
+    const read = await admin(preview, post(request, { 'Tactus-As-Of': now }));
+    expect(read.status).toBe(200);
+    expect(read.headers.get('Tactus-As-Of')).toBe(encodeInstant(SYNTHETIC_NOW));
+    const raw: unknown = await read.json();
+    const result = AttendanceVersionPreview.parse(raw);
+    expect(raw).toEqual(result);
+    expect(result.asOf).toBe(now);
+    expect(result.currentScope).toEqual({
+      scope: 'production',
+      windowDays: null,
+    });
+    expect(result.proposedScope).toEqual({ scope: 'season', windowDays: null });
+    // The tenor is only on another production's roster. Four absences reach three steps.
+    for (const step of result.steps.slice(0, 3)) {
+      expect(step.entered).toContain(POLICY_PEOPLE.tenor1);
+      expect(step.entered).not.toContain(POLICY_PEOPLE.alto1);
+      expect(step.exited).toEqual([]);
+    }
+    expect(result.steps).toHaveLength(4);
+    expect(result.steps[3]?.entered).toEqual([]);
+    expect(result.people.map((person) => person.id)).toContain(
+      POLICY_PEOPLE.tenor1,
+    );
+    expect(result.people.map((person) => person.id)).not.toContain(
+      POLICY_PEOPLE.alto1,
+    );
+    expect(await counts(db)).toEqual(prior);
+
+    expect((await admin(path, post(season))).status).toBe(200);
+    const beforeReverse = await counts(db);
+    const reverse = await admin(
+      preview,
+      post({
+        expectedScope: { ...expectedScope, scope: 'season' },
+        versionId: items.find((v) => v.revision === 1)?.id,
+      }),
+    );
+    expect(reverse.status).toBe(200);
+    const narrower = AttendanceVersionPreview.parse(await reverse.json());
+    expect(narrower.steps.map((s) => s.exited)).toEqual(
+      result.steps.map((s) => s.entered),
+    );
+    expect(narrower.steps.every((s) => !s.entered.length)).toBe(true);
+    expect(await counts(db)).toEqual(beforeReverse);
+    // The ensemble returns to production scope. The existing production
+    // still follows the season policy until it adopts the new version.
+    expect((await admin(path, post(preset))).status).toBe(200);
+    const inherited = await admin(
+      preview,
+      post({
+        expectedScope,
+        versionId: items.find((v) => v.revision === 1)?.id,
+      }),
+    );
+    expect(inherited.status).toBe(200);
+    expect(await inherited.json()).toEqual(narrower);
+    expect(mail.sent).toHaveLength(0);
+  },
+);
+
+dbTest(
+  'version comparison honors production grandfathering and refuses hidden, moved and invalid inputs',
+  async ({ freshDb }) => {
+    const { admin, member, versions, db } = await setup(freshDb);
+    expect((await admin(path, post(preset))).status).toBe(200);
+    const edit = { ...preset, steps: [] };
+    expect((await admin(path, post(edit))).status).toBe(200);
+    const versionId = (await versions()).items.find(
+      (row) => row.revision === 2,
+    )?.id;
+    const request = { versionId, expectedScope };
+    const other = path.replace(POLICY_ENSEMBLE, ORG_A_ENSEMBLES.chorus);
+    expect((await admin(other, post(preset))).status).toBe(200);
+    const otherId = AttendancePolicyVersionsPage.parse(
+      await (await admin(other)).json(),
+    ).items[0]?.id;
+    const prior = await counts(db);
+    const response = await admin(preview, post(request));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      steps: [
+        { current: '2', proposed: null, exited: [POLICY_PEOPLE.alto1] },
+        {},
+        {},
+        {},
+      ],
+    });
+    expect((await member(preview, post(request))).status).toBe(403);
+    for (const rejected of [
+      await admin(preview, post(request, historical)),
+      await admin(preview, post({ ...request, versionId: otherId })),
+      await admin(preview, post({ ...request, versionId: VALID_ID })),
+      await admin(comparison(ORG_B_EVENTS.winter.concert), post(request)),
+      await admin(
+        preview,
+        post({
+          ...request,
+          expectedScope: {
+            ...expectedScope,
+            ensembleId: ORG_A_ENSEMBLES.chorus,
+          },
+        }),
+      ),
+    ]) {
+      expect(rejected.status).toBe(404);
+      expect(await rejected.json()).toMatchObject({
+        type: problemTypeUri('not-found'),
+      });
+    }
+    const mismatch = await admin(
+      preview,
+      post({
+        ...request,
+        expectedScope: { ...expectedScope, scope: 'season' },
+      }),
+    );
+    expect(mismatch.status).toBe(409);
+    expect(await mismatch.json()).toMatchObject({
+      code: 'policy_scope_changed',
+    });
+    for (const invalid of [
+      { versionId },
+      { ...request, versionId: 'invalid' },
+      { ...request, adoptProductionIds: [] },
+    ])
+      expect((await admin(preview, post(invalid))).status).toBe(422);
+    expect(await counts(db)).toEqual(prior);
   },
 );

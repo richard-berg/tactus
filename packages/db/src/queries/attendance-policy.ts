@@ -293,11 +293,12 @@ export class PolicyHistoryUnavailable extends Error {
   }
 }
 
-/** Compare a specific version only inside its own tenant and ensemble. */
+/** Compare only versions recorded by the browsing instant, even when scheduled. */
 export async function attendancePolicyByVersion(
   db: DbExecutor,
   ensembleId: string,
   versionId: string,
+  recordedBy: At = sql`current_setting('tactus.now')::timestamptz`,
 ) {
   const {
     rows: [row],
@@ -305,7 +306,7 @@ export async function attendancePolicyByVersion(
     select v.definition from public.attendance_policy_version v
     join public.escalation_ladder l on l.org_id=v.org_id and l.id=v.ladder_id
     where v.org_id=public.tactus_org_id() and l.ensemble_id=${ensembleId}::uuid
-      and v.id=${versionId}::uuid`);
+      and v.id=${versionId}::uuid and v.recorded_at <= ${instantOf(recordedBy)}`);
   return row
     ? normalizeAttendancePolicy(AttendancePolicy.parse(row.definition))
     : null;

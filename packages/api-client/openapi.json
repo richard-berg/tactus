@@ -3731,6 +3731,51 @@
         },
         "required": ["asOf", "people", "steps"]
       },
+      "AttendanceVersionPreview": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AttendanceThresholdPreview"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "currentScope": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": ["production", "season", "rolling_window"]
+                  },
+                  "windowDays": {
+                    "type": ["integer", "null"],
+                    "minimum": 1,
+                    "maximum": 366
+                  }
+                },
+                "required": ["scope", "windowDays"],
+                "additionalProperties": false
+              },
+              "proposedScope": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": ["production", "season", "rolling_window"]
+                  },
+                  "windowDays": {
+                    "type": ["integer", "null"],
+                    "minimum": 1,
+                    "maximum": 366
+                  }
+                },
+                "required": ["scope", "windowDays"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["currentScope", "proposedScope"]
+          }
+        ]
+      },
       "AttendancePolicyInput": {
         "type": "object",
         "properties": {
@@ -10444,6 +10489,108 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AttendanceThresholdPreview"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/version-preview": {
+      "post": {
+        "tags": ["attendance"],
+        "x-tactus-time-travel-read": true,
+        "operationId": "previewAttendancePolicyVersion",
+        "summary": "Compare an event’s effective ladder with a recorded version without saving",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "eventId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedScope": {
+                    "type": "object",
+                    "properties": {
+                      "ensembleId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "scope": {
+                        "type": "string",
+                        "enum": ["production", "season", "rolling_window"]
+                      },
+                      "windowDays": {
+                        "type": ["integer", "null"],
+                        "minimum": 1,
+                        "maximum": 366
+                      }
+                    },
+                    "required": ["ensembleId", "scope", "windowDays"],
+                    "additionalProperties": false
+                  },
+                  "versionId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": ["expectedScope", "versionId"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "People entering or leaving each step across the two attendance scopes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceVersionPreview"
                 }
               }
             }

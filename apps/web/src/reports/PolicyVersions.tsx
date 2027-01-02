@@ -1,7 +1,7 @@
 import { Temporal } from '@tactus/clock';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { FormattedMessage } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
 import { useCan, useOrg } from '../org/index.ts';
 import { orgAccessOptions } from '../org/queries.ts';
@@ -10,7 +10,8 @@ import { productionsQuery } from '../schedule/queries.ts';
 import { ZonedInstant } from '../time-travel/AsOfPicker.tsx';
 import { CommandButton } from '../time-travel/CommandButton.tsx';
 import { RequestError, heading, inputStyle, panel, quiet } from './Report.tsx';
-import { versionsQuery } from './queries.ts';
+import { EventPreview } from './ThresholdPreview.tsx';
+import { versionsQuery, type PolicyInput } from './queries.ts';
 import { versions as m } from './version-messages.ts';
 import {
   effectiveInstant,
@@ -200,13 +201,23 @@ export function PolicyTiming({
   );
 }
 
-export function VersionHistory({ ensembleId }: { ensembleId: string }) {
+export function VersionHistory({
+  ensembleId,
+  saved,
+}: {
+  ensembleId: string;
+  saved: PolicyInput | null;
+}) {
+  const intl = useIntl();
+  const canCompare = useCan('attendance:read');
+  const [alternative, select] = useState('');
   const [open, setOpen] = useState(false);
   const { id, timeZone } = useOrg();
   const { data, error, isFetching } = useQuery({
     ...versionsQuery(useApi(), id, ensembleId),
     enabled: open,
   });
+  const selected = data?.find((row) => row.id === alternative);
   function at(value: string) {
     return (
       <ZonedInstant
@@ -220,6 +231,7 @@ export function VersionHistory({ ensembleId }: { ensembleId: string }) {
       className={panel}
       onToggle={(e) => {
         setOpen(e.currentTarget.open);
+        if (!e.currentTarget.open) select('');
       }}
     >
       <summary className="min-h-(--tactus-min-target) cursor-pointer py-3 font-medium text-accent">
@@ -270,6 +282,49 @@ export function VersionHistory({ ensembleId }: { ensembleId: string }) {
                 </li>
               ))}
             </ol>
+            {canCompare && (
+              <section
+                className="mt-4 grid min-w-0 gap-3"
+                aria-labelledby="compare-version"
+              >
+                <h2 className={heading} id="compare-version">
+                  <FormattedMessage {...m.comparison} />
+                </h2>
+                <p className={quiet}>
+                  <FormattedMessage {...m.compareHint} />
+                </p>
+                <label className="min-w-0 font-medium">
+                  <FormattedMessage {...m.alternative} />
+                  <select
+                    className={inputStyle}
+                    value={selected?.id ?? ''}
+                    onChange={(e) => {
+                      select(e.target.value);
+                    }}
+                  >
+                    <option value="">{intl.formatMessage(m.choose)}</option>
+                    {data.map((row) => (
+                      <option key={row.id} value={row.id} data-i18n-exempt>
+                        {intl.formatMessage(m.option, {
+                          number: row.revision,
+                          name: row.policy.name,
+                        })}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selected && (
+                  <EventPreview
+                    draft={{ versionId: selected.id }}
+                    scope={{
+                      ensembleId,
+                      scope: saved?.scope ?? 'production',
+                      windowDays: saved?.windowDays ?? null,
+                    }}
+                  />
+                )}
+              </section>
+            )}
           </>
         ) : (
           <p>

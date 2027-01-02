@@ -2187,9 +2187,29 @@
     "defaultMessage": "Only checked productions switch to this version on its effective date.",
     "description": "Adoption is opt-in for each existing production."
   },
+  "policy.versions.alternative": {
+    "defaultMessage": "Alternative version",
+    "description": "Select a version to compare with the effective policy."
+  },
   "policy.versions.baseline": {
     "defaultMessage": "Earlier history unavailable",
     "description": "Record preserved during the migration."
+  },
+  "policy.versions.choose": {
+    "defaultMessage": "Choose a version",
+    "description": "Empty option before selecting a recorded version."
+  },
+  "policy.versions.compare": {
+    "defaultMessage": "Compare version",
+    "description": "Compare a recorded version with the policy effective for the selected event."
+  },
+  "policy.versions.compare-hint": {
+    "defaultMessage": "See who would enter or leave each step if the selected version replaced the event’s effective policy. Each policy counts attendance in its own scope at the same instant. This ignores unsaved edits and sends no messages.",
+    "description": "Explain the direction, scope and read-only behavior of the comparison."
+  },
+  "policy.versions.comparison": {
+    "defaultMessage": "Compare a recorded version",
+    "description": "Heading for a read-only comparison of recorded policies."
   },
   "policy.versions.date": {
     "defaultMessage": "Choose an effective date",
@@ -2239,9 +2259,21 @@
     "defaultMessage": "Effective date and time ({zone})",
     "description": "The time zone is the organization’s IANA identifier."
   },
+  "policy.versions.no-steps": {
+    "defaultMessage": "Neither policy has escalation steps.",
+    "description": "Both ladders are empty."
+  },
   "policy.versions.none": {
     "defaultMessage": "No eligible productions in this ensemble.",
     "description": "No matching active productions."
+  },
+  "policy.versions.option": {
+    "defaultMessage": "Version {number, number} · {name}",
+    "description": "A recorded version number and the policy name."
+  },
+  "policy.versions.periods": {
+    "defaultMessage": "{before} → {after}",
+    "description": "Counting periods of the effective and alternative versions."
   },
   "policy.versions.preview": {
     "defaultMessage": "Previews use current attendance. They do not predict attendance on the effective date. Saving sends no messages.",
@@ -2267,6 +2299,10 @@
     "defaultMessage": "Version saved. The editor shows the policy in effect now.",
     "description": "The new version may be scheduled or backdated."
   },
+  "policy.versions.scope-changed": {
+    "defaultMessage": "The saved counting period changed. Reload the policy and compare again.",
+    "description": "Effective event scope differs from the displayed ensemble scope."
+  },
   "policy.versions.stale": {
     "defaultMessage": "A production is no longer available. Reset to defaults and choose again.",
     "description": "An existing choice became invalid."
@@ -2278,6 +2314,10 @@
   "policy.versions.unchanged": {
     "defaultMessage": "This version was already saved.",
     "description": "Repeated save of an existing change."
+  },
+  "policy.versions.window": {
+    "defaultMessage": "{days, plural, one {Last # day} other {Last # days}}",
+    "description": "Attendance period of a rolling policy."
   },
   "problem.command-rejected": {
     "defaultMessage": "That change isn’t allowed right now.",

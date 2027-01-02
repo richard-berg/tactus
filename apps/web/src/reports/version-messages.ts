@@ -78,6 +78,61 @@ const messages = defineMessages({
       'Previews use current attendance. They do not predict attendance on the effective date. Saving sends no messages.',
     description: 'Distinguish a preview from future activation.',
   },
+  compare: {
+    id: 'policy.versions.compare',
+    defaultMessage: 'Compare version',
+    description:
+      'Compare a recorded version with the policy effective for the selected event.',
+  },
+  choose: {
+    id: 'policy.versions.choose',
+    defaultMessage: 'Choose a version',
+    description: 'Empty option before selecting a recorded version.',
+  },
+  comparison: {
+    id: 'policy.versions.comparison',
+    defaultMessage: 'Compare a recorded version',
+    description: 'Heading for a read-only comparison of recorded policies.',
+  },
+  compareHint: {
+    id: 'policy.versions.compare-hint',
+    defaultMessage:
+      'See who would enter or leave each step if the selected version replaced the event’s effective policy. Each policy counts attendance in its own scope at the same instant. This ignores unsaved edits and sends no messages.',
+    description:
+      'Explain the direction, scope and read-only behavior of the comparison.',
+  },
+  periods: {
+    id: 'policy.versions.periods',
+    defaultMessage: '{before} → {after}',
+    description: 'Counting periods of the effective and alternative versions.',
+  },
+  window: {
+    id: 'policy.versions.window',
+    defaultMessage: '{days, plural, one {Last # day} other {Last # days}}',
+    description: 'Attendance period of a rolling policy.',
+  },
+  scopeChanged: {
+    id: 'policy.versions.scope-changed',
+    defaultMessage:
+      'The saved counting period changed. Reload the policy and compare again.',
+    description:
+      'Effective event scope differs from the displayed ensemble scope.',
+  },
+  noSteps: {
+    id: 'policy.versions.no-steps',
+    defaultMessage: 'Neither policy has escalation steps.',
+    description: 'Both ladders are empty.',
+  },
+  alternative: {
+    id: 'policy.versions.alternative',
+    defaultMessage: 'Alternative version',
+    description: 'Select a version to compare with the effective policy.',
+  },
+  option: {
+    id: 'policy.versions.option',
+    defaultMessage: 'Version {number, number} · {name}',
+    description: 'A recorded version number and the policy name.',
+  },
   history: {
     id: 'policy.versions.history',
     defaultMessage: 'Version history',

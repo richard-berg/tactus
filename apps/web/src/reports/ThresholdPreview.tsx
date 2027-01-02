@@ -9,10 +9,12 @@ import { formatInstant, formatNumber } from '../format/index.ts';
 import { useCan, useOrg } from '../org/index.ts';
 import { Loading } from '../schedule/Events.tsx';
 import { EventPicker, RequestError, heading, panel, quiet } from './Report.tsx';
+import { versions } from './version-messages.ts';
 import { policy as m, reports } from './messages.ts';
 import {
   choicesQuery,
-  thresholdPreviewQuery,
+  stepPreviewQuery,
+  type StepProposal,
   ReportError,
   type PolicyInput,
   type EventChoice,
@@ -23,22 +25,16 @@ type Scope = Pick<PolicyInput, 'scope' | 'windowDays'> & { ensembleId: string };
 function PreviewAction({
   event,
   scope,
-  thresholds,
+  proposal,
 }: {
   event: EventChoice;
   scope: Scope;
-  thresholds: string[];
+  proposal: StepProposal;
 }) {
   const intl = useIntl();
   const [requested, request] = useState(false);
   const result = useQuery({
-    ...thresholdPreviewQuery(
-      useApi(),
-      useOrg().id,
-      event.id,
-      scope,
-      thresholds,
-    ),
+    ...stepPreviewQuery(useApi(), useOrg().id, event.id, scope, proposal),
     enabled: requested,
   });
   const { error, isFetching } = result;
@@ -73,6 +69,13 @@ function PreviewAction({
       </div>
     );
   }
+  const period = ({
+    scope,
+    windowDays,
+  }: Pick<PolicyInput, 'scope' | 'windowDays'>) =>
+    scope === 'rolling_window'
+      ? intl.formatMessage(versions.window, { days: windowDays })
+      : intl.formatMessage(m[scope]);
   const points = (value: string | null) =>
     value === null
       ? intl.formatMessage(m.noStep)
@@ -90,7 +93,9 @@ function PreviewAction({
           else request(true);
         }}
       >
-        <FormattedMessage {...m.preview} />
+        <FormattedMessage
+          {...('versionId' in proposal ? versions.compare : m.preview)}
+        />
       </Button>
       <div role="status" className={quiet}>
         {isFetching && <FormattedMessage {...m.comparing} />}
@@ -116,12 +121,30 @@ function PreviewAction({
             <FormattedMessage
               {...(code === 'thresholds_not_increasing'
                 ? m.order
-                : m.scopeChanged)}
+                : 'versionId' in proposal
+                  ? versions.scopeChanged
+                  : m.scopeChanged)}
             />
           </p>
         ) : (
           <RequestError error={error} />
         ))}
+      {data?.currentScope && data.proposedScope && (
+        <p className="font-medium">
+          <FormattedMessage
+            {...versions.periods}
+            values={{
+              before: period(data.currentScope),
+              after: period(data.proposedScope),
+            }}
+          />
+        </p>
+      )}
+      {data && !data.steps.length && (
+        <p>
+          <FormattedMessage {...versions.noSteps} />
+        </p>
+      )}
       {data && (
         <ol className="grid gap-3">
           {data.steps.map((step) => (
@@ -158,16 +181,14 @@ function PreviewAction({
   );
 }
 
-function EventPreview({
+export function EventPreview({
   scope,
-  thresholds,
-  baseline,
-  invalid,
+  draft,
 }: {
   scope: Scope;
-  thresholds: string[];
-  baseline: string[];
-  invalid: boolean;
+  draft:
+    | { versionId: string }
+    | { thresholds: string[]; baseline: string[]; invalid: boolean };
 }) {
   const [selected, select] = useState<string>();
   const { data, error } = useQuery(choicesQuery(useApi(), useOrg().id, 'past'));
@@ -195,23 +216,39 @@ function EventPreview({
         </bdi>
         <bdi data-i18n-exempt>{event.title}</bdi>
       </p>
-      {invalid ? (
-        <p>
-          <FormattedMessage {...reports.thresholdHint} />
-        </p>
-      ) : (
+      {'versionId' in draft ? (
         <PreviewAction
-          key={JSON.stringify([event.id, scope, thresholds, baseline])}
+          key={JSON.stringify([event.id, scope, draft.versionId])}
           event={event}
           scope={scope}
-          thresholds={thresholds}
+          proposal={draft}
         />
+      ) : (
+        <>
+          {draft.invalid ? (
+            <p>
+              <FormattedMessage {...reports.thresholdHint} />
+            </p>
+          ) : (
+            <PreviewAction
+              key={JSON.stringify([
+                event.id,
+                scope,
+                draft.thresholds,
+                draft.baseline,
+              ])}
+              event={event}
+              scope={scope}
+              proposal={{ thresholds: draft.thresholds }}
+            />
+          )}
+          <RulePreview
+            key={JSON.stringify([event.id, scope, draft.baseline])}
+            eventId={event.id}
+            scope={scope}
+          />
+        </>
       )}
-      <RulePreview
-        key={JSON.stringify([event.id, scope, baseline])}
-        eventId={event.id}
-        scope={scope}
-      />
     </>
   );
 }
@@ -250,10 +287,12 @@ export function ThresholdPreview({
         </p>
       ) : (
         <EventPreview
-          invalid={invalid}
           scope={scope}
-          thresholds={draft.steps.map((step) => step.threshold)}
-          baseline={saved?.steps.map((step) => step.threshold) ?? []}
+          draft={{
+            invalid,
+            thresholds: draft.steps.map((step) => step.threshold),
+            baseline: saved?.steps.map((step) => step.threshold) ?? [],
+          }}
         />
       )}
     </section>

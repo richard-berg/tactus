@@ -476,7 +476,7 @@ function Editor({ ensembleId }: { ensembleId: string }) {
           />
         )}
       </p>
-      {history && <VersionHistory ensembleId={ensembleId} />}
+      {history && <VersionHistory ensembleId={ensembleId} saved={data} />}
     </form>
   );
 }

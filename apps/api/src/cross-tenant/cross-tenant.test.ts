@@ -2,10 +2,12 @@ import { timeContext } from '@tactus/clock';
 import {
   runCommand,
   createReportScheduleCommand,
+  configureAttendancePolicyCommand,
   createMessageTemplateCommand,
   createReminderRuleCommand,
 } from '@tactus/commands';
 import { schema, uuidv7 } from '@tactus/db';
+import { ATTENDANCE_POLICY_PRESETS } from '@tactus/domain';
 import { createMemorySecrets } from '@tactus/secrets/testing';
 import {
   generateOrg,
@@ -37,7 +39,8 @@ type ImportTable =
   | 'importRun'
   | 'importReviewItem'
   | 'importReviewCluster';
-type ExtraTable = ImportTable | 'reportSchedule' | 'reminderRule';
+type ExtraTable =
+  ImportTable | 'reportSchedule' | 'reminderRule' | 'attendancePolicyVersion';
 
 function tenant(
   { orgId, rows }: SeededOrg,
@@ -221,6 +224,31 @@ async function seed(freshDb: FreshDb, positiveWrite?: string) {
       reminderBody(templateId, person.id, 'Scheduled reminder'),
     );
     const extra = new Map<ExtraTable, string>(await importsFor(org));
+    const ensemble = org.rows.ensemble[0];
+    if (!ensemble) throw new Error('Missing ensemble fixture');
+    const { ladderId } = await runCommand(
+      fixture.pool,
+      ctx,
+      configureAttendancePolicyCommand,
+      {
+        ...ATTENDANCE_POLICY_PRESETS.cantori,
+        name: 'Synthetic original ladder',
+        ensembleId: ensemble.id,
+      },
+    );
+    const version = await asTenant(
+      db,
+      org.orgId,
+      async () =>
+        (
+          await db.query<{ id: string }>(
+            'select id from attendance_policy_version where org_id=$1 and ladder_id=$2 order by revision desc limit 1',
+            [org.orgId, ladderId],
+          )
+        ).rows[0],
+    );
+    if (!version) throw new Error('Missing policy version fixture');
+    extra.set('attendancePolicyVersion', version.id);
     extra.set('reportSchedule', row.id);
     extra.set('reminderRule', rule.id);
     return tenant(org, extra, templateId);

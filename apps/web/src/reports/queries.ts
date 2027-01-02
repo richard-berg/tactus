@@ -316,29 +316,60 @@ export function conditionPreviewQuery(
   });
 }
 
-export function thresholdPreviewQuery(
+export type StepProposal = { thresholds: string[] } | { versionId: string };
+
+export function stepPreviewQuery(
   api: ApiClient,
   orgId: string,
   eventId: string,
   expectedScope: Pick<PolicyInput, 'scope' | 'windowDays'> & {
     ensembleId: string;
   },
-  thresholds: string[],
+  proposal: StepProposal,
 ) {
-  const body = { expectedScope, thresholds };
   return queryOptions({
     ...attendanceOptions,
-    queryKey: orgQueryKey(orgId, 'reports', 'threshold-preview', eventId, body),
-    queryFn: async ({ signal }) =>
-      result(
+    queryKey: orgQueryKey(
+      orgId,
+      'reports',
+      'threshold-preview',
+      eventId,
+      expectedScope,
+      proposal,
+    ),
+    queryFn: async ({
+      signal,
+    }): Promise<
+      Schemas['AttendanceThresholdPreview'] &
+        Partial<
+          Pick<
+            Schemas['AttendanceVersionPreview'],
+            'currentScope' | 'proposedScope'
+          >
+        >
+    > => {
+      const params = { path: { orgId, eventId } };
+      if ('versionId' in proposal)
+        return result(
+          await api.POST(
+            '/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/version-preview',
+            {
+              params,
+              body: { expectedScope, versionId: proposal.versionId },
+              signal,
+            },
+          ),
+        );
+      return result(
         await api.POST(
           '/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/threshold-preview',
           {
-            params: { path: { orgId, eventId } },
-            body,
+            params,
+            body: { expectedScope, thresholds: proposal.thresholds },
             signal,
           },
         ),
-      ),
+      );
+    },
   });
 }

@@ -20,7 +20,7 @@ import {
   pipelineMutation,
   pipelineQuery,
   policyMutation,
-  thresholdPreviewQuery,
+  stepPreviewQuery,
   policyQuery,
   versionsQuery,
   type EventChoice,
@@ -365,12 +365,23 @@ const observers = {
   thresholdPreview: (client, api) =>
     new QueryObserver(
       client,
-      thresholdPreviewQuery(
+      stepPreviewQuery(
         api,
         orgId,
         a,
         { ensembleId: b, scope: 'production', windowDays: null },
-        ['2', '3'],
+        { thresholds: ['2', '3'] },
+      ),
+    ),
+  versionPreview: (client, api) =>
+    new QueryObserver(
+      client,
+      stepPreviewQuery(
+        api,
+        orgId,
+        a,
+        { ensembleId: b, scope: 'production', windowDays: null },
+        { versionId: c },
       ),
     ),
   debrief: (client, api) =>

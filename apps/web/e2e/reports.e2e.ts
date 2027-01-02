@@ -573,6 +573,74 @@ test('threshold impact stays in one ensemble and leaves the draft unsaved', asyn
   await expect(impact).toHaveCount(0);
 });
 
+test('recorded version comparison works during time travel with no policy write', async ({
+  page,
+}) => {
+  await signIn(page);
+  await asOf(page);
+  await page.goto(appUrl(policy));
+  await page.getByLabel('Ensemble').selectOption(POLICY_ENSEMBLE);
+  await expect(button(page, 'Save policy')).toBeDisabled();
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() !== 'GET' &&
+      request.url().includes('/attendance-policy')
+    )
+      requests.push(new URL(request.url()).pathname);
+  });
+  const history = page
+    .locator('details')
+    .filter({ hasText: 'Version history' });
+  await history.locator('summary').press('Enter');
+  const panel = page.getByRole('region', {
+    name: 'Compare a recorded version',
+  });
+  const pick = panel.getByLabel('Alternative version');
+  const choose = button(page, 'Compare version');
+  await expect(choose).toHaveCount(0);
+  await expect(pick.locator('option')).toHaveCount(3);
+  await pick.selectOption({ label: 'Version 2 · Synthetic season policy' });
+  const event = panel.getByRole('combobox', { name: 'Event' });
+  await event.selectOption(POLICY_EVENTS.lateFree.r3);
+  expect(requests).toEqual([]);
+  const response = page.waitForResponse('**/attendance-policy/version-preview');
+  await choose.press('Enter');
+  const result = await response;
+  expect(result.status()).toBe(200);
+  expect(result.request().headers()['tactus-as-of']).toBe(snapshot);
+  expect(result.request().postDataJSON()).toEqual({
+    versionId: await pick.inputValue(),
+    expectedScope: {
+      ensembleId: POLICY_ENSEMBLE,
+      scope: 'production',
+      windowDays: null,
+    },
+  });
+  await expect(panel.getByText('One production → One season')).toBeVisible();
+  await expect(panel.getByText('Synthetic Tenor 1')).toHaveCount(3);
+  await expect(panel.getByText('Synthetic Alto 1')).toHaveCount(0);
+  await check(page, 'policy-comparison');
+  await event.selectOption(POLICY_EVENTS.retreat.retreat);
+  await expect(panel.getByText(/Compared on/)).toHaveCount(0);
+  await choose.click();
+  await expect(panel.getByText(/Compared on/)).toBeVisible();
+  await pick.selectOption({
+    label: 'Version 1 · ' + ATTENDANCE_POLICY_PRESETS.cantori.name,
+  });
+  await expect(panel.getByText(/Compared on/)).toHaveCount(0);
+  expect(requests).toEqual(
+    [POLICY_EVENTS.lateFree.r3, POLICY_EVENTS.retreat.retreat].map(
+      (id) =>
+        '/api/v1/orgs/' +
+        ORG_A +
+        '/events/' +
+        id +
+        '/attendance-policy/version-preview',
+    ),
+  );
+});
+
 test('policy adoption refuses a stale selection after a production closes', async ({
   page,
 }) => {
@@ -684,7 +752,9 @@ test('policy scheduling and adoption save only an explicit version and refresh t
   await expect(page.getByLabel('Policy name')).toHaveValue(
     ATTENDANCE_POLICY_PRESETS.cantori.name,
   );
-  await expect(history.getByText('Synthetic summer policy')).toBeVisible();
+  await expect(
+    history.getByText('Synthetic summer policy', { exact: true }),
+  ).toBeVisible();
   await expect(history).toContainText('Jun 18, 2031');
   await expect(page.getByText(/Compared on/)).toHaveCount(0);
   await edit.click();
@@ -821,6 +891,12 @@ test('report and policy pages localize and reflow', async ({ page }) => {
       await expect(
         page.locator('main details').last().locator('li').first(),
       ).toBeVisible();
+      const compare = page.locator(
+        'section[aria-labelledby="compare-version"]',
+      );
+      await compare.getByRole('combobox').first().selectOption({ index: 1 });
+      await compare.getByRole('button').click();
+      await expect(compare.locator('ol > li')).toHaveCount(4);
       const guidance = page.locator('main textarea');
       const { steps } = ATTENDANCE_POLICY_PRESETS.cantori;
       await expect(guidance).toHaveCount(steps.length);
