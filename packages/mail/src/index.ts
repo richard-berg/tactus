@@ -10,6 +10,7 @@ export { isOneClickPost, oneClickHeaders } from './one-click.ts';
 export { prepareMail } from './provider.ts';
 export { OutboundMailSchema } from './schema.ts';
 export { createSesMailProvider, sesNames } from './ses.ts';
+export { correlateSesFeedback } from './ses-feedback.ts';
 export { createSmtpMailProvider, type SmtpMailProvider } from './smtp.ts';
 export {
   MailConfigError,

@@ -239,27 +239,30 @@ Use Node 26 and the frozen workspace dependencies.
 
 ```sh
 pnpm exec vitest run scripts/ses-drills.test.ts
-node --conditions=@tactus/source scripts/ses-drills.ts "$REVISION"
+node --conditions=@tactus/source scripts/ses-drills.ts "$REVISION" admin |
+  node scripts/ses-readiness.ts "$REVISION" admin
+node --conditions=@tactus/source scripts/ses-drills.ts "$REVISION" import |
+  node scripts/ses-readiness.ts "$REVISION" import
 ```
 
-The second command prints a JSON evidence envelope for #389. Pipe that output
-to `node scripts/ses-readiness.ts "$REVISION"`. Expect an incomplete result
+Each drill emits a JSON evidence envelope for #389. The checker verifies the
+revision and addition source. Expect an incomplete result
 with `abuse_response` missing and no failed traces. The harness cannot exercise
 abuse handling. A successful generator exit only indicates
 that it produced a transcript. Check the observations and inspect the
 implementation at the same revision.
 
-Each trace starts with fresh fixtures. Only the revision and fixed organization
-aliases, stimuli and outcomes enter the report. The shared address and control
+Each trace starts with fresh fixtures. Only the revision, addition source and fixed
+organization aliases, stimuli and outcomes enter the report. The shared address and control
 address are synthetic personal data. The local preference records, delivery
 IDs, feedback, samples and private source identifiers stay in memory.
 
 | Trace | What the observed outcomes mean |
 | --- | --- |
 | `signup` | The public-list decision blocks pending membership and rejects another org's confirmation evidence. The fixture changes its local record only after a matching double opt-in decision. |
-| `added_notice` | A synthetic ready org plans an import notice. The local fixture records acceptance only after a one-click decision, checks eligibility before and after notice opt-out and verifies that a repeated addition yields no second notice. A separate test supplies the real, currently closed readiness gate. |
+| `added_notice` | A synthetic ready org plans a notice for an admin addition or import. The local fixture records acceptance only after a one-click decision, checks eligibility before and after notice opt-out and verifies that a repeated addition yields no second notice. A separate test supplies the real, currently closed readiness gate. |
 | `list_unsubscribe`, `category_unsubscribe` | The fixture records a verified action in a scoped in-memory set. Repeated additions to that set have no effect. The domain decision returns the required link type. For notifications, `inbox_only` means the actual planner omitted email. No inbox row is written. |
-| `bounce`, `complaint` | The fixture supplies classified feedback. Matching, replay and cross-org suppression use the shared address. `read_source_event` is denied when the local tenant lookup returns only the address and block flag while the private record retains the event. |
+| `bounce`, `complaint` | A recording client returns a synthetic SES receipt. The correlator rejects another org’s configuration set and matches SES-shaped feedback to the original envelope. A local store records one suppression on replay. Blocked attempts produce zero recorded SES calls in either org. The local lookup exposes only the address and block flag. |
 | `quota` | A list and a notification read the last slot concurrently in one process. The trace requires exactly one successful reservation and one failed atomic exchange followed by exhaustion. It checks the losing retry, an independent tenant, the next supplied day and the actual consent and notification decisions. |
 | `breaker` | Two healthy tenants receive separate synthetic threshold crossings. Each actual circuit decision feeds the notification planner. The test rates, counts and windows have no operational defaults. |
 

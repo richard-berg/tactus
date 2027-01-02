@@ -103,6 +103,18 @@ Errors come from the status and `x-amzn-ErrorType` only, never the body:
 | 408, 5xx, a network error, a timeout, a blocked address, or a 2xx without a `MessageId` | `unavailable` | yes |
 | Anything else, such as 400 `MessageRejected` | `rejected` | no |
 
+### One-click unsubscribe
+
+The [wire helpers](src/one-click.ts) render the two [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058.html) headers for an issued HTTPS link and validate the single form field in either supported POST encoding. The handler still has to verify the opaque link, bind its scope, write the opt-out idempotently and enforce it at delivery. Both headers must also be covered by the sender’s DKIM signature.
+
+### Offline SES feedback correlation
+
+[The correlator](src/ses-feedback.ts) consumes the inner [SES configuration-set event](https://docs.aws.amazon.com/ses/latest/dg/event-publishing-retrieving-sns-contents.html) after ingress authenticates the SNS notification. Look up the accepted delivery within the authenticated account and Region. Use the provider message ID from the send response and the complete envelope. The tenant configuration set comes from the same naming function used for sending.
+
+A new hard bounce can propose a suppression for each affected recipient in the matched envelope. For spam complaints, the correlator requires a single-recipient send because providers can report several possible recipients. Route ambiguous and unmatched feedback for private investigation. A transient failure, provider-side suppression notice, scoped unsubscribe or non-abuse complaint type creates no new global suppression. The returned address and provider feedback ID are private and must stay out of events, jobs and diagnostics. Only fixed statuses can be logged.
+
+The [readiness drill](../../docs/ses-readiness.md) exercises both feedback types and transport refusal with synthetic receipts. Authenticated ingress, durable receipt and suppression writes, idempotent processing and live rechecks remain integration work.
+
 ## SMTP
 
 The self-host default. `security` is `tls`, `starttls` (which requires STARTTLS), or `none` (plaintext, even if the server offers STARTTLS; needs `allowInsecure`, for Mailpit or a local relay). TLS is 1.2 or later with a verified certificate; add a private CA with Node's `NODE_EXTRA_CA_CERTS`. Connection, greeting, and socket timeouts are 10 seconds. `providerMessageId` is our `Message-ID`.
