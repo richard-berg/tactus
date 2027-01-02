@@ -499,6 +499,7 @@ test('the pinned empty-plan format omits changes and requires operator review', 
   const receipt = readFileSync(saved + '.receipt.saved', 'utf8')
     .trim()
     .split('\n');
+  if (!receipt[1]) throw new Error('Missing saved receipt digest.');
   expect(receipt[1] + ':9012').toBe(result.receipt);
   writeFileSync(saved + '.receipt.saved', 'foreign');
   expect(run('apply').status).toBe(1);
