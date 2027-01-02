@@ -92,10 +92,15 @@ function check(changes: Record<string, unknown> = {}) {
     },
     ...changes,
   };
-  return checkReleaseCandidate(head, data, (path, pages) => {
+  return checkReleaseCandidate(head, data, (path, options) => {
     expect(path.startsWith(root)).toBe(true);
     const key = path.slice(root.length);
-    expect(pages === true).toBe(key.includes('/jobs?'));
+    expect(options?.paginate === true).toBe(key.includes('/jobs?'));
+    expect(options?.filter).toBe(
+      key.startsWith('/compare/')
+        ? '{status,behind_by,merge_base_commit:{sha:.merge_base_commit.sha}}'
+        : undefined,
+    );
     if (!(key in api)) throw new Error('Unexpected GitHub request.');
     return api[key];
   });

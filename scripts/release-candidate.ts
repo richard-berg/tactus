@@ -45,7 +45,10 @@ const jobPages = z.array(
   }),
 );
 
-type ReadGitHub = (endpoint: string, pages?: true) => unknown;
+type ReadGitHub = (
+  endpoint: string,
+  options?: { paginate?: true; filter?: string },
+) => unknown;
 
 function verifiedRun(
   read: ReadGitHub,
@@ -81,7 +84,7 @@ function verifiedRun(
           '/actions/runs/' +
           String(run.id) +
           '/jobs?filter=latest&per_page=100',
-        true,
+        { paginate: true },
       ),
     );
     const jobs = pages.flatMap((page) => page.jobs);
@@ -141,7 +144,13 @@ export function checkReleaseCandidate(
       behind_by: z.literal(0),
       merge_base_commit: z.object({ sha }),
     })
-    .parse(read(repo + '/compare/' + candidate + '...' + main));
+    .parse(
+      read(repo + '/compare/' + candidate + '...' + main, {
+        // Historical comparisons can include hundreds of file patches.
+        filter:
+          '{status,behind_by,merge_base_commit:{sha:.merge_base_commit.sha}}',
+      }),
+    );
   if (comparison.merge_base_commit.sha !== candidate)
     throw new Error('Candidate is outside main history.');
 
@@ -217,10 +226,11 @@ if (import.meta.main) {
     const evidence = checkReleaseCandidate(
       process.argv[2] ?? '',
       data,
-      (path, pages) => {
-        const args = pages
-          ? ['api', '--paginate', '--slurp', path]
-          : ['api', path];
+      (path, options) => {
+        const args = ['api'];
+        if (options?.paginate) args.push('--paginate', '--slurp');
+        if (options?.filter) args.push('--jq', options.filter);
+        args.push(path);
         return JSON.parse(
           execFileSync('gh', args, {
             encoding: 'utf8',
