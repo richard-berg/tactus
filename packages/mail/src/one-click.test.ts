@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import { expect, test, vi } from 'vitest';
 import { mail } from './fixtures/mail.ts';
 import { isOneClickPost, oneClickHeaders } from './one-click.ts';
@@ -80,4 +81,28 @@ test('cancels an oversized stream even when it claims a small content length', a
   });
   expect(await isOneClickPost(request)).toBe(false);
   expect(cancel).toHaveBeenCalledOnce();
+});
+
+test('rejects an oversized body while the other stream branch remains open', async () => {
+  const [incoming, sibling] = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(4097));
+    },
+  }).tee();
+  try {
+    const request = new Request(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: incoming,
+      ...{ duplex: 'half' },
+    });
+    expect(
+      await Promise.race([
+        isOneClickPost(request),
+        setImmediate('still pending'),
+      ]),
+    ).toBe(false);
+  } finally {
+    await sibling.cancel();
+  }
 });

@@ -48,7 +48,8 @@ export async function isOneClickPost(request: Request): Promise<boolean> {
         const next = await reader.read();
         if (next.done) break;
         if (size + next.value.byteLength > maxBodyBytes) {
-          await reader.cancel();
+          // A tee may keep cancellation pending while its other branch is open.
+          void reader.cancel().catch(() => undefined);
           return false;
         }
         body.set(next.value, size);
