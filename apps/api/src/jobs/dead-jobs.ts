@@ -5,10 +5,12 @@ import type { Pool } from 'pg';
 
 const BATCH_SIZE = 100;
 
+export const deadJobsCronName = 'worker.dead_jobs';
+
 /** Queue maintenance only. Keep the queue pool out of product handlers and commands. */
 export function deadJobsCron(queue: Pool, log: Logger): CronHandler {
   return defineCron({
-    name: 'worker.dead_jobs',
+    name: deadJobsCronName,
     pattern: '15 3 * * *',
     backfillPeriodMs: 24 * 60 * 60 * 1000,
     async handler(_args, { clock }) {

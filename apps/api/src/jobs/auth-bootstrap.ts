@@ -8,6 +8,8 @@ import { existingLoginEmails } from '@tactus/db';
 import { ProfileFields } from '@tactus/domain';
 import type { Pool } from 'pg';
 
+export const authBootstrapCronName = 'auth.bootstrap_people';
+
 /** An absent or blank allowlist disables provisioning. Invalid entries fail startup. */
 export function parseBootstrapEmails(
   value: string | undefined,
@@ -34,7 +36,7 @@ export function authBootstrapCron(
   pool: Pool,
 ): CronHandler {
   return defineCron({
-    name: 'auth.bootstrap_people',
+    name: authBootstrapCronName,
     pattern: '*/5 * * * *',
     async handler(_args, job) {
       if (emails.length === 0) return;

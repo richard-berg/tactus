@@ -34,7 +34,7 @@ export interface WorkerOccurrence
 
 interface WorkerPool {
   taskHandlers: readonly Pick<TaskHandler, 'task'>[];
-  cronHandlers: readonly CronHandler[];
+  cronHandlers: readonly Pick<CronHandler, 'name'>[];
   clock: Clock;
   /** A single queue drain. Indices are advisory, never job IDs or payloads. */
   drain(batch: readonly number[]): Promise<void>;

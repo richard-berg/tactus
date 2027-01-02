@@ -22,6 +22,7 @@ import {
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { runTaskListOnce } from 'graphile-worker';
 import { describe, expect } from 'vitest';
+import { failQueueWrite } from './fixtures/queue-failure.ts';
 
 const WORKER = fileURLToPath(new URL('worker.ts', import.meta.url));
 const FIXTURE = fileURLToPath(
@@ -136,23 +137,7 @@ async function failingQueue(
 ) {
   const t = await setup(freshDb);
   const marker = canary('queue-write');
-  await t.migrator.query(`
-    create function graphile_worker.synthetic_failure() returns trigger language plpgsql as $fn$
-    begin
-      perform pg_advisory_xact_lock(189);
-      raise exception 'queue write failed %', current_setting('synthetic.failure');
-    end
-    $fn$;
-  `);
-  const triggers = {
-    claim: `create trigger synthetic_failure before update of attempts on graphile_worker._private_jobs
-            for each row execute function graphile_worker.synthetic_failure()`,
-    result: `create trigger synthetic_failure before delete or update of last_error on graphile_worker._private_jobs
-             for each row execute function graphile_worker.synthetic_failure()`,
-    cron: `create trigger synthetic_failure before insert on graphile_worker._private_known_crontabs
-           for each row execute function graphile_worker.synthetic_failure()`,
-  };
-  await t.migrator.query(triggers[write]);
+  await failQueueWrite(t.migrator, write);
   const queue = new URL(freshDb.url('worker'));
   queue.searchParams.set('options', '-c synthetic.failure=' + marker);
   const environment = {
