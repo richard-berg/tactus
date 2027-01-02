@@ -133,7 +133,7 @@ a transactional message for one recipient. Pass only `address` and optional
 
 Production uses `noTokenMinter`. Replays use `inertTokenMinter` and capture
 the plan directly, without committing it. Phase 0 requests no tokens.
-`channelsFor` selects email for every category. Preferences, unsubscribe
+Without an additional review, `channelsFor` selects email for every category. Preferences, unsubscribe
 and open tracking (#88) must ship before go-live. While any are missing,
 `liveMailReadiness()` blocks go-live and all live notification deliveries
 except `account_security`.
@@ -146,6 +146,54 @@ Each new inbox row stores a snapshot of the validated message.
 Each addressed recipient also gets a queued delivery
 and a job. Reusing a run ID skips existing recipients. The rows, job and
 `notifications.committed` counts share the caller's transaction.
+
+### Consent and suppression checks
+
+The optional fifth argument to `commitPlannedEmails` is a synchronous
+`NotificationMailLookup` over trusted records loaded for this transaction.
+It may only remove email from an otherwise authorized plan. Never accept a
+snapshot from a browser or cache one between requests. Missing, mismatched or
+unavailable records keep the inbox item with null email and create no delivery
+or job. A repeated run cannot requeue a suppressed recipient.
+
+[The shared rules](../domain/src/mail-consent.ts) bind each decision to the org,
+OrgPerson, normalized destination and category or list. Organization email
+defaults yield to a member's preference. Explicit opt-out disables optional
+email. Account and security notifications and categories marked mandatory
+require a manage-preferences link. Optional notifications and every list,
+including required lists, require one-click unsubscribe. An imported or
+admin-added list member needs the addition notice first. A public signup needs
+double opt-in. Evaluate each list separately before deduplicating recipients.
+
+For already authenticated and classified feedback, `suppressionFromFeedback`
+checks the accepted delivery's org, provider message ID and exact normalized
+recipient. Investigate unmatched events. Use a single platform suppression per
+address, deduplicating by source event and address. A suppression in one org
+blocks the same address in every org. Only a private address check enters
+eligibility. Never reveal the originating org, event or reason to another
+tenant. Treat addresses and preferences as personal and feedback as private
+platform abuse data. Keep them out of events, jobs, logs and diagnostics.
+
+[The offline circuit breaker](../domain/src/mail-circuit.ts) evaluates each
+org independently. Supply trusted prior state, operator-approved thresholds as
+decimal fractions, and a measurement window and expiry for each rate. Each
+complete count covers its exact `[from, to)` interval and remains usable from
+`to` until the exclusive expiry according to the wall clock. Missing evidence,
+zero denominators, expired counts and threshold equality all block mail.
+A healthy window after a trip indicates recovery while keeping the circuit
+open. No reset, timer or live delivery path is provided. A closed circuit
+satisfies only the circuit check in `orgMailEligibility`.
+
+[Domain tests](../domain/src/mail-consent.test.ts),
+[circuit tests](../domain/src/mail-circuit.test.ts) and
+[inbox tests](../mail/src/notifications.test.ts) supply offline evidence for
+#389. Only tests provide the lookup. The Phase 0 gates stay closed. Before
+activation, implement authorized preference and unsubscribe writes, protected
+links, required footers and headers, authenticated feedback ingestion, durable
+suppression, per-attempt rechecks, atomic tenant limits, monitored circuit
+breakers and response. Operator decisions on thresholds and recovery remain
+open. A consent result alone never enables delivery, lifts staging restrictions
+or permits a live send during a replay.
 
 ## Delivery
 

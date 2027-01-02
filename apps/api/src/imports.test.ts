@@ -43,6 +43,7 @@ import type { Pool, PoolClient } from 'pg';
 import { afterEach, expect, expectTypeOf, test, vi } from 'vitest';
 import { importSourceBody, REQUEST_BUILDERS } from './cross-tenant/requests.ts';
 import { setup, setupWithDb, VALID_ID } from './fixtures/app.ts';
+import { hostedFixture } from './fixtures/hosted-imports.ts';
 import { ADMIN, MEMBER, orgRequest, seedOrgLogins } from './fixtures/org.ts';
 import { createWorkerImports } from './jobs/imports.ts';
 import {
@@ -94,10 +95,10 @@ afterEach(() => {
 async function fixture(
   freshDb: FreshDb,
   registration = defaultImportRegistration(),
+  secrets = createMemorySecrets(),
 ) {
   const db = await seedOrgLogins(freshDb);
   vi.useFakeTimers({ toFake: ['Date'], now: SYNTHETIC_NOW.epochMilliseconds });
-  const secrets = createMemorySecrets();
   const errors: unknown[] = [];
   const refs: string[] = [];
   type StorageHook = (ref: string) => unknown;
@@ -795,7 +796,10 @@ dbTest(
 dbTest(
   'the HTTP wizard checks, maps, reviews, remaps, resets and commits via the real job queue',
   async ({ freshDb }) => {
-    const f = await fixture(freshDb, imports);
+    const storage = hostedFixture();
+    const f = await fixture(freshDb, imports, storage.secrets);
+    const foreign = 'orgs/' + ORG_B + '/imports/' + VALID_ID + '/control';
+    await storage.objects.put(foreign, Uint8Array.of(1));
     const { app, db, sql, tenant, pool, clock, logger, secrets, send } = f;
     const spec = JSON.stringify(openApiDocument(app));
     expect(spec).toContain('fake.identity');
@@ -813,7 +817,7 @@ dbTest(
       pool,
       clock,
       logger,
-      objects: createMemoryObjectStore(),
+      objects: storage.objects,
       writers: [fakeWriter],
       secrets: secrets.reader,
       http: () => ({
@@ -825,11 +829,14 @@ dbTest(
     const sourceId = await f.createSource();
     expect(await send('profile')).toMatchObject(profile);
     await f.save(sourceId);
+    expect(await f.attachedRef(sourceId)).toMatch(/^gsm:tactus-import-/);
+    expect(storage.worker.accessSecretVersion).not.toHaveBeenCalled();
     await send('sources/' + sourceId + '/check', 'POST', undefined, 202);
     await drain();
     expect(await send('sources')).toMatchObject({
       items: [{ id: sourceId, connectionStatus: 'ok' }],
     });
+    expect(storage.worker.accessSecretVersion).toHaveBeenCalled();
     const started = await f.start();
     expect(started).toMatchObject({
       status: 'queued',
@@ -851,6 +858,13 @@ dbTest(
     };
     await drain();
     await preview(2);
+    expect(
+      storage.snapshots
+        .keys()
+        .some((key) =>
+          key.startsWith('orgs/' + ORG_A + '/imports/' + started.id + '/'),
+        ),
+    ).toBe(true);
     type Item = { id: string; kind: string; status: string };
     type Page = { items: Item[]; reviewRevision: string };
     const { items, reviewRevision } = await send<Page>(review);
@@ -1017,6 +1031,7 @@ dbTest(
     expect(z.uuidv7().safeParse(readyRevision).success).toBe(true);
     await send(run + '/commit', 'POST', undefined, 202);
     await drain();
+    expect(storage.snapshots.keys()).toEqual([foreign]);
     const committed = await send<components['schemas']['ImportRun']>(run);
     expect(committed.counts).not.toHaveProperty('planned');
     expect(committed).toMatchObject({
@@ -1075,6 +1090,8 @@ dbTest(
       },
     ]);
     await drain();
+    expect(storage.snapshots.keys()).toEqual([foreign]);
+    expect(storage.secrets.size()).toBe(1);
     const wiped = {
       id: repeated.id,
       status: 'committed',
@@ -1088,6 +1105,64 @@ dbTest(
       items: components['schemas']['ImportRunSummary'][];
     }>('runs');
     expect(summaries).toContainEqual(expect.objectContaining(wiped));
+  },
+);
+
+dbTest(
+  'hosted credential replacement, race cleanup and foreign denial use only the API writer',
+  async ({ freshDb }) => {
+    const storage = hostedFixture();
+    const f = await fixture(freshDb, undefined, storage.secrets);
+    const id = await f.createSource();
+    const other = await orgRequest(f.app, { personId: ADMIN, orgId: ORG_B });
+    const denied = await other('imports/sources/' + id + '/credentials', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    });
+    expect(denied.status).toBe(404);
+    expectNoCanaries(await denied.text(), [password, credentials.username]);
+    expect(storage.client.createSecret).not.toHaveBeenCalled();
+    await f.save(id);
+    expect(storage.client.createSecret).toHaveBeenCalledWith(
+      expect.objectContaining({
+        parent: 'projects/synthetic-project',
+        secret: {
+          replication: {
+            userManaged: { replicas: [{ location: 'us-east1' }] },
+          },
+          labels: {
+            'tactus-org': ORG_A,
+            'tactus-purpose': 'import-credential',
+          },
+        },
+      }),
+    );
+    f.afterNextPut(() => f.save(id));
+    await f.save(id, 422);
+    const winner = f.refs[2];
+    if (!winner) throw new Error('Missing synthetic credential');
+    expect(await f.attachedRef(id)).toBe(winner);
+    expect(storage.secrets.size()).toBe(1);
+    // The winner deletes its predecessor. Reconciliation then retries that
+    // missing ref and deletes only the losing candidate.
+    const [previous, loser] = storage.client.addSecretVersion.mock.calls;
+    expect(storage.client.deleteSecret.mock.calls).toEqual([
+      [{ name: previous?.[0].parent }],
+      [{ name: previous?.[0].parent }],
+      [{ name: loser?.[0].parent }],
+    ]);
+    expect(f.logs.text()).not.toContain('import credential cleanup failed');
+    storage.client.addSecretVersion.mockRejectedValueOnce(new Error(password));
+    await f.save(id, 500);
+    expect(await f.attachedRef(id)).toBe(winner);
+    expect(storage.secrets.size()).toBe(1);
+    expect(storage.worker.accessSecretVersion).not.toHaveBeenCalled();
+    await expect(storage.secrets.reader.get(winner)).resolves.toBe(
+      JSON.stringify(credentials),
+    );
+    await f.send('sources/' + id, 'DELETE', undefined, 204);
+    expect(storage.secrets.size()).toBe(0);
   },
 );
 

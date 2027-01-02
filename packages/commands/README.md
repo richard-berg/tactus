@@ -354,9 +354,38 @@ The RSVP and attendance commands (#34) are in [`src/attendance/`](src/attendance
 | --- | --- | --- | --- | --- |
 | `attendance_policy.configure` | `configureAttendancePolicy()` | `{ ensembleId, name, scope, windowDays, atRiskThreshold, atRiskCountsProjected, steps }` | Creates the ensemble's ladder, or replaces it and all its steps. `window_days_required`, `window_days_not_allowed`, `too_many_steps` (over 10), and `thresholds_not_increasing` (`details.stepIndex`), all 422. Another org's ensemble is not found. An identical policy does nothing. Returns `{ ladderId, changed }`. | `attendance_policy.configured` (`ladderId`, `ensembleId`, `stepCount`) |
 
+**Effective policy (#377).** `attendance_policy.configure` accepts an optional UTC `effectiveAt` with microsecond precision and `adoptProductionIds` for production-scoped edits. The command defaults to its clock and no explicit adoptions. It locks each selected production, requires membership in this ensemble and refuses completed or cancelled productions. A foreign or wrong-ensemble ID is not found. Scheduling requires an existing ladder so the legacy application cannot see settings prematurely. The first save must apply by the command clock (`initial_policy_must_be_active`). Other rejection codes are `inactive_production`, `adoption_requires_production_scope` and `policy_history_unavailable` (backdating an edit before the initial configuration or migrated baseline). The event can carry the effective instant, version ID and adopted production IDs. Configuration triggers no communication. To compare against one version without writes, pass its `versionId` to the evaluator. Use current read permissions for comparisons too.
+
 It requires a platform operator or org-wide `admin:write` and lists no `system` purpose. The import commit calls `configureAttendancePolicy(tx, ctx, input, 'create_if_missing')`. This transaction-level option checks for an existing policy under the same advisory lock as an admin edit. If a policy exists, the import returns its ID with `changed: false`.
 
-`evaluateAttendancePolicy(tx, { clock, timeTravel, orgId }, { anchorEventId, override? })` is read-only: run it inside `withReadTransaction()`. It returns a `PolicyEvaluation` (`@tactus/domain`) for the anchor event's scope, as of `ctx.clock.now()`: each person's points so far, projected points, absences (AWOL or marked, with running totals), step reached, and at-risk status. The evaluator never reads a note or a leave reason. The rules are in [domain model §9](../../docs/domain-model.md#escalation). A cancelled, standalone, or non-tracking anchor is `event_not_counted`. For a cancelled production, only events that started before cancellation count. `production.transition` records the cutoff and clears it on reopening.
+`evaluateAttendancePolicy(tx, { clock, timeTravel, orgId }, { anchorEventId, override?, conditions? })` is read-only: run it inside `withReadTransaction()`. It returns a `PolicyEvaluation` (`@tactus/domain`) for the anchor event's scope, as of `ctx.clock.now()`: each person's points so far, projected points, absences (AWOL or marked, with running totals), step reached, and at-risk status. The evaluator never reads a note or a leave reason. The rules are in [domain model §9](../../docs/domain-model.md#escalation). A cancelled, standalone, or non-tracking anchor is `event_not_counted`. For a cancelled production, only events that started before cancellation count. `production.transition` records the cutoff and clears it on reopening.
+
+### Read-only attendance conditions (#378)
+
+Pass one to ten [conditions](../domain/src/attendance-conditions.ts) to compare proposed steps in a single tenant read. Each person's optional `conditions.results` has one result per input in order. Existing scores, step positions, projections and at-risk status are unchanged. The read saves no configuration and initiates no actions.
+
+```ts
+const conditions: AttendanceCondition[] = [
+  {
+    kind: 'and',
+    of: [
+      { kind: 'absencePoints', op: 'gte', n: '2' },
+      { kind: 'absences', category: 'awol', mandatoryOnly: true, op: 'gte', n: 1 },
+    ],
+  },
+];
+```
+
+Use `and` and `or` with a nonempty `of` array and `not` with one `of` expression. The evaluator applies the [audience](../domain/src/audience/index.ts) comparison operators and bounds across the request (12 levels, 50 children per group, 200 nodes total). Cycles, unknown keys and invalid operands return `invalid_input` at `conditions`. Use decimal strings with up to five fractional places for points and rates and non-negative integers for counts.
+
+| Condition | What it compares |
+| --- | --- |
+| `absencePoints` | Points so far with org rounding. The evidence lists events with nonzero cost. |
+| `rate` | Attendance credit as a fraction from 0 to 1. For 75% use `n: '0.75'`. As in `AttendanceScore`, weights default on. Set `weighted: false` for equal weights. A null credit contributes to neither sum. With a zero denominator every comparison fails and its negation succeeds. |
+| `consecutiveAbsences` | Choose `run: 'current'` for the trailing run or `run: 'longest'` for the longest run (earliest on ties). A scored non-absence ends a run. Future events and pending marks at in-progress events have no effect. |
+| `absences` | Choose `category` from `any`, `marked`, `awol` or `unmarked`. An unmarked absence can be either marked or AWOL depending on RSVP notice. Set `mandatoryOnly: true` to count only absences at events with effective invitation mode `must_attend`. |
+
+For each result, `matched` gives the root decision. Traverse its `leaves` in depth-first input order, including branches that failed. Each leaf gives its own `matched` flag and a zero-based `evidenceIndex` into that person's `conditions.evidence`. The entry gives the exact numerator and denominator (1 for counts and points) and contributing event IDs in event order. A shared measure has a single entry even when compared to multiple thresholds. Evidence is `directory` and contains no notes or free text.
 
 ## Leave
 

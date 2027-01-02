@@ -1,0 +1,11 @@
+# Preview selection and teardown
+
+The offline planner for #46 and #152 consumes observations from a trusted controller on reviewed main. It has no cloud clients, workflow permissions or deployment hooks. Keep activation blocked on #45 provenance, #384 admission, #385 private access and operator provisioning. Never pass webhook payloads or PR-produced evidence directly to this function.
+
+1. Serialize per repository and PR. Reconcile the current GitHub state, head and complete changed paths (including both sides of renames) after each wake. Discard outdated jobs. Compute the quiet deadline from the most recent update and the idle deadline from trusted activity. No default durations are assumed.
+2. Automatically select web and API source or public assets and shared client, domain, notifications and UI source. Skip standalone tests. For other changes, require a verified human or agent request bound to this exact head. A request cannot substitute for a successful same-repository build.
+3. Independently verify the digest. Bind admission to the revision, digest, isolated synthetic database, private gateway and an unexpired capacity reservation. Recheck under lock before each effect. A block, wait or skip grants no access. The gateway must deny stale or unapproved revisions independently of this planner.
+4. Reuse only the exact PR branch. Before preparing a changed image, stop serving the prior revision and reset the isolated synthetic database from its empty template. Seed the catalog with external delivery disabled. Require fresh migration, health and containment checks before routing. Suspend idle compute without deleting data.
+5. Closure takes precedence. Revoke sessions and invitations immediately. Require fresh trusted confirmation for this closure under the same lock. Recheck closed status and resource ownership before each cleanup, including every retry. Limit cleanup to the exact generated PR name in the dedicated preview project. Never remove a shared service or template branch.
+
+The planner does not establish identities, verify signatures, authenticate invitations or provision branches. The trusted collector, atomic reservations, resource ownership checks and network controls need separate integration and review.

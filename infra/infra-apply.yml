@@ -43,6 +43,11 @@ jobs:
     permissions: &oidc
       contents: read
       id-token: write
+    outputs:
+      risk: ${{ steps.save.outputs.risk }}
+      staging: ${{ steps.save.outputs.staging }}
+      production: ${{ steps.save.outputs.production }}
+      cloudflare: ${{ steps.save.outputs.cloudflare }}
     strategy:
       fail-fast: false
       matrix:
@@ -75,22 +80,29 @@ jobs:
           workload_identity_provider: ${{ steps.identity.outputs.provider }}
           service_account: ${{ steps.identity.outputs.account }}
           token_format: access_token
-      - run: bash infra/deploy.sh plan "$ROOT"
+      - id: save
+        run: bash infra/deploy.sh plan "$ROOT"
         env:
           ROOT: ${{ matrix.root }}
           STATE_TOKEN: ${{ steps.auth.outputs.access_token }}
           PLAN_KEY: ${{ secrets[matrix.key] }}
           CLOUDFLARE_API_TOKEN: ${{ matrix.root == 'cloudflare' && secrets.CLOUDFLARE_API_TOKEN || '' }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.root }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/${{ matrix.root }}.tfplan
-          if-no-files-found: error
-          retention-days: 1
+
+  review-staging:
+    if: *first
+    needs: plan
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ needs.plan.outputs.risk == 'empty' && 'infra-staging' || 'infra-production' }}
+    steps:
+      - run: test -n "$PLAN_RECEIPT"
+        env:
+          PLAN_RECEIPT: ${{ needs.plan.outputs.staging }}
 
   apply-staging:
     if: *first
-    needs: plan
+    needs: [plan, review-staging]
     environment: infra-staging
     permissions: *oidc
     runs-on: ubuntu-latest
@@ -101,21 +113,18 @@ jobs:
     steps:
       - *checkout
       - *setup
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: staging-${{ github.run_attempt }}
-          path: ${{ runner.temp }}
       - *current
       - *identity
       - *auth
       - run: bash infra/deploy.sh apply staging
         env:
+          PLAN_RECEIPT: ${{ needs.plan.outputs.staging }}
           STATE_TOKEN: ${{ steps.auth.outputs.access_token }}
           PLAN_KEY: ${{ secrets.STAGING_PLAN_KEY }}
 
   apply-production:
     if: *first
-    needs: apply-staging
+    needs: [plan, apply-staging]
     environment: infra-production
     permissions: *oidc
     runs-on: ubuntu-latest
@@ -126,24 +135,18 @@ jobs:
     steps:
       - *checkout
       - *setup
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: production-${{ github.run_attempt }}
-          path: ${{ runner.temp }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cloudflare-${{ github.run_attempt }}
-          path: ${{ runner.temp }}
       - *current
       - *identity
       - *auth
       - run: bash infra/deploy.sh apply production
         env:
+          PLAN_RECEIPT: ${{ needs.plan.outputs.production }}
           STATE_TOKEN: ${{ steps.auth.outputs.access_token }}
           PLAN_KEY: ${{ secrets.PRODUCTION_PLAN_KEY }}
       - *current
       - run: bash infra/deploy.sh apply cloudflare
         env:
+          PLAN_RECEIPT: ${{ needs.plan.outputs.cloudflare }}
           STATE_TOKEN: ${{ steps.auth.outputs.access_token }}
           PLAN_KEY: ${{ secrets.PRODUCTION_PLAN_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

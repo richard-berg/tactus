@@ -1,11 +1,3 @@
-resource "google_cloud_run_v2_service_iam_member" "invoke_preview" {
-  project  = google_cloud_run_v2_service.preview.project
-  location = google_cloud_run_v2_service.preview.location
-  name     = google_cloud_run_v2_service.preview.name
-  role     = "roles/run.invoker"
-  member   = "allUsers"
-}
-
 resource "google_service_account_iam_member" "github" {
   service_account_id = "projects/${local.project.projectId}/serviceAccounts/${local.emails.deployer}"
   role               = "roles/iam.workloadIdentityUser"

@@ -15,8 +15,9 @@ import {
 } from '@tactus/mail';
 import { redactionPolicy, type Logger } from '@tactus/observability';
 import { createSentryReporter } from '@tactus/observability/sentry';
-import { secretWriterFromEnv } from '@tactus/secrets';
+import { secretWriterFromEnv, type SecretManagerWriter } from '@tactus/secrets';
 import { Pool } from 'pg';
+import { hostedSecrets, type ImportTarget } from './import-storage.ts';
 import { productReports } from './reports.ts';
 import { createApp } from './app.ts';
 import { ConfigError, parseAppConfig } from './config.ts';
@@ -30,15 +31,35 @@ import {
 
 type Env = Record<string, string | undefined>;
 
-export function createApiImports(env: Env) {
+interface HostedApiImports {
+  target: ImportTarget;
+  client: SecretManagerWriter;
+}
+
+export function createApiImports(env: Env, hosted?: HostedApiImports) {
   let imports;
   try {
     imports = defaultImportRegistration(importFlagsFromEnv(env));
   } catch {
     throw new ConfigError('TACTUS_MONDAY_IMPORT_ORGS');
   }
-  if (env.TACTUS_SECRET_STORE === undefined) return { imports };
   try {
+    if (hosted) {
+      if (
+        'accessSecretVersion' in hosted.client ||
+        env.TACTUS_S3_BUCKET_IMPORTS !== undefined ||
+        env.TACTUS_S3_IMPORTS_BUCKET !== undefined
+      )
+        throw new ConfigError('TACTUS_SECRET_STORE');
+      const config = hostedSecrets(env, hosted.target);
+      return {
+        imports,
+        secretWriter: secretWriterFromEnv(config, hosted.client),
+      };
+    }
+    if (env.TACTUS_SECRET_STORE === undefined) return { imports };
+    if (env.TACTUS_ENV === 'staging' || env.TACTUS_ENV === 'production')
+      throw new ConfigError('TACTUS_SECRET_STORE');
     return { imports, secretWriter: secretWriterFromEnv(env) };
   } catch {
     throw new ConfigError('TACTUS_SECRET_STORE');
@@ -68,6 +89,7 @@ export async function startApi(
   env: Env,
   clock: Clock,
   logger: Logger,
+  hostedImports?: HostedApiImports,
 ): Promise<RunningServer | undefined> {
   let port: number;
   try {
@@ -92,7 +114,7 @@ export async function startApi(
   let listening = false;
   try {
     const config = parseAppConfig(env);
-    const imports = createApiImports(env);
+    const imports = createApiImports(env, hostedImports);
     pool = openPool(config.databaseUrl, logger);
 
     const client = await pool.connect();

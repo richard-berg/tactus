@@ -31,6 +31,7 @@ import {
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
+  seedPolicyVersion,
   ORG_A,
   ORG_B,
   SYNTHETIC_NOW,
@@ -696,6 +697,13 @@ dbTest(
         atRiskThreshold: '8',
         atRiskCountsProjected: false,
       });
+      await seedPolicyVersion(
+        client,
+        ORG_A,
+        required(ensemble).id,
+        SYNTHETIC_NOW,
+        true,
+      );
     });
     const resumed = await f.map('job.import.commit');
     expect((await review(f, 'attendance.skipped')).proposal).toEqual({

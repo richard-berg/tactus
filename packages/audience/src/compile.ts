@@ -137,9 +137,30 @@ function customPredicate(
   return test.op === 'neq' ? sql`(${set} and ${predicate})` : predicate;
 }
 
+interface CompileContext {
+  orgId: string;
+  now: Temporal.Instant;
+}
+
 export function compileAudience(
   resolved: ResolvedAudience,
-  ctx: { orgId: string; now: Temporal.Instant },
+  ctx: CompileContext,
+): CompiledAudience {
+  return compile(resolved, ctx);
+}
+
+export function compileExplanation(
+  resolved: ResolvedAudience,
+  ctx: CompileContext & { orgPersonId: string },
+): CompiledAudience {
+  if (!ctx.orgPersonId) throw new AudienceError('invalidShape');
+  return compile(resolved, ctx, ctx.orgPersonId);
+}
+
+function compile(
+  resolved: ResolvedAudience,
+  ctx: CompileContext,
+  explainFor?: string,
 ): CompiledAudience {
   const op = alias(schema.orgPerson, 'op');
   const org = sql`${ctx.orgId}::uuid`;
@@ -170,17 +191,26 @@ export function compileAudience(
     node: ResolvedExpr,
     scope: OperandScope,
     path: (string | number)[],
+    leaves?: SQL[],
   ): SQL {
     switch (node.kind) {
       case 'and':
       case 'or': {
         const parts = node.of.map((child, i) =>
-          predicate(child, scope, [...path, 'of', i]),
+          predicate(child, scope, [...path, 'of', i], leaves),
         );
         return sql`(${sql.join(parts, node.kind === 'and' ? sql` and ` : sql` or `)})`;
       }
       case 'not':
-        return sql`(not ${predicate(node.of, scope, [...path, 'of'])})`;
+        return sql`(not ${predicate(node.of, scope, [...path, 'of'], leaves)})`;
+    }
+    // Keep the user's operand boundary. Expanded groups and correlated
+    // history predicates are private implementation details of a single leaf.
+    if (leaves) {
+      const index = leaves.push(predicate(node, scope, path));
+      return sql`evidence.leaves[${index}::int]`;
+    }
+    switch (node.kind) {
       case 'people':
         return sql`coalesce(${scope.person} = any(${sql.param(node.ids)}::uuid[]), false)`;
       case 'inSection': {
@@ -373,10 +403,22 @@ export function compileAudience(
         throw new AudienceError('operandNotSupported', path);
     }
   }
-  const condition = predicate(resolved.root, { person: sql`${op.id}` }, [
-    'root',
-  ]);
-  const query = sql`select ${op.id} as org_person_id from ${schema.orgPerson} ${op}
+  const leaves: SQL[] | undefined = explainFor === undefined ? undefined : [];
+  const condition = predicate(
+    resolved.root,
+    { person: sql`${op.id}` },
+    ['root'],
+    leaves,
+  );
+  // Materialize one vector of facts for a single visible person. Both root
+  // and leaf answers then use the very same predicate results, even under NOT.
+  const query = leaves
+    ? sql`with evidence as materialized (
+        select array[${sql.join(leaves, sql`, `)}]::boolean[] as leaves
+        from ${schema.orgPerson} ${op}
+        where ${op.orgId} = ${org} and ${op.id} = ${explainFor}::uuid
+      ) select leaves, ${condition} as matched from evidence`
+    : sql`select ${op.id} as org_person_id from ${schema.orgPerson} ${op}
     where ${op.orgId} = ${org} and (${condition}) order by ${op.id}`;
   const compiled = new PgDialect().sqlToQuery(query);
   return { query, text: compiled.sql, params: compiled.params };

@@ -43,7 +43,7 @@ describe('parseAppConfig', () => {
     rejected('TACTUS_MAIL_PROVIDER', 'dev');
     for (const value of ['', 'unknown', 'Preview', 'preview '])
       rejected('TACTUS_ENV', value);
-    for (const env of ['local', 'staging', 'production', 'preview']) {
+    for (const env of ['local', 'production']) {
       expect(parseAppConfig({ ...validEnv(), TACTUS_ENV: env }).env).toBe(env);
     }
     expect(
@@ -55,6 +55,29 @@ describe('parseAppConfig', () => {
     ).toMatchObject({
       env: 'preview',
       mail: { provider: 'dev' },
+    });
+  });
+
+  test('preview refuses network delivery and staging requires a policy path', () => {
+    expect(() =>
+      parseAppConfig({ ...validEnv(), TACTUS_ENV: 'preview' }),
+    ).toThrow(
+      expect.objectContaining({
+        details: { variable: 'TACTUS_MAIL_PROVIDER' },
+      }) as Error,
+    );
+    const staging = { ...validEnv(), TACTUS_ENV: 'staging' };
+    expect(() => parseAppConfig(staging)).toThrow(
+      expect.objectContaining({
+        details: { variable: 'TACTUS_STAGING_MAIL_POLICY_FILE' },
+      }) as Error,
+    );
+    const file = '/run/tactus/staging.json';
+    expect(
+      parseAppConfig({ ...staging, TACTUS_STAGING_MAIL_POLICY_FILE: file }),
+    ).toMatchObject({
+      env: 'staging',
+      mail: { provider: 'smtp', stagingPolicyFile: file },
     });
   });
 

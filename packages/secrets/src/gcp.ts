@@ -29,9 +29,20 @@ export interface SecretManagerLike {
   >;
 }
 
-interface GcpOptions {
+// Composition roots can inject role-specific clients without ever receiving
+// the opposite capability. SecretManagerLike remains the full SDK contract.
+export type SecretManagerWriter = Pick<
+  SecretManagerLike,
+  'createSecret' | 'addSecretVersion' | 'deleteSecret'
+>;
+export type SecretManagerReader = Pick<
+  SecretManagerLike,
+  'accessSecretVersion'
+>;
+
+interface GcpOptions<Client> {
   projectId: string;
-  client: SecretManagerLike;
+  client: Client;
 }
 
 const project = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/);
@@ -84,7 +95,7 @@ function grpcError(error: unknown) {
   return new SecretStoreError(code, { cause });
 }
 
-async function remove(client: SecretManagerLike, name: string) {
+async function remove(client: SecretManagerWriter, name: string) {
   try {
     await client.deleteSecret({ name });
   } catch (error) {
@@ -97,7 +108,7 @@ export function createGcpSecretWriter({
   projectId,
   region,
   client,
-}: GcpOptions & { region: string }): SecretWriter {
+}: GcpOptions<SecretManagerWriter> & { region: string }): SecretWriter {
   const parent = `projects/${validProject(projectId)}`;
   validRegion(region);
   return {
@@ -144,7 +155,7 @@ export function createGcpSecretWriter({
 export function createGcpSecretReader({
   projectId,
   client,
-}: GcpOptions): SecretReader {
+}: GcpOptions<SecretManagerReader>): SecretReader {
   const parent = `projects/${validProject(projectId)}`;
   return {
     async get(ref) {

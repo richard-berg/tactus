@@ -48,11 +48,13 @@ export function ScheduleLink() {
   ) : null;
 }
 
-function EventPicker({
+export function EventPicker({
   items,
   eventId,
   period,
+  onSelect,
 }: {
+  onSelect?: (id: string) => void;
   items: EventChoice[];
   eventId: string;
   period: Period;
@@ -67,6 +69,10 @@ function EventPicker({
         className={inputStyle}
         value={eventId}
         onChange={(e) => {
+          if (onSelect) {
+            onSelect(e.target.value);
+            return;
+          }
           void navigate({
             to:
               period === 'past'
@@ -144,7 +150,10 @@ export function EventHeading({
   event,
   children,
 }: {
-  event: EventChoice;
+  event: Pick<
+    EventChoice,
+    'title' | 'productionName' | 'timeZone' | 'startsAt'
+  >;
   children?: ReactNode;
 }) {
   const { locale } = useIntl();

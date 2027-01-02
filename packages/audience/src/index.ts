@@ -3,12 +3,14 @@ export { compileAudience, resolvedShape } from './compile.ts';
 export type { CompiledAudience, OperandScope } from './compile.ts';
 export {
   evaluateAudience,
+  explainAudience,
   isAudienceMember,
   isInExpressionGroup,
   loadAudienceCatalog,
 } from './evaluate.ts';
 export type {
   AudienceCatalogReader,
+  AudienceExplanation,
   AudienceExecutor,
   EvaluationContext,
 } from './evaluate.ts';

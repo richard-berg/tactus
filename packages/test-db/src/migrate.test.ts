@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FixedClock, Temporal } from '@tactus/clock';
 import {
@@ -12,11 +14,19 @@ import {
 import { escapeIdentifier, type Client } from 'pg';
 import { expect } from 'vitest';
 import { connect, type TestDbConfig } from './config.ts';
+import {
+  asTenant,
+  ORG_A,
+  ORG_B,
+  seedOrgs,
+  SYNTHETIC_ACTOR,
+  SYNTHETIC_NOW,
+} from './fixtures/index.ts';
 import { dbTest } from './index.ts';
 
 const journal = JSON.parse(
   readFileSync(join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'),
-) as { entries: unknown[] };
+) as { entries: { tag: string }[] };
 
 const INSUFFICIENT_PRIVILEGE = '42501';
 const RAISE_EXCEPTION = 'P0001';
@@ -163,5 +173,85 @@ dbTest(
     });
     // It clears the session's tactus.now on failure too.
     expect(await sessionNow(migrator)).toBe('');
+  },
+);
+
+// Synthetic stable boundary: 0109 predates the new import_run.wipe default.
+// Keep this SQL fixed to the old client contract, including its insert columns.
+dbTest(
+  'a pre-wipe import client still reads and writes after forward migration',
+  { timeout: 30_000 },
+  async ({ tactusTestDb, onTestFinished }) => {
+    const open = await emptyDatabase(tactusTestDb, onTestFinished);
+    const migrator = await open('migrator');
+    const folder = await mkdtemp(join(tmpdir(), 'tactus-rehearsal-'));
+    onTestFinished(() => rm(folder, { recursive: true, force: true }));
+    const entries = journal.entries.slice(0, 110);
+    expect(entries.at(-1)?.tag).toBe('0109_import_run_org_snapshot');
+    await mkdir(join(folder, 'meta'));
+    await writeFile(
+      join(folder, 'meta', '_journal.json'),
+      JSON.stringify({ ...journal, entries }),
+    );
+    for (const { tag } of entries) {
+      await copyFile(
+        join(MIGRATIONS_FOLDER, tag + '.sql'),
+        join(folder, tag + '.sql'),
+      );
+    }
+    await migrate(migrator, clock, { migrationsFolder: folder });
+    expect(await applied(migrator)).toHaveLength(entries.length);
+    await seedOrgs(migrator);
+    const profile = '01920000-0000-7000-8000-000000007f01';
+    await asTenant(migrator, ORG_A, async () => {
+      await migrator.query(
+        "insert into import_profile(org_id,id,preset) values ($1,$2,'generic')",
+        [ORG_A, profile],
+      );
+    });
+    const app = await open('app');
+    const write = (id: string) =>
+      asTenant(app, ORG_A, async () => {
+        await app.query(
+          `insert into import_run
+      (org_id,id,profile_id,started_by,status,mode,auto_commit,started_at,progress,counts)
+      values ($1,$2,$3,$4,'cancelled','initial',false,$5,'{}','{}')`,
+          [ORG_A, id, profile, SYNTHETIC_ACTOR, SYNTHETIC_NOW.toString()],
+        );
+      });
+    const read = (org: string) =>
+      asTenant(
+        app,
+        org,
+        async () =>
+          (
+            await app.query<{ id: string }>(
+              'select id from import_run where org_id=$1 and profile_id=$2 order by id',
+              [org, profile],
+            )
+          ).rows,
+      );
+    const first = '01920000-0000-7000-8000-000000007f02';
+    const second = '01920000-0000-7000-8000-000000007f03';
+    await write(first);
+    expect(await read(ORG_A)).toEqual([{ id: first }]);
+    await migrate(migrator, clock);
+    expect(await applied(migrator)).toHaveLength(journal.entries.length);
+    await write(second);
+    expect(await read(ORG_A)).toEqual([{ id: first }, { id: second }]);
+    expect(await read(ORG_B)).toEqual([]);
+    await asTenant(app, ORG_A, async () => {
+      expect(
+        (
+          await app.query(
+            'select wipe,wiped_at from import_run where org_id=$1',
+            [ORG_A],
+          )
+        ).rows,
+      ).toEqual([
+        { wipe: false, wiped_at: null },
+        { wipe: false, wiped_at: null },
+      ]);
+    });
   },
 );

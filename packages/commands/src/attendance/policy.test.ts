@@ -12,6 +12,7 @@ import {
 import {
   ATTENDANCE_POLICY_PRESETS,
   PolicyEvaluation,
+  type AttendanceCondition,
   type AttendancePolicyInput,
 } from '@tactus/domain';
 import { createLogger, redactionPolicy } from '@tactus/observability';
@@ -101,7 +102,10 @@ const query = <T>(migrator: Client, text: string, params: unknown[] = []) =>
 
 const configure = (
   pool: Pool,
-  patch: Partial<AttendancePolicyInput> = {},
+  patch: Partial<AttendancePolicyInput> & {
+    effectiveAt?: string;
+    adoptProductionIds?: string[];
+  } = {},
   ensembleId: string = POLICY_ENSEMBLE,
   ctx: CommandContext = inOrg(),
 ) =>
@@ -116,6 +120,7 @@ async function evaluate(
   anchorEventId: string,
   opts: {
     now?: Temporal.Instant;
+    conditions?: readonly AttendanceCondition[];
     override?: {
       atRiskThreshold?: string | null;
       atRiskCountsProjected?: boolean;
@@ -132,6 +137,7 @@ async function evaluate(
       { ...time, orgId: ORG_A },
       {
         anchorEventId,
+        ...(opts.conditions ? { conditions: opts.conditions } : {}),
         ...(opts.override ? { override: opts.override } : {}),
       },
     ),
@@ -316,7 +322,10 @@ describe('parity with cantori-attendance', () => {
       expect(none.people.filter((p) => p.atRisk)).toEqual([]);
 
       // The ladder's own flag applies when nothing overrides it.
-      await configure(pool, { atRiskCountsProjected: false });
+      await configure(pool, {
+        atRiskCountsProjected: false,
+        adoptProductionIds: [POLICY_PRODUCTIONS.atRisk],
+      });
       const ladder = await evaluate(pool, E.atRisk.r4);
       expect(five.filter((id) => person(ladder, id).atRisk)).toEqual([
         H.tenor1,
@@ -375,7 +384,8 @@ describe('parity with cantori-attendance', () => {
       `events and scores share a snapshot across cancellation${timeTravel ? ' under time travel' : ''}`,
       async ({ freshDb }) => {
         const { pool } = await seeded(freshDb);
-        await configure(pool);
+        // Keep the policy active for both snapshot instants.
+        await configure(pool, { effectiveAt: '2026-10-01T00:00:00Z' });
         const { r1, r2, now, f1 } = E.marked;
         const eventIds = [r1, r2, now, f1];
         const instant = timeTravel?.instant ?? SYNTHETIC_NOW;
@@ -535,6 +545,85 @@ describe('parity with cantori-attendance', () => {
   });
 });
 
+describe('attendance conditions', () => {
+  dbTest(
+    'explains points, rates and mandatory absences on the same facts without changing the ladder',
+    async ({ freshDb }) => {
+      const { pool, migrator } = await seeded(freshDb);
+      await configure(pool);
+      const { r1, retreat } = E.retreat;
+      await query(
+        migrator,
+        "update production set invitation_mode_override = 'must_attend' where org_id = $1 and id = $2",
+        [ORG_A, POLICY_PRODUCTIONS.retreat],
+      );
+      await query(
+        migrator,
+        "update event set invitation_mode_override = 'rsvp' where org_id = $1 and id = $2",
+        [ORG_A, r1],
+      );
+      const ordinary = await evaluate(pool, retreat);
+      const conditions: AttendanceCondition[] = [
+        {
+          kind: 'and',
+          of: [
+            { kind: 'absencePoints', op: 'gte', n: '2' },
+            { kind: 'rate', op: 'lt', n: '0.4' },
+            {
+              kind: 'absences',
+              mandatoryOnly: true,
+              category: 'awol',
+              op: 'eq',
+              n: 1,
+            },
+          ],
+        },
+        { kind: 'rate', weighted: false, op: 'lt', n: '0.4' },
+        { kind: 'consecutiveAbsences', run: 'current', op: 'gte', n: 2 },
+      ];
+      const result = await evaluate(pool, retreat, { conditions });
+      const singer = person(result, H.bass1);
+      expect(singer.conditions?.results.map((r) => r.matched)).toEqual([
+        true,
+        false,
+        false,
+      ]);
+      expect(singer.conditions?.evidence).toEqual([
+        { numerator: '2', denominator: '1', eventIds: [retreat] },
+        { numerator: '1', denominator: '3', eventIds: [r1, retreat] },
+        { numerator: '1', denominator: '1', eventIds: [retreat] },
+        { numerator: '1', denominator: '2', eventIds: [r1, retreat] },
+        { numerator: '1', denominator: '1', eventIds: [retreat] },
+      ]);
+      expect(
+        person(result, H.bass2).conditions?.results.map((r) => r.matched),
+      ).toEqual([false, false, false]);
+      expect(
+        person(result, H.bass3).conditions?.results.map((r) => r.matched),
+      ).toEqual([true, true, true]);
+      for (const singer of result.people) delete singer.conditions;
+      expect(result).toEqual(ordinary);
+      await expect(
+        evaluate(pool, ORG_B_EVENTS.winter.concert, { conditions }),
+      ).rejects.toBeInstanceOf(CommandNotFound);
+    },
+  );
+
+  dbTest(
+    'returns a fixed validation error before recursing into a cycle',
+    async ({ freshDb }) => {
+      const cycle: AttendanceCondition = { kind: 'or', of: [] };
+      cycle.of.push(cycle);
+      await expect(
+        evaluate(freshDb.appPool(), E.retreat.r1, { conditions: [cycle] }),
+      ).rejects.toMatchObject({
+        code: 'invalid_input',
+        issues: [{ path: ['conditions'], code: 'invalid_conditions' }],
+      });
+    },
+  );
+});
+
 describe('attendance scoring cutoffs', () => {
   const { r1, r2 } = E.marked;
   const productionId = POLICY_PRODUCTIONS.marked;
@@ -577,6 +666,42 @@ describe('attendance scoring cutoffs', () => {
     person(result, id).absences.find((a) => a.eventId === r1)?.kind;
   const before = '2026-10-08T22:59:59Z';
   const after = '2026-10-27T12:00:00Z';
+
+  dbTest(
+    'explains notice, imported answers, unmarked streaks and the cancellation cutoff without notes',
+    async ({ freshDb }) => {
+      const { pool, migrator } = await seeded(freshDb);
+      const note = canary('rsvp-note');
+      const privateNote = canary('attendance-note');
+      await query(
+        migrator,
+        'update attendance set attendance_note = $1 where org_id = $2 and event_id = $3',
+        [privateNote, ORG_A, r1],
+      );
+      await answer(pool, H.soprano2, 'no', before);
+      await answer(pool, H.soprano2, 'no', after, note);
+      const conditions: AttendanceCondition[] = [
+        { kind: 'absences', category: 'marked', op: 'gte', n: 1 },
+        { kind: 'absences', category: 'unmarked', op: 'eq', n: 2 },
+        { kind: 'consecutiveAbsences', run: 'current', op: 'gte', n: 2 },
+      ];
+      const read = () => evaluate(pool, r1, { conditions });
+      const matches = (result: PolicyEvaluation, id: string) =>
+        person(result, id).conditions?.results.map((r) => r.matched);
+      const result = await read();
+      expectNoCanaries(result, [note, privateNote]);
+      expect(matches(result, H.soprano2)).toEqual([true, false, false]);
+      expect(matches(result, H.soprano3)).toEqual([false, false, false]);
+      expect(matches(result, H.soprano4)).toEqual([true, false, false]);
+      expect(matches(result, H.soprano5)).toEqual([true, true, true]);
+      await cancel(pool, at('2026-10-15T23:00:00Z'));
+      const cancelled = await read();
+      expect(matches(cancelled, H.soprano5)).toEqual([false, false, false]);
+      expect(
+        person(cancelled, H.soprano5).conditions?.evidence[1]?.eventIds,
+      ).toEqual([r1]);
+    },
+  );
 
   dbTest(
     'saving a no preserves prior notice, but the latest save controls visibility and write order',
@@ -650,7 +775,7 @@ describe('attendance scoring cutoffs', () => {
       expect(await scopeEvents(E.retreat.retreat)).toEqual([r1]);
 
       await reopen(pool, start);
-      await configure(pool);
+      await configure(pool, { adoptProductionIds: [productionId] });
       expect(
         (await evaluate(pool, r2)).events.map((event) => event.eventId),
       ).toEqual(Object.values(E.marked));

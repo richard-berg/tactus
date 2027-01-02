@@ -1,15 +1,24 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import worker from '../src/index.ts';
 
-const endpoint = 'https://web.example.test/api/_sentry';
+const endpoint = 'https://staging.jointactus.com/api/_sentry';
+const grant = 'synthetic-reviewer-grant';
+const preview = 'https://pr-42.preview.example.test';
 const dsn = 'https://synthetic@ingest.example.test:8443/1234';
 const api = {
   API_ORIGIN: 'https://api.example.test',
   EDGE_SECRET: 'synthetic-only-edge-credential-123456',
 };
 const env = { ...api, SENTRY_BROWSER_DSN: dsn };
-const header =
-  '{"dsn":"https://public@tunnel.invalid/0","event_id":"synthetic"}';
+const eventId = 'a'.repeat(32);
+const sentAt = '2027-01-02T00:00:00.000Z';
+const header = JSON.stringify({
+  dsn: 'https://public@tunnel.invalid/0',
+  event_id: eventId,
+  sent_at: sentAt,
+  trace: { baggage: grant },
+  request: { url: preview + '/?grant=' + grant },
+});
 const body = header + '\n{"type":"event"}\n{}';
 const limit = 200 * 1024;
 const upstream = vi.fn<(target: URL, init: RequestInit) => Promise<Response>>();
@@ -33,7 +42,10 @@ function post(
     duplex: 'half',
     headers: headers ?? {},
   };
-  return new Request(endpoint + '?project=456', init);
+  return new Request(
+    endpoint + '?project=456&grant=' + grant + '#' + grant,
+    init,
+  );
 }
 
 test('rewrites only the header, preserving opaque bytes without client headers or API secrets', async () => {
@@ -45,8 +57,11 @@ test('rewrites only the header, preserving opaque bytes without client headers o
     10,
   ]);
   const request = post(payload, {
-    Authorization: 'Bearer synthetic',
-    Cookie: 'session=synthetic',
+    Origin: 'https://staging.jointactus.com',
+    Authorization: 'Bearer ' + grant,
+    Cookie: '__Host-review=' + grant,
+    Referer: preview + '/?grant=' + grant,
+    'X-Review': grant,
     'CF-Connecting-IP': '192.0.2.3',
     'X-Tactus-Edge-Auth': 'synthetic',
     'Content-Type': 'text/plain',
@@ -62,17 +77,50 @@ test('rewrites only the header, preserving opaque bytes without client headers o
   expect(sent.method).toBe('POST');
   expect(sent.redirect).toBe('manual');
   expect(sent.credentials).toBe('omit');
+  expect(sent.referrerPolicy).toBe('no-referrer');
   expect(sent.cache).toBe('no-store');
   expect(Object.fromEntries(sent.headers)).toEqual({
     'content-type': 'application/x-sentry-envelope',
   });
   const bytes = new Uint8Array(await sent.arrayBuffer());
   expect(JSON.parse(new TextDecoder().decode(bytes.slice(0, -4)))).toEqual({
-    event_id: 'synthetic',
+    event_id: eventId,
+    sent_at: sentAt,
     dsn,
   });
   expect([...bytes.slice(-4)]).toEqual([10, 0, 255, 10]);
 });
+
+test.each([
+  [preview, preview],
+  ['https://pr-42---tactus-preview.example.run.app', preview],
+  ['https://jointactus.com.example.test', preview],
+  [
+    'https://staging.jointactus.com:8443',
+    'https://staging.jointactus.com:8443',
+  ],
+  ['http://jointactus.com', 'http://jointactus.com'],
+  ['https://jointactus.com', preview],
+  ['https://staging.jointactus.com', 'null'],
+])(
+  'drops %s from %s before reading an envelope, even with a binding',
+  async (target, origin) => {
+    const request = new Request(target + '/api/_sentry?grant=' + grant, {
+      method: 'POST',
+      headers: { Origin: origin, Cookie: '__Host-review=' + grant },
+      body: body + grant,
+    });
+    const res = await worker.fetch(request, env);
+    expect(res.status).toBe(204);
+    expect(res.body).toBeNull();
+    expect(Object.fromEntries(res.headers)).toEqual({
+      'cache-control': 'no-store',
+      'referrer-policy': 'no-referrer',
+    });
+    expect(request.bodyUsed).toBe(false);
+    expect(upstream).not.toHaveBeenCalled();
+  },
+);
 
 test('an absent DSN drops the request without reading the body or contacting the API', async () => {
   const request = post();
@@ -105,6 +153,8 @@ test.each([
   '\n{}',
   'oops\n{}',
   'null\n{}',
+  body.replace(eventId, grant),
+  body.replace(sentAt, grant),
   '{}\n{}',
   '{"dsn":"https://attacker@outside.example.test/1"}\n{}',
   new Uint8Array([
@@ -179,10 +229,10 @@ test.each([302, 307, 429, 503])(
   'relays upstream status %i without redirects, cookies or diagnostics',
   async (status) => {
     upstream.mockResolvedValueOnce(
-      new Response(dsn, {
+      new Response(dsn + grant, {
         status,
         headers: {
-          Location: dsn,
+          Location: preview + '/?grant=' + grant,
           'Retry-After': '90',
           'Set-Cookie': 'sid=synthetic',
         },
@@ -193,16 +243,40 @@ test.each([302, 307, 429, 503])(
     expect(res.body).toBeNull();
     expect(Object.fromEntries(res.headers)).toEqual({
       'cache-control': 'no-store',
+      'referrer-policy': 'no-referrer',
       ...(status === 429 ? { 'retry-after': '90' } : {}),
     });
     expect(upstream).toHaveBeenCalledTimes(1);
   },
 );
 
-test('a failed transport returns an empty 502', async () => {
-  upstream.mockRejectedValueOnce(new Error(dsn));
+test('a 429 cannot reflect a grant via Retry-After', async () => {
+  upstream.mockResolvedValueOnce(
+    new Response(grant, { status: 429, headers: { 'Retry-After': grant } }),
+  );
   const res = await worker.fetch(post(), env);
+  expect(res.status).toBe(429);
+  expect(res.headers.has('Retry-After')).toBe(false);
+  expect(res.body).toBeNull();
+});
+
+test('a failed transport returns an empty 502 without logging diagnostics', async () => {
+  const diagnostic = vi.fn();
+  vi.stubGlobal('console', {
+    log: diagnostic,
+    warn: diagnostic,
+    info: diagnostic,
+    error: diagnostic,
+    debug: diagnostic,
+  });
+  upstream.mockRejectedValueOnce(new Error(dsn + grant));
+  const res = await worker.fetch(post(), env);
+  expect(diagnostic).not.toHaveBeenCalled();
   expect(res.status).toBe(502);
   expect(res.body).toBeNull();
+  expect(Object.fromEntries(res.headers)).toEqual({
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+  });
   expect(upstream).toHaveBeenCalledTimes(1);
 });

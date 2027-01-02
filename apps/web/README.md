@@ -8,12 +8,23 @@ The React SPA (ADR-010). It's served from the same host as the API, so it calls 
 |---|---|
 | `dev` | Vite dev server. `/api` is proxied to `TACTUS_API_ORIGIN` (default `http://127.0.0.1:8080`). |
 | `build` | Typechecks, then writes `dist/`. |
+| `build:demo [profile]` | Builds the separate read-only walkthrough from a fictional profile. |
 | `preview` | Serves `dist/` with the same proxy. |
 | `test` | Vitest runs pure modules and server rendering in Node, with jsdom for the browser reporting and root boundary tests. |
 | `test:e2e` | Builds, then runs Playwright. Once: `pnpm --filter @tactus/web exec playwright install --with-deps chromium`. |
 | `i18n:extract` | Regenerates `src/i18n/messages/en.json`. |
 
 Only `VITE_TACTUS_*` variables reach the bundle, and none of them may be secret.
+
+## Fictional walkthrough
+
+Run `pnpm --filter @tactus/web build:demo` to follow a rehearsal with Copper Rail Chamber Singers. Pass a [catalog key](../../packages/synthetic/README.md) such as `quartet` to select another scenario at build time. The files in `apps/web/node_modules/.tactus-demo/` are separate from the SPA build and restricted PR previews. No server, login, API or database is needed to generate them.
+
+View the [member walkthrough on mobile](../../docs/screenshots/demo/demo-member-390-light.png) or the [section leader walkthrough on desktop](../../docs/screenshots/demo/demo-section-leader-1280-dark.png).
+
+The [artifact tests](demo.test.ts) check the profile boundary, file list and restrictions. The [browser test](e2e/demo.e2e.ts) serves those files in memory, switches roles by keyboard, checks the disabled controls, opens help, recovers from a missing page and runs accessibility checks.
+
+Hosting remains an operator decision. Before activation, verify a dedicated static origin, only GET and HEAD on the generated pages and CSS, the supplied `_headers` policy, and `404.html` on unknown paths. Check that no cookies, API fallback, protected preview access or application routes are shared.
 
 ## Error reporting
 
@@ -116,11 +127,23 @@ The latest season to start in the organization’s zone stays selected through g
 | `/o/$orgSlug/reports/pipeline` | Both `rosters:read` and `auditions:read` on the org | Compare the current and next productions. Admins with `admin:write` can install missing presets and move groups up or down. |
 | `/o/$orgSlug/settings/attendance-policy` | `admin:write` on the org | Choose an ensemble, set the scope and at-risk settings and edit up to ten steps. The Cantori preset fills a draft. Save policy applies it. |
 
+Administrators with org-wide attendance access can preview a threshold draft before saving. Choose a past event from the selected ensemble. [Desktop](../../docs/screenshots/threshold-impact/threshold-impact-1280-light.png) and [mobile](../../docs/screenshots/threshold-impact/threshold-impact-390-dark.png) views compare actual points at the current instant, including everyone entering or leaving each step. Names require full directory access. A changed threshold or event clears the result. Time travel and scope changes disable the comparison. It never saves, sends or initiates follow-up. Version selection, effective dates and adoption await the history and rule contracts.
+
 Both attendance reports accept `?event=<UUID>` and show the event’s local date and time. The picker loads all pages of authorized counted events, showing the most recently ended first for debriefs and the earliest start first for upcoming events. Refocusing the window rechecks access to both the picker and the selected event. Group-scoped attendance readers can see every section. The browser presents server counts and exact point strings. Reports exclude email addresses, notes and reasons for leave. Guidance appears as plain text.
 
 If a saved pipeline group becomes invalid, the page explains how an administrator can [replace the section list](../api/README.md#next-production-pipeline) with valid groups. The app leaves the saved list intact. Pipeline and policy writes are never queued for replay on reconnect.
 
-**Current behavior pending [policy versioning](../../docs/decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) (#377).** Time travel refetches each view. The policy editor and pipeline actions become read-only. The editor hides a ladder before its first recorded configuration and shows its current definition thereafter. Historical debriefs always apply the current policy to the attendance visible at the selected instant. The [Playwright cases](e2e/reports.e2e.ts) capture desktop and mobile screenshots for all four pages and a rejected ladder step.
+Time travel refetches each view. The policy editor and pipeline actions become read-only. The editor shows the effective policy at the selected instant. Historical debriefs account for production adoption. Versions before a migrated baseline are unavailable. See [D16–17](../../docs/decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities). The [Playwright cases](e2e/reports.e2e.ts) capture desktop and mobile screenshots for all four pages and a rejected ladder step.
+
+## Attendance warnings
+
+The [dialog](src/attendance/AttendanceWarning.tsx) is an isolated #381 interaction. No operation, route, permission or notification is enabled. The operator still needs to choose which changes can trigger a warning and who receives the notices.
+
+The [browser test](e2e/attendance-warning.e2e.ts) uses a fictional change and policy. See the [desktop warning](../../docs/screenshots/attendance-warning/attendance-warning-1280-light.png), [mobile warning](../../docs/screenshots/attendance-warning/attendance-warning-390-dark.png) and [retry](../../docs/screenshots/attendance-warning/attendance-warning-retry-390-light.png). Cancel and Escape dismiss the warning. Continue acknowledges it in one click. Closing after submission cannot retract an in-flight operation. A lost response retries the same operation. Stale or denied requests require a fresh view.
+
+Before integration, bind an immutable proposed command and its exact input to a server-issued operation ID. Replace the decision ID whenever the applicable policy, evaluated facts or displayed warning changes. Supply only permitted display text. Keep these values request-local. The [binding check](../../packages/domain/src/attendance-warning.ts) compares the two submitted IDs with the issued record and a fresh server evaluation. The IDs are directory data and confer no authority.
+
+Recheck the tenant, actor, affected person and current permissions on the wall clock in the authorized command transaction. A revoked grant must deny, a foreign resource must return 404, and historical views remain read-only. Commit the operation, audit entry and notification intent together under a unique tenant and operation key. Handle concurrent submissions and lost responses through that same key. Resolve configured leaders or administrators privately and apply normal delivery controls. Durable storage, domain events and delivery remain pending.
 
 ## Production roster and attendance
 

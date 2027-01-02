@@ -20,6 +20,8 @@ test.each([
   ['staging.jointactus.com', 'staging', true],
   ['jointactus.com.example.test', 'local', false],
   ['preview.jointactus.com', 'local', false],
+  ['pr-42.preview.example.test', 'local', false],
+  ['pr-42---tactus-preview.example.run.app', 'local', false],
   ['localhost', 'local', false],
   ['127.0.0.1', 'local', false],
 ])('an opted-in build on %s selects %s', (host, environment, enabled) => {
@@ -152,8 +154,15 @@ test('invariant 10: scrub serialized browser envelopes for every sensitive colum
   await window.fetch(
     'https://outside.example.test/o/choir/attendance?q=' + identity,
   );
+  const grant = canary('review-grant');
+  const link = '/review/' + grant + '?grant=' + grant + '#' + grant;
+  history.pushState({}, '', link);
+  await window.fetch(link, {
+    headers: { Authorization: 'Bearer ' + grant, 'X-Review': grant },
+    referrer: location.href,
+  });
   reject(identity);
-  Sentry.captureException(new Error(identity), {
+  Sentry.captureException(new Error(link, { cause: new Error(identity) }), {
     attachments: [{ filename: identity, data: identity }],
   });
   captureBrowserError(new Error('render failed'));
@@ -163,7 +172,7 @@ test('invariant 10: scrub serialized browser envelopes for every sensitive colum
   await Sentry.flush(2000);
   expect(envelopes).toHaveLength(2 * sensitiveKeys.length + 3);
   const canaries = probes.map(({ note }) => note);
-  expectNoCanaries(envelopes, [...canaries, identity]);
+  expectNoCanaries(envelopes, [...canaries, identity, grant]);
   for (const envelope of envelopes) {
     const lines = envelope.split('\n');
     expect(lines).toHaveLength(3);
@@ -196,6 +205,7 @@ test('invariant 10: scrub serialized browser envelopes for every sensitive colum
     ([, options]) => options?.method === 'POST',
   );
   expect(posts).toHaveLength(envelopes.length);
+  expectNoCanaries(posts, [grant]);
   for (const [url, options] of posts) {
     expect(url).toBe(tunnel);
     expect(options).toMatchObject({
@@ -218,7 +228,10 @@ test('invariant 10: scrub serialized browser envelopes for every sensitive colum
     transport: (options) => Sentry.makeFetchTransport(options, localFetch),
   });
   await exercise();
+  Sentry.captureException(new Error(link));
+  await Sentry.flush(2000);
   const control = envelopes.join('\n');
+  expect(control).toContain(grant);
   expect(control).toContain('"category":"console"');
   expect(control).toContain('"category":"ui.click"');
   expect(control).toContain('?q=');

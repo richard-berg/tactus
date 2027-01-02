@@ -4,6 +4,8 @@ import {
   createGcpSecretReader,
   createGcpSecretWriter,
   type SecretManagerLike,
+  type SecretManagerReader,
+  type SecretManagerWriter,
   validProject,
   validRegion,
 } from './gcp.ts';
@@ -15,6 +17,8 @@ export {
   createGcpSecretReader,
   createGcpSecretWriter,
   type SecretManagerLike,
+  type SecretManagerReader,
+  type SecretManagerWriter,
 };
 export {
   parseSecretRef,
@@ -23,7 +27,10 @@ export {
   SecretStoreError,
 } from './store.ts';
 
-function options(env: NodeJS.ProcessEnv, client?: SecretManagerLike) {
+function options<Client extends SecretManagerReader | SecretManagerWriter>(
+  env: NodeJS.ProcessEnv,
+  client?: Client,
+) {
   switch (env.TACTUS_SECRET_STORE) {
     case 'file': {
       const dir = env.TACTUS_SECRETS_DIR;
@@ -54,7 +61,7 @@ function options(env: NodeJS.ProcessEnv, client?: SecretManagerLike) {
 
 export function secretWriterFromEnv(
   env: NodeJS.ProcessEnv,
-  client?: SecretManagerLike,
+  client?: SecretManagerWriter,
 ): SecretWriter {
   const config = options(env, client);
   return config.store === 'file'
@@ -64,7 +71,7 @@ export function secretWriterFromEnv(
 
 export function secretReaderFromEnv(
   env: NodeJS.ProcessEnv,
-  client?: SecretManagerLike,
+  client?: SecretManagerReader,
 ): SecretReader {
   const config = options(env, client);
   return config.store === 'file'

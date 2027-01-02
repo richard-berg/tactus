@@ -9,7 +9,7 @@ import {
   CommandRejected,
   TimeTravelActiveError,
 } from '@tactus/commands';
-import { uuidv7 } from '@tactus/db';
+import { PolicyHistoryUnavailable, uuidv7 } from '@tactus/db';
 import {
   noopErrorReporter,
   type ErrorReporter,
@@ -277,6 +277,13 @@ function commandProblem(c: Context<AppEnv>, err: Error): Response | undefined {
     });
   }
   if (err instanceof CommandNotFound) return problem(c, 'not-found');
+  if (err instanceof PolicyHistoryUnavailable) {
+    return problem(c, 'command-rejected', {
+      detail: 'Attendance policy history is unavailable for this instant.',
+      status: 409,
+      code: 'policy_history_unavailable',
+    });
+  }
   if (err instanceof CommandRejected) {
     return problem(c, 'command-rejected', {
       detail: 'The change was refused.',

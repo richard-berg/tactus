@@ -575,6 +575,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/threshold-preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Compare thresholds in the current attendance scope without saving */
+    post: operations['previewAttendanceThresholds'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/reports/pipeline': {
     parameters: {
       query?: never;
@@ -2204,6 +2221,8 @@ export interface components {
       endsAt: string;
       timeZone: string;
       productionName: string;
+      /** Format: uuid */
+      ensembleId: string;
     };
     AttendancePolicyEnsemblesPage: {
       items: components['schemas']['AttendancePolicyEnsemble'][];
@@ -2232,6 +2251,22 @@ export interface components {
         threshold: string;
         name: string;
         guidance: string;
+      }[];
+    };
+    AttendanceThresholdPreview: {
+      /** Format: date-time */
+      asOf: string;
+      people: {
+        /** Format: uuid */
+        id: string;
+        displayName: string;
+      }[];
+      steps: {
+        position: number;
+        current: string | null;
+        proposed: string | null;
+        entered: string[];
+        exited: string[];
       }[];
     };
     AttendancePolicyInput: {
@@ -5379,6 +5414,63 @@ export interface operations {
           'application/json': {
             policy: components['schemas']['AttendancePolicy'];
           };
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  previewAttendanceThresholds: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        eventId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          thresholds: string[];
+          expectedScope?: {
+            /** Format: uuid */
+            ensembleId: string;
+            /** @enum {string} */
+            scope: 'production' | 'season' | 'rolling_window';
+            windowDays: number | null;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Per-position changes in reached steps, as organization person IDs. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AttendanceThresholdPreview'];
         };
       };
       /** @description Client error */

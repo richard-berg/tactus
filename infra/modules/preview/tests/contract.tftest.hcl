@@ -8,7 +8,7 @@ variables {
   placeholder_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }
 
-run "staging_preview_iam_matches_the_five_reviewed_grants" {
+run "staging_preview_iam_matches_the_four_reviewed_grants" {
   command = plan
 
   assert {
@@ -25,7 +25,6 @@ run "staging_preview_iam_matches_the_five_reviewed_grants" {
 
   assert {
     condition = (
-      length(google_cloud_run_v2_service_iam_member.invoke_preview.condition) == 0 &&
       length(google_service_account_iam_member.github.condition) == 0 &&
       length(google_service_account_iam_member.deploy.condition) == 0 &&
       length(google_artifact_registry_repository_iam_member.writer.condition) == 0 &&
@@ -36,21 +35,20 @@ run "staging_preview_iam_matches_the_five_reviewed_grants" {
   }
 
   # The bootstrap source inventory also catches unlisted declarations. Inject
-  # a runtime grant and a duplicate into this comparison as negative controls.
+  # a runtime grant, a duplicate and a public invoker into this comparison as negative controls.
   assert {
     condition = alltrue([
       for extra in [
         [],
         ["serviceAccount:tactus-preview-runtime@tactus-staging-518404.iam.gserviceaccount.com roles/run.viewer projects/tactus-staging-518404"],
+        ["serviceAccount:tactus-preview-deployer@tactus-staging-518404.iam.gserviceaccount.com roles/run.developer projects/tactus-staging-518404"],
         ["allUsers roles/run.invoker projects/tactus-staging-518404/locations/us-east1/services/tactus-preview"],
         ] : (sort(concat(
-          [for grant in [google_cloud_run_v2_service_iam_member.invoke_preview] : "${grant.member} ${grant.role} projects/${grant.project}/locations/${grant.location}/services/${grant.name}"],
           [for grant in [google_service_account_iam_member.github, google_service_account_iam_member.deploy] : "${grant.member} ${grant.role} ${grant.service_account_id}"],
           [for grant in [google_artifact_registry_repository_iam_member.writer] : "${grant.member} ${grant.role} projects/${grant.project}/locations/${grant.location}/repositories/${grant.repository}"],
           [for grant in [google_project_iam_member.deploy] : "${grant.member} ${grant.role} projects/${grant.project}"],
           extra,
           )) == sort([
-          "allUsers roles/run.invoker projects/tactus-staging-518404/locations/us-east1/services/tactus-preview",
           "principalSet://iam.googleapis.com/projects/111111111111/locations/global/workloadIdentityPools/github-actions/attribute.environment/preview roles/iam.workloadIdentityUser projects/tactus-staging-518404/serviceAccounts/tactus-preview-deployer@tactus-staging-518404.iam.gserviceaccount.com",
           "serviceAccount:tactus-preview-deployer@tactus-staging-518404.iam.gserviceaccount.com roles/artifactregistry.writer projects/tactus-staging-518404/locations/us-east1/repositories/tactus-preview",
           "serviceAccount:tactus-preview-deployer@tactus-staging-518404.iam.gserviceaccount.com roles/iam.serviceAccountUser projects/tactus-staging-518404/serviceAccounts/tactus-preview-runtime@tactus-staging-518404.iam.gserviceaccount.com",
@@ -61,7 +59,7 @@ run "staging_preview_iam_matches_the_five_reviewed_grants" {
   }
 }
 
-run "public_service_has_a_credential_free_placeholder_and_a_service_wide_limit" {
+run "restricted_service_has_a_credential_free_placeholder_and_a_service_wide_limit" {
   command = plan
 
   assert {

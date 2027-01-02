@@ -4,6 +4,9 @@ import {
   absencePoints,
   addDecimals,
   AttendancePolicyOverride,
+  compileAttendanceConditions,
+  type AttendanceConditionFact,
+  type AttendanceCondition,
   isAtRisk,
   isUnmarked,
   projectedCredit,
@@ -23,6 +26,7 @@ import { decodeInstant, encodeInstant } from '../temporal.ts';
 import { countsForAttendance } from './attendance.ts';
 import {
   getAttendancePolicy,
+  attendancePolicyByVersion,
   policyFacts,
   policyPhaseSql,
   policyScopeEvents,
@@ -33,6 +37,7 @@ type EventLine = {
   starts_at: string;
   ends_at: string;
   weight: string;
+  mandatory: boolean;
   phase: PolicyPhase;
 };
 
@@ -95,12 +100,14 @@ function tally(
   rounding: AbsenceRounding,
   steps: readonly { position: number; threshold: string }[],
   atRisk: PolicyEvaluation['atRisk'],
+  explain: ReturnType<typeof compileAttendanceConditions> | undefined,
 ): Person {
   let soFar = '0';
   let projected = '0';
   const expectedEventIds: string[] = [];
   const flagged = new Map<string, number>();
   const absences: Person['absences'] = [];
+  const scored: AttendanceConditionFact[] = [];
   for (const { fact, line } of facts) {
     if (fact.expected) expectedEventIds.push(fact.event_id);
     const marked = fact.mark_value_def_id !== null;
@@ -120,7 +127,8 @@ function tally(
       marked,
     });
     if (!marked && !unmarked) continue;
-    const cost = points(marked ? fact.mark_credit : '0');
+    const credit = marked ? fact.mark_credit : '0';
+    const cost = points(credit);
     soFar = addDecimals(soFar, cost);
     if (fact.mark_flag_in_debrief && fact.mark_value_def_id !== null) {
       flagged.set(
@@ -128,11 +136,24 @@ function tally(
         (flagged.get(fact.mark_value_def_id) ?? 0) + 1,
       );
     }
-    if (unmarked || fact.mark_category === 'absent') {
+    const absence: AttendanceConditionFact['absence'] =
+      unmarked || fact.mark_category === 'absent'
+        ? { kind: fact.rsvp_prior ? 'marked' : 'awol', unmarked }
+        : null;
+    if (explain) {
+      scored.push({
+        eventId: fact.event_id,
+        credit,
+        weight: line.weight,
+        points: cost,
+        mandatory: line.mandatory,
+        absence,
+      });
+    }
+    if (absence) {
       absences.push({
         eventId: fact.event_id,
-        kind: fact.rsvp_prior ? 'marked' : 'awol',
-        unmarked,
+        ...absence,
         points: cost,
         pointsAfter: soFar,
         stepPosition: stepFor(soFar, steps),
@@ -151,6 +172,7 @@ function tally(
         a.attendanceValueDefId < b.attendanceValueDefId ? -1 : 1,
       ),
     absences,
+    ...(explain ? { conditions: explain(scored, soFar) } : {}),
     stepPosition: stepFor(soFar, steps),
     atRisk:
       expectedEventIds.length > 0 && isAtRisk({ soFar, projected, ...atRisk }),
@@ -165,7 +187,9 @@ export async function evaluateAttendancePolicy(
   tx: ReadTx,
   ctx: { clock: Clock; timeTravel: TimeTravel | null; orgId: string },
   input: {
+    versionId?: string;
     anchorEventId: string;
+    conditions?: readonly AttendanceCondition[];
     override?: {
       atRiskThreshold?: string | null;
       atRiskCountsProjected?: boolean;
@@ -173,13 +197,23 @@ export async function evaluateAttendancePolicy(
   },
 ): Promise<PolicyEvaluation | 'event_not_counted' | null> {
   const override = AttendancePolicyOverride.parse(input.override ?? {});
+  const explain =
+    input.conditions === undefined
+      ? undefined
+      : compileAttendanceConditions(input.conditions);
   const now = ctx.clock.now();
   const anchor = await countedAnchor(tx, ctx.orgId, input.anchorEventId);
   if (!anchor || anchor === 'event_not_counted') return anchor;
-  const ladder: AttendancePolicy | null = await getAttendancePolicy(
-    tx,
-    anchor.ensembleId,
-  );
+  const ladder: AttendancePolicy | null =
+    input.versionId !== undefined
+      ? await attendancePolicyByVersion(tx, anchor.ensembleId, input.versionId)
+      : await getAttendancePolicy(
+          tx,
+          anchor.ensembleId,
+          { instant: now },
+          anchor.productionId,
+        );
+  if (input.versionId !== undefined && !ladder) return null;
   const { absenceRounding: rounding } = await getOrgSettings(tx);
   const kind = ladder?.scope ?? 'production';
   const windowDays = ladder?.windowDays ?? null;
@@ -198,7 +232,7 @@ export async function evaluateAttendancePolicy(
     windowDays,
   });
   const { rows: lines } = await tx.execute<EventLine>(
-    sql`select s.event_id, s.starts_at, s.ends_at, s.weight,
+    sql`select s.event_id, s.starts_at, s.ends_at, s.weight, s.mandatory,
         ${policyPhaseSql(sql`s.starts_at`, sql`s.ends_at`, now)} as phase
       from ${scopeEvents} s order by s.starts_at, s.event_id`,
   );
@@ -246,6 +280,7 @@ export async function evaluateAttendancePolicy(
           rounding,
           steps,
           atRisk,
+          explain,
         ),
       ),
   };

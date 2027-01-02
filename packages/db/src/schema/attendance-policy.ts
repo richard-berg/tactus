@@ -4,11 +4,13 @@
 //
 // The scope check's list is a literal that mirrors ESCALATION_SCOPES in @tactus/domain;
 // packages/test-db/src/attendance-policy.test.ts compares them.
+import type { AttendancePolicy } from '@tactus/domain';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
   integer,
+  jsonb,
   numeric,
   text,
   uuid,
@@ -19,6 +21,8 @@ import {
   tenantTable,
   tenantUniqueIndex,
 } from '../conventions.ts';
+import { instant } from '../temporal.ts';
+import { production } from './schedule.ts';
 import { ensemble } from './structure.ts';
 
 /** A threshold: `numeric(6,2)`, read as an exact decimal string such as `'3.00'`. */
@@ -89,6 +93,59 @@ export const escalationStep = tenantTable(
     check(
       'escalation_step_guidance_check',
       sql`char_length(${t.guidance}) <= 2000`,
+    ),
+  ],
+);
+
+/** Snapshots of directory-only ladder settings, captured with the configuration event. */
+export const attendancePolicyVersion = tenantTable(
+  'attendance_policy_version',
+  {
+    ladderId: dataClass('directory', uuid('ladder_id').notNull()),
+    revision: dataClass('directory', integer('revision').notNull()),
+    effectiveAt: dataClass('directory', instant('effective_at').notNull()),
+    recordedAt: dataClass('directory', instant('recorded_at').notNull()),
+    baseline: dataClass('directory', boolean('baseline').notNull()),
+    definition: dataClass(
+      'directory',
+      jsonb('definition').$type<AttendancePolicy>().notNull(),
+    ),
+  },
+  (t) => [
+    // A pre-upgrade evaluation wipe deletes the ladder directly.
+    tenantForeignKey(t, {
+      columns: [t.ladderId],
+      foreignTable: escalationLadder,
+    }).onDelete('cascade'),
+    tenantUniqueIndex(t, 'attendance_policy_revision_uq').on(
+      t.ladderId,
+      t.revision,
+    ),
+    check(
+      'attendance_policy_revision_check',
+      sql`${t.revision} >= 1 and (not ${t.baseline} or ${t.revision} = 1)`,
+    ),
+  ],
+);
+
+export const attendancePolicyAdoption = tenantTable(
+  'attendance_policy_adoption',
+  {
+    versionId: dataClass('directory', uuid('version_id').notNull()),
+    productionId: dataClass('directory', uuid('production_id').notNull()),
+  },
+  (t) => [
+    tenantForeignKey(t, {
+      columns: [t.versionId],
+      foreignTable: attendancePolicyVersion,
+    }).onDelete('cascade'),
+    tenantForeignKey(t, {
+      columns: [t.productionId],
+      foreignTable: production,
+    }).onDelete('cascade'),
+    tenantUniqueIndex(t, 'attendance_policy_adoption_uq').on(
+      t.versionId,
+      t.productionId,
     ),
   ],
 );
