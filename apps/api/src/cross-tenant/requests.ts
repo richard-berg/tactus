@@ -37,6 +37,9 @@ export const REQUEST_BUILDERS: Readonly<
     query: { from: '2026-09-01T00:00:00Z', to: '2027-09-01T00:00:00Z' },
   }),
   listPeople: () => ({ query: { limit: '5' } }),
+  configureAttendancePolicyVersion: () => ({
+    body: ATTENDANCE_POLICY_PRESETS.cantori,
+  }),
   putImportProfile: () => ({ body: { preset: 'generic' } }),
   createImportSource: () => ({ body: importSourceBody }),
   updateImportSource: () => ({ body: { label: 'Edited synthetic source' } }),

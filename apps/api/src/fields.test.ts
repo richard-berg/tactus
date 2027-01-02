@@ -4,6 +4,7 @@ import { expect, test } from 'vitest';
 import { field, fieldSources } from './fields.ts';
 import { AttendanceReportEventsPage } from './routes/attendance-events.ts';
 import { AttendancePolicyEnsemblesPage } from './routes/attendance-policy.ts';
+import { AttendancePolicyVersionsPage } from './routes/attendance-policy-versions.ts';
 import { RosterView, AttendanceGrid } from './routes/rosters.ts';
 import { PeoplePage, PersonDetail } from './routes/people.ts';
 import {
@@ -63,6 +64,7 @@ test('schedule and attendance picker responses contain only directory fields', (
   for (const type of [
     AttendanceReportEventsPage,
     AttendancePolicyEnsemblesPage,
+    AttendancePolicyVersionsPage,
     RosterView,
     AttendanceGrid,
     SeasonsPage,

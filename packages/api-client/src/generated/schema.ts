@@ -609,6 +609,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy/versions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List attendance policy versions recorded by the browsing instant */
+    get: operations['listAttendancePolicyVersions'];
+    put?: never;
+    /** Save an attendance policy with optional scheduling and production adoption */
+    post: operations['configureAttendancePolicyVersion'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/orgs/{orgId}/reports/pipeline': {
     parameters: {
       query?: never;
@@ -2362,6 +2380,39 @@ export interface components {
         name: string;
         guidance: string;
       }[];
+    };
+    AttendancePolicyVersionsPage: {
+      items: components['schemas']['AttendancePolicyVersion'][];
+      nextCursor: string | null;
+      /** Format: date-time */
+      asOf: string;
+    };
+    AttendancePolicyVersion: {
+      /** Format: uuid */
+      id: string;
+      revision: number;
+      /** Format: date-time */
+      recordedAt: string;
+      /** Format: date-time */
+      effectiveAt: string;
+      baseline: boolean;
+      policy: components['schemas']['AttendancePolicy'];
+    };
+    AttendancePolicyVersionInput: {
+      name: string;
+      /** @enum {string} */
+      scope: 'production' | 'season' | 'rolling_window';
+      windowDays: number | null;
+      atRiskThreshold: string | null;
+      atRiskCountsProjected: boolean;
+      steps: {
+        threshold: string;
+        name: string;
+        guidance: string;
+      }[];
+      /** Format: date-time */
+      effectiveAt?: string;
+      adoptProductionIds?: string[];
     };
     PipelineView: {
       /** Format: date-time */
@@ -5610,6 +5661,106 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['AttendanceThresholdPreview'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listAttendancePolicyVersions: {
+    parameters: {
+      query?: {
+        /** @description Opaque cursor from the previous page. */
+        cursor?: string;
+        limit?: number;
+      };
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ensembleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Versions in ID order, including scheduled definitions. Effective rules may differ by production. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AttendancePolicyVersionsPage'];
+        };
+      };
+      /** @description Client error */
+      '4XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Server error */
+      '5XX': {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  configureAttendancePolicyVersion: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Read-only org view for current admins. RFC 3339 with Z or a numeric offset, from 1970 through now. The response echoes UTC to microsecond precision. */
+        'Tactus-As-Of'?: components['parameters']['TactusAsOf'];
+      };
+      path: {
+        orgId: string;
+        ensembleId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AttendancePolicyVersionInput'];
+      };
+    };
+    responses: {
+      /** @description Configuration result. A scheduled version may not be active yet. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            /** Format: uuid */
+            ladderId: string;
+            changed: boolean;
+          };
         };
       };
       /** @description Client error */
