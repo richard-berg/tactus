@@ -46,6 +46,7 @@ const complete = {
   production: bootstrap(production, '222222222222'),
 };
 const release = 'a'.repeat(40);
+const workflow = 'c'.repeat(40);
 const apiUrl = 'https://synthetic-staging.run.app';
 const requestMs = 0x019200000000;
 const clock = new FixedClock(
@@ -111,10 +112,40 @@ function fixture(change = '') {
   });
   writeFileSync(join(dir, 'digest.txt'), digest + '\n');
   writeFileSync(join(dir, 'sbom.spdx.json'), sbom);
+  const selection = {
+    workflow,
+    tag: 'refs/tags/v1.0.0',
+    kind: 'stable',
+    authority: 'operator',
+    reusedFrom: null,
+  };
+  const evidence = {
+    workflow,
+    tag: selection.tag,
+    kind: selection.kind,
+    authority: selection.authority,
+    protectedAgainstChanges: true,
+    release,
+    verifiedMainAncestor: true,
+    requiredChecks: release,
+    scale: release,
+    digest,
+    currentScan: digest,
+    prior: null,
+    productionApproval: {
+      authority: 'operator',
+      tag: selection.tag,
+      release,
+      digest,
+      runId: '123',
+      attempt: '1',
+    },
+  };
   const build = {
     runId: '123',
     attempt: '1',
     release,
+    selection,
     digest,
     archive: hash(readFileSync(join(dir, 'app.oci.tar'))),
     sbom: hash(sbom),
@@ -127,13 +158,14 @@ function fixture(change = '') {
     GITHUB_REF: 'refs/heads/main',
     GITHUB_WORKFLOW_REF:
       github.repository + '/.github/workflows/deploy.yml@refs/heads/main',
-    GITHUB_EVENT_NAME: 'push',
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    RELEASE_EVIDENCE: JSON.stringify(evidence),
     GITHUB_JOB: 'staging',
     GITHUB_RUN_ID: build.runId,
     GITHUB_RUN_ATTEMPT: build.attempt,
-    GITHUB_SHA: release,
-    MAIN_SHA: release,
-    CHECKOUT_SHA: release,
+    GITHUB_SHA: workflow,
+    MAIN_SHA: workflow,
+    CHECKOUT_SHA: workflow,
     TACTUS_STAGING_ENABLED: 'true',
     TACTUS_PRODUCTION_ENABLED: 'true',
     IMAGE_DIGEST: digest,
@@ -161,7 +193,7 @@ function fixture(change = '') {
       observed,
     );
   }
-  return { check, dir, env, build };
+  return { check, dir, env, build, evidence };
 }
 
 test('the build and attest jobs check the same single manifest, config labels, archive and SPDX bytes', async () => {
@@ -181,6 +213,147 @@ test('the build and attest jobs check the same single manifest, config labels, a
     await expect(
       fixture(change).check('build', { GITHUB_JOB: 'build' }),
     ).rejects.toThrow();
+  }
+});
+
+test('only the protected, previously checked main ancestor supplies candidate bytes', async () => {
+  const { check, evidence, build } = fixture();
+  expect(workflow).not.toBe(release);
+  expect(await check('build', { GITHUB_JOB: 'build' })).toEqual(build);
+  for (const patch of [
+    { tag: 'refs/heads/main' },
+    { tag: 'refs/tags/..' },
+    { authority: 'authorized_agent' },
+    { verifiedMainAncestor: false },
+    { protectedAgainstChanges: false },
+    { workflow: release },
+    { scale: workflow },
+    { requiredChecks: workflow },
+    { currentScan: 'sha256:' + '2'.repeat(64) },
+    { release: workflow },
+  ]) {
+    await expect(
+      check('build', {
+        GITHUB_JOB: 'build',
+        RELEASE_EVIDENCE: JSON.stringify({ ...evidence, ...patch }),
+      }),
+    ).rejects.toThrow();
+  }
+  for (const patch of [
+    { GITHUB_EVENT_NAME: 'push' },
+    { RELEASE_EVIDENCE: '' },
+    { CHECKOUT_SHA: release },
+  ]) {
+    await expect(check('target', patch)).rejects.toThrow();
+  }
+});
+
+test('an authorized prerelease may reach staging only, even with a successful staging record', async () => {
+  const { check, evidence, build } = fixture();
+  const selection = {
+    ...build.selection,
+    kind: 'prerelease',
+    tag: 'refs/tags/v1.0.0-rc.1',
+    authority: 'authorized_agent',
+  };
+  const record = JSON.stringify({ ...build, selection });
+  const request = {
+    RELEASE_EVIDENCE: JSON.stringify({
+      ...evidence,
+      kind: selection.kind,
+      tag: selection.tag,
+      authority: selection.authority,
+      productionApproval: {
+        ...evidence.productionApproval,
+        tag: selection.tag,
+      },
+    }),
+    BUILD_RECORD: record,
+    ATTEST_RECORD: record,
+    STAGING_RECORD: record,
+  };
+  await expect(check('target', request)).resolves.toMatchObject({
+    environment: 'staging',
+    release,
+  });
+  await expect(
+    check('target', { ...request, GITHUB_JOB: 'production' }),
+  ).rejects.toThrow();
+});
+
+test('stable promotion reuses verified bytes and requires fresh approval of this attempt', async () => {
+  const { check, evidence, build } = fixture();
+  const prior = {
+    tag: 'refs/tags/v1.0.0-rc.1',
+    release,
+    digest: build.digest,
+    archive: build.archive,
+    sbom: build.sbom,
+    protectedPrerelease: true,
+    verifiedProvenance: true,
+    verifiedSbom: true,
+    verifiedStaging: true,
+  };
+  const record = JSON.stringify({
+    ...build,
+    selection: { ...build.selection, reusedFrom: prior.tag },
+  });
+  const promote = (patch: Record<string, unknown>) =>
+    check('target', {
+      GITHUB_JOB: 'production',
+      BUILD_RECORD: record,
+      ATTEST_RECORD: record,
+      STAGING_RECORD: record,
+      RELEASE_EVIDENCE: JSON.stringify({ ...evidence, prior, ...patch }),
+    });
+  await expect(promote({})).resolves.toMatchObject({
+    environment: 'production',
+    release,
+  });
+  for (const changed of [
+    { digest: 'sha256:' + 'a'.repeat(64) },
+    { release: workflow },
+    { protectedPrerelease: false },
+    { verifiedProvenance: false },
+    { verifiedSbom: false },
+    { verifiedStaging: false },
+  ]) {
+    await expect(
+      promote({ prior: { ...prior, ...changed } }),
+    ).rejects.toThrow();
+  }
+  for (const productionApproval of [
+    null,
+    { ...evidence.productionApproval, attempt: '2' },
+    { ...evidence.productionApproval, authority: 'authorized_agent' },
+    { ...evidence.productionApproval, tag: prior.tag },
+  ])
+    await expect(promote({ productionApproval })).rejects.toThrow();
+  await expect(promote({ prior: null })).rejects.toThrow();
+});
+
+test('the first promotion gate checks previously verified archive and SBOM bytes', async () => {
+  for (const file of ['app.oci.tar', 'sbom.spdx.json']) {
+    const { check, evidence, build, dir } = fixture();
+    const prior = {
+      tag: 'refs/tags/v1.0.0-rc.1',
+      release,
+      digest: build.digest,
+      archive: build.archive,
+      sbom: build.sbom,
+      protectedPrerelease: true,
+      verifiedProvenance: true,
+      verifiedSbom: true,
+      verifiedStaging: true,
+    };
+    const promote = () =>
+      check('build', {
+        GITHUB_JOB: 'build',
+        RELEASE_EVIDENCE: JSON.stringify({ ...evidence, prior }),
+      });
+    await expect(promote()).resolves.toMatchObject({ digest: build.digest });
+    appendFileSync(join(dir, file), ' ');
+    await expect(promote()).rejects.toThrow('Prerelease files changed.');
   }
 });
 

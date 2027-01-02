@@ -31,6 +31,14 @@ Deployment requires a separate operator-reviewed change. It needs the Cloudflare
 
 For an authorized rollout, verify staging first. Check the SPA, CSP, deep links, proxied health and replacement of the trust headers at the edge before enabling the [API origin lock](../api/src/edge-auth.ts) with the same `TACTUS_EDGE_SECRET`. Confirm that direct requests to `/api/v1/openapi.json` return 403, the edge path succeeds and direct `GET /api/v1/health` still works. Enable `TACTUS_CLIENT_IP_HEADER=x-tactus-client-ip` only after confirming the locked API accepts protected requests exclusively from the trusted Worker. Production requires separate approval and the same checks. Keep the lock and client IP trust unset in Compose and previews.
 
+### Offline deployment evidence
+
+For #148, validate the application image, SPA and Worker against one authorized tagged source. [The offline verifier](../../scripts/edge-release.ts) compares a trusted #45 target with a separate authenticated build receipt and independent post-lock observations. The trusted workflow revision can differ from the candidate. Keep environment, run, attempt, application digest and both commits fixed across the evidence.
+
+Use an isolated unprivileged build for both assets and the bundled Worker. Keep source maps private. Admit only regular files from a bounded reader before passing bytes to the verifier. Reject links, path aliases and duplicates before extraction. Record a sorted array of name and SHA-256 digest pairs, in that key order, and hash its compact JSON encoding. Verify the deployed bytes independently. Require the protected direct API path to deny access, the proxied path to succeed, both trust headers to be replaced and SPA fallback to work. The trusted checkout supplies the expected static headers.
+
+This comparison cannot authenticate the collector or authorize deployment. A missing observation blocks acceptance. Keep the direct-origin lock, trusted collector, operator rollout, actual Worker upload and staging evidence separate. Never give a candidate checkout deployment credentials.
+
 ## Preview access
 
 [The offline gateway](src/preview-access.ts) models #385 separately from the staging and production Worker. No route selects it. The [disconnected preview module](../../infra/modules/preview/iam.tf) proposes no Cloud Run invoker. The old public invocation grant is forbidden by [the infrastructure checks](../../scripts/infra-policy.test.ts). Keep all preview hosts inactive pending operator approval.
