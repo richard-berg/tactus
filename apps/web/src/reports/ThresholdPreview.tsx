@@ -188,7 +188,7 @@ function EventPreview({
         eventId={event.id}
         onSelect={select}
       />
-      <p className={quiet + ' wrap-anywhere sm:hidden'}>
+      <p className={quiet + ' wrap-anywhere'}>
         <bdi data-i18n-exempt className="block">
           {event.productionName}
         </bdi>
