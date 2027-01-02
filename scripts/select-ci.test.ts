@@ -211,10 +211,10 @@ test('the workflow loads the base selector and checks both PR and merge diffs wi
   }
 });
 
-test('the required test job accepts only successful shards or intentional PR skips with script tests', () => {
+test.each(['test', 'e2e'])('%s gates shard results', (job) => {
   const cwd = directory();
   const output = join(cwd, 'output');
-  const gate = runStep('test', 0);
+  const gate = runStep(job, 0);
   function result(
     mode: string,
     shards: string,
@@ -240,7 +240,11 @@ test('the required test job accepts only successful shards or intentional PR ski
     expect(result('full', 'success', 'success', event)).toBe('');
     for (const mode of ['prose', 'tooling']) {
       expect(result(mode, 'skipped', 'success', event)).toBe(
-        event === 'pull_request' ? 'scripts=true\n' : 'blocked',
+        event !== 'pull_request'
+          ? 'blocked'
+          : job === 'test'
+            ? 'scripts=true\n'
+            : '',
       );
     }
   }
@@ -257,10 +261,11 @@ test('the required test job accepts only successful shards or intentional PR ski
   expect(result('unexpected', 'success')).toBe('blocked');
 });
 
-test('the six required checks keep their names and only unrelated jobs skip', () => {
+test('required checks keep their names and only unrelated jobs skip', () => {
   expect(ci.errors).toEqual([]);
   for (const job of [
     'test',
+    'e2e',
     'action-pins',
     'migrations',
     'typecheck',
@@ -277,7 +282,7 @@ test('the six required checks keep their names and only unrelated jobs skip', ()
   }
   for (const job of [
     'test-shard',
-    'e2e',
+    'e2e-shard',
     'compose-smoke',
     'typecheck',
     'lint',
@@ -307,6 +312,19 @@ test('the rollup checks the classifier, requires script tests on both paths and 
   const shouldRun = "steps.gate.outputs.scripts == 'true'";
   expect(ci.toJS()).toMatchObject({
     jobs: {
+      e2e: {
+        needs: ['select', 'e2e-shard'],
+        if: 'always()',
+        steps: [
+          {
+            env: {
+              SELECT: '${{ needs.select.result }}',
+              MODE: '${{ needs.select.outputs.mode }}',
+              SHARDS: '${{ needs.e2e-shard.result }}',
+            },
+          },
+        ],
+      },
       'test-shard': {
         strategy: {
           'fail-fast': false,

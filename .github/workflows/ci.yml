@@ -225,7 +225,7 @@ jobs:
         env:
           MIGRATIONS_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
 
-  e2e:
+  e2e-shard:
     needs: select
     if: github.event_name != 'pull_request' || needs.select.outputs.mode == 'full'
     runs-on: ubuntu-latest
@@ -249,6 +249,29 @@ jobs:
           name: web-e2e-${{ matrix.shard }}
           path: apps/web/test-results/
           retention-days: 14
+
+  # Keep the exact required check name even when the matrix fails or skips.
+  e2e:
+    needs: [select, e2e-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        env:
+          SELECT: ${{ needs.select.result }}
+          MODE: ${{ needs.select.outputs.mode }}
+          SHARDS: ${{ needs.e2e-shard.result }}
+        run: |
+          test "$SELECT" = success
+          case "$MODE:$SHARDS" in
+            full:success) ;;
+            prose:skipped|tooling:skipped)
+              test "$GITHUB_EVENT_NAME" = pull_request
+              test "$GITHUB_BASE_REF" = main
+              ;;
+            *) exit 1 ;;
+          esac
 
   image:
     needs: select
