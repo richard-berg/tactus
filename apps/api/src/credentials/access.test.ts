@@ -94,6 +94,28 @@ test('the credential only narrows current grants on the affected target', async 
   expect(ctx.limiter.consume).toHaveBeenCalledTimes(2);
 });
 
+test('personal profiles also require org-wide admin access on both sides', async () => {
+  const ctx = fixture();
+  const request = {
+    ...read,
+    area: 'people',
+    target: { kind: 'person', orgPersonId: SYNTHETIC_ACTOR },
+    dataClass: 'personal',
+  } as const;
+  const personal = { ...grant, ceiling: 'personal', scopes: ['people:read'] };
+  ctx.load.mockResolvedValue(personal);
+  expect(await admitCredential(ctx, request)).toEqual({ status: 'denied' });
+  ctx.load.mockResolvedValue({
+    ...personal,
+    scopes: ['people:read', 'admin:read'],
+  });
+  ctx.can.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect(await admitCredential(ctx, request)).toEqual({ status: 'denied' });
+  expect(ctx.limiter.consume).not.toHaveBeenCalled();
+  expect(await admitCredential(ctx, request)).toEqual({ status: 'allowed' });
+  expect(ctx.can).toHaveBeenLastCalledWith('admin:read');
+});
+
 test('sensitive access requires both the exact scope and ceiling', async () => {
   const ctx = fixture();
   const request = {

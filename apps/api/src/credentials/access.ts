@@ -85,6 +85,16 @@ export async function admitCredential(ctx: Context, request: Request) {
       ownerId: current.ownerId,
     });
     if (!(await owner.can(capability, target))) return denied;
+    // W6 restricts personal profiles to org-wide administrators. Check both
+    // sides of the intersection even for a target-specific people grant.
+    if (
+      area === 'people' &&
+      access !== 'write' &&
+      dataClass === 'personal' &&
+      (!current.scopes.includes('admin:read') ||
+        !(await owner.can('admin:read')))
+    )
+      return denied;
     for (const bucket of ['credential', 'org'] as const) {
       const decision = await ctx.limiter.consume(
         { ...ctx.limits[bucket], name: 'api.' + bucket },
