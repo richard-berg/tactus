@@ -111,8 +111,9 @@ test('both windows must match trusted instants and have ended, with exclusive ex
 
 test('missing, partial, mismatched and impossible measurements fail closed', () => {
   const current = fixture();
-  const check = (value: unknown) =>
+  const check = (value: unknown) => {
     expect(orgMailCircuit(orgId, clock, value)).toEqual(blocked);
+  };
   for (const invalid of [
     undefined,
     null,
