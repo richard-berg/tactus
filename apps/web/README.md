@@ -122,6 +122,16 @@ If a saved pipeline group becomes invalid, the page explains how an administrato
 
 Time travel refetches each view. The policy editor and pipeline actions become read-only. The editor hides a ladder before its first recorded configuration and shows its current definition thereafter. Historical debriefs always apply the current policy to the attendance visible at the selected instant. The [Playwright cases](e2e/reports.e2e.ts) capture desktop and mobile screenshots for all four pages and a rejected ladder step.
 
+## Attendance warnings
+
+The [dialog](src/attendance/AttendanceWarning.tsx) is an isolated #381 interaction. No operation, route, permission or notification is enabled. The operator still needs to choose which changes can trigger a warning and who receives the notices.
+
+The [browser test](e2e/attendance-warning.e2e.ts) uses a fictional change and policy. See the [desktop warning](../../docs/screenshots/attendance-warning/attendance-warning-1280-light.png), [mobile warning](../../docs/screenshots/attendance-warning/attendance-warning-390-dark.png) and [retry](../../docs/screenshots/attendance-warning/attendance-warning-retry-390-light.png). Cancel and Escape dismiss the warning. Continue acknowledges it in one click. Closing after submission cannot retract an in-flight operation. A lost response retries the same operation. Stale or denied requests require a fresh view.
+
+Before integration, bind an immutable proposed command and its exact input to a server-issued operation ID. Replace the decision ID whenever the applicable policy, evaluated facts or displayed warning changes. Supply only permitted display text. Keep these values request-local. The [binding check](../../packages/domain/src/attendance-warning.ts) compares the two submitted IDs with the issued record and a fresh server evaluation. The IDs are directory data and confer no authority.
+
+Recheck the tenant, actor, affected person and current permissions on the wall clock in the authorized command transaction. A revoked grant must deny, a foreign resource must return 404, and historical views remain read-only. Commit the operation, audit entry and notification intent together under a unique tenant and operation key. Handle concurrent submissions and lost responses through that same key. Resolve configured leaders or administrators privately and apply normal delivery controls. Durable storage, domain events and delivery remain pending.
+
 ## Production roster and attendance
 
 Open a production from Schedule to see its [roster](../../docs/screenshots/rosters/roster-1280-light.png) with `rosters:read` or [attendance](../../docs/screenshots/rosters/attendance-1280-light.png) with `attendance:read`. Production and event detail links work for an assigned production manager even without organization-wide schedule access. Both the production page and direct roster and attendance routes use the access flags returned by the production detail API. Profiles show active productions to viewers with roster access for that person. The [mobile roster](../../docs/screenshots/rosters/roster-390-dark.png) groups people by their effective section for this production, then by family name. Each chip names the organization’s roster state. Expand a date count to see event overrides or open **Off the roster** to see the remaining people.

@@ -1,4 +1,40 @@
 {
+  "attendance.warning-busy": {
+    "defaultMessage": "Checking this change…",
+    "description": "The server is rechecking permissions and the warning."
+  },
+  "attendance.warning-cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Dismiss the warning without proceeding."
+  },
+  "attendance.warning-changed": {
+    "defaultMessage": "This change is no longer available. Close this warning and refresh the page.",
+    "description": "Generic response when access or the proposal has changed."
+  },
+  "attendance.warning-close": {
+    "defaultMessage": "Close",
+    "description": "Dismiss the warning after an attempted change."
+  },
+  "attendance.warning-continue": {
+    "defaultMessage": "Continue",
+    "description": "Proceed with the proposed change after reviewing the warning."
+  },
+  "attendance.warning-explanation": {
+    "defaultMessage": "Continuing records an override and notifies the leaders or administrators your choir selected.",
+    "description": "Consequences of continuing after an attendance warning."
+  },
+  "attendance.warning-retry": {
+    "defaultMessage": "Try again",
+    "description": "Repeat the same operation after losing the response."
+  },
+  "attendance.warning-title": {
+    "defaultMessage": "Attendance policy warning",
+    "description": "Heading for a warning before confirming an authorized change."
+  },
+  "attendance.warning-uncertain": {
+    "defaultMessage": "We couldn’t confirm the result. Try again to check the same change.",
+    "description": "A failed request may have reached the server."
+  },
   "auth.add": {
     "defaultMessage": "Add a passkey",
     "description": "Register a new passkey."
