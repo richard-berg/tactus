@@ -90,6 +90,10 @@ describe('attendanceScore and the attendance policy', () => {
                 {
                   anchorEventId: POLICY_EVENTS.marked.r2,
                   override: { atRiskCountsProjected: false },
+                  conditions: [
+                    { kind: 'rate', op: 'lt', n: '0.4' },
+                    { kind: 'rate', weighted: false, op: 'lt', n: '0.4' },
+                  ],
                 },
               ),
             );
@@ -111,6 +115,29 @@ describe('attendanceScore and the attendance policy', () => {
                     kind: 'season',
                     season: { kind: 'id', id: ORG_A_SEASONS['2026-27'] },
                   };
+            for (const [index, weighted] of [true, false].entries()) {
+              const members = await evaluateAudience(
+                tx,
+                {
+                  version: 1,
+                  root: {
+                    kind: 'attendanceScore',
+                    scope: scoreScope,
+                    measure: 'rate',
+                    weighted,
+                    op: 'lt',
+                    n: 0.4,
+                  },
+                },
+                { orgId: ORG_A, now: SYNTHETIC_NOW },
+              );
+              const matches = policy.people
+                .filter((p) => p.conditions?.results[index]?.matched)
+                .map((p) => p.orgPersonId);
+              expect(people.filter((p) => members.includes(p))).toEqual(
+                people.filter((p) => matches.includes(p)),
+              );
+            }
             const points = new Set(people.map((p) => soFar.get(p) ?? '0'));
             // More than one distinct score, or the comparison shows little.
             expect(points.size).toBeGreaterThan(1);

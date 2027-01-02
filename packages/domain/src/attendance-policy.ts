@@ -2,6 +2,11 @@
 // evaluator applies (projection, escalation steps, at-risk), the evaluation's shape, and the Cantori
 // preset. Points are exact decimal strings. Error messages are fixed text that never quotes input.
 import { z } from 'zod';
+import {
+  ABSENCE_KINDS,
+  AttendanceExplanation,
+} from './attendance-conditions.ts';
+export { ABSENCE_KINDS } from './attendance-conditions.ts';
 import type { RsvpValue } from './attendance.ts';
 import { ESCALATION_SCOPES, Threshold } from './attendance-policy-settings.ts';
 export {
@@ -15,9 +20,6 @@ import { addDecimals, compareDecimals } from './decimal.ts';
 /** Where an event stands at the evaluation's instant (decision 3). */
 export const POLICY_PHASES = ['past', 'in_progress', 'future'] as const;
 export type PolicyPhase = (typeof POLICY_PHASES)[number];
-
-/** `marked`: absent after a prior "no" RSVP; `awol`: without one (decision 6). */
-export const ABSENCE_KINDS = ['marked', 'awol'] as const;
 
 /** The credit an RSVP projects for a future event (R4). Other values project nothing. */
 export const RSVP_PROJECTED_CREDIT = { no: '0', partial: '0.5' } as const;
@@ -204,6 +206,7 @@ export const PolicyEvaluation = z.object({
       /** From `pointsSoFar`. */
       stepPosition: step,
       atRisk: z.boolean(),
+      conditions: AttendanceExplanation.optional(),
     }),
   ),
 });

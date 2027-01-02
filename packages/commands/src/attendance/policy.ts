@@ -11,6 +11,7 @@ import {
 import {
   AttendancePolicyInput,
   AttendancePolicyOverride,
+  AttendanceConditions,
   compareDecimals,
   MAX_ESCALATION_STEPS,
   normalizeAttendancePolicy,
@@ -181,13 +182,7 @@ export type ReadTx = DbExecutor;
 export async function evaluateAttendancePolicy(
   tx: ReadTx,
   ctx: { clock: Clock; timeTravel: TimeTravel | null; orgId: string },
-  input: {
-    anchorEventId: string;
-    override?: {
-      atRiskThreshold?: string | null;
-      atRiskCountsProjected?: boolean;
-    };
-  },
+  input: Parameters<typeof readPolicy>[2],
 ): Promise<PolicyEvaluation> {
   const override = AttendancePolicyOverride.safeParse(input.override ?? {});
   if (!override.success) {
@@ -197,6 +192,14 @@ export async function evaluateAttendancePolicy(
         code: issue.code,
       })),
     );
+  }
+  if (
+    input.conditions !== undefined &&
+    !AttendanceConditions.safeParse(input.conditions).success
+  ) {
+    throw new CommandInputError([
+      { path: ['conditions'], code: 'invalid_conditions' },
+    ]);
   }
   const result = await readPolicy(tx, ctx, input);
   if (!result) throw new CommandNotFound();

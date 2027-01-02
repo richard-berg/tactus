@@ -31,7 +31,7 @@ import {
   timeTravelFilter,
 } from './attendance.ts';
 import { effectiveRosterStatuses } from './rosters.ts';
-import { effectiveWeight } from './schedule.ts';
+import { effectiveInvitationMode, effectiveWeight } from './schedule.ts';
 
 /**
  * Decision 3: `'past'` once the event has ended, `'in_progress'` from its start, else `'future'`.
@@ -92,7 +92,7 @@ export function attendanceScoreEvents(opts: {
 }
 
 /**
- * A parenthesized subquery of `(event_id, production_id, starts_at, ends_at, weight)`: the counted
+ * A parenthesized subquery of `(event_id, production_id, starts_at, ends_at, weight, mandatory)`: the counted
  * events of a ladder's scope around the anchor event (decisions 2 and 10). Counted events belong
  * to productions in the anchor's ensemble and pass `countsForAttendance()`, including its
  * production cancellation cutoff.
@@ -120,8 +120,13 @@ export function policyScopeEvents(opts: {
     { weightOverride: sql`ps_event.weight_override` },
     { defaultWeight: sql`ps_type.default_weight` },
   );
+  const mode = effectiveInvitationMode(
+    { invitationModeOverride: sql`ps_event.invitation_mode_override` },
+    { invitationModeOverride: sql`ps_production.invitation_mode_override` },
+    { defaultInvitationMode: sql`ps_type.default_invitation_mode` },
+  );
   return sql`(select ps_event.id as event_id, ps_event.production_id, ps_event.starts_at,
-      ps_event.ends_at, ${weight} as weight
+      ps_event.ends_at, ${weight} as weight, ${mode} = 'must_attend' as mandatory
     from ${event} ps_anchor
     join ${production} ps_anchor_production
       on ps_anchor_production.org_id = ps_anchor.org_id
