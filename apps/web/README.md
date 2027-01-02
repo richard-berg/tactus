@@ -120,7 +120,7 @@ Both attendance reports accept `?event=<UUID>` and show the event’s local date
 
 If a saved pipeline group becomes invalid, the page explains how an administrator can [replace the section list](../api/README.md#next-production-pipeline) with valid groups. The app leaves the saved list intact. Pipeline and policy writes are never queued for replay on reconnect.
 
-Time travel refetches each view. The policy editor and pipeline actions become read-only. The editor hides a ladder before its first recorded configuration and shows its current definition thereafter. Historical debriefs always apply the current policy to the attendance visible at the selected instant. The [Playwright cases](e2e/reports.e2e.ts) capture desktop and mobile screenshots for all four pages and a rejected ladder step.
+**Current behavior pending [policy versioning](../../docs/decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) (#377).** Time travel refetches each view. The policy editor and pipeline actions become read-only. The editor hides a ladder before its first recorded configuration and shows its current definition thereafter. Historical debriefs always apply the current policy to the attendance visible at the selected instant. The [Playwright cases](e2e/reports.e2e.ts) capture desktop and mobile screenshots for all four pages and a rejected ladder step.
 
 ## Production roster and attendance
 

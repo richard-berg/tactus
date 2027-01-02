@@ -164,6 +164,9 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **API (interview, 2026-11-01):** the API addresses an org by its UUID, `/api/v1/orgs/{orgId}/…`. Slugs are for web URLs only.
 
 ## ADR-005 Jobs: graphile-worker (Postgres-backed)
+
+**2027-01-02.** [D20–21](decisions/2027-01-02-operator-decisions.md#operations-and-environments) require on-demand, fair batching for queued and scheduled work. Plan wakeups around bounded deadlines and urgent bypass. Measure worker and database wakeups separately. Keep idempotency and delivery-time checks through retries.
+
 - **Built (2026-12-29, #139).** One notification cron fans out one tenant job per org per minute. The job runs the registered due-finders.
 - **Jobs are enqueued in the same transaction as the data change** that triggers them. "Update RSVP + enqueue reminder + write audit row + queue webhook" commits or rolls back as one unit. No outbox relay is needed.
 - Built-in cron runs reminder rules, digests, and reports.
@@ -241,6 +244,9 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 
 ## ADR-008 Postgres scale and HA path
 
+**2027-01-02.** [D27–28](decisions/2027-01-02-operator-decisions.md#operations-and-environments) require machine-checked schema compatibility before deployment and rollback. Rehearse expand/contract in staging, keep the previous stable working and review compatibility retirement. Confine breaking experiments to disposable environments.
+
+
 | Concern | Now | Later |
 |---|---|---|
 | Write scaling (one primary) | We need about 100× less than one large primary can handle | Partition by `org_id`, then shard by tenant with **Citus**; `person` becomes a reference table |
@@ -290,6 +296,9 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **Flutter:** see ADR-001.
 
 ## ADR-012 Email: Amazon SES with per-tenant isolation from day 1
+
+**2027-01-02.** [D25–26](decisions/2027-01-02-operator-decisions.md#operations-and-environments) add an independent operator allowlist for every staging recipient, including platform mail. Combine it with evaluation and transport restrictions at delivery. Previews capture everything.
+
 - **Isolation:** one SES tenant per org, each with its own configuration set and reputation policy. Transactional and list mail go in separate configuration sets. Verify the limits of SES's 2025 tenant features.
 - **Adapter:** `MailProvider`, implemented by SES and by SMTP (the self-host default).
   - **SES adapter (interview, 2026-11-01, #66):** it signs requests with `aws4fetch` and builds raw MIME itself. It authenticates with a static IAM key limited to `ses:SendEmail`, read from Secret Manager. SES tenants and configuration sets are named by convention and created by OpenTofu (ADR-019). Revisit both before self-serve signup.
@@ -313,7 +322,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - Bounce and complaint events feed a **suppression list**.
   - **Per-org circuit breakers** trip well below SES's account-level limits (5% bounce, 0.1% complaint), so one bad tenant can't pause the whole account.
 - **Inbound:** SES receipt rules, then a webhook to the app, which handles list replies, threading, and archives. Check that inbound is available in the chosen region.
-- **Launch task:** SES production-access request. Describe confirmed opt-in, unsubscribe handling, and bounce processing; reviewers look closely at mailing lists.
+- **Launch task (#77).** Apply when consent, unsubscribe, bounce and complaint suppression, per-org limits, circuit breakers and abuse response are demonstrable. Production access and permission to send member mail are separate.
 - **Cost estimates** (assuming ~50 messages per member per month):
 
   | Provider | Cantori (~5k/mo) | 100 orgs (~400k/mo) | 1,000 orgs (~4M/mo) | Inbox placement (gut) |
@@ -345,7 +354,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Access:** the API talks to storage only through the **S3 API** adapter. Copyrighted, member-only files are served via **short-lived presigned URLs**; since egress is free either way, edge caching is only a speed optimization. A Cloudflare Worker that checks a signed token can add caching later.
 - **Object storage (2026-11, #150).** The same adapter uses the AWS SDK for JavaScript (`@aws-sdk/client-s3` and `@aws-sdk/lib-storage`) for R2 and local Garage. Only the operator configures the endpoint (ADR-021, S4). Imports and media use separate buckets. Keys and object contents stay out of logs.
 - **R2 credentials** are static API tokens, kept in Secret Manager and rotated.
-  - **Bucket scopes (2026-11, #47, I4).** The operator follows the [minting and rotation runbook](../infra/README.md#r2-and-import-credentials) to create separate Object Read & Write tokens per environment. The API gets media only. The worker gets imports and media. Only the OpenTofu apply environments may hold the separate account-wide R2 admin token. Plan requires its own read-only token (ADR-019). The offline proposal leaves activation and access grants for operator review.
+  - **Bucket scopes (2026-11, #47, I4).** The operator follows the [minting and rotation runbook](../infra/README.md#r2-and-import-credentials) to create separate Object Read & Write tokens per environment. The API gets media only. The worker gets imports and media. [D19](decisions/2027-01-02-operator-decisions.md#operations-and-environments) reserves account-wide R2 administration for the production-approved workflow, including provisioning staging buckets. Plan requires its own read-only token (ADR-019). The offline proposal leaves activation and access grants for operator review.
 - **Edge (interview, 2026-11-01):** a Cloudflare Worker serves the SPA and routes `/api` to Cloud Run (ADR-028).
 - **Account (2026-10-11):** Tactus shares the operator's existing personal Cloudflare account (which has MFA on) with his personal domains. Separation comes from token scoping, not separate accounts:
   - Scope zone tokens to `jointactus.com` and all other tokens to the specific Tactus resources they need. The exception is R2 infrastructure access, whose account-wide scope includes unrelated buckets. The Global API Key is never used.
@@ -356,6 +365,9 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 <a id="adr-014-hosting-gcp-cloud-run--cloud-sql"></a>
 
 ## ADR-014 Hosting: Cloud Run + Neon Postgres
+
+**2027-01-02.** [D07](decisions/2027-01-02-operator-decisions.md#infrastructure-and-releases) requires an evidence and cost comparison before switching if Neon Free falls short. [D20–21 and D30](decisions/2027-01-02-operator-decisions.md#operations-and-environments) cover on-demand worker capacity and priority admission across all development workloads within the combined budget.
+
 - **Operator decision (2026-12-24, #123).** Neon Postgres 17 is the default for every hosted environment, including production. Reconsider the plan or provider if measured capacity, availability, recovery, privacy or cost requirements exceed what Neon offers. There is no scheduled migration at cutover.
   - The [offline runtime proposal](../infra/README.md#runtime) keeps both environments disabled. Review each activation and its projected costs separately. #43 and #44 provision no database. #45 must execute bootstrap, gated migrations and posture checks inside Cloud Run. Keep hosted database connections and credentials off the CI runner.
   - Start locally with Compose. When a shared database is needed, provision Neon Free near Cloud Run (`us-east1`), using a dedicated project per environment. Keep previews separate (#152).
@@ -380,17 +392,21 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 
 ## ADR-015 Environments
 
+**2027-01-02.** [D22–25 and D29](decisions/2027-01-02-operator-decisions.md#operations-and-environments) restrict previews and their inboxes at a trusted boundary, outside PR code. Automatically select eligible user-facing changes and allow other eligible previews on demand. Revoke single-PR review links on closure. Keep pinned candidates separate from shared staging, previews and the public demo.
+
+
 | Env | Where | Data | Purpose |
 |---|---|---|---|
 | **Local** | Operator's homelab: a Proxmox VM running the Docker Compose file of ADR-016 (API, worker, web, Postgres, Garage, **Mailpit** to capture mail). Cloudflare Tunnel provides remote access. | Synthetic | Fast loop for the core app (not the whole product), self-host validation, k6 load tests |
 | **PR preview** | Each eligible PR gets a revision tag on the shared `tactus-preview` Cloud Run service in the staging project and an isolated Neon branch | Fictional profiles (ADR-024) | Agent PR review and screenshots |
+| **Pinned candidate** | Isolated, expiring, renewable pin to a verified digest, subject to budget | Separate synthetic database | Extended evaluation while staging advances |
 | **Staging** | Cloud Run + isolated Neon Postgres | Synthetic only | Matches production; migration rehearsal |
 | **Production** | Cloud Run + dedicated Neon Postgres | Synthetic until #83, then real | Cantori's `evaluation` org (Phase 0), then all tenants |
 
 - **Operator-led inspection (2026-12-24, #129).** The operator may explicitly authorize an interactive Codex session to inspect real member data for a specific task. The operator signs in directly. Keep passwords, session tokens and other credentials out of prompts, captures and logs. Limit the inspection to the approved task and close the browser session afterward.
 - Keep any necessary working files private, temporary and outside repositories. Delete them after inspection. Only synthetic examples may enter tests or fixtures. Keep real member data out of repositories, GitHub issues, PRs, CI, previews, staging and the homelab. Unattended agents have no access by default. This exception does not authorize an import into Tactus or change the production requirements for #83.
 - Agents (e.g., the Copilot coding agent) build and test in their own environments, using Testcontainers. They don't need homelab access.
-- **PR previews (interview, 2026-11-01, #46).** The [offline proposal](../infra/README.md#pr-previews) keeps `tactus-preview` separate from the staging API. No root calls the module and rollout requires separate operator approval. The service would use a runtime account with no roles and share a three-instance cap across all public preview URLs.
+- **PR previews (interview, 2026-11-01, #46).** The [offline proposal](../infra/README.md#pr-previews) keeps `tactus-preview` separate from the staging API. No root calls the module and rollout requires separate operator approval. The service would use a runtime account with no roles and share a three-instance cap across preview revisions. The original public ingress proposal must be revised before rollout.
   - A future workflow on `main` would use `workflow_run` to accept successful same-repository PR builds only. Each deployment would reset the PR's Neon branch and seed synthetic data through the guarded seed CLI packaged in the production image.
   - **Dev mail (interview, 2026-11-01):** previews send no real mail. A preview-only transport stores platform mail (e.g., sign-in codes) in a preview-only table, shown at `/dev/mail`. It's enabled only when `TACTUS_ENV=preview`, and in that mode the app refuses to start if the database holds any non-synthetic or `live` org.
   - **2026-12-29, #124, K16.** [Preview mail](../apps/api/README.md#preview-mail-inactive) requires explicit preview and dev settings and separate admin setup outside migrations. The API checks synthetic evaluation orgs and isolated storage before listening, sending or serving a page. Only provisioned synthetic login addresses can appear as hints. Deployment remains inactive.
@@ -440,6 +456,9 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
 - **Ships at cutover:** all three data classes, including medical notes and emergency contacts. The tour-scoped ID form ships with the forms feature.
 
 ## ADR-021 Security: prevent app-server compromise
+
+**2027-01-02.** [D18–19 and D23–25](decisions/2027-01-02-operator-decisions.md#operations-and-environments) require approval for sensitive, destructive, cost-increasing or unclassified infrastructure changes. Keep preview bearer grants away from PR code, credentials and logs. Guard all origins. Enforce staging recipient restrictions independently of tenant settings.
+
 
 Before the API listens, it opens a connection from its application pool and calls `checkRolePosture(client, 'app')`. Any finding stops startup. The worker checks both of its roles separately.
 The app server, and the credentials it holds, can read every tenant. It is the crown jewel.
@@ -587,6 +606,11 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
   - **Browser reporting, disabled by default (2026-12-29, #147).** The SPA can load `@sentry/browser` 10 (MIT) for global errors, rejected promises and React boundary failures. The SDK uses only global handlers, linked errors and fetch and history breadcrumbs. DOM, input, console, XHR, user identity, sessions, Replay, Feedback and tracing are disabled. Browser hooks reuse `scrubEvent`, `scrubBreadcrumb` and `stripUrl` with generated sensitive column names, then restrict outbound data to reviewed fields. Only scrubbed errors go through same-origin `POST /api/_sentry`. The [edge tunnel](../apps/edge/README.md#browser-error-tunnel) replaces the placeholder DSN and drops envelopes without its secret binding. CSP and Trusted Types are unchanged. Activation and secret delivery require separate review.
 
 ## ADR-019 Infrastructure as code and CI/CD
+
+**2027-01-02.** [D01–06](decisions/2027-01-02-operator-decisions.md#infrastructure-and-releases) require separate control and release revisions. Run privileged automation from reviewed main under existing WIF conditions. Resolve a protected tag to a previously verified main commit, validate immutable build evidence and require scale and staging on the candidate. Agents may initiate prereleases only through scoped automation. Stable tags and production approval belong to the operator. Reuse a matching verified digest or run the full direct-stable pipeline.
+
+Store exact plans in private GCS. Bind the browser report, CLI inspection, approval and apply to the same plan generation. Reject stale infrastructure independently of tag eligibility. Under [D18–19](decisions/2027-01-02-operator-decisions.md#operations-and-environments), automate reviewed low-risk staging only. Escalate unknown risk and route all R2 provisioning through production approval.
+
 - **Infrastructure layout (2026-11, #43).** Keep reusable components under `infra/modules` and independent configurations under `infra/roots`. The operator bootstraps each project's GCS state bucket and GitHub trust, then migrates local bootstrap state. Staging and production use separate buckets, with Cloudflare in its own prefix in production. Plan can read deployment state and lock the matching default workspaces. It cannot write state or read bootstrap state. Bucket-wide listing exposes object metadata.
 - **GitHub trust and testing (#43).** WIF checks the numeric repository and owner IDs and `refs/heads/main`. Mapping the required environment claim scopes impersonation to the intended GitHub environment. PR checks use no cloud credentials. They check source policy, validate with the backend disabled and exercise plans with mocked providers.
 - **OpenTofu** manages GCP, Cloudflare (zone, R2, tunnels), and AWS SES (tenants and the DNS records they need).
@@ -600,6 +624,9 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
 - **Deployment design (2026-11, #45).** Attest the build provenance and SBOM for that digest. In each enabled environment, run the [migration checks](../apps/api/README.md#deployment-migrations) first and smoke-test the new API revision with no traffic before promotion. Production requires successful staging and approval. The migration program ships in the image. The deployment workflow and hosted runtime remain disabled.
 
 ## ADR-020 Testing and the agent workflow
+
+**2027-01-02.** [D15](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) treats milestone dates as deadlines. Sequence by engineering prerequisites and run independent work in parallel. See the [delivery sequence](delivery-sequence.md). Existing checks, reviews and authorization boundaries still apply.
+
 - **Tests:**
   - **Vitest** for unit tests.
   - **Testcontainers** for integration tests against a real Postgres, including RLS checks.
@@ -681,6 +708,9 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
     - Auto-archive items that have been Done for 14 days.
 
 ## ADR-022 Time axis and change history (accepted 2026-10-10)
+
+**2027-01-02.** [D16–17](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) require effective-dated attendance policy versions and explicit adoption for existing productions. Evaluate past reports with the applicable version while checking permissions now. Alternative-policy simulation is read-only.
+
 Goal: make it look as if *everything* supports "as of" queries, without full event sourcing.
 
 - **Relationships are time-ranged.** Anything an audience expression can reference is stored as a fact with a `valid_during` range: a person's section, role, label, position, membership, and roster state.
@@ -855,8 +885,8 @@ This replaces the earlier plan for a read-only shadow sync. **There is no live s
   - **Absence points** per event = (1 − credit) × event weight, rounded per an org setting (`none`, or `floor` per event). Cantori uses `floor`: a late arrival costs nothing at a normal rehearsal, and a partial at a retreat counts as one absence.
   - **Unmarked (interview, 2026-11-01):** an expected person with no mark at a past event counts as absent, flagged "unmarked".
   - **AWOL vs. marked absent:** absent without a prior "no" RSVP, vs. absent after one.
-    - **Interview (2026-11-01):** the "no" counts only if it was recorded before the event started. Imported RSVPs always count.
-  - **Escalation ladder, as guidance only:** each step has a point threshold, a name, and guidance text. Points are counted per production, per season, or over a rolling window. Tracked cases come later.
+    - **Interview (2026-11-01):** the "no" counts if the answer changed at or before the start. A note edit preserves the answer time. Imported RSVPs always count.
+  - **Attendance escalation.** The existing point ladder is the simple editor. [D08–17](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) add effective versions, composable conditions, simulation, warnings and configurable actions. The [domain model](domain-model.md#escalation) distinguishes the current implementation from the target.
   - **At-risk threshold,** which can include projected absences.
     - **Interview (2026-11-01):** the threshold and whether projected absences count are set on the ladder, and a report schedule may override them. A `partial` RSVP projects a credit of 0.5.
   - **Built (2026-12, #62):** an expected person with no mark at a past event counts as absent, flagged `unmarked`; an RSVP `partial` projects credit 0.5 and `no` projects 0; and a "prior" `no` is one recorded by the event's start, with imported RSVPs exempt. See "Escalation" in [domain-model.md](domain-model.md#escalation).
@@ -952,6 +982,9 @@ Entities are in [domain-model.md](domain-model.md) §3 and §12.
 
 ## ADR-026 Notification model (accepted 2026-10-11)
 
+**2027-01-02.** [D11–14 and D17](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) support assignments, drafts, override notices and explicitly configured automatic delivery. Deduplicate by person, step and period by default. No sends from simulations, imports or historical recalculation. Respect [timing and environment gates](decisions/2027-01-02-operator-decisions.md#operations-and-environments) at delivery.
+
+
 **Built (2026-11, #61).** Cron and replay share the write-free `planReportRun` and `planReminderRun` planners. Replays use inert tokens and the captured outbox (ADR-024).
 
 **RSVP reminders (2026-12-29, #140).** The `recipient.unanswered_events` merge field excludes calendar-only events using the same effective invitation mode as production RSVP audiences. A template that uses this field skips a recipient whose list is empty. Scheduled runs count each such recipient in `reminder_run.suppressed_empty`.
@@ -1018,6 +1051,9 @@ This covers everything except list mail, which follows ADR-023's per-list delive
   - Push payloads and email bodies never carry `sensitive` values.
 
 ## ADR-027 Production ops (accepted 2026-10-11)
+
+**2027-01-02.** [D10–11](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) leave roster and eligibility decisions with authorized humans. An attendance warning can add one confirmation click. Record the override and notify configured recipients. Never weaken actual access controls.
+
 It ships at cutover. Entities are in [domain-model.md](domain-model.md) §7 and §9.
 
 - **Engagements** cover everyone who is hired or contracted: instrumentalists, soloists, conductors, accompanists, engineers.
@@ -1131,6 +1167,9 @@ Entities are in [domain-model.md](domain-model.md) §13.
   - Responses never reveal whether a person exists.
 
 ## ADR-029 Org signup gate and abuse controls (accepted 2026-10-11)
+
+**2027-01-02.** [D26](decisions/2027-01-02-operator-decisions.md#operations-and-environments) ties the SES production-access application to demonstrated anti-abuse controls. Preserve separate signup and live-mail gates.
+
 Entities are in [domain-model.md](domain-model.md) §14.
 
 - **Gate:**
@@ -1225,6 +1264,9 @@ Entities are in [domain-model.md](domain-model.md) §14.
 - **The web app is online-only.** Web parity (product gap 9) covers flows, not offline use. A service worker caches only the app shell, for fast loads.
 
 ## ADR-031 Metering and quotas (accepted 2026-10-11)
+
+**2027-01-02.** [D30](decisions/2027-01-02-operator-decisions.md#operations-and-environments) prioritizes essential services, pins, staging, active previews and then idle or experimental work. Reclaim expired environments first and prefer suspension. Report shortfalls without raising the cap.
+
 - **Two things are metered:**
   - Storage bytes: files, recordings, archives.
   - Outbound email per month: list mail and notification mail together.
@@ -1358,7 +1400,7 @@ Cantori doesn't track dues or balances in ChoirGenius, so the ledger can wait un
 | **1** | Sept 2027 (cutover) | RSVP, attendance, and check-in; outbound lists replacing Gaggle; music library; auditions; production ops; inbound mail and archives; the remaining importers. Native apps reach beta around summer 2027 and are in the stores at cutover. **Big-bang cutover:** a final import in Aug 2027, then members move to Tactus for the fall season, and ChoirGenius, Monday, and Gaggle become read-only. |
 | **Deferred past Sept 2027** | | Everything tagged "later" in the product requirements |
 
-Each phase is a GitHub milestone (ADR-020).
+Each phase is a GitHub milestone (ADR-020). These target dates do not gate the start of engineering. Keep external deadlines, explicit product gates and operator approvals.
 
 ## Operator work
 Accounts, grants, and vendor applications are tracked as `type:operator` issues in the Tactus project. Done so far: `jointactus.com`, registered on 2026-10-11 (ADR-012, ADR-013).

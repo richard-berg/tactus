@@ -112,7 +112,8 @@
   Spreadsheet-style grids (Monday-like) are reserved for admin bulk editing, where tables *are* the right tool.
 - Modern, fast, Monday-grade admin UX (inline-editable grids, bulk ops).
 - App-native rich reporting with embedded policy context (rehearsal debrief, pre-rehearsal dashboard, next-production pipeline) plus digests.
-- Attendance policy: v1 = linked policy doc + counts, with per-event weight and partial rules. Stretch goal: an escalation ladder where each step becomes a tracked case (assigned / acknowledged / resolved, audited).
+- **Attendance policy.** Offer simple weighted thresholds and advanced composable conditions. Support effective dates, historical reports, read-only simulations, impact previews and optional adoption by existing productions. Provide assigned tasks, drafts and opt-in automation. Default to one action per person, step and period. Put recurrence deep in advanced settings. See the [approved rules and Cantori guidance](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities).
+- **Human decisions.** An attendance warning can require one additional confirmation click. Permit authorized overrides, audit them and notify configured leaders. Never automatically change a roster or require justification for proceeding.
 - RSVP UX: multi-select "yes" across a whole cycle, one-click withdraw from a cycle, season-scale commitment asks (e.g. "audition accepted — commit to the season?").
 - Workflows and automation: configurable reminder rules, templated lifecycle emails (welcome, returner, onboarding).
 - Member UX: photo-rich directory, bios and fun facts, face-name games, seating-neighbor intros, subtle opt-in birthdays. No chat; link out to WhatsApp/Slack.
@@ -120,6 +121,9 @@
 - Native rendering of policy docs and handbooks (no PDF download); rich embeds for YouTube and Google Docs.
 
 ## Scope
+
+Start approved work as soon as its technical dependencies allow, including across milestones. See [delivery sequence](delivery-sequence.md). Early completion leaves all release, security and operator gates intact.
+
 **In:** roster/profiles; custom fields, including fields that point to another person ("Buddies", mentors for new members, ships as a preset on these rather than as a dedicated feature); configurable ordered, colored sections; auditions pipeline + onboarding (external scheduling); productions/events/RSVP/attendance; kiosk/QR self check-in; leave-of-absence requests with approval; tasks/deadlines; mail system; bulletins/announcements; surveys (native, plus external form-builder integration); forms and document signing (waivers, handbook ack, photo release); full music library (PDFs, learning tracks, recordings, setlists, physical copies, in-app viewer/player); production ops (contractors: fees/contracts/W9; venues; repertoire/artistic planning); badge/name-tag printing; rehearsal programs/run-sheets with templates and song links; generic physical-asset registers (music copies, uniforms/costumes, equipment) with loans; comments on any record with @mentions and a central notification inbox; suggestion box; embeddable website widgets; public API, webhooks, Zapier.
 
 **Later:** riser/seating charts; dues ledger without a payment processor (manual mark-paid for Venmo/Zelle/cheque), v1.x; music-learning assessments; SMS; umbrella orgs; ChorusClass/SingUnited-style integrations; payments (prefer free rails such as Venmo/Zelle; fee-taking processors maybe v2/v3); production ops v2 (commissions, production checklists, cost roll-up, call sheets, stage plots, tours, union rules, accompanist bookings, auto-hire, contractor logins and in-browser contract signing; see [technical-design.md](technical-design.md) ADR-027).

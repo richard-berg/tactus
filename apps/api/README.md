@@ -70,7 +70,7 @@ Set `DATABASE_URL` to a PostgreSQL URL for `tactus_app`. The API checks the role
 
 ### Preview mail (inactive)
 
-The API has an opt-in transport for disposable PR previews. There is no deployment or preview workflow enabling it. Anyone who can reach the page can read sign-in codes and sign in as a synthetic user. Keep all real identities, credentials and member data out of these databases and never include a code in logs or screenshots.
+Require the [external preview gate](../../infra/README.md#pr-previews) before hosted use, including for the inbox and direct origin. The API has an opt-in transport for disposable PR previews. There is no deployment or preview workflow enabling it. Anyone who can reach the page can read sign-in codes and sign in as a synthetic user. Keep all real identities, credentials and member data out of these databases and never include a code in logs or screenshots.
 
 - The separate `apps/api/dist/bin/dev-mail-setup.js` job expects `TACTUS_ENV=preview` and an explicit preview admin `DATABASE_URL` after migration. Only this job creates `tactus_dev.dev_mail_message`. The admin owns it. Only `tactus_app` receives schema usage and table select, insert and delete. Public migrations never create this schema.
 - Seed the disposable database normally. Before starting the API, use the separate [preview administrator login step](../../packages/synthetic/README.md#preview-administrator-logins) with the app role. It derives reserved `example.test` logins only for freshly seeded administrators and leaves verification to the email code flow.
@@ -252,7 +252,7 @@ Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-poli
 
 `PUT` accepts `AttendancePolicyInput`. Thresholds are exact decimal strings. Both operations return normalized thresholds, so `"0003.50"` reads back as `"3.5"`. Use a null at-risk threshold to disable the at-risk list. Only rolling windows take a day count. The body may contain zero to ten steps. Shape errors return 422 `validation-failed`. Rule violations return 422 `command-rejected` with a stable code and a zero-based `details.stepIndex` for a non-increasing threshold. A write with `Tactus-As-Of` returns 409.
 
-The policy GET uses the first `attendance_policy.configured` event to hide a ladder before creation. Later reads use its current definition, including after edits. Definitions without a recorded creation event remain visible. As in ADR-024, historical reports apply the current policy to the attendance facts visible at the selected instant. Reads never reconstruct past steps from the audit log.
+**Current behavior pending [policy versioning](../../docs/decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) (#377).** The policy GET uses the first `attendance_policy.configured` event to hide a ladder before creation. Later reads use its current definition, including after edits. Definitions without a recorded creation event remain visible. As in ADR-024, historical reports apply the current policy to the attendance facts visible at the selected instant. Reads never reconstruct past steps from the audit log.
 
 `GET /api/v1/orgs/{orgId}/ensembles` (`listAttendancePolicyEnsembles`) requires `admin:write` and returns [ID-ordered pages](#read-conventions) of `id`, `name` and `isDefault`, including ensembles without productions. The editor loads all pages and places the default ensemble first.
 

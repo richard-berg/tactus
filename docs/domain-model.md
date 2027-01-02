@@ -520,7 +520,7 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 
 ### Escalation
 - **EscalationLadder / EscalationCase:** org-defined steps, visibility audience, notification templates, retention. Case notes are `sensitive`.
-  - **The ladder ships in Phase 0, as guidance only.** Each step has an absence-point threshold, a name, and guidance text. The ladder also sets its counting scope: per production, per season, or a rolling window. Cases come later.
+  - **Existing ladder.** Each step has a point threshold, name and guidance. Counting scopes are production, season and rolling window.
   - **Interview (2026-11-01):** the ladder also holds the at-risk threshold and whether projected absences count. A report schedule may override both.
 
 **Built (2026-12, #62):** the tables are `escalation_ladder` (`ensemble_id`, `name`, `scope`, `window_days`, `at_risk_threshold` (NULL means no at-risk list), `at_risk_counts_projected`) and `escalation_step` (`ladder_id`, `position`, `threshold`, `name`, `guidance`), all `directory`. There is **one ladder per ensemble**. `attendance_policy.configure` creates or replaces it, and `evaluateAttendancePolicy()` in `@tactus/db` (also exposed through the `@tactus/commands` read API) is the one definition of every number, as of the clock's instant:
@@ -536,7 +536,11 @@ Range    := absolute range | Last(n, unit) | SeasonRef | ProdRef dates
 10. **Scopes**, around an anchor event: `production` (its production's counted events), `season` (those of every production in the same ensemble and season), and `rolling_window` (the ensemble's counted events starting in `[at − window_days days, at]`, a day being 24 hours; nothing is projected).
 11. With **no ladder**, the scope is the production, with no steps and no at-risk threshold.
 
-**Policy visibility (#137).** Under time travel, the editor treats the ladder as absent before its first recorded `attendance_policy.configured` event. From that instant, the current definition applies. A definition without a recorded creation event stays visible. Edits do not create historical versions. Historical reports still use the current policy to evaluate the visible attendance facts (ADR-024).
+**Target model ([D08–17](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities)).** Version policies by effective time within their tenant and ensemble. Resolve the production’s adopted version before evaluation. Default to retaining the original version for existing productions. Preview entries and exits, support explicit adoption and compare alternatives without side effects. Keep policy history separate from the schedule definition used for replay.
+
+Evaluate weighted points, percentages, consecutive absences, required events and categories with composable conditions. Reuse the evaluator for reports, warnings and cases. Deduplicate actions per tenant, person, step and period by default. Isolate advanced recurrence from historical evaluation. Record an authorized override and notify configured leaders without vetoing the action. Use the [Cantori guidance](decisions/2027-01-02-operator-decisions.md#attendance-and-delivery-priorities) as editable preset content.
+
+**Existing policy visibility (#137), pending versioning.** Under time travel, the editor treats the ladder as absent before its first recorded `attendance_policy.configured` event. From that instant, the current definition applies. A definition without a recorded creation event stays visible. Edits do not create historical versions. Historical reports still use the current policy to evaluate the visible attendance facts (ADR-024).
 
 ## 10. Import, evaluation, and reports (ADR-024)
 

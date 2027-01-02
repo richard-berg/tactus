@@ -8,6 +8,8 @@ The goal is to be the "lichess to ChoirGenius's chess.com": one free, donation-f
 
 Phase 0 (evaluation) is being built, due 2027-03-31. Planning is complete: [product requirements](docs/product-requirements.md), the [technical design](docs/technical-design.md) (ADR-001 to ADR-035), and the [domain model](docs/domain-model.md). The platform domain is `jointactus.com`. The first target is Cantori New York, replacing its ChoirGenius, Monday.com, and Python/Azure Functions stack, with a full migration planned for September 2027. Work is tracked in the "Tactus" GitHub Project ([ADR-020](docs/technical-design.md#adr-020-testing-and-the-agent-workflow)); agents follow [AGENTS.md](AGENTS.md).
 
+See the [January operator decisions](docs/decisions/2027-01-02-operator-decisions.md) and [delivery sequence](docs/delivery-sequence.md). Work across milestones as dependencies allow.
+
 ## Development
 
 Run all pre-push test suites in a [Linux devcontainer](.devcontainer/README.md), including `pnpm verify --all`. Use Windows only for a development spike that specifically requires Windows. The worker shutdown tests depend on Linux signal handling.
