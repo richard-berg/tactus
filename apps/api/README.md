@@ -191,16 +191,6 @@ node dist/worker.js --once   # processes the due jobs, then exits
 - At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
 - [`src/worker.ts`](src/worker.ts) creates the clock, logger and notification sender. [`src/run-worker.ts`](src/run-worker.ts) starts the job runner. Only they may import `@tactus/commands/jobs`.
 
-### Hosted import storage
-
-**Offline only (#47, #126, #127).** The [API factory](src/main.ts) accepts an injected Secret Manager writer client. The [worker factory](src/jobs/imports.ts) constructs a credential reader and a single imports object store. Supply a reviewed deployment target independently of runtime settings. Both factories require matching `TACTUS_ENV` (staging or production), `GOOGLE_CLOUD_PROJECT`, `TACTUS_SECRET_REGION` and `TACTUS_SECRET_STORE=gcp`. Both reject a combined read/write client and local key or directory settings. The API must receive neither imports bucket variable. If present, the shared media bucket setting must be `TACTUS_S3_BUCKET_MEDIA=tactus-<environment>-media`.
-
-Only the worker receives the independently verified R2 account ID and the [object store settings](../../packages/object-store/README.md#configuration) for imports. Use the exact HTTPS account endpoint, region `auto`, and `TACTUS_S3_BUCKET_IMPORTS=tactus-<environment>-imports`. The worker rejects alternate imports bucket names and ambient `AWS_*` settings. It passes only the validated object store configuration to the factory. Connector requests still require the guarded client.
-
-[Storage tests](src/import-storage.test.ts) cover mismatched settings and separate clients. [HTTP tests](src/imports.test.ts) exercise replacement races, failed version cleanup, foreign denial, connection checks, review, commit and confirmed wipe/replay with synthetic credentials and a separate tenant's control object. No cloud client or external connector runs.
-
-The shipped entrypoints still receive no hosted clients. Keep hosted imports off pending reviewed SDK and deployment integration, effective IAM tests, bucket-scoped worker credentials (#153), verified database TLS and role isolation, and durable on-demand wakeups (#123). The storage factory cannot prove cloud permissions. The operator must approve all R2 provisioning through production, including staging. Phase 1 mappings (#87) still need their domain contracts and independent replay checks before cutover.
-
 ### Local imports
 
 The [worker](src/run-worker.ts) registers all five [import handlers](src/jobs/imports.ts) alongside its existing tasks only when `TACTUS_IMPORT_WORKER=local` and `TACTUS_ENV=local` are explicit. Both worker modes use the normal `tactus_app` pool for commands. Invalid local settings stop startup before either pool opens. Leave this feature off in Compose, previews and hosted environments.
@@ -217,6 +207,16 @@ Use a dedicated local development process, isolated Postgres and Garage instance
 | `TACTUS_S3_ACCESS_KEY_ID`, `TACTUS_S3_SECRET_ACCESS_KEY` | Use a local Garage key with read/write access to the imports bucket. Supply `GK` followed by 24 lowercase hex digits and a separate 64-digit lowercase hex secret. |
 
 Keep configuration outside the repository. After changing the Monday allowlist, restart both the API and worker. To stop receiving import jobs, restart the worker with `TACTUS_IMPORT_WORKER=off`. Pending jobs remain in the queue.
+
+### Hosted import storage
+
+**Offline only (#47, #126, #127).** The [API factory](src/main.ts) accepts an injected Secret Manager writer client. The [worker factory](src/jobs/imports.ts) constructs a credential reader and a single imports object store. Supply a reviewed deployment target independently of runtime settings. Both factories require matching `TACTUS_ENV` (staging or production), `GOOGLE_CLOUD_PROJECT`, `TACTUS_SECRET_REGION` and `TACTUS_SECRET_STORE=gcp`. Both reject a combined read/write client and local key or directory settings. The API must receive neither imports bucket variable. If present, the shared media bucket setting must be `TACTUS_S3_BUCKET_MEDIA=tactus-<environment>-media`.
+
+Only the worker receives the independently verified R2 account ID and the [object store settings](../../packages/object-store/README.md#configuration) for imports. Use the exact HTTPS account endpoint, region `auto`, and `TACTUS_S3_BUCKET_IMPORTS=tactus-<environment>-imports`. The worker rejects alternate imports bucket names and ambient `AWS_*` settings. It passes only the validated object store configuration to the factory. Connector requests still require the guarded client.
+
+[Storage tests](src/import-storage.test.ts) cover mismatched settings and separate clients. [HTTP tests](src/imports.test.ts) exercise replacement races, failed version cleanup, foreign denial, connection checks, review, commit and confirmed wipe/replay with synthetic credentials and a separate tenant's control object. No cloud client or external connector runs.
+
+The shipped entrypoints still receive no hosted clients. Keep hosted imports off pending reviewed SDK and deployment integration, effective IAM tests, bucket-scoped worker credentials (#153), verified database TLS and role isolation, and durable on-demand wakeups (#123). The storage factory cannot prove cloud permissions. The operator must approve all R2 provisioning through production, including staging. Phase 1 mappings (#87) still need their domain contracts and independent replay checks before cutover.
 
 ### Clock exceptions
 
