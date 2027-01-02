@@ -198,8 +198,24 @@ test('unsafe local mode fails before opening either pool and omits input values'
     { TACTUS_IMPORT_WORKER: marker },
     'TACTUS_IMPORT_WORKER must be off or local',
   );
-  for (const TACTUS_ENV of [undefined, '', 'preview', 'staging', 'production'])
+  for (const TACTUS_ENV of [undefined, 'preview'])
     await rejected({ TACTUS_ENV });
+  for (const TACTUS_ENV of ['', 'staging', 'production'])
+    await rejected(
+      { TACTUS_ENV },
+      'invalid hosted worker database configuration',
+    );
+  // Even valid hosted URLs must not enable the local import worker.
+  const hosted =
+    ':' +
+    encodeURIComponent(marker) +
+    '@db.example.test/synthetic?sslmode=verify-full';
+  for (const TACTUS_ENV of ['staging', 'production'])
+    await rejected({
+      TACTUS_ENV,
+      DATABASE_URL: 'postgres://tactus_app' + hosted,
+      DATABASE_URL_WORKER: 'postgres://tactus_worker' + hosted,
+    });
   for (const TACTUS_S3_ENDPOINT of [
     undefined,
     'https://storage.example.test',
