@@ -230,6 +230,11 @@ jobs:
     if: github.event_name != 'pull_request' || needs.select.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Separate stacks let shards run concurrently without sharing sign-in codes.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,11 +242,11 @@ jobs:
       - uses: ./.github/actions/setup
       # The browser's version follows @playwright/test's in the lockfile.
       - run: pnpm --filter @tactus/web exec playwright install --with-deps chromium
-      - run: pnpm --filter @tactus/web test:e2e
+      - run: pnpm --filter @tactus/web test:e2e --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: web-e2e
+          name: web-e2e-${{ matrix.shard }}
           path: apps/web/test-results/
           retention-days: 14
 
