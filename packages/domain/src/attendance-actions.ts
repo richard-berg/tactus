@@ -1,7 +1,8 @@
 // Decisions D12–14 and D17. This is a transition over trusted facts from one
 // authorized transaction. It neither resolves an audience nor sends mail.
-import { Temporal, type TimeContext } from '@tactus/clock';
+import { FixedClock, Temporal, type TimeContext } from '@tactus/clock';
 import { z } from 'zod';
+import { MAX_ESCALATION_STEPS, PolicyEvaluation } from './attendance-policy.ts';
 
 const id = z.uuid().toLowerCase();
 const identity = z.strictObject({
@@ -48,6 +49,12 @@ const evaluation = identity.extend({
 export type AttendanceActionState = z.infer<typeof state>;
 export type AttendanceActionEvaluation = z.input<typeof evaluation>;
 
+function canPlan(source: AttendanceActionEvaluation['source']) {
+  return (
+    source === 'live' || source === 'adoption' || source === 'confirmation'
+  );
+}
+
 /**
  * Compare sequence and save the returned state plus any intent atomically.
  * A losing concurrent transaction reloads both the facts and state. A null
@@ -71,10 +78,7 @@ export function planAttendanceAction(
     explicitlyEnabled,
     ...key
   } = current;
-  if (
-    (!explicitlyEnabled && source !== 'adoption') ||
-    (source !== 'live' && source !== 'adoption' && source !== 'confirmation')
-  )
+  if ((!explicitlyEnabled && source !== 'adoption') || !canPlan(source))
     return null;
   const prior = state.nullable().safeParse(previous);
   if (!prior.success) return null;
@@ -138,5 +142,110 @@ export function planAttendanceAction(
     expectedSequence: old?.sequence ?? null,
     next,
     intent: due ? { ...key, sequence, versionId } : null,
+  };
+}
+
+// The stable step ID comes from the version's configuration. Its position is
+// only a lookup within that version, never part of the deduplication key.
+const stepAction = evaluation
+  .omit({ source: true, sequence: true, matched: true })
+  .extend({ position: z.int().positive().max(MAX_ESCALATION_STEPS) });
+export type AttendanceStepAction = z.input<typeof stepAction>;
+
+const snapshot = evaluation
+  .pick({ orgId: true, versionId: true, source: true, sequence: true })
+  .extend({
+    policy: PolicyEvaluation.pick({
+      asOf: true,
+      ladder: true,
+      scope: true,
+    }).extend({
+      people: z.array(
+        PolicyEvaluation.shape.people.element.pick({
+          orgPersonId: true,
+          stepPosition: true,
+        }),
+      ),
+    }),
+  });
+
+/**
+ * Index an effective policy evaluation once for a single authorized transaction.
+ * Supply its tenant, effective version and source from the trusted reader and
+ * use the same fixed instant for evaluation and planning. Never reuse across
+ * transactions. A missing person is unknown, not evidence of a correction.
+ */
+export function prepareAttendanceStepActions(
+  ctx: Pick<TimeContext, 'clock' | 'timeTravel'>,
+  facts: z.input<typeof snapshot>,
+) {
+  if (ctx.timeTravel !== null) return null;
+  const parsed = snapshot.safeParse(facts);
+  if (!parsed.success || !canPlan(parsed.data.source)) return null;
+  const { orgId, versionId, source, sequence, policy } = parsed.data;
+  const { scope, ladder } = policy;
+  if (
+    !ladder ||
+    ladder.scope !== scope.kind ||
+    ladder.windowDays !== null ||
+    scope.windowDays !== null ||
+    scope.kind === 'rolling_window' ||
+    ladder.steps.length > MAX_ESCALATION_STEPS ||
+    (scope.kind === 'production' ? scope.seasonId : scope.productionId) !== null
+  )
+    return null;
+
+  const periodId = (scope.productionId ?? scope.seasonId)?.toLowerCase();
+  if (!periodId) return null;
+
+  // The evaluator encodes the transaction instant at PostgreSQL precision.
+  const now = ctx.clock.now();
+  try {
+    if (
+      !Temporal.Instant.from(policy.asOf).equals(
+        now.round({ smallestUnit: 'microsecond', roundingMode: 'floor' }),
+      )
+    )
+      return null;
+  } catch {
+    return null;
+  }
+
+  const reached = new Map<string, number>();
+  for (const { orgPersonId, stepPosition } of policy.people) {
+    const person = orgPersonId.toLowerCase();
+    const position = stepPosition ?? 0;
+    if (reached.has(person) || position > ladder.steps.length) return null;
+    reached.set(person, position);
+  }
+  const fixed = { clock: new FixedClock(now), timeTravel: null };
+  return (
+    configuration: AttendanceStepAction,
+    previous: AttendanceActionState | null,
+  ) => {
+    const binding = stepAction.safeParse(configuration);
+    if (!binding.success) return null;
+    const { position, ...action } = binding.data;
+    const highest = reached.get(action.orgPersonId);
+    if (
+      highest === undefined ||
+      action.orgId !== orgId ||
+      action.versionId !== versionId ||
+      action.ladderId !== ladder.id.toLowerCase() ||
+      action.period.kind !== scope.kind ||
+      action.period.id !== periodId ||
+      position > ladder.steps.length
+    )
+      return null;
+    return planAttendanceAction(
+      fixed,
+      {
+        ...action,
+        source,
+        sequence,
+        matched: highest >= position,
+      },
+      previous,
+    );
   };
 }
