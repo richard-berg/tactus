@@ -10,7 +10,11 @@ import {
   type EventHint,
   type Exception,
 } from '@sentry/browser';
-import { SENTRY_PLACEHOLDER_DSN, SENTRY_TUNNEL } from '@tactus/domain/edge';
+import {
+  browserReportingEnvironment,
+  SENTRY_PLACEHOLDER_DSN,
+  SENTRY_TUNNEL,
+} from '@tactus/domain/edge';
 import {
   scrubBreadcrumb,
   scrubEvent,
@@ -30,12 +34,7 @@ export function browserSentryConfig(
   host: string,
   release: unknown,
 ): BrowserSentryConfig {
-  const environment =
-    host === 'jointactus.com'
-      ? 'production'
-      : host === 'staging.jointactus.com'
-        ? 'staging'
-        : 'local';
+  const environment = browserReportingEnvironment(host);
   const sha = z
     .string()
     .regex(/^[a-f0-9]{40}$/)

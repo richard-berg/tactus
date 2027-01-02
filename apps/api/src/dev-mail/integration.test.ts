@@ -726,6 +726,7 @@ dbTest(
   async ({ freshDb, tactusTestDb }) => {
     const f = fixture(freshDb, tactusTestDb);
     expect(await f.setup()).toBe(0);
+    const grant = canary('review-grant');
     const subject = canary('subject'),
       body = canary('body'),
       recipient = canary('recipient'),
@@ -768,8 +769,18 @@ dbTest(
       },
     ]);
     await f.withApp(async (app) => {
-      const response = await app.request(PATH);
+      const response = await app.request(PATH + '?grant=' + grant, {
+        headers: {
+          Authorization: 'Bearer ' + grant,
+          Cookie: '__Host-review=' + grant,
+          Referer: 'https://preview.example.test/?grant=' + grant,
+        },
+      });
       expect(response.status).toBe(200);
+      expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(response.headers.get('cross-origin-resource-policy')).toBe(
+        'same-origin',
+      );
       expect(response.headers.get('content-type')).toBe(
         'text/html; charset=utf-8',
       );
@@ -782,6 +793,7 @@ dbTest(
       expect(page).toContain(
         'Preview only: synthetic data. Mail sent by this preview appears here instead of being delivered.',
       );
+      expectNoCanaries([page, Object.fromEntries(response.headers)], [grant]);
       expect(page).toContain(SYNTHETIC_NOW.toString());
       expect(page).toContain(email);
       const escaped = '&lt;script&gt;&quot;&gt;&lt;img onerror&gt;&amp;lt;';
@@ -795,6 +807,7 @@ dbTest(
       code,
       recipient,
       recipient.toUpperCase(),
+      grant,
     ]);
   },
 );
@@ -819,6 +832,70 @@ dbTest(
     ).rejects.toMatchObject({ code: 'config', retryable: false });
     expect(await f.records()).toEqual([]);
     expectNoCanaries(f.logs.records(), [marker]);
+  },
+);
+
+dbTest(
+  'org allowlisting cannot widen preview capture or expose a mixed-recipient message',
+  async ({ freshDb, tactusTestDb }) => {
+    const f = fixture(freshDb, tactusTestDb);
+    await seed(freshDb);
+    expect(await f.setup()).toBe(0);
+    const marker = canary('allowlisted');
+    const code = canary('code');
+    const grant = canary('review-grant');
+    const address = marker + '@example.test.other.invalid';
+    const migrator = await freshDb.migrator();
+    await asTenant(migrator, ORG_A, () =>
+      migrator.query(
+        'insert into mail_allowlist_entry (org_id, id, address, created_at) values ($1, $2, $3, public.tactus_now())',
+        [ORG_A, '01920000-0000-7000-8000-000000007f02', address],
+      ),
+    );
+    const mixed = [...MAIL.to, { address }];
+    const attempts: OutboundMail[] = [
+      { ...MAIL, to: mixed },
+      { ...MAIL, cc: [{ address }] },
+      { ...MAIL, bcc: [{ address }] },
+      { ...MAIL, replyTo: [{ address }] },
+      { ...MAIL, origin: { kind: 'org', orgId: ORG_A }, to: mixed },
+    ];
+    for (const input of attempts) {
+      await expect(f.provider.send(input)).rejects.toMatchObject({
+        code: 'config',
+        retryable: false,
+      });
+    }
+    expect(await f.records()).toEqual([]);
+    // A row inserted outside the provider must still pass the read guard.
+    const appRole = await freshDb.app();
+    await appRole.query(
+      `insert into tactus_dev.dev_mail_message
+        (id, received_at, origin, to_addresses, subject, text_body)
+        values ($1, $2, 'platform', $3, 'Synthetic subject', $4)`,
+      [
+        '01920000-0000-7000-8000-000000007f03',
+        encodeInstant(SYNTHETIC_NOW),
+        [LOGIN, address],
+        code,
+      ],
+    );
+    await f.withApp(async (app) => {
+      const refused = await app.request(PATH + '?grant=' + grant, {
+        headers: { Cookie: '__Host-review=' + grant },
+      });
+      expect(refused.status).toBe(404);
+      expect(refused.headers.get('cache-control')).toBe('no-store');
+      expect(refused.headers.get('referrer-policy')).toBe('no-referrer');
+      expectNoCanaries(
+        [
+          await refused.text(),
+          Object.fromEntries(refused.headers),
+          f.logs.records(),
+        ],
+        [marker, code, LOGIN, grant],
+      );
+    });
   },
 );
 

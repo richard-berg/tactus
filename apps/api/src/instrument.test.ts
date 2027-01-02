@@ -63,6 +63,22 @@ test.each([undefined, ''])(
   },
 );
 
+test('previews retain fatal handlers but never report even with a DSN', async () => {
+  const marker = canary('review-grant');
+  vi.stubEnv('TACTUS_ENV', 'preview');
+  vi.stubEnv('SENTRY_DSN', DSN);
+  vi.stubEnv('SENTRY_TRACES_SAMPLE_RATE', '1');
+  vi.stubEnv('TACTUS_RELEASE', marker);
+  const { reportWorkerFailure, flushWorkerReports } = await load();
+  reportWorkerFailure('Worker failed', marker);
+  await flushWorkerReports();
+  expect(sentry.installFatalHandlers).toHaveBeenCalledOnce();
+  expect(sentry.init).not.toHaveBeenCalled();
+  expect(sentry.captureMessage).not.toHaveBeenCalled();
+  expect(sentry.flush).not.toHaveBeenCalled();
+  expectNoCanaries(written, [marker]);
+});
+
 test('with a DSN, init gets sendDefaultPii: false and all four hooks', async () => {
   vi.stubEnv('SENTRY_DSN', DSN);
   await load();

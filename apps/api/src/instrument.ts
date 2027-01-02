@@ -54,7 +54,8 @@ const dsn = Dsn.safeParse(process.env['SENTRY_DSN']);
 if (!dsn.success) {
   refuse('SENTRY_DSN is not a valid DSN');
 }
-if (dsn.data !== '') {
+// Never start SDK integrations on a disposable preview, even with a stray DSN.
+if (process.env['TACTUS_ENV'] !== 'preview' && dsn.data !== '') {
   try {
     Sentry.init(
       sentryOptions({

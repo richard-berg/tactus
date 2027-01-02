@@ -70,14 +70,14 @@ Set `DATABASE_URL` to a PostgreSQL URL for `tactus_app`. The API checks the role
 
 ### Preview mail (inactive)
 
-The API has an opt-in transport for disposable PR previews. There is no deployment or preview workflow enabling it. Anyone who can reach the page can read sign-in codes and sign in as a synthetic user. Keep all real identities, credentials and member data out of these databases and never include a code in logs or screenshots.
+The API has an opt-in transport for disposable PR previews. There is no deployment or preview workflow enabling it. Anyone who can reach the page can read sign-in codes and sign in as a synthetic user. Before activation, require authorization outside PR code on every preview request, including inbox and sign-in, and verify independent direct-origin denial including health checks (#385). The API origin lock below cannot substitute for preview authorization. Keep all real identities, credentials and member data out of these databases and never include a code in logs or screenshots.
 
 - The separate `apps/api/dist/bin/dev-mail-setup.js` job expects `TACTUS_ENV=preview` and an explicit preview admin `DATABASE_URL` after migration. Only this job creates `tactus_dev.dev_mail_message`. The admin owns it. Only `tactus_app` receives schema usage and table select, insert and delete. Public migrations never create this schema.
 - Seed the disposable database normally. Before starting the API, use the separate [preview administrator login step](../../packages/synthetic/README.md#preview-administrator-logins) with the app role. It derives reserved `example.test` logins only for freshly seeded administrators and leaves verification to the email code flow.
 - Only the API with both `TACTUS_ENV=preview` and `TACTUS_MAIL_PROVIDER=dev` loads this transport. It still needs allowed sender domains and a matching auth sender. Use `mail.example.test` and a sender such as `login@mail.example.test`. SMTP and SES settings are unused. Compose continues to use SMTP.
 - Setup, startup, every send and every page read require full visibility of the global org and platform operator tables. Every org must be in evaluation with a slug starting with `synthetic-`. Any platform operator blocks preview mail, even one with an `example.test` login. The API also checks the storage structure, ownership and permissions. A failed check stops setup or startup, refuses capture or returns 404 for the page.
 - `GET /dev/mail` is an uncached, script-free HTML page outside OpenAPI. It shows up to ten provisioned admin login addresses per org. Contact addresses never confer sign-in access. Request an email code for a listed account and read its message on this page. Only addresses at `example.test` or its subdomains are accepted.
-- Only platform mail reaches the preview transport. It retains the newest 200 plain-text messages and shows the newest 50. The org mail gate and its separate evaluation outbox are unchanged.
+- Only platform mail reaches the preview transport. An org allowlist cannot override the fixture domain check on senders, recipients, copies or reply addresses. It retains the newest 200 plain-text messages and shows the newest 50. The org mail gate and its separate evaluation outbox are unchanged.
 
 ### Optional origin lock
 
@@ -525,7 +525,7 @@ Here `route` is the pattern, or `null`. The error's message, stack, and cause, a
 
 ## Sentry
 
-[`src/instrument.ts`](src/instrument.ts) starts the Sentry SDK, and with it OpenTelemetry, before the app's modules load. The API runs with `node --import ./dist/instrument.js dist/main.js`. The worker imports the same module before loading jobs. It reports caught failures with fixed messages and includes the job ID for failed attempts.
+[`src/instrument.ts`](src/instrument.ts) starts the Sentry SDK, and with it OpenTelemetry, before the app's modules load. The API runs with `node --import ./dist/instrument.js dist/main.js`. The worker imports the same module before loading jobs. In previews both processes validate settings and keep the local fatal handlers, but skip SDK startup even if a DSN is present. It reports caught failures with fixed messages and includes the job ID for failed attempts.
 
 With or without a DSN, an uncaught exception or unhandled rejection writes a fixed fatal record to stdout and exits 1. With Sentry enabled, the process also gives the SDK up to two seconds to flush the scrubbed event.
 
