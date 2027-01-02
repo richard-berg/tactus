@@ -39,8 +39,13 @@ const sameRevision = (
 ) => a.pr === b.pr && a.head === b.head && a.repositoryId === b.repositoryId;
 
 function userFacing(path: string) {
+  if (
+    path === 'packages/ui-tokens/tokens.css' ||
+    path === 'apps/web/index.html'
+  )
+    return true;
   return (
-    /^(?:apps\/(?:api|web)\/(?:src|public)|packages\/(?:api-client|domain|notify|ui)\/src)\//.test(
+    /^(?:apps\/(?:api|web)\/(?:src|public)|packages\/(?:api-client|domain|notify|ui-tokens)\/src)\//.test(
       path,
     ) && !/\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/.test(path)
   );

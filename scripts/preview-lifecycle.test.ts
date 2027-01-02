@@ -130,3 +130,15 @@ test('closure preempts batching and requires separate revocation before cleanup'
     ).toEqual({ action: 'block' });
   }
 });
+
+test('the web shell and shared styles select a preview on their own', () => {
+  for (const path of [
+    'apps/web/index.html',
+    'packages/ui-tokens/tokens.css',
+    'packages/ui-tokens/src/index.ts',
+  ]) {
+    expect(planPreview(clock, { ...pull, paths: [path] }, proof).action).toBe(
+      'prepare',
+    );
+  }
+});
