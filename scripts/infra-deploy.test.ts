@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -564,8 +565,13 @@ test('inspection uses the exact receipt and private report generations without l
   const result = inspect('9012');
   expect(result.calls.slice(planned.calls.length)).not.toContain('.tfplan');
   expect(result.status).toBe(0);
+  const checksum = createHash('sha256')
+    .update(readFileSync(saved + '.txt.saved'))
+    .digest('hex');
   expect(result.stdout).toContain(
-    'Report generation 5678\nReceipt generation 9012',
+    'Report generation 5678\nReceipt generation 9012\nReport SHA256 ' +
+      checksum +
+      '\n',
   );
   expect(result.stdout).not.toContain('canary');
   expect(inspect('9013').status).toBe(1);
