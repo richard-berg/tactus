@@ -129,6 +129,8 @@ The secret alert filter suppresses notifications only for the 15 [reviewed reade
 
 ### Evidence required before real imports
 
+See the [hosted database comparison](../docs/research/hosted-postgres.md) for documented gaps, synthetic costs and the outstanding operator exercises.
+
 1. Before authorizing rollout, compare the authoritative declaration with existing and inherited audit settings in both projects. Preserve other coverage, including any additional log levels. Stop for operator review if the proposal would reduce coverage. Verify effective Secret Manager data and admin read logging with no exempt principals, log routing, exclusions, retention and viewer permissions.
 2. Verify Neon authentication and administration sources independently on the selected plan. A secret read cannot prove a connection. Require attribution for direct sessions, failures and emergency grants through revocation. Confirm project, branch, workload, actor, role, operation, result and time. Verify each mapping for `tactus_app`, `tactus_worker` and `tactus_migrator`. Require evidence and separate review for maintenance, backup or staging drill exclusions. Owner and emergency use must always alert.
 3. Measure source latency, retention, permissions and costs, including log ingestion, storage, export and notification costs against the combined $10 monthly development budget. Escalate missing coverage and any upgrade to the operator before #83. Keep real data out until gaps are resolved.
