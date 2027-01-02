@@ -1,3 +1,4 @@
+import { Temporal, type Clock } from '@tactus/clock';
 import { z } from 'zod';
 import { normalizeAddress } from './evaluation.ts';
 import { MailEnvelopeSchema } from './mail.ts';
@@ -38,6 +39,7 @@ export function suppressionFromFeedback(delivery: unknown, event: unknown) {
 }
 
 const recipient = { orgId: id, orgPersonId: id, address };
+const member = z.strictObject(recipient);
 const category = z.enum(NOTIFICATION_CATEGORIES);
 const target = z.discriminatedUnion('kind', [
   z.strictObject({ ...recipient, kind: z.literal('list'), groupId: id }),
@@ -82,6 +84,67 @@ const evidence = z.strictObject({
 
 export type OrgMailEvidence = z.input<typeof evidence>;
 
+type Member = z.output<typeof member>;
+function passesMailChecks(
+  person: Member,
+  record: Member,
+  { tenant, suppression }: Pick<OrgMailEvidence, 'tenant' | 'suppression'>,
+) {
+  return (
+    tenant.orgId === person.orgId &&
+    tenant.enforcement === 'active' &&
+    !tenant.circuitOpen &&
+    tenant.withinLimit &&
+    suppression.address === person.address &&
+    !suppression.blocked &&
+    record.orgId === person.orgId &&
+    record.orgPersonId === person.orgPersonId &&
+    record.address === person.address
+  );
+}
+
+const noticeReview = z.strictObject({
+  tenant: evidence.shape.tenant,
+  suppression: evidence.shape.suppression,
+  lifecycle: z.strictObject({
+    orgId: id,
+    status: z.literal('live'),
+    wentLiveAt: z.instanceof(Temporal.Instant),
+  }),
+  readiness: z.strictObject({ ready: z.literal(true), missing: z.tuple([]) }),
+  replay: z.null(),
+  // One trusted lookup per org and OrgPerson, independent of list and source.
+  // Unknown, pending and uncertain delivery attempts cannot start another.
+  addition: member.extend({
+    source: z.enum(['admin', 'import']),
+    prior: z.enum(['not_sent', 'accepted']),
+    optedOut: z.literal(false),
+  }),
+});
+
+/**
+ * ADR-029. Require one-click opt-out on the separate addition notice.
+ * This is only a decision over trusted records, never evidence of delivery.
+ * Reserve the one attempt atomically and recheck all gates before sending.
+ */
+export function addedMemberNotice(
+  intended: Member,
+  wallClock: Clock,
+  snapshot: unknown,
+): 'one_click' | 'unchanged' | null {
+  const request = member.safeParse(intended);
+  const current = noticeReview.safeParse(snapshot);
+  if (!request.success || !current.success) return null;
+  const { lifecycle, addition } = current.data;
+  if (
+    lifecycle.orgId !== request.data.orgId ||
+    Temporal.Instant.compare(lifecycle.wentLiveAt, wallClock.now()) > 0 ||
+    !passesMailChecks(request.data, addition, current.data)
+  )
+    return null;
+  return addition.prior === 'accepted' ? 'unchanged' : 'one_click';
+}
+
 /**
  * Resolve one recipient and one list or notification category at a time.
  * This is a restriction on already-authorized mail. It grants no membership,
@@ -94,20 +157,9 @@ export function orgMailEligibility(
   const request = target.safeParse(intended);
   const current = evidence.safeParse(snapshot);
   if (!request.success || !current.success) return null;
-  const { tenant, suppression, consent } = current.data;
+  const { consent } = current.data;
   const person = request.data;
-  if (
-    tenant.orgId !== person.orgId ||
-    tenant.enforcement !== 'active' ||
-    tenant.circuitOpen ||
-    !tenant.withinLimit ||
-    suppression.address !== person.address ||
-    suppression.blocked ||
-    consent.orgId !== person.orgId ||
-    consent.orgPersonId !== person.orgPersonId ||
-    consent.address !== person.address
-  )
-    return null;
+  if (!passesMailChecks(person, consent, current.data)) return null;
 
   if (person.kind === 'list') {
     // Required lists also honor opt-outs. A notice does not confirm public signup.

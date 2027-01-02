@@ -26,7 +26,7 @@ function feedback(event: 'permanent_bounce' | 'complaint') {
   ];
 }
 
-test('six fresh synthetic traces match #393 and leave unsupported controls absent', () => {
+test('seven fresh synthetic traces match #393 and leave unsupported controls absent', () => {
   const evidence = runSesDrills(revision);
   expect(evidence).toStrictEqual({
     revision,
@@ -38,6 +38,15 @@ test('six fresh synthetic traces match #393 and leave unsupported controls absen
         ['A', 'deliver_shared', 'blocked'],
         ['A', 'confirm', 'confirmed'],
         ['A', 'deliver_shared', 'accepted'],
+      ],
+      added_notice: [
+        ['A', 'add_member', 'notice_due'],
+        ['A', 'deliver_shared', 'blocked'],
+        ['A', 'send_notice', 'one_click'],
+        ['A', 'repeat_addition', 'unchanged'],
+        ['A', 'opt_out_of_notice', 'recorded'],
+        ['A', 'deliver_shared', 'blocked'],
+        ['B', 'deliver_shared', 'accepted'],
       ],
       list_unsubscribe: [
         ['A', 'required_list', 'one_click'],
@@ -71,10 +80,40 @@ test('six fresh synthetic traces match #393 and leave unsupported controls absen
 
 test('bypassing consent changes the actual observations including a foreign confirmation', () => {
   vi.spyOn(consent, 'orgMailEligibility').mockReturnValue('one_click');
-  const { signup, list_unsubscribe } = runSesDrills(revision).traces;
+  const { signup, added_notice, list_unsubscribe } =
+    runSesDrills(revision).traces;
+  expect(added_notice[1]?.[2]).toBe('accepted');
+  expect(added_notice[5]?.[2]).toBe('accepted');
   expect(signup[1]).toEqual(['A', 'deliver_shared', 'accepted']);
   expect(signup[2]).toEqual(['B', 'use_foreign_confirmation', 'confirmed']);
   expect(list_unsubscribe[3]).toEqual(['A', 'retry_shared', 'accepted']);
+});
+
+test('the current live readiness gate blocks a synthetic notice without manufacturing acceptance', () => {
+  const decide = consent.addedMemberNotice;
+  vi.spyOn(consent, 'addedMemberNotice').mockImplementation(
+    (person, clock, snapshot) => {
+      if (!snapshot || typeof snapshot !== 'object')
+        throw new Error('Missing fixture');
+      return decide(person, clock, {
+        ...snapshot,
+        readiness: planner.liveMailReadiness(),
+      });
+    },
+  );
+  const { added_notice } = runSesDrills(revision).traces;
+  expect(added_notice[0]?.[2]).toBe('blocked');
+  expect(added_notice[2]?.[2]).toBe('blocked');
+  expect(added_notice[3]?.[2]).toBe('inconsistent');
+  expect(added_notice[4]?.[2]).toBe('inconsistent');
+  expect(added_notice[6]?.[2]).toBe('accepted');
+});
+
+test('a notice decision that ignores retries or opt-outs cannot produce a passing trace', () => {
+  vi.spyOn(consent, 'addedMemberNotice').mockReturnValue('one_click');
+  const { added_notice } = runSesDrills(revision).traces;
+  expect(added_notice[3]?.[2]).toBe('inconsistent');
+  expect(added_notice[4]?.[2]).toBe('inconsistent');
 });
 
 test('failure to create suppression leaves both tenants able to attempt the same address', () => {
@@ -133,7 +172,12 @@ test('the CLI emits the same evidence and refuses malformed revisions without pr
   });
   expect(reportSesDrills(revision)).toBe(1);
   expect(output).toHaveBeenCalledOnce();
-  expect(errors).toHaveBeenCalledTimes(6);
+  vi.spyOn(consent, 'addedMemberNotice').mockImplementation(() => {
+    throw new Error('synthetic-private-address@example.test');
+  });
+  expect(reportSesDrills(revision)).toBe(1);
+  expect(output).toHaveBeenCalledOnce();
+  expect(errors).toHaveBeenCalledTimes(7);
   for (const call of errors.mock.calls)
     expect(call).toEqual(['Synthetic mail drills failed.']);
 });

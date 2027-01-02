@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { FixedClock, Temporal } from '../packages/clock/src/index.ts';
 import { normalizeAddress } from '../packages/domain/src/evaluation.ts';
 import {
+  addedMemberNotice,
   orgMailEligibility,
   suppressionFromFeedback,
   type OrgMailEvidence,
@@ -153,6 +154,76 @@ function signup(): Step[] {
     ['A', 'deliver_shared', delivery(review(target, record))],
     ['A', 'confirm', confirm('A')],
     ['A', 'deliver_shared', delivery(review(target, record))],
+  ];
+}
+
+function addedNotice(): Step[] {
+  const clock = new FixedClock(Temporal.Instant.from('2027-01-02T12:00:00Z'));
+  const person = recipient('A');
+  const target = list('A');
+  const other = list('B');
+  const addition = {
+    ...person,
+    source: 'import',
+    prior: 'not_sent',
+    optedOut: false,
+  };
+  // Simulate an authorized, ready organization, never change the live gates.
+  const decide = () =>
+    addedMemberNotice(person, clock, {
+      lifecycle: {
+        orgId: person.orgId,
+        status: 'live',
+        wentLiveAt: clock.now(),
+      },
+      readiness: { ready: true, missing: [] },
+      replay: null,
+      tenant: {
+        orgId: person.orgId,
+        enforcement: 'active',
+        circuitOpen: false,
+        withinLimit: true,
+      },
+      suppression: {
+        address: normalizeAddress(person.address),
+        blocked: false,
+      },
+      addition,
+    });
+  const attempt = () =>
+    delivery(
+      review(target, {
+        ...membership(target),
+        source: 'import',
+        evidence: addition.prior === 'accepted' ? 'notice' : 'pending',
+        optedOut: addition.optedOut,
+      }),
+    );
+  const sendNotice = () => {
+    if (decide() !== 'one_click') return 'blocked';
+    // A local acceptance stands in for the notice transport. Planning alone
+    // must not make a member eligible for list mail.
+    addition.prior = 'accepted';
+    return attempt() === 'accepted' ? 'one_click' : 'inconsistent';
+  };
+  const optOut = () => {
+    if (addition.prior !== 'accepted' || addition.optedOut)
+      return 'inconsistent';
+    addition.optedOut = true;
+    return decide() === null ? 'recorded' : 'inconsistent';
+  };
+  return [
+    ['A', 'add_member', decide() === 'one_click' ? 'notice_due' : 'blocked'],
+    ['A', 'deliver_shared', attempt()],
+    ['A', 'send_notice', sendNotice()],
+    [
+      'A',
+      'repeat_addition',
+      decide() === 'unchanged' ? 'unchanged' : 'inconsistent',
+    ],
+    ['A', 'opt_out_of_notice', optOut()],
+    ['A', 'deliver_shared', attempt()],
+    ['B', 'deliver_shared', delivery(review(other, membership(other)))],
   ];
 }
 
@@ -310,7 +381,7 @@ function breaker(): Step[] {
   ];
 }
 
-// The isolated added-notice flow, concurrent quota and abuse response have
+// Concurrent quota and abuse response have
 // no implementation here. Leave their keys absent for #393 to flag as missing.
 export function runSesDrills(candidate: unknown) {
   const revision = z
@@ -322,6 +393,7 @@ export function runSesDrills(candidate: unknown) {
     revision: revision.data,
     traces: {
       signup: signup(),
+      added_notice: addedNotice(),
       list_unsubscribe: listUnsubscribe(),
       category_unsubscribe: categoryUnsubscribe(),
       bounce: feedback('bounce'),
