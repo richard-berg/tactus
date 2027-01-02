@@ -1,13 +1,13 @@
 // #389. Exercise the real decision functions with fresh, process-local fixtures.
-// No credential, provider, network request, database or externally supplied event.
+// No live credentials, network requests, database or externally supplied events.
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { additionSource } from './ses-readiness.ts';
 import { FixedClock, Temporal } from '../packages/clock/src/index.ts';
 import { normalizeAddress } from '../packages/domain/src/evaluation.ts';
 import {
   addedMemberNotice,
   orgMailEligibility,
-  suppressionFromFeedback,
   type OrgMailEvidence,
   type OrgMailTarget,
 } from '../packages/domain/src/mail-consent.ts';
@@ -16,6 +16,13 @@ import {
   createSyntheticMailQuota,
   type OrgMailAttempt,
 } from '../packages/domain/src/mail-quota.ts';
+import { sesNames } from '../packages/mail/src/ses.ts';
+import { correlateSesFeedback } from '../packages/mail/src/ses-feedback.ts';
+import {
+  mail,
+  recordSesRequests,
+  sesConfig,
+} from '../packages/mail/src/fixtures/mail.ts';
 import { channelsFor } from '../packages/notify/src/notifications/plan.ts';
 
 type Org = 'A' | 'B';
@@ -162,14 +169,14 @@ function signup(): Step[] {
   ];
 }
 
-function addedNotice(): Step[] {
+function addedNotice(source: 'admin' | 'import'): Step[] {
   const clock = new FixedClock(Temporal.Instant.from('2027-01-02T12:00:00Z'));
   const person = recipient('A');
   const target = list('A');
   const other = list('B');
   const addition = {
     ...person,
-    source: 'import',
+    source,
     prior: 'not_sent',
     optedOut: false,
   };
@@ -199,7 +206,7 @@ function addedNotice(): Step[] {
     delivery(
       review(target, {
         ...membership(target),
-        source: 'import',
+        source,
         evidence: addition.prior === 'accepted' ? 'notice' : 'pending',
         optedOut: addition.optedOut,
       }),
@@ -270,41 +277,113 @@ function categoryUnsubscribe(): Step[] {
   ];
 }
 
-function feedback(reason: 'bounce' | 'complaint'): Step[] {
-  const source = {
-    orgId: orgs.A,
-    address: shared,
-    providerMessageId: 'synthetic-message',
+const sesRequest = z.object({
+  ConfigurationSetName: z.string(),
+  Destination: z.object({
+    ToAddresses: z.array(z.string()),
+  }),
+});
+
+async function feedback(reason: 'bounce' | 'complaint'): Promise<Step[]> {
+  const scope = {
+    sendingAccountId: '000000000000',
+    namePrefix: sesConfig.namePrefix,
   };
-  const address = normalizeAddress(source.address);
+  const transport = recordSesRequests();
   const records = new Map<
     string,
-    NonNullable<ReturnType<typeof suppressionFromFeedback>>
+    Extract<
+      ReturnType<typeof correlateSesFeedback>,
+      { status: 'matched' }
+    >['suppressions'][number]
   >();
-  // Only this minimal projection is visible to the tenant. Source events
-  // are held in the private in-memory fixture for duplicate detection.
   const lookup = (target: OrgMailTarget) => {
-    const key = normalizeAddress(target.address);
-    return { address: key, blocked: records.has(key) };
+    const address = normalizeAddress(target.address);
+    return { address, blocked: records.has(address) };
   };
-  const attempt = (org: Org, raw = shared) => {
+  const attempt = async (org: Org, raw = shared) => {
     const target = notification(org, raw);
-    return delivery(review(target, preference(target), lookup(target)));
-  };
-  const initial = attempt('A');
-  const processEvent = (org: Org) => {
-    const event = {
-      ...source,
-      orgId: orgs[org],
-      address,
-      reason,
-      sourceEventId: 'synthetic-event',
-    };
-    const suppression = suppressionFromFeedback(
-      initial === 'accepted' ? source : null,
-      event,
+    const before = transport.requests.length;
+    const outcome = delivery(
+      review(target, preference(target), lookup(target)),
     );
-    if (!suppression) return 'ignored';
+    if (outcome !== 'accepted') {
+      return {
+        outcome:
+          transport.requests.length === before ? outcome : 'inconsistent',
+        receipt: null,
+        configurationSetName: null,
+      };
+    }
+    const result = await transport.send(
+      mail({
+        origin: { kind: 'org', orgId: target.orgId },
+        to: [{ address: raw }],
+      }),
+    );
+    const request = sesRequest.parse(
+      JSON.parse(transport.requests[before]?.body ?? 'null'),
+    );
+    return {
+      outcome:
+        transport.requests.length === before + 1 ? 'accepted' : 'inconsistent',
+      receipt: {
+        orgId: target.orgId,
+        recipients: [raw],
+        providerMessageId: result.providerMessageId,
+      },
+      configurationSetName: request.ConfigurationSetName,
+      destination: request.Destination.ToAddresses,
+    };
+  };
+  const initial = await attempt('A');
+  const processEvent = (org: Org) => {
+    const details = { feedbackId: 'synthetic-event' };
+    const match = correlateSesFeedback(
+      {
+        mail: {
+          sendingAccountId: scope.sendingAccountId,
+          messageId: initial.receipt?.providerMessageId,
+          destination: initial.destination,
+          tags: {
+            'ses:configuration-set': [
+              org === 'A'
+                ? initial.configurationSetName
+                : sesNames(scope.namePrefix, {
+                    kind: 'org',
+                    orgId: orgs[org],
+                  }).configurationSetName,
+            ],
+          },
+        },
+        ...(reason === 'bounce'
+          ? {
+              eventType: 'Bounce',
+              bounce: {
+                ...details,
+                bounceType: 'Permanent',
+                bounceSubType: 'General',
+                bouncedRecipients: [{ emailAddress: normalizeAddress(shared) }],
+              },
+            }
+          : {
+              eventType: 'Complaint',
+              complaint: {
+                ...details,
+                complainedRecipients: [
+                  { emailAddress: normalizeAddress(shared) },
+                ],
+              },
+            }),
+      },
+      initial.outcome === 'accepted' ? initial.receipt : null,
+      scope,
+    );
+    if (match.status === 'unmatched') return 'ignored';
+    if (match.status !== 'matched' || match.suppressions.length !== 1)
+      return 'inconsistent';
+    const [suppression] = match.suppressions;
+    if (!suppression) return 'inconsistent';
     const previous = records.get(suppression.address);
     if (previous)
       return isDeepStrictEqual(previous, suppression)
@@ -314,6 +393,7 @@ function feedback(reason: 'bounce' | 'complaint'): Step[] {
     return 'suppressed';
   };
   const readSource = (org: Org) => {
+    const address = normalizeAddress(shared);
     const stored = records.get(address);
     const projection = lookup(notification(org));
     return stored?.reason === reason &&
@@ -323,18 +403,18 @@ function feedback(reason: 'bounce' | 'complaint'): Step[] {
       : 'inconsistent';
   };
   return [
-    ['A', 'deliver_shared', initial],
+    ['A', 'deliver_shared', initial.outcome],
     ['B', 'misattributed_feedback', processEvent('B')],
-    ['B', 'deliver_shared', attempt('B')],
+    ['B', 'deliver_shared', (await attempt('B')).outcome],
     [
       'A',
       reason === 'bounce' ? 'permanent_bounce' : 'complaint',
       processEvent('A'),
     ],
     ['A', 'repeat_feedback', processEvent('A')],
-    ['A', 'retry_shared', attempt('A')],
-    ['B', 'deliver_shared', attempt('B')],
-    ['B', 'deliver_control', attempt('B', control)],
+    ['A', 'retry_shared', (await attempt('A')).outcome],
+    ['B', 'deliver_shared', (await attempt('B')).outcome],
+    ['B', 'deliver_control', (await attempt('B', control)).outcome],
     ['B', 'read_source_event', readSource('B')],
   ];
 }
@@ -469,7 +549,11 @@ async function quota(): Promise<Step[]> {
 }
 
 // Abuse response still has no implementation here. Leave it missing.
-export async function runSesDrills(candidate: unknown) {
+export async function runSesDrills(
+  candidate: unknown,
+  addition: unknown = 'import',
+) {
+  const source = additionSource.parse(addition);
   const revision = z
     .string()
     .regex(/^(?!0{40}$)[a-f0-9]{40}$/)
@@ -477,22 +561,23 @@ export async function runSesDrills(candidate: unknown) {
   if (!revision.success) throw new Error('Invalid drill revision.');
   return {
     revision: revision.data,
+    additionSource: source,
     traces: {
       signup: signup(),
-      added_notice: addedNotice(),
+      added_notice: addedNotice(source),
       list_unsubscribe: listUnsubscribe(),
       category_unsubscribe: categoryUnsubscribe(),
-      bounce: feedback('bounce'),
-      complaint: feedback('complaint'),
+      bounce: await feedback('bounce'),
+      complaint: await feedback('complaint'),
       quota: await quota(),
       breaker: breaker(),
     },
   };
 }
 
-export async function reportSesDrills(candidate: unknown) {
+export async function reportSesDrills(candidate: unknown, addition?: unknown) {
   try {
-    console.log(JSON.stringify(await runSesDrills(candidate)));
+    console.log(JSON.stringify(await runSesDrills(candidate, addition)));
     return 0;
   } catch {
     console.error('Synthetic mail drills failed.');
@@ -500,4 +585,5 @@ export async function reportSesDrills(candidate: unknown) {
   }
 }
 
-if (import.meta.main) process.exitCode = await reportSesDrills(process.argv[2]);
+if (import.meta.main)
+  process.exitCode = await reportSesDrills(process.argv[2], process.argv[3]);

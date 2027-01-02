@@ -32,6 +32,7 @@ test('eight fresh synthetic traces match #393 and leave unsupported controls abs
   const evidence = await runSesDrills(revision);
   expect(evidence).toStrictEqual({
     revision,
+    additionSource: 'import',
     traces: {
       signup: [
         ['A', 'public_signup', 'pending'],
@@ -90,6 +91,19 @@ test('eight fresh synthetic traces match #393 and leave unsupported controls abs
   });
   expect(JSON.stringify(evidence)).not.toMatch(/@|synthetic-|01920000|0\.0005/);
 });
+
+test.each(['admin', 'import'])(
+  'the added-member drill exercises the %s path',
+  async (source) => {
+    const decide = vi.spyOn(consent, 'addedMemberNotice');
+    const evidence = await runSesDrills(revision, source);
+    expect(evidence.additionSource).toBe(source);
+    expect(decide).toHaveBeenCalled();
+    for (const call of decide.mock.calls)
+      expect(call[2]).toMatchObject({ addition: { source } });
+    expect(checkSesEvidence(revision, evidence, source).failed).toEqual([]);
+  },
+);
 
 test('bypassing consent changes the actual observations including a foreign confirmation', async () => {
   vi.spyOn(consent, 'orgMailEligibility').mockReturnValue('one_click');
@@ -218,6 +232,7 @@ test('the CLI emits the same evidence and refuses malformed revisions without pr
     'synthetic-private-detail',
   ])
     expect(await reportSesDrills(value)).toBe(1);
+  expect(await reportSesDrills(revision, 'synthetic-private-source')).toBe(1);
   vi.spyOn(planner, 'channelsFor').mockImplementation(() => {
     throw new Error('synthetic-private-detail');
   });
@@ -228,7 +243,7 @@ test('the CLI emits the same evidence and refuses malformed revisions without pr
   });
   expect(await reportSesDrills(revision)).toBe(1);
   expect(output).toHaveBeenCalledOnce();
-  expect(errors).toHaveBeenCalledTimes(7);
+  expect(errors).toHaveBeenCalledTimes(8);
   for (const call of errors.mock.calls)
     expect(call).toEqual(['Synthetic mail drills failed.']);
 });
