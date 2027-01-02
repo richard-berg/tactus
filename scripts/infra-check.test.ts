@@ -21,7 +21,7 @@ set -eu
 echo invoked >&2
 case "$*" in
   "fmt -check -recursive") [ ! -f unformatted.tf ] ;;
-  "init -backend=false -lockfile=readonly -input=false") [ -f .terraform.lock.hcl ] ;;
+  "init -backend=false -lockfile=readonly -input=false") case "$PWD" in */staging-ci) ;; *) [ -f .terraform.lock.hcl ] ;; esac ;;
   validate) [ ! -f invalid.tf ] ;;
   test)
     [ -f tests/check.tftest.hcl ]
@@ -62,30 +62,34 @@ function fixture() {
     'roots/bootstrap-production',
     'roots/cloudflare',
     'roots/staging',
+    'roots/staging-ci',
     'roots/production',
   ]) {
     const dir = join(infra, key);
     mkdirSync(dir, { recursive: true });
-    copyFileSync(
-      join('infra', key, '.terraform.lock.hcl'),
-      join(dir, '.terraform.lock.hcl'),
-    );
+    if (key !== 'roots/staging-ci')
+      copyFileSync(
+        join('infra', key, '.terraform.lock.hcl'),
+        join(dir, '.terraform.lock.hcl'),
+      );
     if (key !== 'roots/cloudflare') {
       mkdirSync(join(dir, 'tests'));
       writeFileSync(
         join(dir, 'tests/check.tftest.hcl'),
-        'mock_provider "' +
-          (key.includes('cloudflare') ||
-          key === 'modules/ses' ||
-          key === 'modules/r2'
-            ? 'cloudflare'
-            : 'google') +
-          '" {}\n' +
-          (key === 'modules/ses' ? 'mock_provider "aws" {}\n' : '') +
-          (key === 'roots/staging' || key === 'roots/production'
-            ? 'mock_provider "random" {}\n'
-            : '') +
-          'run "check" {\n  command = plan\n}\n',
+        key === 'roots/staging-ci'
+          ? 'run "check" {\n  command = plan\n}\n'
+          : 'mock_provider "' +
+              (key.includes('cloudflare') ||
+              key === 'modules/ses' ||
+              key === 'modules/r2'
+                ? 'cloudflare'
+                : 'google') +
+              '" {}\n' +
+              (key === 'modules/ses' ? 'mock_provider "aws" {}\n' : '') +
+              (key === 'roots/staging' || key === 'roots/production'
+                ? 'mock_provider "random" {}\n'
+                : '') +
+              'run "check" {\n  command = plan\n}\n',
       );
     }
   }
@@ -114,6 +118,7 @@ test('initializes without a backend, validates and runs every mock suite', () =>
   const result = run();
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout.trim().split('\n')).toEqual([
+    'mock',
     'mock',
     'mock',
     'mock',

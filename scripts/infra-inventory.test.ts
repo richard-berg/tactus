@@ -350,7 +350,7 @@ function rehearsal(root: Root) {
       actor: {
         ...job,
         kind: 'plan',
-        environment: 'infra-plan',
+        environment: 'infra-plan-' + project,
         account: environment.tofuPlanServiceAccount,
       },
       operations: [...create, ...reads],

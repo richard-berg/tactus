@@ -76,7 +76,16 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     issuer_uri = "https://token.actions.githubusercontent.com"
   }
 
-  attribute_condition = "assertion.repository_id == \"${var.repository_id}\" && assertion.repository_owner_id == \"${var.owner_id}\" && assertion.ref == \"refs/heads/main\""
+  attribute_condition = join(" && ", [
+    "assertion.repository_id == '${var.repository_id}'",
+    "assertion.repository_owner_id == '${var.owner_id}'",
+    "assertion.ref == 'refs/heads/main'",
+    "has(assertion.environment)",
+    format("(%s)", join(" || ", [
+      "((assertion.environment == 'infra-plan-${var.environment}' || assertion.environment == 'infra-${var.environment}') && assertion.workflow_ref == '${var.repository}/.github/workflows/infra-apply.yml@refs/heads/main' && assertion.event_name in ['push', 'workflow_dispatch'])",
+      "(assertion.environment == '${var.environment}' && assertion.workflow_ref == '${var.repository}/.github/workflows/deploy.yml@refs/heads/main' && assertion.event_name == 'workflow_dispatch')",
+    ])),
+  ])
   attribute_mapping = {
     "google.subject"         = "assertion.sub"
     "attribute.environment"  = "assertion.environment"
@@ -87,7 +96,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
 locals {
   account_environments = {
     tactus-tofu      = "infra-${var.environment}"
-    tactus-tofu-plan = "infra-plan"
+    tactus-tofu-plan = "infra-plan-${var.environment}"
   }
 
   # Preserve the resource dependency and keep the IAM targets known at plan time.
@@ -146,7 +155,7 @@ resource "google_service_account_iam_member" "github" {
 }
 
 resource "google_project_iam_member" "apply" {
-  for_each = local.apply_roles
+  for_each = var.environment == "production" ? local.apply_roles : toset([])
 
   project = var.project_id
   role    = each.key
@@ -154,7 +163,7 @@ resource "google_project_iam_member" "apply" {
 }
 
 resource "google_project_iam_member" "plan" {
-  for_each = local.plan_roles
+  for_each = var.environment == "production" ? local.plan_roles : toset([])
 
   project = var.project_id
   role    = each.key
@@ -164,12 +173,14 @@ resource "google_project_iam_member" "plan" {
 locals {
   # The pinned GCS backend lists workspaces at bucket scope. Keep that
   # permission separate from every permission that can touch object data.
-  plan_permissions = {
+  plan_permissions = merge({
     tactusStateList = ["storage.objects.list"]
     tactusStateRead = ["storage.objects.get"]
     tactusStateLock = ["storage.objects.get", "storage.objects.create", "storage.objects.delete"]
-  }
-  prefixes = var.environment == "production" ? ["env", "cloudflare"] : ["env"]
+    }, var.environment == "staging" ? {
+    tactusSavedPlanCreate = ["storage.objects.create"]
+  } : {})
+  prefixes = ["env", "cloudflare"]
   objects  = "projects/_/buckets/${google_storage_bucket.state.name}/objects"
   plan_conditions = {
     tactusStateRead = join(" || ", [for prefix in local.prefixes : "resource.name == '${local.objects}/${prefix}/default.tfstate'"])
@@ -188,7 +199,7 @@ resource "google_project_iam_custom_role" "plan" {
 }
 
 resource "google_storage_bucket_iam_member" "plan" {
-  for_each = google_project_iam_custom_role.plan
+  for_each = var.environment == "production" ? google_project_iam_custom_role.plan : {}
 
   bucket = google_storage_bucket.state.name
   role   = "projects/${each.value.project}/roles/${each.value.role_id}"

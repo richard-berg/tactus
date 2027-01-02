@@ -1,0 +1,85 @@
+name: Release candidate preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Full commit SHA to check
+        required: true
+        type: string
+      scan_ci_image:
+        description: Verify and rescan the retained CI image for this candidate
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1413816771'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.evidence.outputs.sha }}
+      build-run: ${{ steps.evidence.outputs.build-run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Verify exact-candidate CI and ancestry
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          set -euo pipefail
+          evidence=$(node scripts/release-candidate.ts "$CANDIDATE")
+          jq -r '"sha=" + .candidate, "build-run=" + (.ciRun.id | tostring)' <<< "$evidence" >> "$GITHUB_OUTPUT"
+          jq . <<< "$evidence" >> "$GITHUB_STEP_SUMMARY"
+  scale:
+    needs: candidate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/scale.yml
+    with:
+      candidate: ${{ needs.candidate.outputs.sha }}
+
+  image:
+    if: inputs.scan_ci_image
+    needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GRYPE_IMAGE: anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Download the image from the verified CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ needs.candidate.outputs.build-run }}
+        run: |
+          set -euo pipefail
+          [[ $BUILD_RUN =~ ^[1-9][0-9]*$ ]]
+          gh run download "$BUILD_RUN" --name app-image --dir "$RUNNER_TEMP/app-image"
+      - name: Verify the archive and candidate and stage the SBOM for scanning
+        env:
+          CANDIDATE: ${{ needs.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          node scripts/deploy-artifact.ts "$RUNNER_TEMP/app-image" "$CANDIDATE" > "$RUNNER_TEMP/image-evidence.json"
+          install -m 600 "$RUNNER_TEMP/app-image/sbom.spdx.json" sbom.spdx.json
+      - uses: ./.github/actions/gate-image
+      - name: Record the scanned artifact
+        run: jq . "$RUNNER_TEMP/image-evidence.json" >> "$GITHUB_STEP_SUMMARY"

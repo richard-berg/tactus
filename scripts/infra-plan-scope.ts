@@ -2,7 +2,7 @@
 // access. The caller supplies independently verified effective permissions.
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { deploymentInventory } from './infra-inventory.ts';
+import { deploymentInventory, stagingInventory } from './infra-inventory.ts';
 
 const positive = z.string().regex(/^[1-9][0-9]*$/);
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
@@ -66,10 +66,13 @@ const observation = z.strictObject({
 /** Compare the full saved-plan scope for one identity and reviewed run.
  * State permissions and lock operations are independently tested in bootstrap. */
 export function matchesPlanScope(inventory: unknown, input: unknown): boolean {
-  const parsed = deploymentInventory.safeParse(inventory);
   const check = observation.safeParse(input);
-  if (!parsed.success || !check.success) return false;
+  if (!check.success) return false;
   const { saved, actor, main, operations } = check.data;
+  const parsed = (
+    saved.root === 'staging' ? stagingInventory : deploymentInventory
+  ).safeParse(inventory);
+  if (!parsed.success) return false;
   if (saved.commit !== main) return false;
   const environment = saved.root === 'staging' ? 'staging' : 'production';
   const project = parsed.data[environment];
@@ -91,7 +94,7 @@ export function matchesPlanScope(inventory: unknown, input: unknown): boolean {
       return false;
     if (actor.kind === 'plan') {
       if (
-        actor.environment !== 'infra-plan' ||
+        actor.environment !== 'infra-plan-' + environment ||
         actor.account !== project.tofuPlanServiceAccount
       )
         return false;

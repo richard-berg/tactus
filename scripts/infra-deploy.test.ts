@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -27,7 +28,7 @@ if [[ $ROOT != cloudflare ]]; then [[ -z \${CLOUDFLARE_API_TOKEN:-} ]]; fi
 echo canary >&2
 case $2 in
   init) ;;
-  plan) echo "$ENVELOPE" > "$RUNNER_TEMP/$ROOT.tfplan" ;;
+  plan) echo "$ENVELOPE" > "$RUNNER_TEMP/$ROOT.tfplan"; exit "\${PLAN_STATUS:-0}" ;;
   show) echo "$SHOW" ;;
   apply) [[ $(cat "$6") == "$ENVELOPE" ]] ;;
   *) exit 1 ;;
@@ -40,9 +41,15 @@ function fixture(root = 'staging') {
     rmSync(cwd, { recursive: true, force: true });
   });
   mkdirSync(join(cwd, 'infra'));
+  writeFileSync(
+    join(cwd, 'infra/plan-receipt.sh'),
+    readFileSync('infra/plan-receipt.sh'),
+  );
   const project = root === 'cloudflare' ? 'production' : root;
-  const prefix = root === 'cloudflare' ? 'cloudflare' : 'env';
-  const bucket = 'fixture-' + project + '-tfstate';
+  const prefix =
+    root === 'cloudflare' ? 'cloudflare' : root === 'staging' ? 'ci' : 'env';
+  const bucket =
+    'fixture-' + project + (root === 'staging' ? '-tfstate-ci' : '-tfstate');
   const plan = join(cwd, root + '.tfplan');
   const inventory = join(cwd, 'infra/environments.json');
   const account = {
@@ -67,6 +74,13 @@ function fixture(root = 'staging') {
     }),
   );
   writeFileSync(join(cwd, 'tofu'), fakeTofu, { mode: 0o700 });
+  writeFileSync(join(cwd, 'gcloud'), '#!/bin/bash\necho canary\n', {
+    mode: 0o700,
+  });
+  writeFileSync(
+    join(cwd, 'infra/inspect-plan.sh'),
+    readFileSync('infra/inspect-plan.sh'),
+  );
   writeFileSync(
     join(cwd, 'curl'),
     `#!/bin/bash
@@ -76,7 +90,7 @@ read -r header
 [[ $header == 'Authorization: Bearer canary' ]]
 url=\${!#}
 case $url in
-  *-tfstate/*) echo "$METADATA"; exit "$STATUS";;
+  *-tfstate/*|*-tfstate-ci/*) echo "$METADATA"; exit "$STATUS";;
 esac
 bucket="fixture-$PROJECT-tfplans"
 name="$ROOT-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -172,7 +186,31 @@ esac
     };
   }
   const saved = join(cwd, root + '-' + env.GITHUB_SHA + '-100-1');
-  return { run, plan, bucket, prefix, state, inventory, saved, output };
+  function inspect(generation: string) {
+    const result = spawnSync(
+      '/bin/bash',
+      [
+        join(cwd, 'infra/inspect-plan.sh'),
+        root,
+        env.GITHUB_SHA,
+        '100',
+        generation,
+      ],
+      { cwd, env, encoding: 'utf8' },
+    );
+    return { ...result, calls: readFileSync(join(cwd, 'calls'), 'utf8') };
+  }
+  return {
+    run,
+    inspect,
+    plan,
+    bucket,
+    prefix,
+    state,
+    inventory,
+    saved,
+    output,
+  };
 }
 
 test.each(['staging', 'production', 'cloudflare'])(
@@ -181,7 +219,8 @@ test.each(['staging', 'production', 'cloudflare'])(
     const { run, plan, bucket, prefix } = fixture(root);
     const planned = run();
     expect(planned.status).toBe(0);
-    const dir = '-chdir=infra/roots/' + root;
+    const dir =
+      '-chdir=infra/roots/' + (root === 'staging' ? 'staging-ci' : root);
     const state =
       '--disable --silent --fail --max-time 30 --header @- https://storage.googleapis.com/storage/v1/b/' +
       bucket +
@@ -196,7 +235,7 @@ test.each(['staging', 'production', 'cloudflare'])(
       prefix;
     const flags = ' -input=false -lock=true -lock-timeout=5m ';
     const base = root + '-' + 'a'.repeat(40) + '-100-1';
-    const plans = bucket.replace('-tfstate', '-tfplans');
+    const plans = bucket.replace(/-tfstate(?:-ci)?$/, '-tfplans');
     const path = '--disable --silent --fail --max-time 60 --header @- ';
     const upload = (type: string, source: string, ext: string) =>
       path +
@@ -222,7 +261,7 @@ test.each(['staging', 'production', 'cloudflare'])(
     expect(planned.calls.trim().split('\n')).toEqual([
       state,
       init,
-      dir + ' plan' + flags + '-out=' + plan,
+      dir + ' plan' + flags + '-detailed-exitcode -out=' + plan,
       upload('application/octet-stream', plan, '.tfplan'),
       dir + ' show -json ' + plan,
       upload(
@@ -441,10 +480,15 @@ test('only a provably empty staging plan avoids operator review', () => {
   const empty = {
     errored: false,
     format_version: '1.2',
-    resource_changes: [],
-    output_changes: {},
-    resource_drift: [],
-    complete: true,
+    terraform_version: '1.13.13',
+    resource_changes: [
+      {
+        address: 'terraform_data.baseline',
+        mode: 'managed',
+        provider_name: 'terraform.io/builtin/terraform',
+        change: { actions: ['no-op'] },
+      },
+    ],
   };
   for (const root of ['staging', 'production', 'cloudflare']) {
     const { run, output, saved } = fixture(root);
@@ -460,6 +504,9 @@ test('only a provably empty staging plan avoids operator review', () => {
   }
   for (const patch of [
     { complete: false },
+    { resource_changes: [] },
+    { terraform_version: '1.13.14' },
+    { deferred_changes: [{}] },
     { output_changes: { changed: true } },
     { resource_drift: [{}] },
   ]) {
@@ -469,6 +516,12 @@ test('only a provably empty staging plan avoids operator review', () => {
     ).toBe(0);
     expect(readFileSync(output, 'utf8')).toContain('risk=operator\n');
   }
+  const { run, output } = fixture();
+  expect(
+    run('plan', { SHOW: JSON.stringify(empty), PLAN_STATUS: '2' }).status,
+  ).toBe(0);
+  expect(readFileSync(output, 'utf8')).toContain('risk=operator\n');
+  expect(fixture().run('plan', { PLAN_STATUS: '1' }).status).toBe(1);
 });
 
 test('rejects concatenated plan documents and unrecognized formats before review', () => {
@@ -503,4 +556,42 @@ test('the pinned empty-plan format omits changes and requires operator review', 
   expect(receipt[1] + ':9012').toBe(result.receipt);
   writeFileSync(saved + '.receipt.saved', 'foreign');
   expect(run('apply').status).toBe(1);
+});
+
+test('inspection uses the exact receipt and private report generations without loading the plan', () => {
+  const { run, inspect, saved } = fixture();
+  const planned = run();
+  expect(planned.status).toBe(0);
+  const result = inspect('9012');
+  expect(result.calls.slice(planned.calls.length)).not.toContain('.tfplan');
+  expect(result.status).toBe(0);
+  const checksum = createHash('sha256')
+    .update(readFileSync(saved + '.txt.saved'))
+    .digest('hex');
+  expect(result.stdout).toContain(
+    'Report generation 5678\nReceipt generation 9012\nReport SHA256 ' +
+      checksum +
+      '\n',
+  );
+  expect(result.stdout).not.toContain('canary');
+  expect(inspect('9013').status).toBe(1);
+  writeFileSync(saved + '.txt.saved', 'canary');
+  const changed = inspect('9012');
+  expect(changed.status).toBe(1);
+  expect(changed.stdout + changed.stderr).not.toContain('canary');
+});
+
+test('staging rehearsal uses its own bootstrapped inventory without production output or zone IDs', () => {
+  const { run, inventory } = fixture();
+  const before = readFileSync(inventory, 'utf8');
+  writeFileSync(
+    inventory,
+    before
+      .replace(/"production":\{[^}]+\}/, '"production":{}')
+      .replace(/"cloudflare":\{[^}]+\}/, '"cloudflare":{}'),
+  );
+  expect(run().status).toBe(0);
+  const production = fixture('production');
+  writeFileSync(production.inventory, readFileSync(inventory, 'utf8'));
+  expect(production.run().status).toBe(1);
 });

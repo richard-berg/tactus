@@ -10,6 +10,7 @@ mock_provider "google" {
 variables {
   project_number = "123456789012"
   project_id     = "tactus-518404"
+  repository     = "tactus-project/tactus"
   repository_id  = "1413816771"
   owner_id       = "374112408"
   environment    = "production"
@@ -64,7 +65,13 @@ run "github_trust_requires_repository_owner_and_main" {
       google_iam_workload_identity_pool_provider.github.workload_identity_pool_id == "github-actions" &&
       google_iam_workload_identity_pool_provider.github.workload_identity_pool_provider_id == "github" &&
       one(google_iam_workload_identity_pool_provider.github.oidc).issuer_uri == "https://token.actions.githubusercontent.com" &&
-      google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_id == \"${var.repository_id}\" && assertion.repository_owner_id == \"${var.owner_id}\" && assertion.ref == \"refs/heads/main\""
+      google_iam_workload_identity_pool_provider.github.attribute_condition == join(" && ", [
+        "assertion.repository_id == '${var.repository_id}'",
+        "assertion.repository_owner_id == '${var.owner_id}'",
+        "assertion.ref == 'refs/heads/main'",
+        "has(assertion.environment)",
+        "(((assertion.environment == 'infra-plan-production' || assertion.environment == 'infra-production') && assertion.workflow_ref == 'tactus-project/tactus/.github/workflows/infra-apply.yml@refs/heads/main' && assertion.event_name in ['push', 'workflow_dispatch']) || (assertion.environment == 'production' && assertion.workflow_ref == 'tactus-project/tactus/.github/workflows/deploy.yml@refs/heads/main' && assertion.event_name == 'workflow_dispatch'))",
+      ])
     )
     error_message = "Trust only GitHub Actions on main in the expected repository under the expected owner."
   }
@@ -92,6 +99,8 @@ run "golden_iam_matches_every_member_role_and_target" {
 
   assert {
     condition = (
+      length(google_storage_bucket.staging_ci) == 0 &&
+      length(google_storage_bucket_iam_member.staging_ci) == 0 &&
       var.project_id == jsondecode(file("${path.module}/../../environments.json")).production.projectId &&
       var.repository_id == jsondecode(file("${path.module}/../../environments.json")).github.repositoryId &&
       var.owner_id == jsondecode(file("${path.module}/../../environments.json")).github.ownerId &&
@@ -164,7 +173,7 @@ run "golden_iam_matches_every_member_role_and_target" {
             "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com projects/${var.project_id}/roles/tactusStateList buckets/${var.project_id}-tfstate",
             "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com projects/${var.project_id}/roles/tactusStateLock buckets/${var.project_id}-tfstate",
             "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-production roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu@${var.project_id}.iam.gserviceaccount.com",
-            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com",
+            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan-${var.environment} roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com",
           ],
       ))) == (length(extra) == 0)
     ])
@@ -172,102 +181,103 @@ run "golden_iam_matches_every_member_role_and_target" {
   }
 }
 
-run "staging_golden_iam_matches_every_member_role_and_target" {
+run "staging_grants_are_limited_to_isolated_state_and_immutable_plans" {
   command = plan
 
   variables {
-    project_id  = "tactus-staging-518404"
-    environment = "staging"
+    project_id            = "tactus-staging-518404"
+    environment           = "staging"
+    staging_plan_reviewer = "group:staging-review@example.invalid"
   }
 
   assert {
     condition = (
-      var.project_id == jsondecode(file("${path.module}/../../environments.json")).staging.projectId &&
-      var.repository_id == jsondecode(file("${path.module}/../../environments.json")).github.repositoryId &&
-      var.owner_id == jsondecode(file("${path.module}/../../environments.json")).github.ownerId &&
-      alltrue([for grant in google_project_iam_member.plan : length(grant.condition) == 0]) &&
-      alltrue([for grant in google_project_iam_member.apply : length(grant.condition) == 0]) &&
-      alltrue([for grant in google_service_account_iam_member.github : length(grant.condition) == 0]) &&
-      sort(keys(google_project_iam_custom_role.plan)) == sort(["tactusStateList", "tactusStateRead", "tactusStateLock"]) &&
-      alltrue([for name, role in google_project_iam_custom_role.plan : role.project == var.project_id && role.role_id == name]) &&
-      sort(tolist(google_project_iam_custom_role.plan["tactusStateList"].permissions)) == sort(["storage.objects.list"]) &&
-      sort(tolist(google_project_iam_custom_role.plan["tactusStateRead"].permissions)) == sort(["storage.objects.get"]) &&
-      sort(tolist(google_project_iam_custom_role.plan["tactusStateLock"].permissions)) == sort(["storage.objects.get", "storage.objects.create", "storage.objects.delete"]) &&
-      length(google_storage_bucket_iam_member.plan["tactusStateList"].condition) == 0 &&
-      one(google_storage_bucket_iam_member.plan["tactusStateRead"].condition).expression == "resource.name == 'projects/_/buckets/${var.project_id}-tfstate/objects/env/default.tfstate'" &&
-      one(google_storage_bucket_iam_member.plan["tactusStateLock"].condition).expression == "resource.name == 'projects/_/buckets/${var.project_id}-tfstate/objects/env/default.tflock'" &&
-      alltrue([for key, grant in google_storage_bucket_iam_member.plan : grant.role == "projects/${var.project_id}/roles/${key}"])
+      length(google_project_iam_member.plan) == 0 &&
+      length(google_project_iam_member.apply) == 0 &&
+      length(google_storage_bucket_iam_member.plan) == 0 &&
+      sort(keys(google_service_account_iam_member.github)) == sort(["tactus-tofu", "tactus-tofu-plan"]) &&
+      sort(keys(google_storage_bucket.staging_ci)) == sort(["plans", "state"]) &&
+      alltrue([for key, bucket in google_storage_bucket.staging_ci :
+        bucket.name == "${var.project_id}${key == "state" ? "-tfstate-ci" : "-tfplans"}" &&
+        bucket.project == var.project_id &&
+        lower(bucket.location) == "us-east1" &&
+        bucket.uniform_bucket_level_access &&
+        bucket.public_access_prevention == "enforced" &&
+        !bucket.force_destroy &&
+        one(bucket.versioning).enabled == (key == "state") &&
+        one(one(bucket.lifecycle_rule).action).type == "Delete"
+      ]) &&
+      one(one(google_storage_bucket.staging_ci["state"].lifecycle_rule).condition).days_since_noncurrent_time == 90 &&
+      one(one(google_storage_bucket.staging_ci["state"].lifecycle_rule).condition).with_state == "ARCHIVED" &&
+      one(one(google_storage_bucket.staging_ci["plans"].lifecycle_rule).condition).age == 1 &&
+      one(google_storage_bucket.staging_ci["plans"].soft_delete_policy).retention_duration_seconds == 0
     )
-    error_message = "Restrict staging Plan to metadata listing, exact default deployment state reads, and their matching locks."
+    error_message = "Staging automation has no project-wide roles and its buckets are private, separate and bounded."
   }
 
-  assert {
-    condition     = length(google_service_account.tofu) == 2
-    error_message = "Keep separate staging plan and apply identities."
-  }
-
-  # Sorted lists preserve duplicate grants. The second case must reject an extra project grant.
   assert {
     condition = alltrue([
-      for extra in [
-        [],
-        ["serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com roles/storage.admin projects/${var.project_id}"],
-        ] : (sort(concat(
-          [for grant in google_project_iam_member.apply : "${grant.member} ${grant.role} projects/${grant.project}"],
-          [for grant in google_project_iam_member.plan : "${grant.member} ${grant.role} projects/${grant.project}"],
-          [for grant in google_service_account_iam_member.github : "${grant.member} ${grant.role} ${grant.service_account_id}"],
-          [for grant in google_storage_bucket_iam_member.plan : "${grant.member} ${grant.role} buckets/${grant.bucket}"],
-          extra,
-          )) == sort(concat(
-          [for role in [
-            "roles/serviceusage.serviceUsageAdmin",
-            "roles/iam.serviceAccountAdmin",
-            "roles/iam.serviceAccountUser",
-            "roles/resourcemanager.projectIamAdmin",
-            "roles/iam.roleAdmin",
-            "roles/iam.workloadIdentityPoolAdmin",
-            "roles/storage.admin",
-            "roles/logging.configWriter",
-            "roles/monitoring.alertPolicyEditor",
-            "roles/monitoring.notificationChannelEditor",
-            "roles/run.admin",
-            "roles/secretmanager.admin",
-            "roles/artifactregistry.admin",
-            "roles/workflows.admin",
-            "roles/cloudscheduler.admin",
-          ] : "serviceAccount:tactus-tofu@${var.project_id}.iam.gserviceaccount.com ${role} projects/${var.project_id}"],
-          [for role in [
-            "roles/browser",
-            "roles/iam.securityReviewer",
-            "roles/serviceusage.serviceUsageViewer",
-            "roles/iam.workloadIdentityPoolViewer",
-            "roles/logging.viewer",
-            "roles/monitoring.viewer",
-            "roles/run.viewer",
-            "roles/secretmanager.viewer",
-            "roles/artifactregistry.reader",
-            "roles/workflows.viewer",
-            "roles/cloudscheduler.viewer",
-          ] : "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com ${role} projects/${var.project_id}"],
-          [
-            "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com projects/${var.project_id}/roles/tactusStateRead buckets/${var.project_id}-tfstate",
-            "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com projects/${var.project_id}/roles/tactusStateList buckets/${var.project_id}-tfstate",
-            "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com projects/${var.project_id}/roles/tactusStateLock buckets/${var.project_id}-tfstate",
-            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-staging roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu@${var.project_id}.iam.gserviceaccount.com",
-            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com",
-          ],
-      ))) == (length(extra) == 0)
+      length(google_project_iam_custom_role.plan) == 4,
+      sort(tolist(google_project_iam_custom_role.plan["tactusStateList"].permissions)) == sort(["storage.objects.list"]),
+      sort(tolist(google_project_iam_custom_role.plan["tactusStateRead"].permissions)) == sort(["storage.objects.get"]),
+      sort(tolist(google_project_iam_custom_role.plan["tactusStateLock"].permissions)) == sort(["storage.objects.create", "storage.objects.delete", "storage.objects.get"]),
+      sort(tolist(google_project_iam_custom_role.plan["tactusSavedPlanCreate"].permissions)) == sort(["storage.objects.create"]),
     ])
-    error_message = "The staging project, state bucket and impersonation grants must equal the reviewed IAM list."
+    error_message = "Use only explicit list, get, state-write and plan-create operations."
   }
+
+  assert {
+    condition = (
+      sort(keys(output.staging_ci_access)) == sort(["plan_list", "plan_state", "plan_lock", "apply_list", "apply_state", "plan_save", "plan_read", "apply_read", "review_read"]) &&
+      alltrue([for key, grant in output.staging_ci_access :
+        grant.principal == (
+          key == "review_read" ? "group:staging-review@example.invalid" :
+          startswith(key, "plan_") ? "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com" :
+          "serviceAccount:tactus-tofu@${var.project_id}.iam.gserviceaccount.com"
+        ) && grant.bucket == "${var.project_id}${contains(["plan_save", "plan_read", "apply_read", "review_read"], key) ? "-tfplans" : "-tfstate-ci"}"
+      ]) &&
+      output.staging_ci_access.plan_list.condition == null &&
+      output.staging_ci_access.apply_list.condition == null &&
+      sort(tolist(output.staging_ci_access.plan_list.permissions)) == sort(["storage.objects.list"]) &&
+      sort(tolist(output.staging_ci_access.apply_list.permissions)) == sort(["storage.objects.list"]) &&
+      output.staging_ci_access.plan_state.condition == "resource.name == 'projects/_/buckets/${var.project_id}-tfstate-ci/objects/ci/default.tfstate'" &&
+      sort(tolist(output.staging_ci_access.plan_state.permissions)) == sort(["storage.objects.get"]) &&
+      output.staging_ci_access.plan_lock.condition == "resource.name == 'projects/_/buckets/${var.project_id}-tfstate-ci/objects/ci/default.tflock'" &&
+      output.staging_ci_access.apply_state.condition == "resource.name == 'projects/_/buckets/${var.project_id}-tfstate-ci/objects/ci/default.tfstate' || resource.name == 'projects/_/buckets/${var.project_id}-tfstate-ci/objects/ci/default.tflock'" &&
+      sort(tolist(output.staging_ci_access.apply_state.permissions)) == sort(["storage.objects.create", "storage.objects.delete", "storage.objects.get"]) &&
+      sort(tolist(output.staging_ci_access.plan_lock.permissions)) == sort(["storage.objects.create", "storage.objects.delete", "storage.objects.get"]) &&
+      output.staging_ci_access.plan_save.condition == "resource.name.startsWith('projects/_/buckets/${var.project_id}-tfplans/objects/staging-') && ((resource.name.endsWith('.txt') || resource.name.endsWith('.receipt')) || resource.name.endsWith('.tfplan'))" &&
+      sort(tolist(output.staging_ci_access.plan_save.permissions)) == sort(["storage.objects.create"]) &&
+      alltrue([for key in ["plan_read", "apply_read"] :
+        output.staging_ci_access[key].condition == output.staging_ci_access.plan_save.condition &&
+        sort(tolist(output.staging_ci_access[key].permissions)) == sort(["storage.objects.get"])
+      ]) &&
+      output.staging_ci_access.review_read.condition == "resource.name.startsWith('projects/_/buckets/${var.project_id}-tfplans/objects/staging-') && (resource.name.endsWith('.txt') || resource.name.endsWith('.receipt'))" &&
+      sort(tolist(output.staging_ci_access.review_read.permissions)) == sort(["storage.objects.get"])
+    )
+    error_message = "Only Plan can create saved objects, and a reviewer can read only staging reports and receipts."
+  }
+}
+
+run "staging_refuses_a_missing_or_unscoped_reviewer" {
+  command = plan
+
+  variables {
+    project_id            = "tactus-staging-518404"
+    environment           = "staging"
+    staging_plan_reviewer = "allAuthenticatedUsers"
+  }
+
+  expect_failures = [var.staging_plan_reviewer]
 }
 
 run "staging_only_accepts_infra_staging_and_infra_plan" {
   command = plan
 
   variables {
-    project_id  = "tactus-staging-518404"
-    environment = "staging"
+    project_id            = "tactus-staging-518404"
+    environment           = "staging"
+    staging_plan_reviewer = "group:staging-review@example.invalid"
   }
 
   assert {
@@ -278,7 +288,7 @@ run "staging_only_accepts_infra_staging_and_infra_plan" {
       google_service_account_iam_member.github["tactus-tofu"].member == "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-staging" &&
       google_service_account_iam_member.github["tactus-tofu-plan"].service_account_id == "projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com" &&
       google_service_account_iam_member.github["tactus-tofu-plan"].role == "roles/iam.workloadIdentityUser" &&
-      google_service_account_iam_member.github["tactus-tofu-plan"].member == "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan"
+      google_service_account_iam_member.github["tactus-tofu-plan"].member == "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan-${var.environment}"
     )
     error_message = "Staging must isolate apply from plan and reject production impersonation."
   }
@@ -314,6 +324,7 @@ run "only_reviewed_iam_and_api_resources_are_declared" {
           "modules/gcp-bootstrap/main.tf google_project_iam_member",
           "modules/gcp-bootstrap/main.tf google_service_account_iam_member",
           "modules/gcp-bootstrap/main.tf google_storage_bucket_iam_member",
+          "modules/gcp-bootstrap/staging-ci.tf google_storage_bucket_iam_member",
           "modules/gcp-runtime/iam.tf google_cloud_run_v2_service_iam_member",
           "modules/gcp-runtime/iam.tf google_cloud_run_v2_service_iam_member",
           "modules/gcp-runtime/iam.tf google_cloud_run_v2_worker_pool_iam_member",

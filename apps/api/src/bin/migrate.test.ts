@@ -17,6 +17,7 @@ import { startCluster } from '@tactus/test-db/stack';
 import { Client, escapeIdentifier, escapeLiteral } from 'pg';
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { runMigrate } from './migrate.ts';
+import { readMigrationJournal } from './migration-journal.ts';
 
 const clock = new FixedClock(SYNTHETIC_NOW);
 
@@ -132,6 +133,18 @@ describe('migrating an empty database', { concurrent: false }, () => {
       );
     const { rows } = await journal();
     expect(rows.length).toBeGreaterThan(0);
+    const evidence = await readMigrationJournal(target);
+    expect(evidence.application).toHaveLength(rows.length);
+    expect(evidence.worker.length).toBeGreaterThan(0);
+    expect([...evidence.application, ...evidence.worker]).toEqual(
+      Array.from(
+        { length: rows.length + evidence.worker.length },
+        () => expect.stringMatching(/^sha256:[0-9a-f]{64}$/) as unknown,
+      ),
+    );
+    await expect(readMigrationJournal(admin)).rejects.toThrow(
+      'Unexpected migration journal role.',
+    );
     expect(first).toMatchObject([
       {
         msg: 'migrations applied',
@@ -143,6 +156,7 @@ describe('migrating an empty database', { concurrent: false }, () => {
       { msg: 'migrations applied', applied: 0 },
     ]);
     expect((await journal()).rows).toEqual(rows);
+    expect(await readMigrationJournal(target)).toEqual(evidence);
   });
 
   for (const [damage, repair, problem] of [

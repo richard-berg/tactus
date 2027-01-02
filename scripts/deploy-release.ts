@@ -4,7 +4,11 @@ import { z } from 'zod';
 import { type Clock, SystemClock } from '../packages/clock/src/index.ts';
 import { checkCompatibility } from './release-compatibility.ts';
 import { checkArtifact } from './deploy-artifact.ts';
-import { deploymentInventory, inventory } from './infra-inventory.ts';
+import {
+  deploymentInventory,
+  inventory,
+  stagingInventory,
+} from './infra-inventory.ts';
 
 const positiveId = z.string().regex(/^[1-9][0-9]*$/);
 const sha = z
@@ -142,7 +146,9 @@ function target(
   )
     throw new Error('Deployment prerequisites failed.');
 
-  const project = deploymentInventory.parse(data)[environment];
+  const project = (
+    environment === 'staging' ? stagingInventory : deploymentInventory
+  ).parse(data)[environment];
   if (!('wifProvider' in project)) throw new Error('Incomplete project.');
   const tag = 'sha-' + release.slice(0, 7);
   // The operator verifies this environment's runtime.apiUrl before enabling

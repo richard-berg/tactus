@@ -338,7 +338,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **Self-hosted MTA:** rejected.
 
 ## ADR-013 Object storage, CDN, DNS: Cloudflare (R2 + CDN + DNS)
-- **Zone management (2026-11, #43, #151).** Store `CLOUDFLARE_API_TOKEN` as a GitHub environment secret scoped to `jointactus.com`. Plan (`infra-plan`) reads the zone, DNS, and settings. Apply (`infra-production`) reads the zone and edits DNS, settings, and DNSSEC. Neither token grants account access. Keep R2 and Workers permissions separate. The apex mail policy is null MX, SPF `-all`, and strict DMARC rejection. #155 owns later changes for SES.
+- **Zone management (2026-11, #43, #151).** Store `CLOUDFLARE_API_TOKEN` as a GitHub environment secret scoped to `jointactus.com`. The proposed production Plan environment (`infra-plan-production`) reads the zone, DNS, and settings. Apply (`infra-production`) reads the zone and edits DNS, settings, and DNSSEC. Neither token grants account access. Keep R2 and Workers permissions separate. The apex mail policy is null MX, SPF `-all`, and strict DMARC rejection. #155 owns later changes for SES.
 - **Why R2: zero egress fees.**
 
   | Assumption | Value |
@@ -612,7 +612,7 @@ The SPA enforces [SPA_CSP](../apps/web/security-headers.ts) in production and pr
 
 Store exact plans in private GCS. Bind the browser report, CLI inspection, approval and apply to the same plan generation. Reject stale infrastructure independently of tag eligibility. Under [D18–19](decisions/2027-01-02-operator-decisions.md#operations-and-environments), automate reviewed low-risk staging only. Escalate unknown risk and route all R2 provisioning through production approval.
 
-- **Infrastructure layout (2026-11, #43).** Keep reusable components under `infra/modules` and independent configurations under `infra/roots`. The operator bootstraps each project's GCS state bucket and GitHub trust, then migrates local bootstrap state. Staging and production use separate buckets, with Cloudflare in its own prefix in production. Plan can read deployment state and lock the matching default workspaces. It cannot write state or read bootstrap state. Bucket-wide listing exposes object metadata.
+- **Infrastructure layout (2026-11, #43).** Keep reusable components under `infra/modules` and independent configurations under `infra/roots`. The operator bootstraps each project’s GCS state and GitHub trust. The operator manages the staging foundation in its existing state. Staging CI uses a dedicated state bucket and a private saved-plan bucket. Its Plan and Apply identities have only bucket-level permissions on their reviewed operations. Production keeps a separate bucket and a Cloudflare prefix pending its own access review.
 - **GitHub trust and testing (#43).** WIF checks the numeric repository and owner IDs and `refs/heads/main`. Mapping the required environment claim scopes impersonation to the intended GitHub environment. PR checks use no cloud credentials. They check source policy, validate with the backend disabled and exercise plans with mocked providers.
 - **OpenTofu** manages GCP, Cloudflare (zone, R2, tunnels), and AWS SES (tenants and the DNS records they need).
 - **SES rollout (2026-11, #155).** The planned one-time operator apply of `bootstrap-aws` establishes GitHub OIDC for separate Plan and Apply roles after trust review. No AWS deployment is currently wired. Review changes to each environment’s `sesOrgs` in PRs and revisit provisioning before self-serve signup (W1).

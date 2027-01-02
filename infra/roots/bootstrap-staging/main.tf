@@ -21,6 +21,11 @@ variable "project_number" {
   default     = null
 }
 
+variable "staging_plan_reviewer" {
+  description = "Reviewed user or group with staging report and receipt access."
+  type        = string
+}
+
 provider "google" {
   project = local.project.projectId
   region  = local.project.region
@@ -29,11 +34,13 @@ provider "google" {
 module "bootstrap" {
   source = "../../modules/gcp-bootstrap"
 
-  environment    = "staging"
-  project_id     = local.project.projectId
-  project_number = try(local.project.projectNumber, var.project_number)
-  repository_id  = local.inventory.github.repositoryId
-  owner_id       = local.inventory.github.ownerId
+  environment           = "staging"
+  project_id            = local.project.projectId
+  project_number        = try(local.project.projectNumber, var.project_number)
+  repository            = local.inventory.github.repository
+  repository_id         = local.inventory.github.repositoryId
+  owner_id              = local.inventory.github.ownerId
+  staging_plan_reviewer = var.staging_plan_reviewer
 }
 
 output "state_bucket" {
@@ -50,4 +57,12 @@ output "tofu_service_account" {
 
 output "tofu_plan_service_account" {
   value = module.bootstrap.tofu_plan_service_account
+}
+
+output "staging_ci_state_bucket" {
+  value = module.bootstrap.staging_ci_state_bucket
+}
+
+output "staging_saved_plan_bucket" {
+  value = module.bootstrap.staging_saved_plan_bucket
 }

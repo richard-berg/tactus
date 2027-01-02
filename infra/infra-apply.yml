@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths: ['infra/**']
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Staging only, or both environments after separate production authorization
+        type: choice
+        options: [staging, all]
+        default: staging
 
 permissions:
   contents: read
@@ -17,6 +23,9 @@ jobs:
     if: &first github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.repository_id == '1413816771' && vars.INFRA_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.validate.outputs.matrix }}
+      scope: ${{ steps.validate.outputs.scope }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,12 +41,28 @@ jobs:
           main=$(gh api repos/tactus-project/tactus/git/ref/heads/main --jq '.object.sha')
           [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && $head == "$GITHUB_SHA" && $main == "$GITHUB_SHA" ]]
       - uses: ./.github/actions/setup
-      - run: node scripts/infra-inventory.ts
+      - id: validate
+        env:
+          SCOPE: ${{ inputs.scope || 'staging' }}
+          PRODUCTION_ENABLED: ${{ vars.INFRA_PRODUCTION_ENABLED }}
+        run: |
+          set -euo pipefail
+          matrix='[{"root":"staging","project":"staging","key":"STAGING_PLAN_KEY"}]'
+          case "$SCOPE" in
+            staging) ;;
+            all)
+              [[ $GITHUB_EVENT_NAME == workflow_dispatch && $PRODUCTION_ENABLED == true ]]
+              matrix=$(jq -c '. + [{"root":"production","project":"production","key":"PRODUCTION_PLAN_KEY"},{"root":"cloudflare","project":"production","key":"PRODUCTION_PLAN_KEY"}]' <<< "$matrix")
+              ;;
+            *) exit 1 ;;
+          esac
+          node scripts/infra-inventory.ts "$SCOPE"
+          printf 'scope=%s\nmatrix=%s\n' "$SCOPE" "$matrix" >> "$GITHUB_OUTPUT"
 
   plan:
     if: *first
     needs: inventory
-    environment: infra-plan
+    environment: infra-plan-${{ matrix.project }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: &oidc
@@ -51,10 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { root: staging, project: staging, key: STAGING_PLAN_KEY }
-          - { root: production, project: production, key: PRODUCTION_PLAN_KEY }
-          - { root: cloudflare, project: production, key: PRODUCTION_PLAN_KEY }
+        include: ${{ fromJSON(needs.inventory.outputs.matrix) }}
     env:
       PROJECT: ${{ matrix.project }}
       ACCOUNT: tofuPlanServiceAccount
@@ -94,7 +116,7 @@ jobs:
     permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: ${{ needs.plan.outputs.risk == 'empty' && 'infra-staging' || 'infra-production' }}
+    environment: ${{ needs.plan.outputs.risk == 'empty' && 'infra-staging' || 'infra-staging-review' }}
     steps:
       - run: test -n "$PLAN_RECEIPT"
         env:
@@ -123,8 +145,8 @@ jobs:
           PLAN_KEY: ${{ secrets.STAGING_PLAN_KEY }}
 
   apply-production:
-    if: *first
-    needs: [plan, apply-staging]
+    if: github.run_attempt == '1' && github.ref == 'refs/heads/main' && github.repository_id == '1413816771' && vars.INFRA_ENABLED == 'true' && needs.inventory.outputs.scope == 'all' && vars.INFRA_PRODUCTION_ENABLED == 'true'
+    needs: [inventory, plan, apply-staging]
     environment: infra-production
     permissions: *oidc
     runs-on: ubuntu-latest
