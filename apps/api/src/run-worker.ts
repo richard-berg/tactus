@@ -25,6 +25,10 @@ import {
   parseBootstrapEmails,
 } from './jobs/auth-bootstrap.ts';
 import { createWorkerActivation } from './jobs/activation.ts';
+import {
+  createWakeController,
+  type WakeSources,
+} from './jobs/wake-controller.ts';
 import { deadJobsCron, deadJobsCronName } from './jobs/dead-jobs.ts';
 
 const DatabaseUrl = z.string().regex(/^postgres(ql)?:\/\/./);
@@ -117,6 +121,18 @@ export function createLocalWorkerActivation(
         throw new Error('local worker failed');
     },
   });
+}
+
+/** Bind the controller to the same local environment, registry and clock. */
+export function createLocalWorkerController(
+  options: Omit<WorkerOptions, 'args' | 'sendNotification'>,
+  sources: WakeSources,
+) {
+  return createWakeController(
+    options.clock,
+    createLocalWorkerActivation(options),
+    sources,
+  );
 }
 
 /** The settings, or the literal message for the first bad one. */

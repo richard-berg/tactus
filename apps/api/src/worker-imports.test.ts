@@ -46,6 +46,7 @@ import { failQueueWrite } from './fixtures/queue-failure.ts';
 import type { WorkerOccurrence } from './jobs/activation.ts';
 import {
   createLocalWorkerActivation,
+  createLocalWorkerController,
   parseSettings,
   runWorker,
 } from './run-worker.ts';
@@ -511,6 +512,62 @@ for (const write of ['claim', 'result'] as const) {
     },
   );
 }
+
+dbTest(
+  'the local controller rereads the queue after a missed claim retry and drains the remaining cron once',
+  async ({ freshDb }) => {
+    await using dir = await mkdtempDisposable(join(tmpdir(), 'tactus-import-'));
+    const db = await freshDb.migrator();
+    const marker = canary('worker-claim');
+    const cron = await enqueueCron(
+      await freshDb.worker(),
+      'worker.dead_jobs',
+      marker,
+    );
+    await failQueueWrite(db, 'claim');
+    const options = worker();
+    let now = options.clock.now();
+    const snapshot = vi.fn(async () => {
+      const { rows } = await db.query<{ attempts: number; locked: boolean }>(
+        'select attempts, locked_at is not null as locked from graphile_worker.jobs where task_identifier = $1',
+        [cron.task],
+      );
+      return rows.map((row) => ({ ...cron, ...row }));
+    });
+    const cancel = vi.fn();
+    const controller = createLocalWorkerController(
+      {
+        ...options,
+        clock: { now: () => now },
+        env: localEnv(dir.path, freshDb),
+      },
+      { snapshot, schedule: () => cancel, retryDelaysMs: [1000], maxPasses: 3 },
+    );
+    await controller.notify();
+    expect(options.failures).toEqual(['failed to acquire a job']);
+    expect(controller.status().checkAt?.equals(now.add({ seconds: 1 }))).toBe(
+      true,
+    );
+    expect(snapshot).toHaveBeenCalledOnce();
+    await db.query(
+      'drop trigger synthetic_failure on graphile_worker._private_jobs',
+    );
+    now = now.add({ seconds: 2 });
+    await controller.check();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(snapshot).toHaveBeenCalledTimes(3);
+    expect(controller.status()).toMatchObject({ retries: 0, scheduled: true });
+    expect(
+      (await db.query('select attempts from graphile_worker.jobs')).rows,
+    ).toEqual([]);
+    await controller.stop();
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expectNoCanaries(
+      [controller.status(), options.failures, options.logs.text()],
+      [marker],
+    );
+  },
+);
 
 dbTest(
   'a handler failure with a recorded retry completes the local drain',
