@@ -5,7 +5,6 @@ import { ATTENDANCE_POLICY_PRESETS, AttendancePolicy } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
   asTenant,
-  seedPolicyVersion,
   ORG_A,
   ORG_A_ENSEMBLES,
   ORG_A_EVENTS,
@@ -14,6 +13,7 @@ import {
   POLICY_EVENTS,
   POLICY_PRODUCTIONS,
   seedPolicyScenarios,
+  seedPolicyVersion,
   SYNTHETIC_NOW,
   SYNTHETIC_OPERATOR,
 } from '@tactus/test-db/fixtures';

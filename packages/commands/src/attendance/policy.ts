@@ -307,15 +307,15 @@ export type ReadTx = DbExecutor;
 export async function evaluateAttendancePolicy(
   tx: ReadTx,
   ctx: { clock: Clock; timeTravel: TimeTravel | null; orgId: string },
-  input: {
-    anchorEventId: string;
-    versionId?: string;
-    override?: {
-      atRiskThreshold?: string | null;
-      atRiskCountsProjected?: boolean;
-    };
-  },
+  input: Parameters<typeof readPolicy>[2],
 ): Promise<PolicyEvaluation> {
+  if (
+    input.versionId !== undefined &&
+    !z.uuid().safeParse(input.versionId).success
+  )
+    throw new CommandInputError([
+      { path: ['versionId'], code: 'invalid_format' },
+    ]);
   const override = AttendancePolicyOverride.safeParse(input.override ?? {});
   if (!override.success) {
     throw new CommandInputError(
@@ -325,13 +325,6 @@ export async function evaluateAttendancePolicy(
       })),
     );
   }
-  if (
-    input.versionId !== undefined &&
-    !z.uuid().safeParse(input.versionId).success
-  )
-    throw new CommandInputError([
-      { path: ['versionId'], code: 'invalid_format' },
-    ]);
   const result = await readPolicy(tx, ctx, input);
   if (!result) throw new CommandNotFound();
   if (result === 'event_not_counted') throw new CommandRejected(result);

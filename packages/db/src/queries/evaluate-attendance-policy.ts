@@ -166,8 +166,8 @@ export async function evaluateAttendancePolicy(
   tx: ReadTx,
   ctx: { clock: Clock; timeTravel: TimeTravel | null; orgId: string },
   input: {
-    anchorEventId: string;
     versionId?: string;
+    anchorEventId: string;
     override?: {
       atRiskThreshold?: string | null;
       atRiskCountsProjected?: boolean;
