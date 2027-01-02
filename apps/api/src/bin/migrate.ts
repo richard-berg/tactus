@@ -16,6 +16,7 @@ import {
 } from '@tactus/observability';
 import type { Client } from 'pg';
 import { databaseConnector, readDatabaseUrl } from './database.ts';
+import { readMigrationJournal } from './migration-journal.ts';
 
 interface Dependencies {
   env: NodeJS.ProcessEnv;
@@ -119,10 +120,30 @@ if (import.meta.main) {
     clock,
     policy: redactionPolicy(sensitiveColumns(schema)),
   });
-  process.exitCode = await runMigrate({
-    env: process.env,
-    clock,
-    logger,
-    connect: databaseConnector(logger),
-  });
+  const connect = databaseConnector(logger);
+  if (process.argv[2] === '--journal') {
+    try {
+      const config = readDatabaseUrl(process.env, 'DATABASE_URL', 'migrator');
+      if ('rule' in config)
+        throw new Error('Invalid migration journal configuration.');
+      const client = await connect(config.connectionString);
+      try {
+        process.stdout.write(
+          JSON.stringify(await readMigrationJournal(client)) + '\n',
+        );
+      } finally {
+        await client.end();
+      }
+    } catch {
+      logger.error('migration journal unavailable');
+      process.exitCode = 1;
+    }
+  } else {
+    process.exitCode = await runMigrate({
+      env: process.env,
+      clock,
+      logger,
+      connect,
+    });
+  }
 }

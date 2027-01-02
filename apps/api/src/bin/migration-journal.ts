@@ -1,11 +1,7 @@
-// Image argument from /app: apps/api/dist/bin/migration-journal.js
 import { createHash } from 'node:crypto';
-import { SystemClock } from '@tactus/clock';
-import { checkRolePosture, schema, sensitiveColumns } from '@tactus/db';
-import { createLogger, redactionPolicy } from '@tactus/observability';
+import { checkRolePosture } from '@tactus/db';
 import type { Client } from 'pg';
 import { z } from 'zod';
-import { databaseConnector, readDatabaseUrl } from './database.ts';
 
 const applicationRow = z.strictObject({
   hash: z.string().regex(/^[0-9a-f]{64}$/),
@@ -48,28 +44,5 @@ export async function readMigrationJournal(client: Client) {
     };
   } finally {
     await client.query('rollback');
-  }
-}
-
-if (import.meta.main) {
-  const logger = createLogger({
-    clock: new SystemClock(),
-    policy: redactionPolicy(sensitiveColumns(schema)),
-  });
-  try {
-    const config = readDatabaseUrl(process.env, 'DATABASE_URL', 'migrator');
-    if ('rule' in config)
-      throw new Error('Invalid migration journal configuration.');
-    const client = await databaseConnector(logger)(config.connectionString);
-    try {
-      process.stdout.write(
-        JSON.stringify(await readMigrationJournal(client)) + '\n',
-      );
-    } finally {
-      await client.end();
-    }
-  } catch {
-    logger.error('migration journal unavailable');
-    process.exitCode = 1;
   }
 }
