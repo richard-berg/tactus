@@ -9,6 +9,7 @@ import {
 } from '@tactus/mail';
 import { AppError } from '@tactus/observability';
 import { z } from 'zod';
+import { readDatabaseUrl, requiresVerifiedDatabase } from './bin/database.ts';
 
 type Env = Record<string, string | undefined>;
 
@@ -152,6 +153,11 @@ export function parseAppConfig(env: Env): AppConfig {
   // Existing local SMTP/SES callers omit this setting. Dev requires an explicit
   // preview in parseMailConfig() and the API composition root.
   const environment = read(env, 'TACTUS_ENV', Environment.default('local'));
+  if (
+    requiresVerifiedDatabase(env) &&
+    'rule' in readDatabaseUrl(env, 'DATABASE_URL', 'app')
+  )
+    throw new ConfigError('DATABASE_URL');
   const origin = read(env, 'TACTUS_APP_ORIGIN', AppOrigin);
   const secret = read(env, 'TACTUS_AUTH_SECRET', authSecret);
   const edge = read(env, 'TACTUS_EDGE_SECRET', EdgeSecret.optional());

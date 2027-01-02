@@ -1,4 +1,6 @@
-// Connection settings shared by the bootstrap and migration jobs.
+// Hosted connections share the same role and transport checks before pg
+// can read options from the URL or open a socket.
+import { isIP } from 'node:net';
 import { ROLES, type RoleKey } from '@tactus/db';
 import type { Logger } from '@tactus/observability';
 import { Client } from 'pg';
@@ -8,11 +10,14 @@ const ConnectionString = z.string().regex(/^postgres(?:ql)?:\/\/[^\s#]+$/i);
 const Password = z.string().regex(/^[\x20-\x7e]+$/);
 const Database = z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/);
 
-export function readDatabaseUrl(
-  env: Readonly<Record<string, string | undefined>>,
-  variable: string,
-  key?: RoleKey,
-) {
+type Env = Readonly<Record<string, string | undefined>>;
+
+export function requiresVerifiedDatabase(env: Env) {
+  const stage = env['TACTUS_ENV'];
+  return stage !== undefined && stage !== 'local' && stage !== 'preview';
+}
+
+export function readDatabaseUrl(env: Env, variable: string, key?: RoleKey) {
   const invalid = (rule: string) => ({ variable, rule });
   const value = env[variable];
   if (!value) return invalid('required');
@@ -20,6 +25,24 @@ export function readDatabaseUrl(
   const url = parsed.success ? URL.parse(parsed.data) : null;
   if (!url?.hostname || url.port === '0' || /%(?![\da-f]{2})/i.test(value)) {
     return invalid('must be a PostgreSQL URL with a host and valid port');
+  }
+  if (requiresVerifiedDatabase(env)) {
+    // Accept only this transport option. In particular, do not pass along
+    // alternate hosts, local socket paths, TLS overrides or certificate files.
+    const stage = env['TACTUS_ENV'];
+    if (
+      (stage !== 'staging' && stage !== 'production') ||
+      env['NODE_TLS_REJECT_UNAUTHORIZED'] === '0' ||
+      url.search !== '?sslmode=verify-full' ||
+      !z.hostname().safeParse(url.hostname).success ||
+      isIP(url.hostname) !== 0 ||
+      !url.username ||
+      !url.password ||
+      !Database.safeParse(url.pathname.slice(1)).success
+    )
+      return invalid(
+        'expected a role URL with a DNS host and sslmode=verify-full',
+      );
   }
   // pg takes several fields from the query in preference to the URL authority.
   for (const param of url.searchParams.keys()) {

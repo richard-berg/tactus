@@ -37,15 +37,49 @@ function rejected(variable: string, value: string | undefined): ConfigError {
   throw new Error('expected configuration rejection');
 }
 
+const hosted =
+  'postgresql://tactus_app:synthetic@db.example.test/tactus?sslmode=verify-full';
+
 describe('parseAppConfig', () => {
+  test.each(['staging', 'production'])(
+    '%s rejects unverified database URLs before mail setup',
+    (env) => {
+      for (const value of [
+        validEnv()['DATABASE_URL'],
+        hosted.replace('verify-full', 'require'),
+        hosted.replace('synthetic', ''),
+        hosted + '&ssl=false',
+      ]) {
+        expect(() =>
+          parseAppConfig({
+            ...validEnv(),
+            TACTUS_ENV: env,
+            DATABASE_URL: value,
+          }),
+        ).toThrow(
+          expect.objectContaining({
+            details: { variable: 'DATABASE_URL' },
+          }) as Error,
+        );
+      }
+    },
+  );
+
   test('existing callers default to local and only explicit preview permits dev mail', () => {
     expect(parseAppConfig(validEnv()).env).toBe('local');
     rejected('TACTUS_MAIL_PROVIDER', 'dev');
     for (const value of ['', 'unknown', 'Preview', 'preview '])
       rejected('TACTUS_ENV', value);
-    for (const env of ['local', 'production']) {
-      expect(parseAppConfig({ ...validEnv(), TACTUS_ENV: env }).env).toBe(env);
-    }
+    expect(parseAppConfig({ ...validEnv(), TACTUS_ENV: 'local' }).env).toBe(
+      'local',
+    );
+    expect(
+      parseAppConfig({
+        ...validEnv(),
+        TACTUS_ENV: 'production',
+        DATABASE_URL: hosted,
+      }).env,
+    ).toBe('production');
     expect(
       parseAppConfig({
         ...validEnv(),
@@ -66,7 +100,11 @@ describe('parseAppConfig', () => {
         details: { variable: 'TACTUS_MAIL_PROVIDER' },
       }) as Error,
     );
-    const staging = { ...validEnv(), TACTUS_ENV: 'staging' };
+    const staging = {
+      ...validEnv(),
+      TACTUS_ENV: 'staging',
+      DATABASE_URL: hosted,
+    };
     expect(() => parseAppConfig(staging)).toThrow(
       expect.objectContaining({
         details: { variable: 'TACTUS_STAGING_MAIL_POLICY_FILE' },

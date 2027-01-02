@@ -68,6 +68,12 @@ Set `DATABASE_URL` to a PostgreSQL URL for `tactus_app`. The API checks the role
 
 `TACTUS_ENV` accepts `local`, `preview`, `staging` or `production`. Existing SMTP and SES callers that omit it keep the local default. An empty or unknown value fails startup. Previews require the `dev` capture provider and refuse SES and SMTP. In staging the API and worker require `TACTUS_STAGING_MAIL_POLICY_FILE` for [external delivery](../../packages/mail/README.md#staging-delivery), including login codes. The operator must supply a private read-only policy before activation.
 
+### Hosted PostgreSQL settings (#123)
+
+Set `TACTUS_ENV` explicitly on all four programs. In `staging` and `production` the API, worker, bootstrap and migration programs require password-bearing PostgreSQL URLs with DNS hostnames and exactly `?sslmode=verify-full`. Supply the URL through the environment's secret store. A disabled Node certificate check, additional query parameters, socket paths and IP literals fail validation. Existing local and disposable preview settings are unchanged.
+
+Use `tactus_app` for the API and worker commands, `tactus_worker` for the worker queue and `tactus_migrator` for migrations. Only bootstrap takes an owner URL, separately from all three role URLs. The two worker URLs must name the same database. Keep the existing runtime role checks. URL validation cannot establish that two endpoints reach the same project or that a connection is direct. Verify the endpoint inventory, direct connections, certificate chain, host identity and effective privileges with synthetic data before activation.
+
 ### Preview mail (inactive)
 
 The API has an opt-in transport for disposable PR previews. There is no deployment or preview workflow enabling it. Anyone who can reach the page can read sign-in codes and sign in as a synthetic user. Keep all real identities, credentials and member data out of these databases and never include a code in logs or screenshots.

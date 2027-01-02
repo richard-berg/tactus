@@ -15,6 +15,7 @@ import type { Logger, Message } from '@tactus/observability';
 import { run, runOnce, type WorkerEvents } from 'graphile-worker';
 import { Pool } from 'pg';
 import { z } from 'zod';
+import { readDatabaseUrl, requiresVerifiedDatabase } from './bin/database.ts';
 import {
   authBootstrapCron,
   parseBootstrapEmails,
@@ -68,6 +69,14 @@ export function parseSettings({
     return {
       problem: 'DATABASE_URL must be a postgres:// connection string',
     } as const;
+  }
+  if (requiresVerifiedDatabase(env)) {
+    const queue = readDatabaseUrl(env, 'DATABASE_URL_WORKER', 'worker');
+    const app = readDatabaseUrl(env, 'DATABASE_URL', 'app');
+    if ('rule' in queue || 'rule' in app || queue.database !== app.database)
+      return {
+        problem: 'invalid hosted worker database configuration',
+      } as const;
   }
   const concurrency = Concurrency.safeParse(env['TACTUS_WORKER_CONCURRENCY']);
   if (!concurrency.success) {
