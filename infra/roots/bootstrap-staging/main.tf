@@ -32,6 +32,7 @@ module "bootstrap" {
   environment    = "staging"
   project_id     = local.project.projectId
   project_number = try(local.project.projectNumber, var.project_number)
+  repository     = local.inventory.github.repository
   repository_id  = local.inventory.github.repositoryId
   owner_id       = local.inventory.github.ownerId
 }

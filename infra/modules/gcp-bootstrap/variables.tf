@@ -52,3 +52,14 @@ variable "owner_id" {
     error_message = "Provide the repository owner ID as a positive decimal string."
   }
 }
+
+variable "repository" {
+  description = "Canonical GitHub repository containing the reviewed workflows."
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.repository))
+    error_message = "Provide the GitHub owner and repository name."
+  }
+}

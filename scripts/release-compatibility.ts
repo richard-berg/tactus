@@ -7,7 +7,10 @@ const build = z.strictObject({
   release: z.string().regex(/^(?!0{40}$)[0-9a-f]{40}$/),
   digest,
 });
-const schema = z.array(digest).min(1);
+const schema = z.strictObject({
+  application: z.array(digest).min(1),
+  worker: z.array(digest).min(1),
+});
 const binding = z.strictObject({
   environment: z.enum(['staging', 'production']),
   runId: z.string().regex(/^[1-9][0-9]*$/),
@@ -33,6 +36,7 @@ const evidence = binding.extend({
 });
 
 type Build = z.infer<typeof build>;
+type Schema = z.infer<typeof schema>;
 function same(a: Build, b: Build) {
   return a.release === b.release && a.digest === b.digest;
 }
@@ -41,6 +45,20 @@ function contains(list: Build[], item: Build) {
 }
 function prefix(a: string[], b: string[]) {
   return a.length <= b.length && a.every((entry, i) => b[i] === entry);
+}
+
+function extendsSchema(before: Schema, after: Schema) {
+  return (
+    prefix(before.application, after.application) &&
+    prefix(before.worker, after.worker)
+  );
+}
+function sameSchema(a: Schema, b: Schema) {
+  return (
+    a.application.length === b.application.length &&
+    a.worker.length === b.worker.length &&
+    extendsSchema(a, b)
+  );
 }
 
 /** Check a direct release, promotion or image-only rollback. The observed
@@ -79,17 +97,14 @@ export function checkCompatibility(
       runId === job.data.runId &&
       attempt === job.data.attempt &&
       same(target, job.data.target) &&
-      prefix(before, after) &&
-      actual.length === live.data.length &&
-      prefix(actual, live.data) &&
+      extendsSchema(before, after) &&
+      sameSchema(actual, live.data) &&
       contains(supported, previousStable) &&
       !contains(retirements, previousStable) &&
       !contains(retirements, target) &&
       retirements.every((item) => contains(supported, item)) &&
-      rehearsal.from.length === before.length &&
-      prefix(before, rehearsal.from) &&
-      rehearsal.to.length === after.length &&
-      prefix(after, rehearsal.to) &&
+      sameSchema(before, rehearsal.from) &&
+      sameSchema(after, rehearsal.to) &&
       (phase === 'rollback'
         ? rehearsal.migrator === null
         : rehearsal.migrator !== null && same(rehearsal.migrator, target)) &&
@@ -97,7 +112,7 @@ export function checkCompatibility(
         (item) => contains(verified, item) && contains(rehearsal.passed, item),
       ) &&
       (phase !== 'rollback' ||
-        (before.length === after.length && retirements.length === 0))
+        (sameSchema(before, after) && retirements.length === 0))
     )
       return;
   }

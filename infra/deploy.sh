@@ -78,20 +78,14 @@ load() {
   request "$store/storage/v1/b/$plans/o/$object?alt=media&ifGenerationMatch=$generation" > "$file"
   [[ -s $file ]]
 }
+source infra/plan-receipt.sh
 if [[ $operation == apply ]]; then
-  [[ ${PLAN_RECEIPT:-} =~ ^([1-9][0-9]*):([1-9][0-9]*):([0-9a-f]{64}):([1-9][0-9]{9}):([1-9][0-9]*)$ ]]
-  generation=${BASH_REMATCH[1]}
-  review=${BASH_REMATCH[2]}
-  expected=${BASH_REMATCH[3]}
-  created=${BASH_REMATCH[4]}
-  locator=${BASH_REMATCH[5]}
-  now=$(date -u +%s)
-  (( created <= now && now - created < 86400 ))
+  read_plan_receipt "${PLAN_RECEIPT:-}"
   load "$base.receipt" "$locator" "$report.receipt"
-  printf '%s\n%s\n' "$base" "${PLAN_RECEIPT%:*}" | cmp -s - "$report.receipt"
+  verify_plan_receipt "$report.receipt" "$base" "$PLAN_RECEIPT"
   load "$base.tfplan" "$generation" "$plan"
   load "$base.txt" "$review" "$report"
-  [[ $(sha256sum < "$report") == "$expected  -" ]]
+  verify_plan_report "$report" "$base"
 fi
 
 tofu -chdir="$dir" init -input=false -lockfile=readonly \

@@ -153,7 +153,7 @@ function fixture(change = '') {
   const record = JSON.stringify(build);
   const previousStable = { release: 'b'.repeat(40), digest: hash('stable') };
   const target = { release, digest };
-  const before = [hash('worker'), hash('migration')];
+  const before = { worker: [hash('worker')], application: [hash('migration')] };
   const compatibility = {
     environment: 'staging',
     runId: build.runId,
@@ -398,7 +398,12 @@ test('rejects stale main, wrong identities, invalid digests and artifacts of oth
   const { check } = fixture();
   for (const patch of [
     { OBSERVED_SCHEMA: undefined },
-    { OBSERVED_SCHEMA: JSON.stringify([hash('different schema')]) },
+    {
+      OBSERVED_SCHEMA: JSON.stringify({
+        worker: [hash('worker')],
+        application: [hash('different schema')],
+      }),
+    },
     { COMPATIBILITY_RECORD: undefined },
     { COMPATIBILITY_RECORD: '{}' },
     { MAIN_SHA: 'b'.repeat(40) },
@@ -588,7 +593,12 @@ test('only the healthy tagged revision with zero traffic can be promoted after a
     { DEPLOYED_REVISION: previous.revision },
     { GITHUB_JOB: 'production' },
     { OBSERVED_SCHEMA: undefined },
-    { OBSERVED_SCHEMA: JSON.stringify([hash('different schema')]) },
+    {
+      OBSERVED_SCHEMA: JSON.stringify({
+        worker: [hash('worker')],
+        application: [hash('different schema')],
+      }),
+    },
     { COMPATIBILITY_RECORD: undefined },
     { COMPATIBILITY_RECORD: '{}' },
     { MAIN_SHA: 'b'.repeat(40) },

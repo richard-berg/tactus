@@ -40,6 +40,10 @@ function fixture(root = 'staging') {
     rmSync(cwd, { recursive: true, force: true });
   });
   mkdirSync(join(cwd, 'infra'));
+  writeFileSync(
+    join(cwd, 'infra/plan-receipt.sh'),
+    readFileSync('infra/plan-receipt.sh'),
+  );
   const project = root === 'cloudflare' ? 'production' : root;
   const prefix = root === 'cloudflare' ? 'cloudflare' : 'env';
   const bucket = 'fixture-' + project + '-tfstate';
@@ -67,6 +71,13 @@ function fixture(root = 'staging') {
     }),
   );
   writeFileSync(join(cwd, 'tofu'), fakeTofu, { mode: 0o700 });
+  writeFileSync(join(cwd, 'gcloud'), '#!/bin/bash\necho canary\n', {
+    mode: 0o700,
+  });
+  writeFileSync(
+    join(cwd, 'infra/inspect-plan.sh'),
+    readFileSync('infra/inspect-plan.sh'),
+  );
   writeFileSync(
     join(cwd, 'curl'),
     `#!/bin/bash
@@ -172,7 +183,31 @@ esac
     };
   }
   const saved = join(cwd, root + '-' + env.GITHUB_SHA + '-100-1');
-  return { run, plan, bucket, prefix, state, inventory, saved, output };
+  function inspect(generation: string) {
+    const result = spawnSync(
+      '/bin/bash',
+      [
+        join(cwd, 'infra/inspect-plan.sh'),
+        root,
+        env.GITHUB_SHA,
+        '100',
+        generation,
+      ],
+      { cwd, env, encoding: 'utf8' },
+    );
+    return { ...result, calls: readFileSync(join(cwd, 'calls'), 'utf8') };
+  }
+  return {
+    run,
+    inspect,
+    plan,
+    bucket,
+    prefix,
+    state,
+    inventory,
+    saved,
+    output,
+  };
 }
 
 test.each(['staging', 'production', 'cloudflare'])(
@@ -503,4 +538,22 @@ test('the pinned empty-plan format omits changes and requires operator review', 
   expect(receipt[1] + ':9012').toBe(result.receipt);
   writeFileSync(saved + '.receipt.saved', 'foreign');
   expect(run('apply').status).toBe(1);
+});
+
+test('inspection uses the exact receipt and private report generations without loading the plan', () => {
+  const { run, inspect, saved } = fixture();
+  const planned = run();
+  expect(planned.status).toBe(0);
+  const result = inspect('9012');
+  expect(result.calls.slice(planned.calls.length)).not.toContain('.tfplan');
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain(
+    'Report generation 5678\nReceipt generation 9012',
+  );
+  expect(result.stdout).not.toContain('canary');
+  expect(inspect('9013').status).toBe(1);
+  writeFileSync(saved + '.txt.saved', 'canary');
+  const changed = inspect('9012');
+  expect(changed.status).toBe(1);
+  expect(changed.stdout + changed.stderr).not.toContain('canary');
 });

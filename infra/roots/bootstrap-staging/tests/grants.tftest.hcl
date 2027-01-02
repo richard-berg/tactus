@@ -16,7 +16,9 @@ run "staging_uses_its_own_identity_and_state" {
 
   assert {
     condition = (
-      module.bootstrap.trust_condition == "assertion.repository_id == \"${jsondecode(file("${path.root}/../../environments.json")).github.repositoryId}\" && assertion.repository_owner_id == \"${jsondecode(file("${path.root}/../../environments.json")).github.ownerId}\" && assertion.ref == \"refs/heads/main\"" &&
+      strcontains(module.bootstrap.trust_condition, "assertion.environment == 'infra-plan-staging'") &&
+      strcontains(module.bootstrap.trust_condition, "assertion.workflow_ref == 'tactus-project/tactus/.github/workflows/infra-apply.yml@refs/heads/main'") &&
+      strcontains(module.bootstrap.trust_condition, "assertion.environment == 'staging' && assertion.workflow_ref == 'tactus-project/tactus/.github/workflows/deploy.yml@refs/heads/main'") &&
       output.state_bucket == "tactus-staging-518404-tfstate" &&
       module.bootstrap.apply_principal == "principalSet://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-staging" &&
       sort(keys(module.bootstrap.plan_access)) == sort(["tactusStateList", "tactusStateRead", "tactusStateLock"]) &&

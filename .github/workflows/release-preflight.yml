@@ -1,0 +1,46 @@
+name: Release candidate preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Full commit SHA to check
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1413816771'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.evidence.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Verify exact-candidate CI and ancestry
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          set -euo pipefail
+          evidence=$(node scripts/release-candidate.ts "$CANDIDATE")
+          jq -r '"sha=" + .candidate' <<< "$evidence" >> "$GITHUB_OUTPUT"
+          jq . <<< "$evidence" >> "$GITHUB_STEP_SUMMARY"
+  scale:
+    needs: candidate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/scale.yml
+    with:
+      candidate: ${{ needs.candidate.outputs.sha }}

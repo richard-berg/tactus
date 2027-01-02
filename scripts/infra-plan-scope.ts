@@ -91,7 +91,7 @@ export function matchesPlanScope(inventory: unknown, input: unknown): boolean {
       return false;
     if (actor.kind === 'plan') {
       if (
-        actor.environment !== 'infra-plan' ||
+        actor.environment !== 'infra-plan-' + environment ||
         actor.account !== project.tofuPlanServiceAccount
       )
         return false;

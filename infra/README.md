@@ -260,7 +260,9 @@ CloudWatch groups events by the [SES configuration set auto-tag](https://docs.aw
 **Approved target (#45, #386).** Use [tag-driven releases](../docs/decisions/2027-01-02-operator-decisions.md#infrastructure-and-releases). Run privileged automation from reviewed main, independently of the selected release commit. Validate tag authority, provenance, scale results, current scan, schema compatibility and staging proof against the exact candidate. Reuse the verified digest for promotion. Run the full pipeline for direct stable tags. Require operator approval for production. Preserve previous stable compatibility.
 
 
-**Offline proposal for #45.** No application deployment or database bootstrap workflow is enabled. The [release checks](../scripts/deploy-release.ts) read local files and supplied observations only. They cannot verify GitHub approvals, attestations, project ownership or live state themselves. The checked-in inventory deliberately blocks both deployment targets. `infra/deploy.sh` is for OpenTofu only.
+**Offline proposal for #45.** No application deployment or database bootstrap workflow is enabled. The [release checks](../scripts/deploy-release.ts) read local files and supplied observations only. They cannot verify GitHub approvals, attestations, project ownership or live state themselves. The checked-in inventory blocks both deployment targets. `infra/deploy.sh` is for OpenTofu only.
+
+The [release candidate preflight](../.github/workflows/release-preflight.yml) can run from reviewed main with a full candidate SHA. It checks that GitHub reports the candidate on main’s history, the required CI and CodeQL jobs at that exact revision, and the CLA status. Its isolated scale job checks out the same SHA with a read-only repository token. Use this as evidence for source and scale only. Tag authority, image provenance, the current image scan and deployment decisions require the protected release controller.
 
 ### First release
 
@@ -281,7 +283,7 @@ For stable releases look up a verified prerelease of the same source first. If o
 The [offline compatibility gate](../scripts/release-compatibility.ts) runs at both `target` and `promote` for shared staging and production. Direct stable releases take the same path. It refuses missing evidence, including an unknown predecessor. Bootstrap of the first baseline needs separate review before activation. Keep the deployment lock while reading the live journal and throughout migration and promotion.
 
 - Supply `COMPATIBILITY_RECORD` as trusted JSON from the reviewed controller. Bind environment, run, attempt and target source SHA and image digest. Retrieve the preceding stable release and complete support list from protected release history. Verify every listed build's provenance and verify any retirement review against the operator decision for that precise build before including its reference. The gate checks consistency only. Never accept these assertions or the release list from the candidate.
-- Supply `OBSERVED_SCHEMA` independently at each gate. Read it inside the environment from a posture-checked database. Use ordered `sha256:` fingerprints of the worker baseline and applied migration journal entries including their timestamps and SQL hashes. Require exact agreement with the rehearsal starting schema before migration and its result before traffic moves. Changed history and down migrations fail.
+- Supply `OBSERVED_SCHEMA` independently at each gate. Read it inside the environment from a posture-checked database. Use the [migration journal CLI](../apps/api/src/bin/migration-journal.ts) from an independently verified control image under the environment’s migrator identity. Pin the observer to the reviewed control revision. It uses a read-only snapshot and returns separate ordered fingerprint arrays for application and worker migrations. Application entries bind their SQL hash and bundled timestamp. Worker entries bind their migration ID and breaking flag. The deployment controller compares both histories. Require exact agreement with the rehearsal starting schema before migration and its result before traffic moves. Changed history and down migrations fail.
 - Rehearse on a disposable copy with synthetic data. Record the exact migrator and successful application probes for the target, preceding stable and each retained release on the resulting schema. The [Postgres test](../packages/test-db/src/migrate.test.ts) uses the import client SQL contract at migration 0109 to prove writes on both sides of an expansion. Actual image probes and trusted history collection remain required in #45. No live release is implied by the fixture.
 - Before rollback, use the same environment, run and evidence inputs with `ROLLBACK_SOURCE` and `ROLLBACK_DIGEST` from the chosen verified revision. Require `node scripts/release-compatibility.ts` to exit successfully. Any compatible older image can pass. Rehearse against the unchanged live schema with a null migrator and no retirements. Stop on failure and keep current traffic. This command performs no deployment.
 
@@ -386,7 +388,7 @@ Before enabling CI, inspect effective access for both projects, including inheri
 
 ### Saved-plan access checks (#44)
 
-**Activation blocked.** The [bootstrap proposal](modules/gcp-bootstrap/main.tf) includes project-wide `roles/storage.admin` and IAM administration for Apply. A separate bucket in that project alone cannot enforce read-only access. Both Plan accounts also trust the shared `infra-plan` environment. The provider maps the workflow reference without enforcing the intended workflow, root or job. Review inherited permissions, escalation paths, job isolation and the private reviewer identity with the operator before activation. This proposal creates no grants.
+**Activation blocked.** The [bootstrap proposal](modules/gcp-bootstrap/main.tf) includes project-wide `roles/storage.admin` and IAM administration for Apply. A separate bucket in that project alone cannot enforce read-only access. The proposed federation condition binds each project to its own Plan and Apply environments and to the reviewed workflow paths on main. Production Plan still shares one project identity between the production and Cloudflare roots. Before activation, have the operator confirm per-root access, effective provider claims, inherited permissions and the private reviewer identity.
 
 Run `pnpm exec vitest run scripts/infra-inventory.test.ts` for [synthetic checks](../scripts/infra-inventory.test.ts). The [offline comparison](../scripts/infra-plan-scope.ts) checks one independently verified access record against the complete inventory. Supply the full effective set of saved-plan operations including inherited access. Check state and lock permissions separately against the bootstrap golden tests. Never infer access from a successful request alone.
 
@@ -402,11 +404,12 @@ The comparison assumes trusted observations of the current main commit, job, ide
 
 ### GitHub Environments and future delivery
 
-All six environments are restricted to `main`. WIF checks numeric repository and owner IDs and the branch, then maps the subject, environment and workflow reference. A job without an environment must fail token exchange. Never use the Cloudflare Global API Key.
+Restrict the environments below to `main`. WIF checks the numeric repository and owner IDs, branch, environment, event and workflow path. A job without an environment must fail token exchange. Never use the Cloudflare Global API Key.
 
 | Environment | Access and secrets |
 | --- | --- |
-| infra-plan | Both Plan accounts. `CLOUDFLARE_API_TOKEN` for zone, DNS and settings read. |
+| infra-plan-staging | Staging Plan account. |
+| infra-plan-production | Production Plan account. `CLOUDFLARE_API_TOKEN` for zone, DNS and settings read. |
 | infra-staging | Staging Apply. No zone token. |
 | infra-production | Production Apply with operator approval. `CLOUDFLARE_API_TOKEN` for zone read and DNS, settings and DNSSEC edit. |
 | staging | Application deployment. The separate Workers token is for scripts and routes. |
@@ -429,6 +432,14 @@ An unprivileged job validates the entire inventory before any environment-bound 
 
 ### Private saved plans and operator review
 
+Inspect from reviewed main with an authenticated reviewer identity. In Cloud Storage, use the private bucket and the receipt object named `ROOT-MAIN_SHA-RUN_ID-1.receipt`. Record its generation. The receipt names the report generation and the exact plan generation. Open that report generation in the authenticated console, then check the same report and its checksum with the CLI.
+
+```sh
+bash infra/inspect-plan.sh ROOT MAIN_SHA RUN_ID RECEIPT_GENERATION
+```
+
+The CLI uses the active Google Cloud identity and refuses an expired, mismatched or changed receipt or report. Compare its reported generations with the browser view before approving the bound workflow run. The review identity needs access to the receipt and report only.
+
 Under [D01–02 and D18](../docs/decisions/2027-01-02-operator-decisions.md), the inactive workflow exchanges generation numbers and a report checksum through job outputs. It never uploads saved plans or reports to GitHub. Keep the encrypted plan and its plain-text report in a private `<projectId>-tfplans` bucket, separate from state and bootstrap. The staging project holds only staging. The production project holds production and Cloudflare. No permissions or buckets are provisioned by this proposal.
 
 Before activation, require public access prevention and uniform access. Scope the plan identity to create and read its own environment's objects without overwrite or deletion. The apply identity needs read access only. Restrict reviewer access to private reports and receipts. Enforce immutable objects throughout the review window and deny other writers. Deny other environments and bootstrap access. Test these denials and verify effective permissions independently from state. Require lifecycle cleanup after one day. The script independently refuses receipts aged 24 hours or more. Keep distinct random 32-byte hex encryption keys for staging and production. Store matching copies only in the corresponding plan and apply environments. Rotate between runs. Verify private storage, access, costs and retention with the operator before enabling.
@@ -438,7 +449,7 @@ Before activation, require public access prevention and uniform access. Scope th
 3. Only an explicitly complete, empty staging plan with no drift or outputs can skip operator review. The credential-free review job uses the operator-protected production environment for every other staging plan, including IAM, replacement, costs, recovery, secrets, exposure and uncertain effects. A missing classification also selects operator review. Staging apply retains its own identity. Production and Cloudflare always wait for staging and production approval. Keep R2 provisioning under production approval even for staging buckets. This template has no R2 credentials.
 4. Apply fetches the current objects conditionally on the saved generations. It checks the report checksum and regenerates the report from the downloaded encrypted plan before applying that same file with locking. Lock waits are limited to five minutes. Missing, stale, changed, partially applied or ambiguous plans require investigation and a **new workflow dispatch from current `main`** with fresh review. Never regenerate under an existing approval.
 
-**Activation is a separate operator-reviewed change.** Confirm effective permissions, existing deployment state, project and zone IDs, token scopes, key handling and the six environment protections above. Verify independent review of workflow and infrastructure changes and make `infra` a required check (#74). After approval, move the template to `.github/workflows/infra-apply.yml` in a reviewed PR and update the inactive-path test to check the live path while retaining all job assertions. Keep the repository variable `INFRA_ENABLED` unset until the operator authorizes rollout. Only then set it to `true` and dispatch from reviewed `main`. Link the initial deployment and the second no-change run in the PR. If either fails, stop further dispatches and investigate. Disabling the variable does not stop already running jobs.
+**Activation is a separate operator-reviewed change.** Confirm effective permissions, existing deployment state, project and zone IDs, token scopes, key handling and the environment protections above. Verify independent review of workflow and infrastructure changes and make `infra` a required check (#74). After approval, move the template to `.github/workflows/infra-apply.yml` in a reviewed PR and update the inactive-path test to check the live path while retaining all job assertions. Keep the repository variable `INFRA_ENABLED` unset until the operator authorizes rollout. Only then set it to `true` and dispatch from reviewed `main`. Link the initial deployment and the second no-change run in the PR. If either fails, stop further dispatches and investigate. Disabling the variable does not stop already running jobs.
 
 ### DNS and mail
 

@@ -76,7 +76,16 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     issuer_uri = "https://token.actions.githubusercontent.com"
   }
 
-  attribute_condition = "assertion.repository_id == \"${var.repository_id}\" && assertion.repository_owner_id == \"${var.owner_id}\" && assertion.ref == \"refs/heads/main\""
+  attribute_condition = join(" && ", [
+    "assertion.repository_id == '${var.repository_id}'",
+    "assertion.repository_owner_id == '${var.owner_id}'",
+    "assertion.ref == 'refs/heads/main'",
+    "has(assertion.environment)",
+    format("(%s)", join(" || ", [
+      "((assertion.environment == 'infra-plan-${var.environment}' || assertion.environment == 'infra-${var.environment}') && assertion.workflow_ref == '${var.repository}/.github/workflows/infra-apply.yml@refs/heads/main' && assertion.event_name in ['push', 'workflow_dispatch'])",
+      "(assertion.environment == '${var.environment}' && assertion.workflow_ref == '${var.repository}/.github/workflows/deploy.yml@refs/heads/main' && assertion.event_name == 'workflow_dispatch')",
+    ])),
+  ])
   attribute_mapping = {
     "google.subject"         = "assertion.sub"
     "attribute.environment"  = "assertion.environment"
@@ -87,7 +96,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
 locals {
   account_environments = {
     tactus-tofu      = "infra-${var.environment}"
-    tactus-tofu-plan = "infra-plan"
+    tactus-tofu-plan = "infra-plan-${var.environment}"
   }
 
   # Preserve the resource dependency and keep the IAM targets known at plan time.

@@ -8,6 +8,11 @@ on:
     - cron: '0 9 * * *'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      candidate:
+        description: Exact candidate checked by the caller
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -23,5 +28,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.candidate || github.sha }}
       - uses: ./.github/actions/setup
       - run: pnpm --fail-if-no-match --filter @tactus/synthetic test:scale

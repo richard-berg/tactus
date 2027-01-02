@@ -185,7 +185,7 @@ test('identity, approval gates and exact saved-plan handoff are scoped to the th
       plan: {
         ...privileged,
         needs: 'inventory',
-        environment: 'infra-plan',
+        environment: 'infra-plan-${{ matrix.project }}',
         outputs: {
           risk: '${{ steps.save.outputs.risk }}',
           staging: '${{ steps.save.outputs.staging }}',

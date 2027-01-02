@@ -7,8 +7,14 @@ function image(letter: string) {
 const previousStable = image('a');
 const target = image('b');
 const older = image('c');
-const before = [image('d').digest];
-const after = [...before, image('e').digest];
+const before = {
+  application: [image('d').digest],
+  worker: [image('f').digest],
+};
+const after = {
+  application: [...before.application, image('e').digest],
+  worker: before.worker,
+};
 const job = {
   environment: 'production',
   runId: '12',
@@ -54,7 +60,8 @@ test('reject unknown, incompatible, substituted or stale evidence', () => {
     { verified: [target, previousStable] },
     { verified: [previousStable, older] },
     { supported: [older] },
-    { after: [older.digest], rehearsal: { ...rehearsal, to: [older.digest] } },
+    { after: { ...after, application: [older.digest] } },
+    { after: { ...after, worker: [older.digest] } },
     { rehearsal: { ...rehearsal, from: after } },
     { rehearsal: { ...rehearsal, to: before } },
     { rehearsal: { ...rehearsal, migrator: older } },
@@ -127,4 +134,18 @@ test('an older verified image can roll back on the current schema without any mi
       before,
     );
   }).toThrow();
+});
+
+test('permits an independently appended worker migration and detects its absence', () => {
+  const migrated = { ...before, worker: [...before.worker, image('e').digest] };
+  const upgraded = {
+    ...record,
+    after: migrated,
+    rehearsal: { ...rehearsal, to: migrated },
+  };
+  checkCompatibility('target', job, upgraded, before);
+  checkCompatibility('promote', job, upgraded, migrated);
+  expect(() => checkCompatibility('promote', job, upgraded, before)).toThrow(
+    'Release compatibility unverified.',
+  );
 });

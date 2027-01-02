@@ -338,7 +338,7 @@ Decisions below are **settled unless reopened**, the same convention as the "Up-
   - **Self-hosted MTA:** rejected.
 
 ## ADR-013 Object storage, CDN, DNS: Cloudflare (R2 + CDN + DNS)
-- **Zone management (2026-11, #43, #151).** Store `CLOUDFLARE_API_TOKEN` as a GitHub environment secret scoped to `jointactus.com`. Plan (`infra-plan`) reads the zone, DNS, and settings. Apply (`infra-production`) reads the zone and edits DNS, settings, and DNSSEC. Neither token grants account access. Keep R2 and Workers permissions separate. The apex mail policy is null MX, SPF `-all`, and strict DMARC rejection. #155 owns later changes for SES.
+- **Zone management (2026-11, #43, #151).** Store `CLOUDFLARE_API_TOKEN` as a GitHub environment secret scoped to `jointactus.com`. The proposed production Plan environment (`infra-plan-production`) reads the zone, DNS, and settings. Apply (`infra-production`) reads the zone and edits DNS, settings, and DNSSEC. Neither token grants account access. Keep R2 and Workers permissions separate. The apex mail policy is null MX, SPF `-all`, and strict DMARC rejection. #155 owns later changes for SES.
 - **Why R2: zero egress fees.**
 
   | Assumption | Value |

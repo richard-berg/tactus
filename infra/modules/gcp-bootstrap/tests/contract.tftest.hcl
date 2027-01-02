@@ -10,6 +10,7 @@ mock_provider "google" {
 variables {
   project_number = "123456789012"
   project_id     = "tactus-518404"
+  repository     = "tactus-project/tactus"
   repository_id  = "1413816771"
   owner_id       = "374112408"
   environment    = "production"
@@ -64,7 +65,13 @@ run "github_trust_requires_repository_owner_and_main" {
       google_iam_workload_identity_pool_provider.github.workload_identity_pool_id == "github-actions" &&
       google_iam_workload_identity_pool_provider.github.workload_identity_pool_provider_id == "github" &&
       one(google_iam_workload_identity_pool_provider.github.oidc).issuer_uri == "https://token.actions.githubusercontent.com" &&
-      google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_id == \"${var.repository_id}\" && assertion.repository_owner_id == \"${var.owner_id}\" && assertion.ref == \"refs/heads/main\""
+      google_iam_workload_identity_pool_provider.github.attribute_condition == join(" && ", [
+        "assertion.repository_id == '${var.repository_id}'",
+        "assertion.repository_owner_id == '${var.owner_id}'",
+        "assertion.ref == 'refs/heads/main'",
+        "has(assertion.environment)",
+        "(((assertion.environment == 'infra-plan-production' || assertion.environment == 'infra-production') && assertion.workflow_ref == 'tactus-project/tactus/.github/workflows/infra-apply.yml@refs/heads/main' && assertion.event_name in ['push', 'workflow_dispatch']) || (assertion.environment == 'production' && assertion.workflow_ref == 'tactus-project/tactus/.github/workflows/deploy.yml@refs/heads/main' && assertion.event_name == 'workflow_dispatch'))",
+      ])
     )
     error_message = "Trust only GitHub Actions on main in the expected repository under the expected owner."
   }
@@ -164,7 +171,7 @@ run "golden_iam_matches_every_member_role_and_target" {
             "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com projects/${var.project_id}/roles/tactusStateList buckets/${var.project_id}-tfstate",
             "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com projects/${var.project_id}/roles/tactusStateLock buckets/${var.project_id}-tfstate",
             "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-production roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu@${var.project_id}.iam.gserviceaccount.com",
-            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com",
+            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan-${var.environment} roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com",
           ],
       ))) == (length(extra) == 0)
     ])
@@ -254,7 +261,7 @@ run "staging_golden_iam_matches_every_member_role_and_target" {
             "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com projects/${var.project_id}/roles/tactusStateList buckets/${var.project_id}-tfstate",
             "serviceAccount:tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com projects/${var.project_id}/roles/tactusStateLock buckets/${var.project_id}-tfstate",
             "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-staging roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu@${var.project_id}.iam.gserviceaccount.com",
-            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com",
+            "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan-${var.environment} roles/iam.workloadIdentityUser projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com",
           ],
       ))) == (length(extra) == 0)
     ])
@@ -278,7 +285,7 @@ run "staging_only_accepts_infra_staging_and_infra_plan" {
       google_service_account_iam_member.github["tactus-tofu"].member == "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-staging" &&
       google_service_account_iam_member.github["tactus-tofu-plan"].service_account_id == "projects/${var.project_id}/serviceAccounts/tactus-tofu-plan@${var.project_id}.iam.gserviceaccount.com" &&
       google_service_account_iam_member.github["tactus-tofu-plan"].role == "roles/iam.workloadIdentityUser" &&
-      google_service_account_iam_member.github["tactus-tofu-plan"].member == "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan"
+      google_service_account_iam_member.github["tactus-tofu-plan"].member == "principalSet://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/github-actions/attribute.environment/infra-plan-${var.environment}"
     )
     error_message = "Staging must isolate apply from plan and reject production impersonation."
   }
