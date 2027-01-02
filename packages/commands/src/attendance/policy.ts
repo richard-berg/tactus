@@ -147,13 +147,8 @@ export async function configureAttendancePolicy(
   };
   const active = current ? await at(now) : undefined;
   const target = current && effectiveAt ? await at(appliesAt) : active;
-  if (current && !target) {
-    const [baseline] = await tx
-      .select({ id: attendancePolicyVersion.id })
-      .from(attendancePolicyVersion)
-      .where(and(versions, eq(attendancePolicyVersion.baseline, true)));
-    if (baseline) refuse('policy_history_unavailable');
-  }
+  // An edit cannot predate the definition that first covered the ensemble.
+  if (current && !target) refuse('policy_history_unavailable');
   const historyOnly =
     future ||
     (active && Temporal.Instant.compare(active.effectiveAt, appliesAt) > 0);

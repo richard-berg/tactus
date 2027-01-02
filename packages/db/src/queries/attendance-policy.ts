@@ -309,6 +309,8 @@ export async function attendancePolicyByVersion(
 /**
  * Use the evaluation instant. Production-scoped edits apply to new productions
  * and explicitly adopted ones. Unknown creation times count as existing.
+ * A backdated change cannot automatically adopt productions already created
+ * when it was saved. Scheduled changes wait for the effective instant.
  */
 export async function getAttendancePolicy(
   db: DbExecutor,
@@ -324,7 +326,7 @@ export async function getAttendancePolicy(
       ? sql`true`
       : sql`(
     v.definition->>'scope' <> 'production'
-    or v.ordinal = 1
+    or v.revision = 1
     or exists (
       select 1 from public.attendance_policy_adoption a
       where a.org_id=v.org_id and a.version_id=v.id and a.production_id=${productionId}::uuid
@@ -333,14 +335,14 @@ export async function getAttendancePolicy(
       select 1 from public.domain_event e
       where e.org_id=v.org_id and e.type='production.created'
         and e.payload->>'productionId'=${productionId}::uuid::text
-        and e.occurred_at >= v.effective_at
+        and e.occurred_at >= greatest(v.effective_at, v.recorded_at)
     )
   )`;
   const {
     rows: [row],
   } = await db.execute<{ definition: unknown; unavailable: boolean }>(sql`
     with versions as (
-      select v.*, row_number() over (order by v.effective_at, v.revision) as ordinal
+      select v.*
       from public.attendance_policy_version v
       join public.escalation_ladder l on l.org_id=v.org_id and l.id=v.ladder_id
       where v.org_id=public.tactus_org_id() and l.ensemble_id=${ensembleId}::uuid

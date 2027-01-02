@@ -246,3 +246,64 @@ dbTest(
     expect((await state()).versions).toHaveLength(3);
   },
 );
+
+dbTest(
+  'an edit before the original configuration cannot replace the grandfathered policy',
+  async ({ freshDb }) => {
+    const { save, read, state } = await setup(freshDb);
+    await save();
+    const original = await state();
+    const earlier = SYNTHETIC_NOW.subtract({ microseconds: 1 });
+    await expect(
+      save({ name: 'Earlier', effectiveAt: earlier.toString() }),
+    ).rejects.toMatchObject({ code: 'policy_history_unavailable' });
+    expect(await state()).toEqual(original);
+    expect((await read(earlier)).ladder).toBeNull();
+    expect((await read(SYNTHETIC_NOW)).ladder?.name).toBe(base.name);
+  },
+);
+
+dbTest(
+  'backdating a later edit still requires adoption for productions created before the save',
+  async ({ freshDb }) => {
+    const { save, pool } = await setup(freshDb);
+    await save();
+    const when = (at: Temporal.Instant) => ({
+      ...ctx(),
+      ...timeContext(new FixedClock(at), null),
+    });
+    const { productionId } = await runCommand(
+      pool,
+      when(before),
+      createProductionCommand,
+      {
+        name: 'Synthetic intervening production',
+        state: 'confirmed',
+        ensembleId: POLICY_ENSEMBLE,
+        seasonId: ORG_A_SEASONS['2026-27'],
+      },
+    );
+    const update = {
+      ...base,
+      name: 'Backdated',
+      effectiveAt: SYNTHETIC_NOW.add({ minutes: 1 }).toString(),
+    };
+    const current = (id?: string) =>
+      withReadTransaction(pool, when(boundary), (tx) =>
+        getAttendancePolicy(tx, POLICY_ENSEMBLE, null, id),
+      );
+    await runCommand(
+      pool,
+      when(boundary),
+      configureAttendancePolicyCommand,
+      update,
+    );
+    expect((await current())?.name).toBe(update.name);
+    expect((await current(productionId))?.name).toBe(base.name);
+    await runCommand(pool, when(boundary), configureAttendancePolicyCommand, {
+      ...update,
+      adoptProductionIds: [productionId],
+    });
+    expect((await current(productionId))?.name).toBe(update.name);
+  },
+);
