@@ -3458,6 +3458,57 @@
           "steps"
         ]
       },
+      "AttendanceThresholdPreview": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "position": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                },
+                "current": {
+                  "type": ["string", "null"],
+                  "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+                },
+                "proposed": {
+                  "type": ["string", "null"],
+                  "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+                },
+                "entered": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "exited": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              "required": [
+                "position",
+                "current",
+                "proposed",
+                "entered",
+                "exited"
+              ]
+            }
+          }
+        },
+        "required": ["asOf", "steps"]
+      },
       "AttendancePolicyInput": {
         "type": "object",
         "properties": {
@@ -9837,6 +9888,91 @@
                     }
                   },
                   "required": ["policy"]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/threshold-preview": {
+      "post": {
+        "tags": ["attendance"],
+        "operationId": "previewAttendanceThresholds",
+        "summary": "Compare thresholds in the current attendance scope without saving",
+        "x-tactus-org-scoped": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TactusAsOf"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "eventId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "thresholds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^\\d{1,4}(\\.\\d{1,2})?$"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": ["thresholds"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-position changes in reached steps, as organization person IDs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceThresholdPreview"
                 }
               }
             }

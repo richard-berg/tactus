@@ -4,10 +4,13 @@ import { uuidv7 } from '@tactus/db';
 import { ATTENDANCE_POLICY_PRESETS, AttendancePolicy } from '@tactus/domain';
 import { dbTest, type FreshDb } from '@tactus/test-db';
 import {
+  asTenant,
   ORG_A,
   ORG_A_ENSEMBLES,
   ORG_A_EVENTS,
   ORG_B_ENSEMBLES,
+  ORG_B_EVENTS,
+  POLICY_PEOPLE,
   POLICY_ENSEMBLE,
   POLICY_EVENTS,
   POLICY_PRODUCTIONS,
@@ -48,6 +51,7 @@ async function setup(freshDb: FreshDb) {
   const pool = freshDb.appPool({ max: 1 });
   const { app, clock } = setupWithDb({ appPool: () => pool });
   return {
+    db,
     pool,
     clock,
     admin: await orgRequest(app, { personId: ADMIN, orgId: ORG_A }),
@@ -62,6 +66,72 @@ function put(body: unknown, headers = {}) {
     body: JSON.stringify(body),
   };
 }
+
+dbTest(
+  'preview counts every crossed threshold and never changes the saved ladder',
+  async ({ freshDb }) => {
+    const { admin, member, db } = await setup(freshDb);
+    const url = (id: string) =>
+      `events/${id}/attendance-policy/threshold-preview`;
+    const path = url(POLICY_EVENTS.lateFree.r3);
+    const post = (thresholds: string[]) => ({
+      ...put({ thresholds }),
+      method: 'POST',
+    });
+    expect((await admin(policy, put(preset))).status).toBe(200);
+    const saved = await (await admin(policy)).json();
+    const effects = () =>
+      asTenant(
+        db,
+        ORG_A,
+        async () =>
+          (
+            await db.query<{ writes: string; events: string }>(
+              'select (select count(*) from audit_log where org_id=$1) as writes, (select count(*) from domain_event where org_id=$1) as events',
+              [ORG_A],
+            )
+          ).rows,
+      );
+    const initial = await effects();
+    const body = post(['0.25', '1.50', '2.00']);
+    const response = await admin(path, body);
+    expect(response.status).toBe(200);
+    const alto = POLICY_PEOPLE.alto1;
+    expect(await response.json()).toMatchObject({
+      steps: [
+        {
+          position: 1,
+          current: '2',
+          proposed: '0.25',
+          entered: expect.not.arrayContaining([alto]),
+        },
+        { position: 2, entered: expect.arrayContaining([alto]) },
+        { position: 3, entered: expect.arrayContaining([alto]) },
+        { position: 4, proposed: null, entered: [] },
+      ],
+    });
+    expect(await (await admin(path, post([]))).json()).toMatchObject({
+      steps: expect.arrayContaining([
+        {
+          position: 1,
+          current: '2',
+          proposed: null,
+          entered: [],
+          exited: expect.arrayContaining([alto]),
+        },
+      ]),
+    });
+    expect((await member(path, body)).status).toBe(403);
+    expect((await admin(url(ORG_B_EVENTS.winter.concert), body)).status).toBe(
+      404,
+    );
+    for (const invalid of [['0'], ['2', '1'], ['2', '2.00']]) {
+      expect((await admin(path, post(invalid))).status).toBe(422);
+    }
+    expect(await (await admin(policy)).json()).toEqual(saved);
+    expect(await effects()).toEqual(initial);
+  },
+);
 
 dbTest(
   'an admin configures an ensemble and reads the preset at and after its creation',

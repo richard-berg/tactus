@@ -1,6 +1,8 @@
 import { z, type OpenAPIHono } from '@hono/zod-openapi';
 import {
   CommandNotFound,
+  assertStepThresholds,
+  evaluateAttendancePolicy,
   configureAttendancePolicyCommand,
   runCommand,
 } from '@tactus/commands';
@@ -8,6 +10,7 @@ import { getAttendancePolicy, schema } from '@tactus/db';
 import {
   AttendancePolicy,
   AttendancePolicyInput,
+  stepFor,
   normalizeAttendancePolicy,
 } from '@tactus/domain';
 import { and, eq, gt } from 'drizzle-orm';
@@ -21,6 +24,7 @@ import {
   okResponses,
 } from '../openapi.ts';
 import { orgRead, orgWriteContext, requireOrg } from '../org.ts';
+import { livePermissions } from '../permissions.ts';
 import { PageQuery, page, pageSchema } from '../pagination.ts';
 
 const { ensemble } = schema;
@@ -64,6 +68,38 @@ const get = createOrgRoute({
   responses: okResponses(
     z.object({ policy: z.union([policy, z.null()]) }),
     'Attendance policy, or null if not configured.',
+  ),
+});
+
+// A threshold-only proposal reuses the active scope and the exact same facts.
+// A step is reached if the highest attained position is at or above it.
+const threshold = AttendancePolicyInput.shape.steps.element.shape.threshold;
+const preview = createOrgRoute({
+  method: 'post',
+  path: `${ORG_PATH_PREFIX}events/{eventId}/attendance-policy/threshold-preview`,
+  tags,
+  operationId: 'previewAttendanceThresholds',
+  summary: 'Compare thresholds in the current attendance scope without saving',
+  request: {
+    params: OrgParams.extend({ eventId: z.uuid() }),
+    body: jsonBody(z.strictObject({ thresholds: z.array(threshold).max(100) })),
+  },
+  responses: okResponses(
+    z
+      .object({
+        asOf: z.iso.datetime(),
+        steps: z.array(
+          z.object({
+            position: z.int().positive(),
+            current: threshold.nullable(),
+            proposed: threshold.nullable(),
+            entered: z.array(z.uuid()),
+            exited: z.array(z.uuid()),
+          }),
+        ),
+      })
+      .openapi('AttendanceThresholdPreview'),
+    'Per-position changes in reached steps, as organization person IDs.',
   ),
 });
 
@@ -121,6 +157,53 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
       return getAttendancePolicy(db, ensembleId, timeTravel);
     });
     return c.json({ policy: result }, 200);
+  });
+
+  app.openapi(preview, async (c) => {
+    const ctx = requireOrg(c);
+    const { eventId } = c.req.valid('param');
+    const proposed = c.req.valid('json').thresholds.map((threshold, i) => ({
+      position: i + 1,
+      threshold,
+    }));
+    const result = await orgRead(c, null, async (db) => {
+      const grants = livePermissions(db, ctx);
+      await grants.assert('admin:write');
+      await grants.assert('attendance:read');
+      assertStepThresholds(proposed);
+      const evaluation = await evaluateAttendancePolicy(
+        db,
+        {
+          orgId: ctx.org.id,
+          clock: ctx.clock,
+          timeTravel: ctx.timeTravel,
+        },
+        { anchorEventId: eventId },
+      );
+      const current = evaluation.ladder?.steps ?? [];
+      const steps = Array.from(
+        { length: Math.max(current.length, proposed.length) },
+        (_, index) => ({
+          position: index + 1,
+          current: current[index]?.threshold ?? null,
+          proposed: proposed[index]?.threshold ?? null,
+          entered: [] as string[],
+          exited: [] as string[],
+        }),
+      );
+      for (const person of evaluation.people) {
+        const before = person.stepPosition ?? 0;
+        const after = stepFor(person.pointsSoFar, proposed) ?? 0;
+        for (const step of steps) {
+          if (before < step.position && after >= step.position)
+            step.entered.push(person.orgPersonId);
+          if (before >= step.position && after < step.position)
+            step.exited.push(person.orgPersonId);
+        }
+      }
+      return { asOf: evaluation.asOf, steps };
+    });
+    return c.json(result, 200);
   });
 
   app.openapi(put, async (c) => {

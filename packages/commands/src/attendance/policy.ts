@@ -46,6 +46,17 @@ function refuse(code: string, problemDetails?: { stepIndex: number }): never {
   });
 }
 
+/** Saving and read-only simulation must accept exactly the same step order. */
+export function assertStepThresholds(steps: readonly { threshold: string }[]) {
+  if (steps.length > MAX_ESCALATION_STEPS) refuse('too_many_steps');
+  steps.forEach((step, stepIndex) => {
+    const previous = steps[stepIndex - 1];
+    if (previous && compareDecimals(step.threshold, previous.threshold) <= 0) {
+      refuse('thresholds_not_increasing', { stepIndex });
+    }
+  });
+}
+
 /** Whether `stored`, whose thresholds read back normalized, already says what `policy` does. */
 function isSamePolicy(
   stored: AttendancePolicy,
@@ -85,13 +96,7 @@ export async function configureAttendancePolicy(
   if (policy.scope !== 'rolling_window' && policy.windowDays !== null) {
     refuse('window_days_not_allowed');
   }
-  if (policy.steps.length > MAX_ESCALATION_STEPS) refuse('too_many_steps');
-  policy.steps.forEach((step, stepIndex) => {
-    const previous = policy.steps[stepIndex - 1];
-    if (previous && compareDecimals(step.threshold, previous.threshold) <= 0) {
-      refuse('thresholds_not_increasing', { stepIndex });
-    }
-  });
+  assertStepThresholds(policy.steps);
 
   // Serialize even the first configure. The next statement sees the previous commit,
   // and an identical policy takes no row lock or transaction ID (invariant 41).

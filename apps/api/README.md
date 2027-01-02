@@ -243,6 +243,8 @@ interface RequestContext extends TimeContext {
 
 ## Attendance policy
 
+Administrators with org-wide attendance read access can POST `{ "thresholds": ["2", "3"] }` to `/api/v1/orgs/{orgId}/events/{eventId}/attendance-policy/threshold-preview`. The result contains directory-class person IDs entering and leaving each position in the anchor's existing scope. Each person reaches all steps through their current position. The preview uses one snapshot, ignores projected points and never saves or initiates actions. This endpoint covers current threshold changes only. Historical comparisons need version selection.
+
 Both operations use `/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy`. Unknown and foreign ensembles return the same 404.
 
 | Operation | Current org permission | Result |
