@@ -63,3 +63,16 @@ variable "repository" {
     error_message = "Provide the GitHub owner and repository name."
   }
 }
+
+variable "staging_plan_reviewer" {
+  description = "Existing Google identity reviewed for staging report and receipt access."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.environment == "staging" ? (
+      var.staging_plan_reviewer != null && can(regex("^(user|group):[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$", var.staging_plan_reviewer))
+    ) : var.staging_plan_reviewer == null
+    error_message = "Supply a staging reviewer user or group only for the staging bootstrap."
+  }
+}

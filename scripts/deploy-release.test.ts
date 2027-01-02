@@ -485,9 +485,19 @@ test('each environment uses its approved origin, WIF, account and own registry w
         'https://sha-aaaaaaa---synthetic-' + job + '.run.app/api/v1/health',
     });
   }
+  const withoutCloudflare = {
+    ...complete,
+    cloudflare: { zone: 'jointactus.com' },
+  };
+  const stagingOnly = { ...withoutCloudflare, production };
+  await expect(
+    check('target', {}, undefined, stagingOnly),
+  ).resolves.toMatchObject({ environment: 'staging' });
+  await expect(
+    check('target', { GITHUB_JOB: 'production' }, undefined, stagingOnly),
+  ).rejects.toThrow();
   for (const data of [
     { ...complete, production: staging },
-    { ...complete, cloudflare: { zone: 'jointactus.com' } },
     {
       ...complete,
       staging: {

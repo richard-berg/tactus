@@ -31,7 +31,7 @@ const deployment =
   '4f217ae91d48c265b3aff24a6287be40cc85ae05d3aee6b3a4f17b6e78a9a607';
 const ses = '249ad3361dffeca3968127ac497c279cbe959a9b2baa52993f431578615afd97';
 const importIam = 'modules/import-iam';
-const locks = new Map([
+const locks = new Map<string, string | null>([
   ['modules/alerts', google],
   ['modules/backups', google],
   ['modules/ses', ses],
@@ -47,6 +47,7 @@ const locks = new Map([
   ['roots/cloudflare', cloudflare],
   ['roots/production', deployment],
   ['roots/staging', deployment],
+  ['roots/staging-ci', null],
 ]);
 
 function readRegular(path: string): string {
@@ -214,8 +215,15 @@ function check() {
         )
           throw new Error('Only default provider bindings are supported.');
       }
-      const lock = readRegular(join(dir, '.terraform.lock.hcl'));
-      if (createHash('sha256').update(lock).digest('hex') !== locks.get(key)) {
+      const lock = locks.get(key);
+      if (lock === null) {
+        if (readdirSync(dir).includes('.terraform.lock.hcl'))
+          throw new Error('Staging CI uses built-in resources only.');
+      } else if (
+        createHash('sha256')
+          .update(readRegular(join(dir, '.terraform.lock.hcl')))
+          .digest('hex') !== lock
+      ) {
         throw new Error('Expected a reviewed multi-platform provider lock.');
       }
       const tests = readdirSync(dir, { withFileTypes: true }).find(
@@ -245,19 +253,24 @@ function check() {
           const prefix = test.split(/\/\*|<</, 1)[0] ?? '';
           // Mock each locked provider exactly once. No aliases,
           // real provider blocks, alternate modules or per-run overrides.
-          const lock = locks.get(key);
           const prefixMocks =
-            lock === ses
-              ? 'mock_provider "cloudflare" {}\nmock_provider "aws" {'
-              : lock === deployment
-                ? 'mock_provider "google" {}\nmock_provider "random" {}\n'
-                : lock === cloudflare
-                  ? 'mock_provider "cloudflare" {'
-                  : 'mock_provider "google" {';
+            lock === null
+              ? ''
+              : lock === ses
+                ? 'mock_provider "cloudflare" {}\nmock_provider "aws" {'
+                : lock === deployment
+                  ? 'mock_provider "google" {}\nmock_provider "random" {}\n'
+                  : lock === cloudflare
+                    ? 'mock_provider "cloudflare" {'
+                    : 'mock_provider "google" {';
           if (
             !test.startsWith(prefixMocks) ||
             (test.match(/\bmock_provider\b/g) ?? []).length !==
-              (lock === deployment || lock === ses ? 2 : 1) ||
+              (lock === null
+                ? 0
+                : lock === deployment || lock === ses
+                  ? 2
+                  : 1) ||
             /\b(?:alias|providers?)\b|(?<!\.)\bmodule\b(?![\\.])/.test(test) ||
             /[\r\u2028\u2029]/.test(test) ||
             !plan.test(prefix) ||

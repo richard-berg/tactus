@@ -155,7 +155,7 @@ resource "google_service_account_iam_member" "github" {
 }
 
 resource "google_project_iam_member" "apply" {
-  for_each = local.apply_roles
+  for_each = var.environment == "production" ? local.apply_roles : toset([])
 
   project = var.project_id
   role    = each.key
@@ -163,7 +163,7 @@ resource "google_project_iam_member" "apply" {
 }
 
 resource "google_project_iam_member" "plan" {
-  for_each = local.plan_roles
+  for_each = var.environment == "production" ? local.plan_roles : toset([])
 
   project = var.project_id
   role    = each.key
@@ -173,12 +173,14 @@ resource "google_project_iam_member" "plan" {
 locals {
   # The pinned GCS backend lists workspaces at bucket scope. Keep that
   # permission separate from every permission that can touch object data.
-  plan_permissions = {
+  plan_permissions = merge({
     tactusStateList = ["storage.objects.list"]
     tactusStateRead = ["storage.objects.get"]
     tactusStateLock = ["storage.objects.get", "storage.objects.create", "storage.objects.delete"]
-  }
-  prefixes = var.environment == "production" ? ["env", "cloudflare"] : ["env"]
+    }, var.environment == "staging" ? {
+    tactusSavedPlanCreate = ["storage.objects.create"]
+  } : {})
+  prefixes = ["env", "cloudflare"]
   objects  = "projects/_/buckets/${google_storage_bucket.state.name}/objects"
   plan_conditions = {
     tactusStateRead = join(" || ", [for prefix in local.prefixes : "resource.name == '${local.objects}/${prefix}/default.tfstate'"])
@@ -197,7 +199,7 @@ resource "google_project_iam_custom_role" "plan" {
 }
 
 resource "google_storage_bucket_iam_member" "plan" {
-  for_each = google_project_iam_custom_role.plan
+  for_each = var.environment == "production" ? google_project_iam_custom_role.plan : {}
 
   bucket = google_storage_bucket.state.name
   role   = "projects/${each.value.project}/roles/${each.value.role_id}"

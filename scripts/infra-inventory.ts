@@ -128,8 +128,12 @@ export const inventory = z
       i.staging.projectNumber !== i.production.projectNumber,
   );
 
-// Review can proceed incrementally. Deployment needs both sets of bootstrap
-// outputs and both Cloudflare IDs before the first environment-bound job.
+// The staging rehearsal has no production or Cloudflare credential dependency.
+export const stagingInventory = inventory.refine(
+  (i) => 'wifProvider' in i.staging,
+);
+
+// A full rollout still requires both sets of reviewed outputs and both IDs.
 export const deploymentInventory = inventory.refine(
   (i) =>
     'accountId' in i.cloudflare &&
@@ -142,7 +146,10 @@ if (import.meta.main) {
     const contents: unknown = JSON.parse(
       readFileSync('infra/environments.json', 'utf8'),
     );
-    deploymentInventory.parse(contents);
+    const scope = z.enum(['staging', 'all']).parse(process.argv[2] ?? 'all');
+    (scope === 'staging' ? stagingInventory : deploymentInventory).parse(
+      contents,
+    );
   } catch {
     console.error('Expected complete, valid deployment inventory.');
     process.exitCode = 1;

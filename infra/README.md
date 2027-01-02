@@ -4,19 +4,20 @@ The [bootstrap](https://github.com/tactus-project/tactus/issues/43) and [environ
 
 ## Layout and non-secret inventory
 
-Reusable components live in `modules/`. Each directory in `roots/` is an independent configuration with its own lockfile. Only the default workspace is supported.
+Reusable components live in `modules/`. Each directory in `roots/` is an independent configuration. The staging CI root uses the built-in provider. Roots with external providers use their own lockfile. Only the default workspace is supported.
 
 | Root | Project | State prefix | Who applies |
 | --- | --- | --- | --- |
 | bootstrap-staging | tactus-staging-518404 | bootstrap | Operator |
 | bootstrap-production | tactus-518404 | bootstrap | Operator |
-| staging | tactus-staging-518404 | env | CI after bootstrap |
+| staging | tactus-staging-518404 | env | Operator, in the private foundation checkout |
+| staging-ci | tactus-staging-518404 | ci | Staging CI after operator approval and bootstrap |
 | production | tactus-518404 | env | CI after bootstrap and approval |
 | cloudflare | tactus-518404 | cloudflare | Production CI after approval |
 
-Each project uses a private `<projectId>-tfstate` GCS bucket in `us-east1` with versioning and a 90-day noncurrent lifecycle. `environments.json` contains the repository name, immutable numeric repository and owner IDs, zone name, project IDs from #76 and region. Keep IDs as strings. Before enabling deployment, the operator must add `cloudflare.accountId`, `cloudflare.zoneId`, and each project's `projectNumber`, `wifProvider`, `tofuServiceAccount` and `tofuPlanServiceAccount`. The mock numbers in tests must never be used as inventory. No personal email, credential, Neon owner URL or management token belongs in configuration, state or plans.
+Each project uses a private `<projectId>-tfstate` GCS bucket in `us-east1` with versioning and a 90-day noncurrent lifecycle. Staging CI uses a separate versioned `<projectId>-tfstate-ci` bucket with the same noncurrent lifecycle. `environments.json` contains the repository name, immutable numeric repository and owner IDs, zone name, project IDs from #76 and region. Keep IDs as strings. Before enabling deployment, the operator must add `cloudflare.accountId`, `cloudflare.zoneId`, and each project's `projectNumber`, `wifProvider`, `tofuServiceAccount` and `tofuPlanServiceAccount`. The mock numbers in tests must never be used as inventory. No personal email, credential, Neon owner URL or management token belongs in configuration, state or plans.
 
-The Zod contract in `scripts/infra-inventory.ts` checks this file in the root test suite. The deployment check, `node scripts/infra-inventory.ts`, also rejects incomplete inventory. The current pre-bootstrap inventory deliberately fails that check. Record each project number as a positive decimal string before or alongside all three bootstrap outputs. The provider name must identify that project's `github-actions` pool and `github` provider. The Plan and Apply emails must match their respective service accounts in that project. Record the two Cloudflare IDs together. New inventory keys require a schema change. These offline comparisons cannot confirm live ownership or effective permissions.
+The Zod contract in `scripts/infra-inventory.ts` checks this file in the root test suite. For the isolated first staging run, `node scripts/infra-inventory.ts staging` requires the staging bootstrap outputs. The full check requires both projects and both Cloudflare IDs. The current pre-bootstrap inventory deliberately fails that check. Record each project number as a positive decimal string before or alongside all three bootstrap outputs. The provider name must identify that project's `github-actions` pool and `github` provider. The Plan and Apply emails must match their respective service accounts in that project. Record the two Cloudflare IDs together. New inventory keys require a schema change. These offline comparisons cannot confirm live ownership or effective permissions.
 
 ## Service accounts and secrets
 
@@ -52,7 +53,7 @@ gcloud secrets versions add "$secret_id" --project="$project_id" --data-file=-
 
 The deployer can write only to this repository and act as the first four service accounts above. Treat that capability as database-equivalent. Its WIF principal uses the project's own numeric ID and the matching GitHub Environment on `main`. Production requires approval. Cloud Run resources and their deployment grants belong to #123.
 
-Every environment grant must appear in the [golden list](modules/gcp-env/tests/iam.tftest.hcl) and its declaration must appear in the [source check](modules/gcp-bootstrap/tests/contract.tftest.hcl). Keep both environments covered. The negative control adds an API project-wide accessor to the comparison only. The two bootstrap accounts retain #43's project roles for Secret Manager administration (Apply) and metadata viewing (Plan). All runtime access in the roots is per secret. The [offline import IAM proposal](#offline-import-iam) has its own golden comparison and no callers.
+Every environment grant must appear in the [golden list](modules/gcp-env/tests/iam.tftest.hcl) and its declaration must appear in the [source check](modules/gcp-bootstrap/tests/contract.tftest.hcl). Keep both environments covered. The negative control adds an API project-wide accessor to the comparison only. The production proposal still gives its infrastructure accounts project-level Secret Manager roles. The operator manages staging foundation IAM, secret containers, registries and runtime through the existing staging root. All runtime access in the roots is per secret. The [offline import IAM proposal](#offline-import-iam) has its own golden comparison and no callers.
 
 After authorized rollout, link the successful staging and production deployment runs and a second no-change plan in the PR. Review effective IAM for basic roles and verify `gcloud iam service-accounts keys list --managed-by=user --iam-account="$email" --project="$project_id"` is empty for each Tactus identity. Use an operator-approved temporary manual job on `main` to confirm staging can impersonate only its own deployer, production impersonation returns `PERMISSION_DENIED`, and a job without an environment cannot exchange its token. Keep tokens and credentials out of the record.
 
@@ -338,7 +339,7 @@ The source policy checks each deployment root’s GCS bucket against its project
 
 Use the repository checker for bootstrap mocks. It runs the plans in a temporary copy, substituting the recorded project number into each static root mock when available. The checked-in tests use a synthetic fallback before bootstrap. For import IAM only, the checker supplies a separate temporary inventory with two distinct synthetic numbers and matching mock lookups. Each plan also rejects the other project's number. The source inventory and deployment inputs stay unchanged.
 
-Every root and module has a lock. For an approved update, follow the seven-day release delay, verify publisher signatures and regenerate each affected lock from the registry, for example
+Every root and module with external providers has a lock. For an approved update, follow the seven-day release delay, verify publisher signatures and regenerate each affected lock from the registry, for example
 
 ```sh
 tofu -chdir=infra/roots/production providers lock \
@@ -348,14 +349,14 @@ sha256sum infra/roots/production/.terraform.lock.hcl
 
 Review the package set, fingerprints, platforms and manifest before updating the corresponding digest in `scripts/infra-check.ts`. The digest covers the complete LF-normalized file because the individual hash lines carry no platform labels. The provider registry verifies signatures during lock generation. A filesystem mirror does not establish publisher identity, so populate it only from separately verified packages.
 
-For a new module pin its provider minor and exact CLI version, include it in the lock review and add mock tests under `tests/`. Every run must use `command = plan`. Review Plan viewer roles separately from Apply admin roles. Extend both golden IAM comparisons and their declaration controls for any new grants. Use only additive IAM members and document the reason in the PR.
+For a new module pin its provider minor and exact CLI version, include it in the lock review and add mock tests under `tests/`. Every run must use `command = plan`. Review the effective Plan and Apply permissions separately in each project. Extend both golden IAM comparisons and their declaration controls for any new grants. Use only additive IAM members and document the reason in the PR.
 
 ## Operator runbook for a future rollout
 
 ### Bootstrap and migrate
 
-1. Start with staging. Check the project ID against its number, verify no existing state or deployment and review the proposed APIs and IAM. Use `gcloud auth application-default login` as the project Owner with hardware-key or passkey MFA. Never create a service-account key.
-2. Set `dir=infra/roots/bootstrap-staging` and supply the real number as `TF_VAR_project_number` if it has not yet been recorded. In a private clean checkout, use `tofu -chdir="$dir" init -lockfile=readonly` then `tofu -chdir="$dir" apply`. Review the interactive plan. Stop for unexpected grants, deletions, replacements or mismatched projects.
+1. Start with staging. Check the project ID against its number, reconcile any existing state and deployment, and review the proposed APIs and IAM. Use `gcloud auth application-default login` as the project Owner with hardware-key or passkey MFA. Never create a service-account key.
+2. Set `dir=infra/roots/bootstrap-staging` and supply the real number as `TF_VAR_project_number` if it has not yet been recorded. Set `TF_VAR_staging_plan_reviewer` to the approved review group or dedicated review account. The principal is recorded in private bootstrap state. Use the existing private backend when the project has already been bootstrapped. In a private clean checkout, use `tofu -chdir="$dir" init -lockfile=readonly` then `tofu -chdir="$dir" apply`. Review the interactive plan. Expect removal of broad staging Plan and Apply grants and of their access to the old state bucket. Stop for unexpected grants, object deletions, replacements or mismatched projects.
 3. Back up local state securely. Confirm the bucket and project. For this operator-only copy add a private `backend.tf` to that bootstrap root with the following contents. Supplying a flag alone cannot change the backend type.
 
 ```hcl
@@ -367,7 +368,7 @@ terraform {
 ```
 
 4. Set `bucket` to the verified `state_bucket` output. In the same checkout run `tofu -chdir="$dir" init -migrate-state -lockfile=readonly -backend-config="bucket=$bucket"`. Confirm migration only into the expected empty destination. Compare remote resources and outputs with the backup. Retain the private backend configuration outside Git and restore it before any later operator-only bootstrap work. Never start from fresh local state on an existing project.
-5. Record the WIF provider name and the two service account emails in a reviewed inventory PR. Confirm the project number in the provider name and project ID in both emails. Repeat in a separate working directory for production after approval.
+5. Record the WIF provider name and the two service account emails in a reviewed inventory PR. Confirm the project number in the provider name and project ID in both emails. Compare the two new bucket outputs to the staging configuration. Reconcile and apply the staging foundation from the operator checkout, using the original `env` state and existing module addresses. Production has its own review and approval.
 
 ### Initialize deployment state exactly once
 
@@ -375,32 +376,27 @@ The [pinned GCS backend](https://github.com/opentofu/opentofu/blob/v1.13.13/inte
 
 For each deployment root in the table, the operator must first verify the bucket, prefix and all object generations. Proceed only for a documented initial rollout into a new, unused prefix. Preserve existing state. Unexpected missing state, any unexplained generation, lock or access failure requires investigation before continuing.
 
-Set `dir` afresh for each deployment root, in turn `infra/roots/staging`, `infra/roots/production` and `infra/roots/cloudflare`. In the intended private checkout ensure the default workspace, no local state and no backend overrides. As the operator run `tofu -chdir="$dir" init -lockfile=readonly` for the selected deployment directory and `tofu -chdir="$dir" state list` to request the state manager without applying resources. Confirm creation of the expected empty `default.tfstate` and release of its lock. Verify the object again before enabling CI. Subsequent CI plans must first confirm the existing state object, stop on absence and keep locking enabled. Never initialize through Plan, recreate unexpected missing state or use a deployment apply for initialization.
+For the first CI rehearsal select `infra/roots/staging-ci`. Initialize the operator-managed `infra/roots/staging` and future production roots separately only when their documented state is new. In the intended private checkout ensure the default workspace, no local state and no backend overrides. As the operator run `tofu -chdir="$dir" init -lockfile=readonly` for the selected deployment directory and `tofu -chdir="$dir" state list` to request the state manager without applying resources. Confirm creation of the expected empty `default.tfstate` and release of its lock. Verify the object again before enabling CI. Subsequent CI plans must first confirm the existing state object, stop on absence and keep locking enabled. Never initialize through Plan, recreate unexpected missing state or use a deployment apply for initialization.
 
 ### Review effective permissions
 
-Before enabling CI, inspect effective access for both projects, including inherited roles, group membership, custom permissions and bucket policies, without destructive probes. Compare it with both sets of golden tests.
+Inspect effective staging access, including inherited roles, group membership, custom permissions and bucket policies. Compare it to the [bootstrap golden plan](modules/gcp-bootstrap/tests/contract.tftest.hcl). Verify each identity through an operator-approved non-destructive check against synthetic objects.
 
-- Plan may read `env/default.tfstate`, plus `cloudflare/default.tfstate` only in production.
-- Only the corresponding `default.tflock` objects permit get, create and delete. No other workspace, lookalike path or bootstrap object permits access to its contents. State writes, deletion and restoration are forbidden.
-- A separate list permission supports workspace discovery. [GCS listing is bucket-wide](https://docs.cloud.google.com/storage/docs/access-control/iam#conditions) and can expose names, generations, sizes and other metadata, including bootstrap metadata.
-- Apply is a different identity with broad IAM powers. Never add those permissions to Plan. Gate production changes on operator approval.
+| Principal | Staging CI state bucket | Staging saved-plan bucket |
+| --- | --- | --- |
+| Plan | List metadata in the dedicated CI bucket. Get `ci/default.tfstate`. Get, create and delete `ci/default.tflock`. | Create and read staging plan, report and receipt objects. |
+| Apply | List metadata in the dedicated CI bucket. Get, create and delete the default state and its lock for backend writes. | Read staging plan, report and receipt objects. |
+| Reviewer | No state access. | Read staging reports and receipts. |
+
+Check that both automation identities lack project roles, inherited administration, bootstrap and foundation bucket access, and access to other environments, secrets and R2. Confirm Plan cannot replace or delete a saved object and Apply cannot create, replace, delete or list them. Confirm the reviewer cannot read encrypted plans or list the bucket. The IAM conditions identify staging objects and allowed suffixes. The workflow binds each operation to the exact run, attempt and generation. [GCS listing is bucket-wide](https://docs.cloud.google.com/storage/docs/access-control/iam#conditions), so only the separate CI state bucket grants it.
 
 ### Saved-plan access checks (#44)
 
-**Activation blocked.** The [bootstrap proposal](modules/gcp-bootstrap/main.tf) includes project-wide `roles/storage.admin` and IAM administration for Apply. A separate bucket in that project alone cannot enforce read-only access. The proposed federation condition binds each project to its own Plan and Apply environments and to the reviewed workflow paths on main. Production Plan still shares one project identity between the production and Cloudflare roots. Before activation, have the operator confirm per-root access, effective provider claims, inherited permissions and the private reviewer identity.
+The staging proposal places the IAM grants and buckets in the operator’s bootstrap root. The CI root manages one built-in state marker for the first apply and no-change follow-up. Before enabling it, confirm the live WIF claims, effective permissions and reviewer access.
 
-Run `pnpm exec vitest run scripts/infra-inventory.test.ts` for [synthetic checks](../scripts/infra-inventory.test.ts). The [offline comparison](../scripts/infra-plan-scope.ts) checks one independently verified access record against the complete inventory. Supply the full effective set of saved-plan operations including inherited access. Check state and lock permissions separately against the bootstrap golden tests. Never infer access from a successful request alone.
+The [offline comparison](../scripts/infra-plan-scope.ts) checks independently observed operations against the inventory, run and approval evidence. The [code fixtures](../scripts/infra-inventory.test.ts) exercise wrong roots, foreign projects, stale receipts and forbidden operations. Verify actual effective IAM independently from the job’s recorded operations.
 
-| Principal | Exact access to `<projectId>-tfplans` for one root, commit, run and attempt |
-| --- | --- |
-| Plan | Create the encrypted plan, report and receipt only if absent. Read each back at its recorded generation. |
-| Authenticated browser or CLI reviewer | Read only the authorized receipt and report at their recorded generations. |
-| Apply | Read those three exact generations after matching review. Only a verified empty staging plan can omit operator approval. |
-
-Use `ifGenerationMatch` of `0` for create and the independently verified generation for reads, including a reviewer's equivalent version selection. Reject listing, replacement, removal, other runs and bootstrap. Production also owns the Cloudflare root. These roles require no R2 administration. Provisioning R2 for either environment needs separate production approval.
-
-The comparison assumes trusted observations of the current main commit, job, identity and review. It cannot verify a token, classify a plan, establish report integrity, check freshness or authorize deployment. Keep the workflow disabled pending the #43 controls, operator review and independent, non-destructive checks of actual effective permissions.
+Production still needs a separate solution for its broad Apply access and shared Plan identity for the production and Cloudflare roots. Keep `INFRA_PRODUCTION_ENABLED` unset until that work has operator approval. R2 provisioning for either environment still goes through production approval.
 
 ### GitHub Environments and future delivery
 
@@ -410,7 +406,8 @@ Restrict the environments below to `main`. WIF checks the numeric repository and
 | --- | --- |
 | infra-plan-staging | Staging Plan account. |
 | infra-plan-production | Production Plan account. `CLOUDFLARE_API_TOKEN` for zone, DNS and settings read. |
-| infra-staging | Staging Apply. No zone token. |
+| infra-staging | Narrow staging Apply. |
+| infra-staging-review | Operator approval for the first apply and any uncertain staging plan. Require reviewers and restrict to `main`. The job has no cloud credentials. |
 | infra-production | Production Apply with operator approval. `CLOUDFLARE_API_TOKEN` for zone read and DNS, settings and DNSSEC edit. |
 | staging | Application deployment. The separate Workers token is for scripts and routes. |
 | production | Application deployment after approval, with a separate Workers token. |
@@ -428,7 +425,7 @@ The [API preview mail page](../apps/api/README.md#preview-mail-inactive) is avai
 
 After activation, pushes to `main` affecting `infra/**` and manual runs from `main` enter one concurrency group. Every job requires the [first attempt](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context). Before inventory validation, before each WIF exchange and again between production and Cloudflare applies, the workflow compares both the checkout and the triggering SHA with [GitHub's current main ref](https://docs.github.com/en/rest/git/refs#get-a-reference) using read-only repository access. A stale queued push, a newer commit during approval or a failed lookup stops the run. These checks cannot prevent a concurrent merge after a check or undo an operation already in progress.
 
-An unprivileged job validates the entire inventory before any environment-bound job requests WIF credentials. The three Plan jobs use their respective Plan accounts. Each Plan and Apply checks [GCS object metadata](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/get) for the exact live default state before initializing the same bucket and prefix. Stop on missing, empty, inaccessible or mismatched state. Investigate with the operator. Never work around this by widening Plan access or disabling locks. The metadata check precedes OpenTofu's own locking and cannot prevent an operator changing state concurrently. Keep manual state maintenance separate from workflow runs.
+Pushes and the default manual dispatch select staging only. The inventory job verifies the staging inputs and emits a matrix with one entry before any job requests WIF credentials. An explicit `all` dispatch also requires `INFRA_PRODUCTION_ENABLED=true` and the complete inventory. Each Plan and Apply checks [GCS object metadata](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/get) for the exact live default state before initializing the same bucket and prefix. Stop on missing, empty, inaccessible or mismatched state. Investigate with the operator. Never work around this by widening Plan access or disabling locks. The metadata check precedes OpenTofu's own locking and cannot prevent an operator changing state concurrently. Keep manual state maintenance separate from workflow runs.
 
 ### Private saved plans and operator review
 
@@ -440,16 +437,16 @@ bash infra/inspect-plan.sh ROOT MAIN_SHA RUN_ID RECEIPT_GENERATION
 
 The CLI uses the active Google Cloud identity and refuses an expired, mismatched or changed receipt or report. Compare its reported generations with the browser view before approving the bound workflow run. The review identity needs access to the receipt and report only.
 
-Under [D01–02 and D18](../docs/decisions/2027-01-02-operator-decisions.md), the inactive workflow exchanges generation numbers and a report checksum through job outputs. It never uploads saved plans or reports to GitHub. Keep the encrypted plan and its plain-text report in a private `<projectId>-tfplans` bucket, separate from state and bootstrap. The staging project holds only staging. The production project holds production and Cloudflare. No permissions or buckets are provisioned by this proposal.
+Under [D01–02 and D18](../docs/decisions/2027-01-02-operator-decisions.md), the inactive workflow exchanges generation numbers and a report checksum through job outputs. It never uploads saved plans or reports to GitHub. Store the encrypted plan and its redacted report in the private `<projectId>-tfplans` bucket managed by the staging bootstrap. The bucket expires objects after one day. The script independently refuses receipts aged 24 hours or more.
 
 Before activation, require public access prevention and uniform access. Scope the plan identity to create and read its own environment's objects without overwrite or deletion. The apply identity needs read access only. Restrict reviewer access to private reports and receipts. Enforce immutable objects throughout the review window and deny other writers. Deny other environments and bootstrap access. Test these denials and verify effective permissions independently from state. Require lifecycle cleanup after one day. The script independently refuses receipts aged 24 hours or more. Keep distinct random 32-byte hex encryption keys for staging and production. Store matching copies only in the corresponding plan and apply environments. Rotate between runs. Verify private storage, access, costs and retention with the operator before enabling.
 
 1. Locate the run on current main. Derive the object stem `<root>-<commit>-<run>-<attempt>` from that run. Plan uses [create-only GCS writes](https://cloud.google.com/storage/docs/request-preconditions) for both objects, then reads both back by generation and compares their bytes. A separate create-only receipt, also read back and checked, records the stem, plan generation, report generation, report SHA-256 and creation time. The same receipt and its generation go to Apply through protected job outputs. The report names the plan, generation, creation time, encrypted file hash, risk and actions. Values, instance keys, credentials and diagnostics stay out of both views.
 2. In an authenticated browser open `https://storage.cloud.google.com/<projectId>-tfplans/<stem>.receipt` using the [private browser endpoint](https://cloud.google.com/storage/docs/request-endpoints). Require the expected stem and the plan job's write-once receipt. Use its report generation to select the corresponding version of `<stem>.txt` in the private bucket's object history. For CLI inspection, use `gcloud storage cat "gs://<projectId>-tfplans/<stem>.txt#<report-generation>"` from an authorized private terminal. Compare the report SHA-256 against the receipt and verify the plan generation and stem in the report before approval. Never share signed URLs. Stop for private inspection under separately approved access if the report cannot establish the effects of a change.
-3. Only an explicitly complete, empty staging plan with no drift or outputs can skip operator review. The credential-free review job uses the operator-protected production environment for every other staging plan, including IAM, replacement, costs, recovery, secrets, exposure and uncertain effects. A missing classification also selects operator review. Staging apply retains its own identity. Production and Cloudflare always wait for staging and production approval. Keep R2 provisioning under production approval even for staging buckets. This template has no R2 credentials.
+3. Only a zero exit status from the pinned `tofu plan -detailed-exitcode` and the expected built-in marker with no changes, drift or output changes can skip operator review. Any other result, including the first marker creation, goes to `infra-staging-review`. Keep privileged infrastructure changes in the operator-managed roots. Staging apply retains its own identity. Production and Cloudflare always wait for staging and production approval. Keep R2 provisioning under production approval even for staging buckets. This template has no R2 credentials.
 4. Apply fetches the current objects conditionally on the saved generations. It checks the report checksum and regenerates the report from the downloaded encrypted plan before applying that same file with locking. Lock waits are limited to five minutes. Missing, stale, changed, partially applied or ambiguous plans require investigation and a **new workflow dispatch from current `main`** with fresh review. Never regenerate under an existing approval.
 
-**Activation is a separate operator-reviewed change.** Confirm effective permissions, existing deployment state, project and zone IDs, token scopes, key handling and the environment protections above. Verify independent review of workflow and infrastructure changes and make `infra` a required check (#74). After approval, move the template to `.github/workflows/infra-apply.yml` in a reviewed PR and update the inactive-path test to check the live path while retaining all job assertions. Keep the repository variable `INFRA_ENABLED` unset until the operator authorizes rollout. Only then set it to `true` and dispatch from reviewed `main`. Link the initial deployment and the second no-change run in the PR. If either fails, stop further dispatches and investigate. Disabling the variable does not stop already running jobs.
+**Activation is a separate operator-reviewed change.** For staging, confirm the effective permissions, the private CI state and the protected review environment. Keep production disabled during the first rehearsal. Verify independent review of workflow and infrastructure changes and make `infra` a required check (#74). After approval, move the template to `.github/workflows/infra-apply.yml` in a reviewed PR and update the inactive-path test to check the live path while retaining all job assertions. Keep the repository variable `INFRA_ENABLED` unset until the operator authorizes rollout. Only then set it to `true` and dispatch `staging` from reviewed `main`. Record the reviewed marker apply and a second no-change run before enabling any application deployment. If either fails, stop further dispatches and investigate. Disabling the variable does not stop already running jobs.
 
 ### DNS and mail
 

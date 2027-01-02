@@ -149,7 +149,7 @@ function unsafeProjectRole(path: string, text: string) {
         return true;
       remaining = remaining.replace(
         `resource "google_project_iam_member" "${name}" {
-for_each = local.${name}_roles
+for_each = var.environment == "production" ? local.${name}_roles : toset([])
 project = var.project_id
 role = each.key
 member = "serviceAccount:\${local.emails["${account}"]}"
@@ -365,7 +365,12 @@ function backendPolicy(
   return (root: string, files: string[]) => {
     const declarations = files.flatMap(backendBlocks);
     if (bootstrap.has(root)) return declarations.length === 0;
-    const project = root === 'cloudflare' ? 'production' : root;
+    const project =
+      root === 'cloudflare'
+        ? 'production'
+        : root === 'staging-ci'
+          ? 'staging'
+          : root;
     if (project !== 'staging' && project !== 'production') return false;
     const [backend] = declarations;
     if (
@@ -382,10 +387,16 @@ function backendPolicy(
       .map((line) => line.trim().replace(/\s*=\s*/, '='))
       .filter(Boolean)
       .sort();
-    const prefix = root === 'cloudflare' ? 'cloudflare' : 'env';
+    const prefix =
+      root === 'cloudflare'
+        ? 'cloudflare'
+        : root === 'staging-ci'
+          ? 'ci'
+          : 'env';
+    const suffix = root === 'staging-ci' ? '-tfstate-ci' : '-tfstate';
     return (
       args.length === 2 &&
-      args[0] === 'bucket="' + projects[project].projectId + '-tfstate"' &&
+      args[0] === 'bucket="' + projects[project].projectId + suffix + '"' &&
       args[1] === 'prefix="' + prefix + '"'
     );
   };
@@ -1119,5 +1130,16 @@ test('runtime rejects credential values and has no default provisioning address'
   expect(violations('infra/example.tf', example)).toEqual([
     'secret version',
     'credential value',
+  ]);
+});
+
+test('staging automation manages only a built-in marker in its isolated state', () => {
+  const roots = new Map<string, string[]>();
+  scan('infra', roots);
+  const staging = roots.get('staging-ci') ?? [];
+  expect(
+    staging.map((file) => source(file).replace(/\s+/g, ' ').trim()),
+  ).toEqual([
+    'terraform { required_version = "= 1.13.13" backend "gcs" { bucket = "tactus-staging-518404-tfstate-ci" prefix = "ci" } } resource "terraform_data" "baseline" { input = "staging" }',
   ]);
 });

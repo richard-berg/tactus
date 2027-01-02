@@ -16,8 +16,9 @@ case "$operation:$ACCOUNT" in
   *) exit 1 ;;
 esac
 case "$PROJECT:$root" in
-  staging:staging|production:production) prefix=env; unset CLOUDFLARE_API_TOKEN ;;
-  production:cloudflare) prefix=cloudflare; [[ -n $CLOUDFLARE_API_TOKEN ]] ;;
+  staging:staging) dir=infra/roots/staging-ci; prefix=ci; state_suffix=-tfstate-ci; unset CLOUDFLARE_API_TOKEN ;;
+  production:production) dir=infra/roots/production; prefix=env; state_suffix=-tfstate; unset CLOUDFLARE_API_TOKEN ;;
+  production:cloudflare) dir=infra/roots/cloudflare; prefix=cloudflare; state_suffix=-tfstate; [[ -n $CLOUDFLARE_API_TOKEN ]] ;;
   *) exit 1 ;;
 esac
 
@@ -36,13 +37,14 @@ plan {
 unset PLAN_KEY
 
 plan="$RUNNER_TEMP/$root.tfplan"
-dir="infra/roots/$root"
-bucket=$(jq -er --arg p "$PROJECT" '
-  select(.cloudflare.accountId and .cloudflare.zoneId and
-    all((.staging, .production); .projectNumber and .wifProvider and .tofuPlanServiceAccount and .tofuServiceAccount)) |
-  .[$p].projectId + "-tfstate"
+project=$(jq -er --arg p "$PROJECT" '
+  def complete: .projectNumber and .wifProvider and .tofuPlanServiceAccount and .tofuServiceAccount;
+  select(if $p == "staging" then (.staging | complete) else
+    .cloudflare.accountId and .cloudflare.zoneId and all((.staging, .production); complete)
+  end) | .[$p].projectId
 ' infra/environments.json)
-[[ $bucket =~ ^[a-z][a-z0-9-]+-tfstate$ ]]
+[[ $project =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]
+bucket="$project$state_suffix"
 
 # init itself can request a state manager and create a missing object.
 # Require exact, nonempty live object metadata first, with no redirects.
@@ -54,7 +56,7 @@ printf 'Authorization: Bearer %s\n' "$STATE_TOKEN" |
   ' >/dev/null 2>&1
 # Separate private bucket, immutable creates. The current object's generation
 # must match even when a noncurrent generation is still readable.
-plans="${bucket%-tfstate}-tfplans"
+plans="$project-tfplans"
 base="$root-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 report="$RUNNER_TEMP/$base.txt"
 store="https://storage.googleapis.com"
@@ -92,7 +94,9 @@ tofu -chdir="$dir" init -input=false -lockfile=readonly \
   -backend-config="bucket=$bucket" -backend-config="prefix=$prefix" >/dev/null 2>&1
 if [[ $operation == plan ]]; then
   [[ ! -e $plan ]]
-  tofu -chdir="$dir" plan -input=false -lock=true -lock-timeout=5m -out="$plan" >/dev/null 2>&1
+  plan_status=0
+  tofu -chdir="$dir" plan -input=false -lock=true -lock-timeout=5m -detailed-exitcode -out="$plan" >/dev/null 2>&1 || plan_status=$?
+  [[ $plan_status == 0 || $plan_status == 2 ]]
 fi
 
 # Check the pinned CLI's encrypted envelope before allowing upload or apply.
@@ -117,10 +121,16 @@ digest=$(sha256sum < "$plan")
       select(length == 1) | .[0] |
       select(.errored == false and .format_version == "1.2" and
         (has("resource_changes") == false or (.resource_changes | type == "array"))) |
-      # Unknown effects require the operator. Only a fully empty staging
-      # plan without drift, imports or output changes is classified low risk.
-      (if $root == "staging" and .resource_changes == [] and
-        .resource_drift == [] and .output_changes == {} and .complete == true
+      # The staging CI root has one built-in marker. A future plan shape or
+      # any change or ambiguity still goes to the protected reviewer.
+      (if $root == "staging" and .terraform_version == "1.13.13" and
+        ((keys - ["configuration", "errored", "format_version", "planned_values", "resource_changes", "resource_drift", "output_changes", "prior_state", "terraform_version", "timestamp", "variables"]) == []) and
+        (.resource_changes | type == "array" and length == 1 and all(.[];
+          .address == "terraform_data.baseline" and .mode == "managed" and
+          .provider_name == "terraform.io/builtin/terraform" and
+          .change.actions == ["no-op"] and .previous_address == null and .change.importing == null)) and
+        (.resource_drift == null or .resource_drift == []) and
+        (.output_changes == null or .output_changes == {})
        then "Review: empty staging plan" else "Review: operator required" end),
       ([ .resource_changes[]? |
         select(.change.importing or .change.actions != ["no-op"]) |
@@ -147,7 +157,7 @@ else
   cmp -s "$report.local" "$report.check"
   if [[ $root == staging ]]; then
     risk=operator
-    if grep -qx 'Review: empty staging plan' "$report.local"; then risk=empty; fi
+    if [[ $plan_status == 0 ]] && grep -qx 'Review: empty staging plan' "$report.local"; then risk=empty; fi
     printf 'risk=%s\n' "$risk" >> "$GITHUB_OUTPUT"
   fi
   checksum=$(sha256sum < "$report.local")
