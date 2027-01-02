@@ -235,11 +235,11 @@ Traffic rollback leaves jobs and workers unchanged. Check which versions actuall
 
 **Offline proposal (#46).** No root calls [preview](modules/preview). The [mock plans](modules/preview/tests/contract.tftest.hcl) use the staging inventory, a synthetic project number and a synthetic image digest. No preview workflow, database, credential, deployment or public endpoint is enabled. Activation requires a separate operator decision.
 
-The proposed public service `tactus-preview` runs in `tactus-staging-518404/us-east1`. It scales from zero to three instances across revisions, with one CPU, 512 Mi and idle CPU throttling. An independently reviewed placeholder image pinned by digest in the separate `tactus-preview` repository gets all untagged traffic on a named revision. There are no environment variables, mounts, secret references or VPC attachment. A future release process would own the image, client metadata and traffic.
+The superseded public ingress prototype for `tactus-preview` runs in `tactus-staging-518404/us-east1`. It scales from zero to three instances across revisions, with one CPU, 512 Mi and idle CPU throttling. An independently reviewed placeholder image pinned by digest in the separate `tactus-preview` repository gets all untagged traffic on a named revision. There are no environment variables, mounts, secret references or VPC attachment. A future release process would own the image, client metadata and traffic.
 
 | Principal | Proposed access |
 | --- | --- |
-| `allUsers` | Invoke only the preview service in this proposal. The separate API proposal remains unchanged. |
+| Preview invoker | None. The [external access model](../apps/edge/README.md#preview-access) requires separate review before any grant. The API proposal remains unchanged. |
 | `tactus-preview-runtime` | No roles. Assume untrusted code can obtain its own identity token. Check inherited and effective access before rollout. |
 | GitHub Environment `preview` | Impersonate only `tactus-preview-deployer` through staging's GitHub Actions pool, subject to the existing repository, owner and `main` checks. |
 | `tactus-preview-deployer` | Write only to the preview repository, act as the preview runtime and use the [conditional developer role](modules/preview/iam.tf) in staging. |

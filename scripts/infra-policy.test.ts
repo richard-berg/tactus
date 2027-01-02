@@ -12,8 +12,8 @@ import {
 import { expect, test } from 'vitest';
 import { inventory } from './infra-inventory.ts';
 
-// Remove at most one exact invocation grant in each reviewed file. The
-// disconnected preview proposal also pins every grant together.
+// Only the separate API proposal has an exception for public invocation.
+// The disconnected preview proposal pins every grant together.
 const runtimeIam = 'infra/modules/gcp-runtime/iam.tf';
 const previewIam = 'infra/modules/preview/iam.tf';
 const previewGrants = fixture('preview-iam').trim();
@@ -24,10 +24,6 @@ const publicInvoker = `resource "google_cloud_run_v2_service_iam_member" "invoke
   role     = "roles/run.invoker"
   member   = "allUsers"
 }`;
-const publicInvokers = new Map([
-  [runtimeIam, publicInvoker],
-  [previewIam, publicInvoker.replaceAll('api', 'preview')],
-]);
 const bootstrap = new Set(['bootstrap-staging', 'bootstrap-production']);
 const r2Module = 'infra/modules/r2/main.tf';
 
@@ -320,10 +316,9 @@ function violations(path: string, hcl: string) {
       continue;
     if (pattern.test(text)) findings.push(rule);
   }
-  const invoker = publicInvokers.get(path);
   if (
     /\b(?:allUsers|allAuthenticatedUsers)\b/.test(
-      invoker ? text.replace(invoker, '') : text,
+      path === runtimeIam ? text.replace(publicInvoker, '') : text,
     )
   ) {
     findings.push('public principal');
@@ -934,28 +929,40 @@ test.each(['staging', 'production'])(
   },
 );
 
-test('only the exact API and preview services have one public invocation proposal each', () => {
-  expect([...publicInvokers.keys()]).toEqual([runtimeIam, previewIam]);
-  for (const [path, invoker] of publicInvokers) {
-    const proposal = readSource(path);
-    expect(proposal).toContain(invoker);
-    expect(violations(path, proposal)).toEqual([]);
-    for (const other of [
-      'infra/example.tf',
-      path === runtimeIam ? previewIam : runtimeIam,
+test('only the exact API service has one public invocation proposal', () => {
+  const proposal = readSource(runtimeIam);
+  expect(proposal).toContain(publicInvoker);
+  expect(violations(runtimeIam, proposal)).toEqual([]);
+  for (const other of ['infra/example.tf', previewIam]) {
+    expect(violations(other, publicInvoker)).toContain('public principal');
+  }
+  for (const change of [
+    proposal + publicInvoker,
+    proposal.replace('allUsers', 'allAuthenticatedUsers'),
+    proposal.replace('run.invoker', 'run.developer'),
+    proposal.replace('api.name', 'worker.name'),
+    proposal.replace('api.project', 'other.project'),
+    proposal.replace('api.location', 'other.location'),
+  ]) {
+    expect(violations(runtimeIam, change)).toContain('public principal');
+  }
+});
+
+test('preview origin rejects public invocation, including the previous proposal', () => {
+  const previous = publicInvoker.replaceAll('api', 'preview');
+  for (const principal of ['allUsers', 'allAuthenticatedUsers']) {
+    const grant = previous.replace('allUsers', principal);
+    for (const path of [
+      previewIam,
+      runtimeIam,
+      'infra/modules/preview/main.tf',
     ]) {
-      expect(violations(other, invoker)).toContain('public principal');
+      expect(violations(path, grant)).toContain('public principal');
     }
-    for (const change of [
-      proposal + invoker,
-      proposal.replace('allUsers', 'allAuthenticatedUsers'),
-      proposal.replace('run.invoker', 'run.developer'),
-      proposal.replace(/(api|preview)\.name/, 'worker.name'),
-      proposal.replace(/(api|preview)\.project/, 'other.project'),
-      proposal.replace(/(api|preview)\.location/, 'other.location'),
-    ]) {
-      expect(violations(path, change)).toContain('public principal');
-    }
+    expect(violations(previewIam, grant + '\n' + previewGrants)).toEqual([
+      'public principal',
+      'unreviewed preview IAM',
+    ]);
   }
 });
 
@@ -968,10 +975,7 @@ test('preview and import IAM exceptions cannot be exchanged or combined', () => 
     ]);
   }
   for (const proposal of [previewGrants, both]) {
-    expect(violations(importPath, proposal)).toEqual([
-      'public principal',
-      projectRoleRule,
-    ]);
+    expect(violations(importPath, proposal)).toEqual([projectRoleRule]);
   }
 });
 
@@ -1004,7 +1008,8 @@ test('preview IAM rejects additional grants, cross-project access and broader or
     previewGrants.replace('attribute.environment/preview', '*'),
     previewGrants.replace('preview.repository_id', 'app.repository_id'),
     previewGrants.replace('roles/run.developer', 'roles/run.admin'),
-    previewGrants.replace('member   = "allUsers"', 'member   = local.member'),
+    previewGrants +
+      publicInvoker.replace('member   = "allUsers"', 'member   = local.member'),
     previewGrants
       .replace('resource.name == ', 'resource.name.startsWith(')
       .replace(' || ', ') || '),

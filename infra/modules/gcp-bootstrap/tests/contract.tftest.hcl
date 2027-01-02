@@ -294,6 +294,7 @@ run "only_reviewed_iam_and_api_resources_are_declared" {
     condition = length(google_project_service.bootstrap) == 6 && alltrue([
       for addition in [
         "",
+        "resource \"google_cloud_run_v2_service_iam_member\" \"unreviewed\" { role = \"roles/run.invoker\" }",
         "resource \"google_project_iam_member\" \"unreviewed\" { role = \"roles/storage.admin\" }",
         "resource \"google_project_iam_audit_config\" \"unreviewed\" { service = \"allServices\" }",
         "resource \"google_project_iam_custom_role\" \"unreviewed\" { permissions = [\"secretmanager.versions.access\"] }",
@@ -317,7 +318,6 @@ run "only_reviewed_iam_and_api_resources_are_declared" {
           "modules/gcp-runtime/iam.tf google_cloud_run_v2_service_iam_member",
           "modules/gcp-runtime/iam.tf google_cloud_run_v2_worker_pool_iam_member",
           "modules/gcp-runtime/iam.tf google_cloud_run_v2_job_iam_member",
-          "modules/preview/iam.tf google_cloud_run_v2_service_iam_member",
           "modules/preview/iam.tf google_service_account_iam_member",
           "modules/preview/iam.tf google_service_account_iam_member",
           "modules/preview/iam.tf google_artifact_registry_repository_iam_member",
