@@ -119,6 +119,134 @@
     "defaultMessage": "Signing in…",
     "description": "Waiting for the code check."
   },
+  "demo.admin": {
+    "defaultMessage": "Admin",
+    "description": "Administrator persona."
+  },
+  "demo.admin-body": {
+    "defaultMessage": "Start with a member import. Set up sections, create your first production, then invite members.",
+    "description": "Onboarding sequence for administrators."
+  },
+  "demo.admin-heading": {
+    "defaultMessage": "Prepare a concert cycle",
+    "description": "Administrator walkthrough heading."
+  },
+  "demo.answer": {
+    "defaultMessage": "Your RSVP",
+    "description": "Member response field."
+  },
+  "demo.blocked": {
+    "defaultMessage": "Changes are disabled in this demo. Switch views to follow the same rehearsal across roles.",
+    "description": "Why the primary action is unavailable."
+  },
+  "demo.code": {
+    "defaultMessage": "If a sign-in code is missing, check your spam folder and the spelling of your address before requesting another code.",
+    "description": "Common sign-in recovery steps."
+  },
+  "demo.current": {
+    "defaultMessage": "Concert cycle",
+    "description": "Production name label."
+  },
+  "demo.edit": {
+    "defaultMessage": "Update RSVP",
+    "description": "Disabled member action."
+  },
+  "demo.fiction": {
+    "defaultMessage": "Fictional choir · Read-only demo",
+    "description": "Persistent label on every walkthrough page."
+  },
+  "demo.help": {
+    "defaultMessage": "Where can I get help?",
+    "description": "Expandable support guide."
+  },
+  "demo.invite": {
+    "defaultMessage": "Invite members",
+    "description": "Disabled admin action."
+  },
+  "demo.leader": {
+    "defaultMessage": "Section leader",
+    "description": "Section leader persona."
+  },
+  "demo.leader-body": {
+    "defaultMessage": "Review the replies for this event. A partial RSVP means the singer expects to attend only part of the rehearsal.",
+    "description": "How a leader interprets the reply counts."
+  },
+  "demo.leader-heading": {
+    "defaultMessage": "Check rehearsal replies",
+    "description": "Section leader walkthrough heading."
+  },
+  "demo.maybe": {
+    "defaultMessage": "Maybe",
+    "description": "Possible attendance."
+  },
+  "demo.member": {
+    "defaultMessage": "Member",
+    "description": "Member persona."
+  },
+  "demo.member-body": {
+    "defaultMessage": "Check the time and your reply. If your plans change, update your RSVP so your section leader can plan ahead.",
+    "description": "How a member uses the rehearsal page."
+  },
+  "demo.member-heading": {
+    "defaultMessage": "Plan your next rehearsal",
+    "description": "Member walkthrough heading."
+  },
+  "demo.missing": {
+    "defaultMessage": "No reply yet",
+    "description": "No response from the demonstration member."
+  },
+  "demo.no": {
+    "defaultMessage": "No",
+    "description": "Negative RSVP."
+  },
+  "demo.notfound": {
+    "defaultMessage": "This view is unavailable",
+    "description": "Unknown walkthrough page heading."
+  },
+  "demo.organizer": {
+    "defaultMessage": "For rehearsal questions, contact your choir’s designated help person. Your choir can also confirm which email address to use for sign-in.",
+    "description": "Member support guidance."
+  },
+  "demo.partial": {
+    "defaultMessage": "Partial",
+    "description": "Partial RSVP."
+  },
+  "demo.rehearsal": {
+    "defaultMessage": "Next rehearsal",
+    "description": "Featured event label."
+  },
+  "demo.remind": {
+    "defaultMessage": "Send reminder",
+    "description": "Disabled leader action."
+  },
+  "demo.responses": {
+    "defaultMessage": "{count, plural, one {# reply} other {# replies}}",
+    "description": "Total RSVP responses to a rehearsal."
+  },
+  "demo.restart": {
+    "defaultMessage": "Return to the member view",
+    "description": "Recovery link on the missing page."
+  },
+  "demo.season": {
+    "defaultMessage": "Season",
+    "description": "Season label."
+  },
+  "demo.sections": {
+    "defaultMessage": "Voice parts",
+    "description": "Top-level sections of the featured ensemble."
+  },
+  "demo.switch": {
+    "defaultMessage": "View as",
+    "description": "Accessible label for the persona navigation."
+  },
+  "demo.virtual": {
+    "defaultMessage": "Virtual",
+    "description": "Remote attendance."
+  },
+  "demo.yes": {
+    "defaultMessage": "Yes",
+    "description": "Affirmative RSVP."
+  },
   "errorpage.failed": {
     "defaultMessage": "Something went wrong. Reload the page to try again.",
     "description": "A page failed to render."

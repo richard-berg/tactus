@@ -8,12 +8,23 @@ The React SPA (ADR-010). It's served from the same host as the API, so it calls 
 |---|---|
 | `dev` | Vite dev server. `/api` is proxied to `TACTUS_API_ORIGIN` (default `http://127.0.0.1:8080`). |
 | `build` | Typechecks, then writes `dist/`. |
+| `build:demo [profile]` | Builds the separate read-only walkthrough from a fictional profile. |
 | `preview` | Serves `dist/` with the same proxy. |
 | `test` | Vitest runs pure modules and server rendering in Node, with jsdom for the browser reporting and root boundary tests. |
 | `test:e2e` | Builds, then runs Playwright. Once: `pnpm --filter @tactus/web exec playwright install --with-deps chromium`. |
 | `i18n:extract` | Regenerates `src/i18n/messages/en.json`. |
 
 Only `VITE_TACTUS_*` variables reach the bundle, and none of them may be secret.
+
+## Fictional walkthrough
+
+Run `pnpm --filter @tactus/web build:demo` to follow a rehearsal with Copper Rail Chamber Singers. Pass a [catalog key](../../packages/synthetic/README.md) such as `quartet` to select another scenario at build time. The files in `apps/web/node_modules/.tactus-demo/` are separate from the SPA build and restricted PR previews. No server, login, API or database is needed to generate them.
+
+View the [member walkthrough on mobile](../../docs/screenshots/demo/demo-member-390-light.png) or the [section leader walkthrough on desktop](../../docs/screenshots/demo/demo-section-leader-1280-dark.png).
+
+The [artifact tests](demo.test.ts) check the profile boundary, file list and restrictions. The [browser test](e2e/demo.e2e.ts) serves those files in memory, switches roles by keyboard, checks the disabled controls, opens help, recovers from a missing page and runs accessibility checks.
+
+Hosting remains an operator decision. Before activation, verify a dedicated static origin, only GET and HEAD on the generated pages and CSS, the supplied `_headers` policy, and `404.html` on unknown paths. Check that no cookies, API fallback, protected preview access or application routes are shared.
 
 ## Error reporting
 
