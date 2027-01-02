@@ -142,7 +142,7 @@ Source deletion checks the prior credential reference under the same lock. If an
 
 After a confirmed commit the API destroys the replaced or deleted secret. If the database connection fails during a credential save or source deletion, the database may already have committed. The API checks the source under lock in a new transaction and destroys only detached references. If verification fails, it retains the candidate secrets. Verification and cleanup failures produce a fixed warning.
 
-For local storage configure `TACTUS_SECRET_STORE=file`, `TACTUS_SECRETS_DIR` and `TACTUS_SECRETS_KEY` as described in the secret store guide. With no store configured, credential writes fail closed. Hosted Secret Manager client wiring remains separate.
+For local storage configure `TACTUS_SECRET_STORE=file`, `TACTUS_SECRETS_DIR` and `TACTUS_SECRETS_KEY` as described in the secret store guide. With no store configured, credential writes fail closed. For the hosted storage contract, see [hosted import storage](#hosted-import-storage).
 
 Set `TACTUS_MONDAY_IMPORT_ORGS` to the same comma-separated org UUIDs in the API and worker. Monday is disabled by default. A [Monday configuration](../../packages/import-monday/README.md) needs only a `workspaceId` string of 1–20 digits. Board patterns and column titles have defaults. Removing an org from the list blocks new credentials and runs with Monday sources. Admins can still list and delete those sources.
 
@@ -190,6 +190,16 @@ node dist/worker.js --once   # processes the due jobs, then exits
 - graphile-worker's log lines reach the output with their level and scope only, never their text.
 - At 03:15 UTC daily, `worker.dead_jobs` logs a `job permanently failed` warning with the task and job ID for each unlocked job that exhausted its attempts. It removes failed worker jobs once `run_at` is more than 30 days old. Graphile advances `run_at` to the final failure time plus the retry delay or to the time it clears a stale lock after an interrupted attempt. Reusing a key leaves this deadline unchanged. Jobs with an error other than the worker’s fixed `job failed` message must also have an `updated_at` over 30 days old. The worker backfills a missed run within 24 hours. A retry can repeat a warning.
 - [`src/worker.ts`](src/worker.ts) creates the clock, logger and notification sender. [`src/run-worker.ts`](src/run-worker.ts) starts the job runner. Only they may import `@tactus/commands/jobs`.
+
+### Hosted import storage
+
+**Offline only (#47, #126, #127).** The [API factory](src/main.ts) accepts an injected Secret Manager writer client. The [worker factory](src/jobs/imports.ts) constructs a credential reader and a single imports object store. Supply a reviewed deployment target independently of runtime settings. Both factories require matching `TACTUS_ENV` (staging or production), `GOOGLE_CLOUD_PROJECT`, `TACTUS_SECRET_REGION` and `TACTUS_SECRET_STORE=gcp`. Both reject a combined read/write client and local key or directory settings. The API must receive neither imports bucket variable. If present, the shared media bucket setting must be `TACTUS_S3_BUCKET_MEDIA=tactus-<environment>-media`.
+
+Only the worker receives the independently verified R2 account ID and the [object store settings](../../packages/object-store/README.md#configuration) for imports. Use the exact HTTPS account endpoint, region `auto`, and `TACTUS_S3_BUCKET_IMPORTS=tactus-<environment>-imports`. The worker rejects alternate imports bucket names and ambient `AWS_*` settings. It passes only the validated object store configuration to the factory. Connector requests still require the guarded client.
+
+[Storage tests](src/import-storage.test.ts) cover mismatched settings and separate clients. [HTTP tests](src/imports.test.ts) exercise replacement races, failed version cleanup, foreign denial, connection checks, review, commit and confirmed wipe/replay with synthetic credentials and a separate tenant's control object. No cloud client or external connector runs.
+
+The shipped entrypoints still receive no hosted clients. Keep hosted imports off pending reviewed SDK and deployment integration, effective IAM tests, bucket-scoped worker credentials (#153), verified database TLS and role isolation, and durable on-demand wakeups (#123). The storage factory cannot prove cloud permissions. The operator must approve all R2 provisioning through production, including staging. Phase 1 mappings (#87) still need their domain contracts and independent replay checks before cutover.
 
 ### Local imports
 
