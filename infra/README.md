@@ -105,6 +105,20 @@ Coordinate a maintenance window for role rotation. Drain callers, update the mat
 - Before #83, demonstrate restricted emergency access, audited approval and revocation and provider alerts (#125). Test synthetic canaries against provider and server logs for credentials, parameters, statements and failed row values. Provider coverage and retention remain unverified.
 - Prove locked nightly dump retention and a successful isolated restore including per-tenant counts (#48). Record available PITR and test within its window if supported. Resolve control gaps with the operator before importing real data.
 
+### Capacity and candidate pins (#384, #387)
+
+[The offline planner](../scripts/capacity.ts) and [synthetic cases](../scripts/capacity.test.ts) return recommendations only. They have no provider access, create no resources and send no notifications.
+
+Call `planCapacity(clock, estimate, request, verifiedImages)` against one trusted, complete inventory for the current UTC month. Pass `null` for the request to check expiry and existing pressure alone. Refresh before the estimator's exclusive `validUntil` instant, at month rollover and after every change. Serialize decisions and recheck actual costs and resource identities before any future activation.
+
+- Round each estimate up to integer thousandths of USD before credits. Count incurred spend and irrevocable commitments once in `fixed`, split between production Cloud Run, staging Cloud Run and all other services. Include security, backup, recovery, storage, transfer, images, database, logging and mail costs.
+- Each workload reserves remaining avoidable Cloud Run cost in `run` and remaining non-reclaimable expenses in `other`. Count pins, previews and experiments in staging. Charge essential controls to their actual project. Preserve sunk costs and retained data even when compute stops.
+- Reclaim expired compute first. If needed suspend lower-priority workloads, starting with idle previews and experiments, then active previews, then shared staging. Protect active pins, production and essential controls. A proposal cannot displace a peer or higher priority. Denial returns `notifyOperator` and a fixed reason. Escalate without an automatic upgrade or budget increase.
+
+For each pin use a fresh, never reused UUIDv7 and explicit expiry. Supply independently verified release SHA and image digest pairs from the trusted #45 checks, separate from the proposed pin. The resulting target fixes the exact pair, a unique synthetic database name, capture-only mail and zero minimum capacity. A newer staging build leaves prior reservations intact. Pin output carries no staging verification record and cannot replace the [release checks](../scripts/deploy-release.ts).
+
+Renew before expiry by submitting the same ID and verified pair with a later expiry. Recheck the entire budget using the replacement reservation, which must cover at least the previous estimate. On expiry match the complete returned pin identity and expiry against current ownership before reclaiming compute. This model never deletes a database. Future rollout must separately prove isolated credentials, database and mail boundaries, expiry enforcement, suspension and cleanup against disposable resources. Pinning never authorizes deployment or access to real data.
+
 ## Edge
 
 The [Worker and SPA configuration](../apps/edge/README.md) is for offline review (#148). No infrastructure root provisions the edge routes, DNS records, secret or grants. The Cloud Run environment leaves the optional origin lock and client IP trust unset. Deployment and activation need separate review. Verify the trusted Worker before enabling the API lock, then verify direct access is blocked before trusting its client IP header.
