@@ -168,10 +168,26 @@ test('the cantori preset: per production, at risk at 3 counting projected, steps
     atRiskThreshold: '3',
     atRiskCountsProjected: true,
   });
-  expect(preset.steps.map((s) => [s.threshold, s.name])).toEqual([
-    ['2', '2nd absence'],
-    ['3', '3rd absence'],
-    ['4', '4th absence'],
-    ['5', '5th absence'],
+  expect(preset.steps.map((s) => [s.threshold, s.name, s.guidance])).toEqual([
+    [
+      '2',
+      '2nd absence',
+      'The Section Leader checks in verbally or in writing. The singer sits next to the Section Leader during rehearsal.',
+    ],
+    [
+      '3',
+      '3rd absence',
+      'The Section Leader emails the singer directly to discuss attendance and support continued participation.',
+    ],
+    [
+      '4',
+      '4th absence',
+      'The Artistic Director briefly checks musical preparation and readiness. A singer who is insufficiently prepared may be asked to withdraw from the concert cycle.',
+    ],
+    [
+      '5',
+      '5th absence',
+      'The singer is ineligible to sing in that concert cycle, without exception.',
+    ],
   ]);
 });

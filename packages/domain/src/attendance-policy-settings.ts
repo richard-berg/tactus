@@ -31,24 +31,26 @@ export const ATTENDANCE_POLICY_PRESETS = {
       {
         threshold: '2',
         name: '2nd absence',
-        guidance: 'A section leader sends a friendly reminder of the policy.',
+        guidance:
+          'The Section Leader checks in verbally or in writing. The singer sits next to the Section Leader during rehearsal.',
       },
       {
         threshold: '3',
         name: '3rd absence',
-        guidance: 'Section leaders check in in person.',
+        guidance:
+          'The Section Leader emails the singer directly to discuss attendance and support continued participation.',
       },
       {
         threshold: '4',
         name: '4th absence',
         guidance:
-          'The section coordinator talks with the singer about the concert.',
+          'The Artistic Director briefly checks musical preparation and readiness. A singer who is insufficiently prepared may be asked to withdraw from the concert cycle.',
       },
       {
         threshold: '5',
         name: '5th absence',
         guidance:
-          'The music director and section coordinator decide whether the singer performs.',
+          'The singer is ineligible to sing in that concert cycle, without exception.',
       },
     ],
   },
