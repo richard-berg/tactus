@@ -19,6 +19,105 @@ const execution = z
   .max(63)
   .regex(/^tactus-migrate-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/);
 
+// Only the trusted main collector can supply these checks. Never read them
+// from the archive, trigger payload, tag message or candidate checkout.
+const protectedTag = z
+  .string()
+  .regex(/^refs\/tags\/[A-Za-z0-9][A-Za-z0-9._-]{0,126}$/)
+  .refine(
+    (tag) =>
+      !tag.includes('..') && !tag.endsWith('.') && !tag.endsWith('.lock'),
+  );
+const imageDigest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+const verifiedSource = z.strictObject({
+  tag: protectedTag,
+  kind: z.enum(['stable', 'prerelease']),
+  authority: z.enum(['operator', 'authorized_agent']),
+  protectedAgainstChanges: z.literal(true),
+  workflow: sha,
+  release: sha,
+  verifiedMainAncestor: z.literal(true),
+  requiredChecks: sha,
+  scale: sha,
+  digest: imageDigest,
+  currentScan: imageDigest,
+  // An explicit negative lookup is required for a new stable build.
+  prior: z.union([
+    z.null(),
+    z.strictObject({
+      tag: protectedTag,
+      release: sha,
+      digest: imageDigest,
+      verifiedProvenance: z.literal(true),
+      verifiedSbom: z.literal(true),
+      verifiedStaging: z.literal(true),
+    }),
+  ]),
+  productionApproval: z.union([
+    z.null(),
+    z.strictObject({
+      authority: z.literal('operator'),
+      tag: protectedTag,
+      release: sha,
+      digest: imageDigest,
+      runId: positiveId,
+      attempt: positiveId,
+    }),
+  ]),
+});
+
+function selectCandidate(
+  env: NodeJS.ProcessEnv,
+  workflow: string,
+  runId: string,
+  attempt: string,
+) {
+  const proof = verifiedSource.parse(
+    JSON.parse(env.RELEASE_EVIDENCE ?? 'null'),
+  );
+  const {
+    release,
+    tag,
+    kind,
+    authority,
+    digest,
+    prior,
+    productionApproval: approval,
+  } = proof;
+  if (
+    proof.workflow !== workflow ||
+    proof.requiredChecks !== release ||
+    proof.scale !== release ||
+    proof.currentScan !== digest ||
+    digest !== env.IMAGE_DIGEST ||
+    (kind === 'stable' && authority !== 'operator') ||
+    (prior &&
+      (kind !== 'stable' ||
+        prior.release !== release ||
+        prior.digest !== digest ||
+        prior.tag === tag)) ||
+    (env.GITHUB_JOB === 'production' &&
+      (kind !== 'stable' ||
+        !approval ||
+        approval.runId !== runId ||
+        approval.attempt !== attempt ||
+        approval.tag !== tag ||
+        approval.release !== release ||
+        approval.digest !== digest))
+  )
+    throw new Error('Release selection failed.');
+  return {
+    release,
+    selection: {
+      workflow,
+      tag,
+      kind,
+      authority,
+      reusedFrom: prior?.tag ?? null,
+    },
+  };
+}
+
 function target(
   env: NodeJS.ProcessEnv,
   data: unknown,
@@ -163,7 +262,7 @@ export async function checkRelease(
     ])
     .parse(args);
   const { github } = inventory.parse(data);
-  const release = sha.parse(env.GITHUB_SHA);
+  const workflow = sha.parse(env.GITHUB_SHA);
   const main = 'refs/heads/main';
   if (
     env.GITHUB_REPOSITORY !== github.repository ||
@@ -172,22 +271,22 @@ export async function checkRelease(
     env.GITHUB_REF !== main ||
     env.GITHUB_WORKFLOW_REF !==
       github.repository + '/.github/workflows/deploy.yml@' + main ||
-    (env.GITHUB_EVENT_NAME !== 'push' &&
-      env.GITHUB_EVENT_NAME !== 'workflow_dispatch') ||
-    env.MAIN_SHA !== release ||
-    env.CHECKOUT_SHA !== release
+    env.GITHUB_EVENT_NAME !== 'workflow_dispatch' ||
+    env.MAIN_SHA !== workflow ||
+    env.CHECKOUT_SHA !== workflow
   )
     throw new Error('Unexpected deployment source.');
 
   const runId = positiveId.parse(env.GITHUB_RUN_ID);
   const attempt = positiveId.parse(env.GITHUB_RUN_ATTEMPT);
+  const { release, selection } = selectCandidate(env, workflow, runId, attempt);
   const artifact = await checkArtifact(
     directory,
     env.IMAGE_DIGEST ?? '',
     github.repository,
     release,
   );
-  const build = { runId, attempt, release, ...artifact };
+  const build = { runId, attempt, release, selection, ...artifact };
   // Compare with trusted outputs of successful jobs, never a record stored
   // in the downloaded artifact. Preserve the exact compact JSON between jobs.
   const record = JSON.stringify(build);
