@@ -345,7 +345,7 @@ Scope both infrastructure zone tokens to `jointactus.com` only (#151). Review [R
 
 ### PR previews (inactive)
 
-The [API preview mail page](../apps/api/README.md#preview-mail-inactive) is available only to a separately configured disposable preview. No workflow here provisions the preview table or enables the transport. Any future activation needs a dedicated synthetic database and preview-only setup after migration. The API rechecks evaluation status, synthetic slugs and restricted storage on startup, sends and reads. Anyone with the preview URL could read synthetic login codes. Keep this workflow separate from staging and production.
+The [API preview mail page](../apps/api/README.md#preview-mail-inactive) is available only to a separately configured disposable preview. No workflow here provisions the preview table or enables the transport. Any future activation needs a dedicated synthetic database and preview-only setup after migration. The API rechecks evaluation status, synthetic slugs and restricted storage on startup, sends and reads. The API’s mail page exposes synthetic login codes to anyone who can reach it. Before activation, enforce the [external preview access checks](../apps/edge/README.md#preview-access) on every request, including the inbox and direct origins. Keep this workflow separate from staging and production.
 
 ### Proposed deployment workflow (inactive)
 

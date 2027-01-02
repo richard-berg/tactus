@@ -70,7 +70,7 @@ Set `DATABASE_URL` to a PostgreSQL URL for `tactus_app`. The API checks the role
 
 ### Preview mail (inactive)
 
-The API has an opt-in transport for disposable PR previews. There is no deployment or preview workflow enabling it. Anyone who can reach the page can read sign-in codes and sign in as a synthetic user. Keep all real identities, credentials and member data out of these databases and never include a code in logs or screenshots.
+The API has an opt-in transport for disposable PR previews. There is no deployment or preview workflow enabling it. Anyone who can reach the page can read sign-in codes and sign in as a synthetic user. Before activation, the [external preview gateway](../edge/README.md#preview-access) must authorize every request, including direct-origin and inbox access. Keep all real identities, credentials and member data out of these databases and never include a code in logs or screenshots.
 
 - The separate `apps/api/dist/bin/dev-mail-setup.js` job expects `TACTUS_ENV=preview` and an explicit preview admin `DATABASE_URL` after migration. Only this job creates `tactus_dev.dev_mail_message`. The admin owns it. Only `tactus_app` receives schema usage and table select, insert and delete. Public migrations never create this schema.
 - Seed the disposable database normally. Before starting the API, use the separate [preview administrator login step](../../packages/synthetic/README.md#preview-administrator-logins) with the app role. It derives reserved `example.test` logins only for freshly seeded administrators and leaves verification to the email code flow.
