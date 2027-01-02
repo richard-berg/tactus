@@ -154,6 +154,7 @@ export function databaseAlertEvidence(target: unknown, input: unknown) {
   >();
   let owner = false;
   let pooled = false;
+  let branchChange = false;
   let sourceLatencyMs: number | null = null;
   let alertLatencyMs: number | null = null;
   let delivered = 0;
@@ -188,8 +189,6 @@ export function databaseAlertEvidence(target: unknown, input: unknown) {
     if (event.source === 'authentication') {
       if (alerts.length === 0)
         ordinary.add(String(event.actor) + '/' + event.role);
-      if (event.role === 'owner' && event.result === 'success') owner = true;
-      if (event.path === 'pooled') pooled = true;
     }
     const pending = new Set(alerts);
     for (const { policy, arrivedAt } of receipts) {
@@ -204,6 +203,20 @@ export function databaseAlertEvidence(target: unknown, input: unknown) {
     if (pending.size) {
       gaps.add('missing_receipt');
       continue;
+    }
+    // An attempted operation or a missing alert cannot prove coverage.
+    if (event.result === 'success' && event.actor) {
+      if (event.source === 'administration') {
+        if (event.operation === 'branch') branchChange = true;
+      } else if (event.verifiedTls) {
+        if (event.path === 'pooled') pooled = true;
+        if (
+          event.path === 'direct' &&
+          event.access === 'bootstrap' &&
+          event.role === 'owner'
+        )
+          owner = true;
+      }
     }
     // One isolated emergency exercise per temporary subject. Correlate
     // grants and revocations to the subject, not the approving actor.
@@ -245,6 +258,7 @@ export function databaseAlertEvidence(target: unknown, input: unknown) {
     gaps.add('emergency_access');
   if (!owner) gaps.add('owner');
   if (!pooled) gaps.add('pooled');
+  if (!branchChange) gaps.add('branch_change');
   if (ordinary.size !== 4) gaps.add('ordinary_workload_coverage');
   if (observed.size !== policy.options.length) gaps.add('alert_coverage');
   if (!data.restrictedAccessVerified) gaps.add('access');

@@ -167,6 +167,7 @@ function exercise() {
       admin,
     ),
     sample(10, { ...emergency, result: 'failure' }, failed),
+    sample(11, change, admin),
   ];
   const data = {
     retentionDays: 3,
@@ -175,7 +176,7 @@ function exercise() {
     redaction: { source: true, collector: true, destination: true },
     samples,
   };
-  return { binding, auth, data, sample, emergency };
+  return { binding, auth, change, data, sample, emergency };
 }
 
 test('the private timeline reduces to measured aggregate evidence only, without authorizing rollout', () => {
@@ -189,7 +190,7 @@ test('the private timeline reduces to measured aggregate evidence only, without 
     requiresOperatorReview: true,
     environment: 'staging',
     gaps: [],
-    delivered: 9,
+    delivered: 10,
     maxSourceLatencyMs: 1000,
     maxAlertLatencyMs: 2000,
     retentionDays: 3,
@@ -239,13 +240,16 @@ test('missing, foreign, noisy and inconsistent evidence requires investigation',
   check(
     {
       samples: data.samples.map((row) =>
-        row.occurredAt === when(8) ? sample(11, emergency, unexpected) : row,
+        row.occurredAt === when(8) ? sample(12, emergency, unexpected) : row,
       ),
     },
     'emergency_access',
   );
   extra(sample(15, { ...auth, result: 'failure' }, []), 'missing_receipt');
-  check({ samples: data.samples.slice(0, -1) }, 'emergency_access');
+  check(
+    { samples: data.samples.filter((row) => row.occurredAt !== when(10)) },
+    'emergency_access',
+  );
   check({ samples: [] }, 'ordinary_workload_coverage');
   check({ samples: [] }, 'alert_coverage');
   check({ restrictedAccessVerified: false }, 'access');
@@ -279,4 +283,39 @@ test('malformed events, secret reads and private fields produce no diagnostic pa
       gaps: ['invalid_evidence'],
     });
   }
+});
+
+test('only successful pooled and bootstrap owner logins and a confirmed branch change prove coverage', () => {
+  const { binding, auth, change, data, sample } = exercise();
+  const replace = (index: number, event: object, alerts: string[]) =>
+    databaseAlertEvidence(binding, {
+      ...data,
+      samples: data.samples.map((row) =>
+        row.occurredAt === when(index) ? sample(index, event, alerts) : row,
+      ),
+    }).gaps;
+  const owner = {
+    ...auth,
+    role: 'owner',
+    access: 'bootstrap',
+    privileged: true,
+  };
+  const pooled = { ...auth, path: 'pooled' };
+  expect(replace(5, { ...owner, access: 'other' }, unexpected)).toEqual([
+    'owner',
+  ]);
+  expect(replace(5, { ...owner, result: 'failure' }, failed)).toEqual([
+    'owner',
+  ]);
+  expect(replace(6, { ...pooled, result: 'failure' }, failed)).toEqual([
+    'pooled',
+  ]);
+  expect(replace(11, { ...change, operation: 'project' }, admin)).toEqual([
+    'branch_change',
+  ]);
+  expect(replace(11, { ...change, result: 'failure' }, admin)).toEqual([
+    'branch_change',
+  ]);
+  expect(replace(11, change, [])).toEqual(['branch_change', 'missing_receipt']);
+  expect(replace(11, change, failed)).toContain('branch_change');
 });
