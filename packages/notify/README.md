@@ -174,7 +174,18 @@ eligibility. Never reveal the originating org, event or reason to another
 tenant. Treat addresses and preferences as personal and feedback as private
 platform abuse data. Keep them out of events, jobs, logs and diagnostics.
 
-[Domain tests](../domain/src/mail-consent.test.ts) and
+[The offline circuit breaker](../domain/src/mail-circuit.ts) evaluates each
+org independently. Supply trusted prior state, operator-approved thresholds as
+decimal fractions, and a measurement window and expiry for each rate. Each
+complete count covers its exact `[from, to)` interval and remains usable from
+`to` until the exclusive expiry according to the wall clock. Missing evidence,
+zero denominators, expired counts and threshold equality all block mail.
+A healthy window after a trip indicates recovery while keeping the circuit
+open. No reset, timer or live delivery path is provided. A closed circuit
+satisfies only the circuit check in `orgMailEligibility`.
+
+[Domain tests](../domain/src/mail-consent.test.ts),
+[circuit tests](../domain/src/mail-circuit.test.ts) and
 [inbox tests](../mail/src/notifications.test.ts) supply offline evidence for
 #389. Only tests provide the lookup. The Phase 0 gates stay closed. Before
 activation, implement authorized preference and unsubscribe writes, protected
