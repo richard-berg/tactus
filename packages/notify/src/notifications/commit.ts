@@ -9,7 +9,11 @@ import {
 } from '@tactus/domain';
 import { AppError } from '@tactus/observability';
 import { checkedNotificationMail } from './mail.ts';
-import { channelsFor, type PlannedEmail } from './plan.ts';
+import {
+  channelsFor,
+  type NotificationMailLookup,
+  type PlannedEmail,
+} from './plan.ts';
 
 interface Run {
   origin: NotificationOrigin;
@@ -50,6 +54,7 @@ export async function commitPlannedEmails(
   ctx: { orgId: string | null; clock: Clock; wallClock?: Clock },
   run: Run,
   planned: readonly PlannedEmail[],
+  lookup?: NotificationMailLookup,
 ): Promise<{ notificationIds: string[]; deliveryIds: string[] }> {
   const { orgId } = ctx;
   if (!orgId) throw new AppError('Missing notification tenant');
@@ -60,7 +65,20 @@ export async function commitPlannedEmails(
   const deliveryIds: string[] = [];
   const { notification: n, notificationDelivery: d } = schema;
   // Keep parsed snapshots of both JSON columns before the first write or await.
-  const items = planned.map((item) => validate(orgId, run, item));
+  const items = planned.map((plan) => {
+    const item = validate(orgId, run, plan);
+    const address = item.mail?.to[0]?.address;
+    if (
+      address &&
+      !channelsFor(
+        item,
+        item.category,
+        lookup === undefined ? undefined : { orgId, address, lookup },
+      ).includes('email')
+    )
+      return { ...item, mail: null };
+    return item;
+  });
   items.sort((a, b) => a.orgPersonId.localeCompare(b.orgPersonId));
   for (const item of items) {
     const { orgPersonId, category, urgency, subjectRef, inbox, mail } = item;
@@ -88,7 +106,7 @@ export async function commitPlannedEmails(
     if (!row) continue;
     notificationIds.push(row.id);
     const recipient = mail?.to[0];
-    if (!recipient || !channelsFor(item, category).includes('email')) continue;
+    if (!recipient) continue;
     const deliveryId = uuidv7(clock);
     await tx.insert(d).values({
       orgId,

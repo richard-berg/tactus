@@ -2,6 +2,9 @@ import type { TimeContext } from '@tactus/clock';
 import { activeAt, getOrg, schema, type DbExecutor } from '@tactus/db';
 import {
   normalizeAddress,
+  orgMailEligibility,
+  type OrgMailTarget,
+  type OrgMailEvidence,
   type Channel,
   type MailAddress,
   type NotificationCategory,
@@ -125,11 +128,33 @@ export function buildOutboundMail({
   });
 }
 
-// Phase 0. #88 introduces preferences, mandatory categories, quiet hours and digests.
-export const channelsFor: (
+// A trusted, request-local lookup over independently loaded consent and
+// suppression records. No personal evidence belongs in an event or job.
+export type NotificationMailLookup = (
+  target: Readonly<Extract<OrgMailTarget, { kind: 'notification' }>>,
+) => OrgMailEvidence | null;
+
+export function channelsFor(
   recipient: { orgPersonId: string },
   category: NotificationCategory,
-) => readonly Channel[] = () => ['email'];
+  review?: { orgId: string; address: string; lookup: NotificationMailLookup },
+): readonly Channel[] {
+  // Phase 0 callers have only the original email channel and readiness gate.
+  if (!review) return ['email'];
+  const target = Object.freeze({
+    kind: 'notification' as const,
+    orgId: review.orgId,
+    orgPersonId: recipient.orgPersonId,
+    address: normalizeAddress(review.address),
+    category,
+  });
+  try {
+    return orgMailEligibility(target, review.lookup(target)) ? ['email'] : [];
+  } catch {
+    // No fallback to default channels on unavailable or malformed evidence.
+    return [];
+  }
+}
 
 type MissingFeature = 'preferences' | 'unsubscribe' | 'open_tracking';
 export function liveMailReadiness(): {
