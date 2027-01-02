@@ -22,6 +22,7 @@ import {
   policyMutation,
   thresholdPreviewQuery,
   policyQuery,
+  versionsQuery,
   type EventChoice,
   type PolicyInput,
 } from './queries.ts';
@@ -430,3 +431,109 @@ for (const [name, observe] of Object.entries(observers)) {
     },
   );
 }
+
+test('scheduled saves refresh the active policy and all version pages after the editor unmounts', async () => {
+  const client = new QueryClient();
+  const saved = Promise.withResolvers<Response>();
+  const held = Promise.withResolvers<Response>();
+  const reads: Request[] = [];
+  const writes: Request[] = [];
+  const api = createApiClient({
+    baseUrl,
+    fetch: (request) => {
+      if (request.method !== 'GET') {
+        writes.push(request);
+        return saved.promise;
+      }
+      reads.push(request);
+      if (reads.length <= 2) return held.promise;
+      const url = new URL(request.url);
+      if (!url.pathname.endsWith('/versions'))
+        return Promise.resolve(Response.json({ policy }));
+      return Promise.resolve(
+        url.searchParams.has('cursor')
+          ? page([{ id: c, revision: 2 }])
+          : page([{ id: b, revision: 1 }], 'next'),
+      );
+    },
+  });
+  const version = {
+    ...policy,
+    name: 'Synthetic scheduled edit',
+    effectiveAt: '2031-06-18T22:30:00Z',
+    adoptProductionIds: [b],
+  };
+  const write = new MutationObserver(
+    client,
+    policyMutation(api, orgId, a, client),
+  );
+  const pending = write.mutate(version);
+  write.reset();
+  const active = new QueryObserver(client, policyQuery(api, orgId, a));
+  const history = new QueryObserver(client, versionsQuery(api, orgId, a));
+  const stopActive = active.subscribe(() => undefined);
+  const stopHistory = history.subscribe(() => undefined);
+  try {
+    expect(reads).toHaveLength(2);
+    saved.resolve(Response.json({ ladderId: a, changed: true }));
+    await pending;
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.method).toBe('POST');
+    expect(writes[0]?.url).toBe(
+      baseUrl +
+        '/api/v1/orgs/' +
+        orgId +
+        '/ensembles/' +
+        a +
+        '/attendance-policy/versions',
+    );
+    expect(await writes[0]?.json()).toEqual(version);
+    expect(reads.slice(0, 2).every((request) => request.signal.aborted)).toBe(
+      true,
+    );
+    expect(active.getCurrentResult().data).toEqual(policy);
+    expect(history.getCurrentResult().data?.map((row) => row.id)).toEqual([
+      c,
+      b,
+    ]);
+  } finally {
+    held.resolve(Response.json({}));
+    stopActive();
+    stopHistory();
+    client.clear();
+  }
+});
+
+test.each([
+  { options: { adoptProductionIds: [] }, method: 'PUT' },
+  { options: { adoptProductionIds: [b] }, method: 'POST' },
+  { options: { effectiveAt: '2031-06-18T22:30:00Z' }, method: 'POST' },
+])(
+  'an editor save with $options uses $method and its strict input',
+  async ({ options, method }) => {
+    const client = new QueryClient();
+    const writes: Request[] = [];
+    const api = createApiClient({
+      baseUrl,
+      fetch: (request) => {
+        writes.push(request);
+        return Promise.resolve(
+          Response.json(
+            method === 'PUT' ? { policy } : { ladderId: a, changed: true },
+          ),
+        );
+      },
+    });
+    const editor = new MutationObserver(
+      client,
+      policyMutation(api, orgId, a, client),
+    );
+    const input = { ...policy, ...options };
+    await editor.mutate(input);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.method).toBe(method);
+    expect(writes[0]?.url.endsWith('/versions')).toBe(method === 'POST');
+    expect(await writes[0]?.json()).toEqual(method === 'PUT' ? policy : input);
+    client.clear();
+  },
+);

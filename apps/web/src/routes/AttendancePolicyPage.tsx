@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
-import { useOrg } from '../org/index.ts';
+import { useCan, useOrg } from '../org/index.ts';
 import { policy as m, reports } from '../reports/messages.ts';
 import {
   ensemblesQuery,
@@ -26,6 +26,12 @@ import {
   panel,
   quiet,
 } from '../reports/Report.tsx';
+import {
+  PolicyTiming,
+  usePolicyTiming,
+  VersionHistory,
+} from '../reports/PolicyVersions.tsx';
+import { versions } from '../reports/version-messages.ts';
 import { ThresholdPreview } from '../reports/ThresholdPreview.tsx';
 import { Loading } from '../schedule/Events.tsx';
 import { PageHeading } from '../shell/PageHeading.tsx';
@@ -144,6 +150,11 @@ function Editor({ ensembleId }: { ensembleId: string }) {
   const write = useMutation(policyMutation(api, org.id, ensembleId, client));
   const value = draft ?? data ?? blank;
   const { steps } = value;
+  const production = value.scope === 'production';
+  const history = useCan('admin:read');
+  const timing = usePolicyTiming(ensembleId, !!data && production && !readOnly);
+  const code =
+    write.error instanceof ReportError ? write.error.problem?.code : undefined;
   const rejected = stepRejection(write.error);
   useEffect(() => {
     if (rejected !== undefined)
@@ -153,6 +164,12 @@ function Editor({ ensembleId }: { ensembleId: string }) {
   if (data === undefined) return <Loading />;
   const disabled = write.isPending || readOnly;
   function patch(changes: Partial<PolicyInput>) {
+    // A scope change clears production choices. Preserve an explicit date
+    // so a scheduled edit cannot silently turn into an immediate one.
+    if (changes.scope !== undefined)
+      timing.set((current) =>
+        current?.local == null ? undefined : { ...current, selected: [] },
+      );
     setDraft({ ...value, ...changes });
     showPreset(false);
     write.reset();
@@ -186,11 +203,17 @@ function Editor({ ensembleId }: { ensembleId: string }) {
           document.getElementById(issue)?.focus();
           return;
         }
-        write.mutate(editable(value), {
-          onSuccess: () => {
-            setDraft(undefined);
+        if (write.isPending || timing.blocked) return;
+        write.mutate(
+          { ...editable(value), ...timing.fields },
+          {
+            onSuccess: () => {
+              setDraft(undefined);
+              timing.set(undefined);
+              check(false);
+            },
           },
-        });
+        );
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -385,6 +408,19 @@ function Editor({ ensembleId }: { ensembleId: string }) {
           </CommandButton>
         </fieldset>
       ))}
+      {!readOnly && (
+        <PolicyTiming
+          timing={timing}
+          initial={data === null}
+          production={production}
+          disabled={disabled}
+          change={(next) => {
+            timing.set(next);
+            write.reset();
+            showPreset(false);
+          }}
+        />
+      )}
       {!disabled && (steps.length > 0 || Boolean(data?.steps.length)) && (
         <ThresholdPreview
           ensembleId={ensembleId}
@@ -405,16 +441,42 @@ function Editor({ ensembleId }: { ensembleId: string }) {
         >
           <FormattedMessage {...m.add} />
         </CommandButton>
-        <CommandButton disabled={write.isPending} type="submit">
+        <CommandButton
+          disabled={write.isPending || timing.blocked}
+          type="submit"
+        >
           <FormattedMessage {...m.save} />
         </CommandButton>
       </div>
-      {write.error && (rejected === undefined || rejected >= steps.length) && (
-        <RequestError error={write.error} />
-      )}
+      {write.error &&
+        (rejected === undefined || rejected >= steps.length) &&
+        (code === 'initial_policy_must_be_active' ||
+        code === 'policy_history_unavailable' ||
+        code === 'inactive_production' ? (
+          <p role="alert" className="text-danger">
+            <FormattedMessage
+              {...(code === 'initial_policy_must_be_active'
+                ? versions.initial
+                : code === 'policy_history_unavailable'
+                  ? versions.early
+                  : versions.stale)}
+            />
+          </p>
+        ) : (
+          <RequestError error={write.error} />
+        ))}
       <p role="status" className="font-medium text-success">
-        {write.isSuccess && <FormattedMessage {...m.saved} />}
+        {write.isSuccess && (
+          <FormattedMessage
+            {...('changed' in write.data
+              ? write.data.changed
+                ? versions.saved
+                : versions.unchanged
+              : m.saved)}
+          />
+        )}
       </p>
+      {history && <VersionHistory ensembleId={ensembleId} />}
     </form>
   );
 }
@@ -447,7 +509,10 @@ export function AttendancePolicyPage() {
               ))}
             </select>
           </label>
-          <Editor key={current.id} ensembleId={current.id} />
+          <Editor
+            key={[org.id, current.id, org.timeZone].join(':')}
+            ensembleId={current.id}
+          />
         </>
       ) : (
         <div className={panel}>

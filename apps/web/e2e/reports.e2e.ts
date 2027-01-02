@@ -6,6 +6,7 @@ import {
   ORG_A_EVENTS,
   POLICY_ENSEMBLE,
   POLICY_EVENTS,
+  POLICY_PRODUCTIONS,
 } from '@tactus/test-db/fixtures';
 import {
   appUrl,
@@ -572,6 +573,134 @@ test('threshold impact stays in one ensemble and leaves the draft unsaved', asyn
   await expect(impact).toHaveCount(0);
 });
 
+test('policy adoption refuses a stale selection after a production closes', async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto(appUrl(policy));
+  await page.getByLabel('Ensemble').selectOption(POLICY_ENSEMBLE);
+  await button(page, 'Change how this applies').click();
+  const production = page.getByRole('checkbox', {
+    name: 'Synthetic marked scenario',
+  });
+  await production.check();
+  await page.getByLabel('Choose an effective date').check();
+  const date = page.getByLabel('Effective date and time');
+  await date.fill('2031-06-18T18:30');
+  const save = button(page, 'Save policy');
+  await expect(save).toBeEnabled();
+  await page.route('**/orgs/*/productions', async (route) => {
+    const response = await route.fetch();
+    const choices =
+      (await response.json()) as components['schemas']['ProductionsPage'];
+    await route.fulfill({
+      response,
+      json: {
+        ...choices,
+        items: choices.items.map((item) =>
+          item.id === POLICY_PRODUCTIONS.marked
+            ? { ...item, state: 'completed' }
+            : item,
+        ),
+      },
+    });
+  });
+  await refocusWindow(page);
+  await expect(page.getByRole('alert')).toContainText(
+    'A production is no longer available',
+  );
+  await expect(production).toHaveCount(0);
+  await expect(save).toBeDisabled();
+  await page.getByLabel('Count points over').selectOption('season');
+  await expect(date).toHaveValue('2031-06-18T18:30');
+  await expect(save).toBeEnabled();
+  await button(page, 'Reset to defaults').click();
+  await expect(date).toHaveCount(0);
+});
+
+test('policy scheduling and adoption save only an explicit version and refresh the active editor', async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto(appUrl(policy));
+  await page.getByLabel('Ensemble').selectOption(POLICY_ENSEMBLE);
+  const options = page.getByRole('region', { name: 'When changes apply' });
+  const edit = button(page, 'Change how this applies');
+  const save = button(page, 'Save policy');
+  const history = page
+    .locator('details')
+    .filter({ hasText: 'Version history' });
+  const date = page.getByLabel('Effective date and time');
+  const selected = options.getByRole('checkbox', {
+    name: 'Synthetic marked scenario',
+  });
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() !== 'GET' &&
+      /\/attendance-policy(?:\/versions)?$/.test(request.url())
+    )
+      writes.push(request.method());
+  });
+  await edit.press('Enter');
+  await expect(selected).not.toBeChecked();
+  await expect(options.getByRole('group').getByRole('checkbox')).toHaveCount(4);
+  await selected.press('Space');
+  await page.getByLabel('Count points over').selectOption('season');
+  await expect(selected).toHaveCount(0);
+  await page.getByLabel('Count points over').selectOption('production');
+  await edit.click();
+  await expect(selected).not.toBeChecked();
+  await selected.press('Space');
+  await page.getByLabel('Choose an effective date').check();
+  await expect(save).toBeDisabled();
+  await date.fill('2027-03-14T02:30');
+  await expect(date).toHaveAttribute('aria-invalid', 'true');
+  await expect(save).toBeDisabled();
+  await date.fill('2031-06-18T18:30');
+  await expect(date).toHaveAccessibleName(/America\/New_York/);
+  await page.getByLabel('Policy name').fill('Synthetic summer policy');
+  await history.locator('summary').press('Enter');
+  await expect(history.getByText('Version 1', { exact: true })).toBeVisible();
+  await button(page, 'Preview changes').click();
+  await expect(page.getByText(/Compared on/)).toBeVisible();
+  expect(writes).toEqual([]);
+  await check(page, 'policy-schedule');
+  const post = page.waitForResponse(
+    (res) =>
+      res.url().endsWith('/attendance-policy/versions') &&
+      res.request().method() === 'POST',
+  );
+  await save.press('Enter');
+  const result = await post;
+  expect(result.status()).toBe(200);
+  expect(result.request().postDataJSON()).toEqual({
+    ...ATTENDANCE_POLICY_PRESETS.cantori,
+    name: 'Synthetic summer policy',
+    effectiveAt: '2031-06-18T22:30:00Z',
+    adoptProductionIds: [POLICY_PRODUCTIONS.marked],
+  });
+  await expect(page.getByText(/Version saved|already saved/)).toBeVisible();
+  await expect(page.getByLabel('Policy name')).toHaveValue(
+    ATTENDANCE_POLICY_PRESETS.cantori.name,
+  );
+  await expect(history.getByText('Synthetic summer policy')).toBeVisible();
+  await expect(history).toContainText('Jun 18, 2031');
+  await expect(page.getByText(/Compared on/)).toHaveCount(0);
+  await edit.click();
+  await expect(selected).not.toBeChecked();
+  await expect(date).toHaveCount(0);
+  expect(writes).toEqual(['POST']);
+  await asOf(page);
+  await page.reload();
+  await page.getByLabel('Ensemble').selectOption(POLICY_ENSEMBLE);
+  await expect(edit).toHaveCount(0);
+  await expect(save).toBeDisabled();
+  await history.locator('summary').click();
+  await expect(history.getByText('Version 1', { exact: true })).toBeVisible();
+  await expect(history.getByText('Synthetic summer policy')).toHaveCount(0);
+});
+
 test('ensemble editor fills a local draft, marks the refused step and saves through the API', async ({
   page,
   problems,
@@ -684,6 +813,14 @@ test('report and policy pages localize and reflow', async ({ page }) => {
     if (path === policy) {
       // Check a seeded ladder even when the save test hasn't run.
       await page.locator('main select').first().selectOption(POLICY_ENSEMBLE);
+      const timing = page.locator('section[aria-labelledby="policy-timing"]');
+      await timing.getByRole('button').click();
+      await expect(timing.getByRole('checkbox')).toHaveCount(5);
+      await timing.getByRole('checkbox').first().check();
+      await page.locator('main details').last().locator('summary').click();
+      await expect(
+        page.locator('main details').last().locator('li').first(),
+      ).toBeVisible();
       const guidance = page.locator('main textarea');
       const { steps } = ATTENDANCE_POLICY_PRESETS.cantori;
       await expect(guidance).toHaveCount(steps.length);

@@ -573,7 +573,7 @@ const policyMessages = defineMessages({
   historical: {
     id: 'settings.attendance-policy.historical',
     defaultMessage:
-      'This view shows whether a policy had been created by the selected date. Reports use the current policy to evaluate past attendance.',
+      'This view shows the ensemble policy in effect at the selected time. A production may still use an earlier version.',
     description:
       'Explain how the historical editor differs from the policy used for an evaluation.',
   },

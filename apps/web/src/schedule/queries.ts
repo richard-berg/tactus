@@ -37,17 +37,20 @@ export function seasonsQuery(api: ApiClient, orgId: string) {
 export function productionsQuery(
   api: ApiClient,
   orgId: string,
-  seasonId: string,
+  seasonId?: string,
 ) {
   return queryOptions({
     ...options,
-    queryKey: orgQueryKey(orgId, 'productions', seasonId),
+    queryKey: orgQueryKey(orgId, 'productions', seasonId ?? 'all'),
     queryFn: ({ signal }) =>
       allPages<Production>(async (cursor) => {
         const { data, response } = await api.GET(
           '/api/v1/orgs/{orgId}/productions',
           {
-            params: { path: { orgId }, query: { seasonId, ...cursor } },
+            params: {
+              path: { orgId },
+              query: seasonId === undefined ? cursor : { seasonId, ...cursor },
+            },
             signal,
           },
         );

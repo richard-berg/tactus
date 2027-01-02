@@ -163,6 +163,33 @@ export function policyQuery(api: ApiClient, orgId: string, ensembleId: string) {
   });
 }
 
+const versionPath =
+  '/api/v1/orgs/{orgId}/ensembles/{ensembleId}/attendance-policy/versions';
+
+export function versionsQuery(
+  api: ApiClient,
+  orgId: string,
+  ensembleId: string,
+) {
+  return queryOptions({
+    ...attendanceOptions,
+    // A save refreshes both the active definition and the recorded versions.
+    queryKey: orgQueryKey(orgId, 'attendance-policy', ensembleId, 'versions'),
+    queryFn: async ({ signal }) => {
+      const { items } = await allPages<Schemas['AttendancePolicyVersion']>(
+        async (query) =>
+          result(
+            await api.GET(versionPath, {
+              params: { path: { orgId, ensembleId }, query },
+              signal,
+            }),
+          ),
+      );
+      return items.sort((a, b) => b.revision - a.revision);
+    },
+  });
+}
+
 export function policyMutation(
   api: ApiClient,
   orgId: string,
@@ -171,13 +198,13 @@ export function policyMutation(
 ) {
   return mutationOptions({
     ...editorOptions,
-    mutationFn: async (body: PolicyInput) =>
-      result(
-        await api.PUT(policyPath, {
-          params: { path: { orgId, ensembleId } },
-          body,
-        }),
-      ).policy,
+    mutationFn: async (body: Schemas['AttendancePolicyVersionInput']) => {
+      const params = { path: { orgId, ensembleId } };
+      const { effectiveAt, adoptProductionIds, ...policy } = body;
+      if (effectiveAt !== undefined || adoptProductionIds?.length)
+        return result(await api.POST(versionPath, { params, body }));
+      return result(await api.PUT(policyPath, { params, body: policy })).policy;
+    },
     onSuccess: () =>
       Promise.all([
         refreshQueries(client, {
@@ -185,6 +212,12 @@ export function policyMutation(
         }),
         refreshQueries(client, {
           queryKey: orgQueryKey(orgId, 'reports', 'debrief'),
+        }),
+        refreshQueries(client, {
+          queryKey: orgQueryKey(orgId, 'reports', 'threshold-preview'),
+        }),
+        refreshQueries(client, {
+          queryKey: orgQueryKey(orgId, 'reports', 'condition-preview'),
         }),
       ]),
     onError: recheckOnDenial(
