@@ -12,6 +12,10 @@ import {
   type OrgMailTarget,
 } from '../packages/domain/src/mail-consent.ts';
 import { orgMailCircuit } from '../packages/domain/src/mail-circuit.ts';
+import {
+  createSyntheticMailQuota,
+  type OrgMailAttempt,
+} from '../packages/domain/src/mail-quota.ts';
 import { channelsFor } from '../packages/notify/src/notifications/plan.ts';
 
 type Org = 'A' | 'B';
@@ -105,11 +109,12 @@ function review(
   consent: Consent,
   suppression = { address: normalizeAddress(target.address), blocked: false },
   circuitOpen = false,
+  withinLimit = true,
 ) {
   const snapshot: OrgMailEvidence = {
     tenant: {
       orgId: target.orgId,
-      withinLimit: true,
+      withinLimit,
       enforcement: 'active',
       circuitOpen,
     },
@@ -381,9 +386,90 @@ function breaker(): Step[] {
   ];
 }
 
-// Concurrent quota and abuse response have
-// no implementation here. Leave their keys absent for #393 to flag as missing.
-export function runSesDrills(candidate: unknown) {
+async function quota(): Promise<Step[]> {
+  // Fictional tenant days. Neither the size nor the boundary is a default.
+  const day = {
+    orgId: orgs.A,
+    from: '2027-01-02T05:00:00Z',
+    to: '2027-01-03T05:00:00Z',
+    limit: 2,
+    used: 1,
+  };
+  const reserve = createSyntheticMailQuota([
+    day,
+    { ...day, orgId: orgs.B },
+    { ...day, from: day.to, to: '2027-01-04T05:00:00Z', used: 0 },
+  ]);
+  const today = new FixedClock(Temporal.Instant.from(day.from));
+  const tomorrow = new FixedClock(Temporal.Instant.from(day.to));
+  const attempts = [list('A'), notification('A', control)] as const;
+  const attempt = async (
+    target: ReturnType<typeof list> | ReturnType<typeof notification>,
+    clock: FixedClock,
+  ) => {
+    const consent =
+      target.kind === 'list' ? membership(target) : preference(target);
+    const inspect = (withinLimit: boolean) =>
+      delivery(review(target, consent, undefined, false, withinLimit));
+    const charge: OrgMailAttempt =
+      target.kind === 'list'
+        ? { orgId: target.orgId, kind: target.kind }
+        : {
+            orgId: target.orgId,
+            kind: target.kind,
+            category: target.category,
+            urgency: 'normal',
+          };
+    if (inspect(true) !== 'accepted')
+      return { outcome: 'inconsistent', conflicts: 0 };
+    const { result, conflicts } = await reserve(charge, clock);
+    // Missing evidence, a misclassified exemption, or a broken downstream
+    // gate must never count as a successful quota observation.
+    const outcome = inspect(result === 'reserved');
+    if (
+      (result === 'reserved' && outcome === 'accepted') ||
+      (result === 'exhausted' && outcome === 'blocked')
+    )
+      return { outcome, conflicts };
+    return { outcome: 'inconsistent', conflicts };
+  };
+  const [first, second] = await Promise.all([
+    attempt(attempts[0], today),
+    attempt(attempts[1], today),
+  ]);
+  const loser = first.outcome === 'blocked' ? 0 : 1;
+  const [blocked, accepted] = loser === 0 ? [first, second] : [second, first];
+  const contested =
+    blocked.outcome === 'blocked' &&
+    blocked.conflicts === 1 &&
+    accepted.outcome === 'accepted' &&
+    accepted.conflicts === 0;
+  // Retry the loser, and also verify the other stream cannot bypass the
+  // same exhausted budget even when it won the initial race.
+  const retry = await attempt(attempts[loser], today);
+  const other = await attempt(attempts[loser === 0 ? 1 : 0], today);
+  return [
+    [
+      'A',
+      'last_daily_slot_concurrent',
+      contested ? 'exactly_one_accepted' : 'inconsistent',
+    ],
+    [
+      'A',
+      'retry_over_limit',
+      retry.outcome === other.outcome ? retry.outcome : 'inconsistent',
+    ],
+    [
+      'B',
+      'deliver_control',
+      (await attempt(notification('B', control), today)).outcome,
+    ],
+    ['A', 'next_day', (await attempt(attempts[loser], tomorrow)).outcome],
+  ];
+}
+
+// Abuse response still has no implementation here. Leave it missing.
+export async function runSesDrills(candidate: unknown) {
   const revision = z
     .string()
     .regex(/^(?!0{40}$)[a-f0-9]{40}$/)
@@ -398,14 +484,15 @@ export function runSesDrills(candidate: unknown) {
       category_unsubscribe: categoryUnsubscribe(),
       bounce: feedback('bounce'),
       complaint: feedback('complaint'),
+      quota: await quota(),
       breaker: breaker(),
     },
   };
 }
 
-export function reportSesDrills(candidate: unknown) {
+export async function reportSesDrills(candidate: unknown) {
   try {
-    console.log(JSON.stringify(runSesDrills(candidate)));
+    console.log(JSON.stringify(await runSesDrills(candidate)));
     return 0;
   } catch {
     console.error('Synthetic mail drills failed.');
@@ -413,4 +500,4 @@ export function reportSesDrills(candidate: unknown) {
   }
 }
 
-if (import.meta.main) process.exitCode = reportSesDrills(process.argv[2]);
+if (import.meta.main) process.exitCode = await reportSesDrills(process.argv[2]);

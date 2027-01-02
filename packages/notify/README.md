@@ -202,6 +202,23 @@ A healthy window after a trip indicates recovery while keeping the circuit
 open. No reset, timer or live delivery path is provided. A closed circuit
 satisfies only the circuit check in `orgMailEligibility`.
 
+[The synthetic probation quota](../domain/src/mail-quota.ts) shares one
+counter per org and caller-defined day across list and ordinary notification
+mail. Supply trusted classifications and complete, nonoverlapping
+`[from, to)` intervals, limits and opening usage for the drill. Each eligible
+recipient reserves one slot. An exhausted day blocks retries. A missing day
+or a change of day during reservation fails closed. Account and security
+mail and urgent notifications are exempt from quota under invariant 36.
+Consent, suppression, enforcement and breaker checks still apply. Platform
+login mail never enters this path.
+
+Each run owns fresh process-local counters. The [quota tests](../domain/src/mail-quota.test.ts)
+exercise failed atomic exchanges, recovery at a supplied boundary and a
+23-hour interval. No cap, calendar or live policy is selected. Production
+still needs authorized Postgres accounting in the same transaction as the
+send, retry deduplication and reconciliation of uncertain outcomes. No
+reservation here may be used as a live authorization.
+
 [Domain tests](../domain/src/mail-consent.test.ts),
 [circuit tests](../domain/src/mail-circuit.test.ts) and
 [inbox tests](../mail/src/notifications.test.ts) supply offline evidence for
@@ -225,11 +242,10 @@ pnpm exec vitest run scripts/ses-drills.test.ts
 node --conditions=@tactus/source scripts/ses-drills.ts "$REVISION"
 ```
 
-The second command prints a JSON evidence envelope for #389. Once the #393
-checker is available, pipe that output to
-`node scripts/ses-readiness.ts "$REVISION"`. Expect an incomplete result with
-`quota` and `abuse_response` missing and no failed traces.
-The harness cannot exercise concurrent quota reservation or abuse handling. A successful generator exit only indicates
+The second command prints a JSON evidence envelope for #389. Pipe that output
+to `node scripts/ses-readiness.ts "$REVISION"`. Expect an incomplete result
+with `abuse_response` missing and no failed traces. The harness cannot exercise
+abuse handling. A successful generator exit only indicates
 that it produced a transcript. Check the observations and inspect the
 implementation at the same revision.
 
@@ -244,6 +260,7 @@ IDs, feedback, samples and private source identifiers stay in memory.
 | `added_notice` | A synthetic ready org plans an import notice. The local fixture records acceptance only after a one-click decision, checks eligibility before and after notice opt-out and verifies that a repeated addition yields no second notice. A separate test supplies the real, currently closed readiness gate. |
 | `list_unsubscribe`, `category_unsubscribe` | The fixture records a verified action in a scoped in-memory set. Repeated additions to that set have no effect. The domain decision returns the required link type. For notifications, `inbox_only` means the actual planner omitted email. No inbox row is written. |
 | `bounce`, `complaint` | The fixture supplies classified feedback. Matching, replay and cross-org suppression use the shared address. `read_source_event` is denied when the local tenant lookup returns only the address and block flag while the private record retains the event. |
+| `quota` | A list and a notification read the last slot concurrently in one process. The trace requires exactly one successful reservation and one failed atomic exchange followed by exhaustion. It checks the losing retry, an independent tenant, the next supplied day and the actual consent and notification decisions. |
 | `breaker` | Two healthy tenants receive separate synthetic threshold crossings. Each actual circuit decision feeds the notification planner. The test rates, counts and windows have no operational defaults. |
 
 Here `accepted` means eligible in the local simulation. No provider is invoked.
