@@ -79,13 +79,16 @@ load() {
   [[ -s $file ]]
 }
 if [[ $operation == apply ]]; then
-  [[ ${PLAN_RECEIPT:-} =~ ^([1-9][0-9]*):([1-9][0-9]*):([0-9a-f]{64}):([0-9]{10})$ ]]
+  [[ ${PLAN_RECEIPT:-} =~ ^([1-9][0-9]*):([1-9][0-9]*):([0-9a-f]{64}):([1-9][0-9]{9}):([1-9][0-9]*)$ ]]
   generation=${BASH_REMATCH[1]}
   review=${BASH_REMATCH[2]}
   expected=${BASH_REMATCH[3]}
   created=${BASH_REMATCH[4]}
+  locator=${BASH_REMATCH[5]}
   now=$(date -u +%s)
   (( created <= now && now - created < 86400 ))
+  load "$base.receipt" "$locator" "$report.receipt"
+  printf '%s\n%s\n' "$base" "${PLAN_RECEIPT%:*}" | cmp -s - "$report.receipt"
   load "$base.tfplan" "$generation" "$plan"
   load "$base.txt" "$review" "$report"
   [[ $(sha256sum < "$report") == "$expected  -" ]]
@@ -116,14 +119,16 @@ digest=$(sha256sum < "$plan")
   printf 'Plan %s\nGeneration %s\nCreated %s UTC epoch seconds\nSHA256 %s\n' \
     "$base" "$generation" "$created" "${digest%% *}"
   tofu -chdir="$dir" show -json "$plan" 2>/dev/null |
-    jq -er --arg root "$root" '
-      select(.errored == false and .format_version != null and (.resource_changes | type == "array")) |
+    jq -ser --arg root "$root" '
+      select(length == 1) | .[0] |
+      select(.errored == false and .format_version == "1.2" and
+        (has("resource_changes") == false or (.resource_changes | type == "array"))) |
       # Unknown effects require the operator. Only a fully empty staging
       # plan without drift, imports or output changes is classified low risk.
       (if $root == "staging" and .resource_changes == [] and
         .resource_drift == [] and .output_changes == {} and .complete == true
        then "Review: empty staging plan" else "Review: operator required" end),
-      ([ .resource_changes[] |
+      ([ .resource_changes[]? |
         select(.change.importing or .change.actions != ["no-op"]) |
         if (.type | test("^[a-z0-9_]+$")) and
            (.change.actions | length > 0 and all(. == "create" or . == "update" or . == "delete" or . == "read" or . == "no-op")) and
@@ -152,7 +157,15 @@ else
     printf 'risk=%s\n' "$risk" >> "$GITHUB_OUTPUT"
   fi
   checksum=$(sha256sum < "$report.local")
-  printf '%s=%s:%s:%s:%s\n' "$root" "$generation" "$review" "${checksum%% *}" "$created" >> "$GITHUB_OUTPUT"
+  receipt="$generation:$review:${checksum%% *}:$created"
+  # Separate, write-once review locator from the protected plan job. The
+  # reviewer never derives the approved generation from the live report.
+  printf '%s\n%s\n' "$base" "$receipt" > "$report.receipt"
+  locator=$(save "$base.receipt" "$report.receipt" text/plain)
+  [[ $locator =~ ^[1-9][0-9]*$ ]]
+  load "$base.receipt" "$locator" "$report.receipt.check"
+  cmp -s "$report.receipt" "$report.receipt.check"
+  printf '%s=%s:%s\n' "$root" "$receipt" "$locator" >> "$GITHUB_OUTPUT"
   printf '### %s\n\n' "$root" >> "$GITHUB_STEP_SUMMARY"
   tail -n +6 "$report.local" >> "$GITHUB_STEP_SUMMARY"
 fi

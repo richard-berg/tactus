@@ -83,6 +83,7 @@ name="$ROOT-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 case $url in
   *.tfplan*) name+=.tfplan; gen=1234;;
   *.txt*) name+=.txt; gen=5678;;
+  *.receipt*) name+=.receipt; gen=9012;;
   *) exit 1;;
 esac
 case $url in
@@ -231,6 +232,12 @@ test.each(['staging', 'production', 'cloudflare'])(
       ),
       load('.tfplan', '1234'),
       load('.txt', '5678'),
+      upload(
+        'text/plain',
+        plan.replace(root + '.tfplan', base + '.txt.receipt'),
+        '.receipt',
+      ),
+      load('.receipt', '9012'),
     ]);
     expect(planned.summary).toContain('No resource changes.');
     const applied = run('apply');
@@ -239,6 +246,7 @@ test.each(['staging', 'production', 'cloudflare'])(
       applied.calls.slice(planned.calls.length).trim().split('\n'),
     ).toEqual([
       state,
+      load('.receipt', '9012'),
       load('.tfplan', '1234'),
       load('.txt', '5678'),
       init,
@@ -371,15 +379,15 @@ test.each([['create'], ['delete'], ['delete', 'create']])(
 test('stale, missing, substituted and cross-run receipts cannot authorize apply', () => {
   const { run, saved } = fixture();
   const { receipt } = run();
-  expect(receipt).toMatch(/^1234:5678:[0-9a-f]{64}:[0-9]{10}$/);
+  expect(receipt).toMatch(/^1234:5678:[0-9a-f]{64}:[0-9]{10}:9012$/);
   for (const change of [
     { GITHUB_SHA: 'b'.repeat(40) },
     { GITHUB_RUN_ID: '101' },
     { PLAN_RECEIPT: '' },
     { PLAN_RECEIPT: receipt.replace(/^1234/, '4321') },
     { PLAN_RECEIPT: receipt.replace(':5678:', ':9876:') },
-    { PLAN_RECEIPT: receipt.replace(/[0-9]{10}$/, '1000000000') },
-    { PLAN_RECEIPT: receipt.replace(/[0-9]{10}$/, '9000000000') },
+    { PLAN_RECEIPT: receipt.replace(/[0-9]{10}:9012$/, '1000000000:9012') },
+    { PLAN_RECEIPT: receipt.replace(/[0-9]{10}:9012$/, '9000000000:9012') },
   ]) {
     expect(run('apply', change).status).toBe(1);
   }
@@ -461,4 +469,37 @@ test('only a provably empty staging plan avoids operator review', () => {
     ).toBe(0);
     expect(readFileSync(output, 'utf8')).toContain('risk=operator\n');
   }
+});
+
+test('rejects concatenated plan documents and unrecognized formats before review', () => {
+  const empty = JSON.stringify({
+    format_version: '1.2',
+    errored: false,
+    complete: true,
+    resource_changes: [],
+    output_changes: {},
+    resource_drift: [],
+  });
+  for (const SHOW of [empty + '\n' + empty, empty.replace('1.2', '2.0')]) {
+    expect(fixture().run('plan', { SHOW }).status).toBe(1);
+  }
+});
+
+test('the pinned empty-plan format omits changes and requires operator review', () => {
+  const { run, output, saved } = fixture();
+  const result = run('plan', {
+    SHOW: JSON.stringify({
+      errored: false,
+      format_version: '1.2',
+      terraform_version: '1.13.13',
+    }),
+  });
+  expect(result.status).toBe(0);
+  expect(readFileSync(output, 'utf8')).toContain('risk=operator');
+  const receipt = readFileSync(saved + '.receipt.saved', 'utf8')
+    .trim()
+    .split('\n');
+  expect(receipt[1] + ':9012').toBe(result.receipt);
+  writeFileSync(saved + '.receipt.saved', 'foreign');
+  expect(run('apply').status).toBe(1);
 });
