@@ -275,3 +275,24 @@ test('renewal must extend an active pin in place, preserve the image and pass a 
     });
   }
 });
+
+test('expiration cleanup survives project and combined budget refusals', () => {
+  const snapshot = forecast({ ...pin, expiresAt: now }, another, idle);
+  for (const excess of [{ productionRun: 7001 }, { other: 10001 }]) {
+    const result = planCapacity(
+      clock,
+      {
+        ...snapshot,
+        fixed: { ...fixed, ...excess },
+      },
+      null,
+    );
+    expect(result).toMatchObject({
+      ...denied,
+      reclaim: [pin.id],
+      expiredPins: [{ id: pin.id, image: pin.image }],
+    });
+    expect(result).not.toHaveProperty('pin');
+    expect(result).not.toHaveProperty('suspend');
+  }
+});

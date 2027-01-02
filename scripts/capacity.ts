@@ -159,7 +159,13 @@ export function planCapacity(
     }
   }
 
-  if (productionRun > 7000) return refuse('budget');
+  // Expiration is independent of admission. Never return speculative
+  // suspensions or a new pin when higher priorities cannot fit.
+  const overBudget = () =>
+    reclaim.length === 0
+      ? refuse('budget')
+      : { ...refuse('budget'), reclaim, expiredPins };
+  if (productionRun > 7000) return overBudget();
   const combined = () => productionRun + stagingRun + other;
   const fits = () => combined() <= 10_000 && stagingRun <= 3000;
   // Stable inventory order breaks ties after priority and compute savings.
@@ -172,7 +178,7 @@ export function planCapacity(
     suspend.push(job.id);
     stagingRun -= job.run;
   }
-  if (!fits()) return refuse('budget');
+  if (!fits()) return overBudget();
   return {
     admitted: true,
     combined: combined(),
