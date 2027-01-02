@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { deploymentInventory, inventory } from './infra-inventory.ts';
+import { matchesPlanScope } from './infra-plan-scope.ts';
 
 test('the checked-in non-secret inventory matches the approved projects, region, zone and GitHub IDs', () => {
   const contents: unknown = JSON.parse(
@@ -298,4 +299,201 @@ test.each([
     inventory.safeParse({ ...before, aws: { ...before.aws, ...settings } })
       .success,
   ).toBe(false);
+});
+
+type Root = 'staging' | 'production' | 'cloudflare';
+function rehearsal(root: Root) {
+  const project = root === 'staging' ? 'staging' : 'production';
+  const environment = after[project];
+  const main = 'c'.repeat(40);
+  const saved = {
+    root,
+    commit: main,
+    run: '123',
+    attempt: '1',
+    plan: '31',
+    report: '32',
+    receipt: '33',
+  };
+  const base = { main, saved, includesInherited: true, r2Admin: false };
+  const job = {
+    root,
+    run: '123',
+    attempt: '1',
+    repositoryId: after.github.repositoryId,
+    ownerId: after.github.ownerId,
+    ref: 'refs/heads/main',
+    workflowRef:
+      'tactus-project/tactus/.github/workflows/infra-apply.yml@refs/heads/main',
+    event: 'push',
+    provider: environment.wifProvider,
+  };
+  const stem = root + '-' + main + '-123-1';
+  const get = (extension: string, generation: string) => ({
+    action: 'get',
+    bucket: environment.projectId + '-tfplans',
+    object: stem + extension,
+    ifGenerationMatch: generation,
+  });
+  const report = get('.txt', '32');
+  const receipt = get('.receipt', '33');
+  const plan = get('.tfplan', '31');
+  const reads = [plan, report, receipt];
+  const create = reads.map((read) => ({
+    ...read,
+    action: 'create',
+    ifGenerationMatch: '0',
+  }));
+  return {
+    planner: {
+      ...base,
+      actor: {
+        ...job,
+        kind: 'plan',
+        environment: 'infra-plan',
+        account: environment.tofuPlanServiceAccount,
+      },
+      operations: [...create, ...reads],
+    },
+    reviewer: {
+      ...base,
+      actor: {
+        kind: 'review',
+        authenticated: true,
+        via: 'browser',
+        authorized: saved,
+      },
+      operations: [receipt, report],
+    },
+    apply: {
+      ...base,
+      actor: {
+        ...job,
+        kind: 'apply',
+        environment: 'infra-' + project,
+        account: environment.tofuServiceAccount,
+        approved: saved,
+        review: 'operator',
+      },
+      operations: reads,
+    },
+    report,
+    plan,
+  };
+}
+
+test.each(['staging', 'production', 'cloudflare'] as const)(
+  '%s: only Plan creates saved objects, inspection excludes the plan and Apply is read only',
+  (root) => {
+    const { planner, reviewer, apply, plan, report } = rehearsal(root);
+    const other = rehearsal(root === 'staging' ? 'production' : 'staging');
+    for (const role of [planner, reviewer, apply]) {
+      expect(matchesPlanScope(after, role)).toBe(true);
+      expect(matchesPlanScope(before, role)).toBe(false);
+      for (const patch of [
+        { main: 'd'.repeat(40) },
+        { includesInherited: false },
+        { r2Admin: true },
+        { saved: { ...role.saved, root: 'bootstrap-' + root } },
+        { saved: { ...role.saved, attempt: '2' } },
+        { saved: { ...role.saved, run: '124' } },
+        { operations: role.operations.slice(1) },
+        { operations: [...role.operations, plan] },
+      ])
+        expect(matchesPlanScope(after, { ...role, ...patch })).toBe(false);
+      for (const replacement of [
+        other.report,
+        { ...report, object: 'cloudflare/' + report.object },
+        { ...report, object: report.object + '.bak' },
+        { ...report, object: report.object.replace(root, 'bootstrap') },
+        { ...report, ifGenerationMatch: '99' },
+        { ...report, action: 'create', ifGenerationMatch: '0' },
+        ...['delete', 'list', 'restore', 'update'].map((action) => ({
+          ...report,
+          action,
+        })),
+        ...[
+          'env/default.tfstate',
+          'cloudflare/default.tfstate',
+          'bootstrap/default.tflock',
+        ].map((object) => ({
+          ...report,
+          object,
+          bucket: report.bucket.replace('-tfplans', '-tfstate'),
+        })),
+      ]) {
+        const operations = role.operations.map((op) =>
+          op === report ? replacement : op,
+        );
+        expect(matchesPlanScope(after, { ...role, operations })).toBe(false);
+      }
+    }
+    const actor = (patch: object) =>
+      matchesPlanScope(after, {
+        ...reviewer,
+        actor: { ...reviewer.actor, ...patch },
+      });
+    expect(actor({ via: 'cli' })).toBe(true);
+    expect(actor({ authenticated: false })).toBe(false);
+    expect(actor({ authorized: other.apply.saved })).toBe(false);
+    const overwrite = planner.operations.map((op) =>
+      op.action === 'create' ? { ...op, ifGenerationMatch: '31' } : op,
+    );
+    expect(matchesPlanScope(after, { ...planner, operations: overwrite })).toBe(
+      false,
+    );
+  },
+);
+
+test.each(['staging', 'production', 'cloudflare'] as const)(
+  '%s: bind job, service account and exact approval before comparing operation scope',
+  (root) => {
+    const { planner, apply } = rehearsal(root);
+    const other = rehearsal(root === 'staging' ? 'production' : 'staging');
+    for (const role of [planner, apply]) {
+      for (const patch of [
+        { ref: 'refs/heads/pr' },
+        { workflowRef: 'another-workflow' },
+        { event: 'pull_request_target' },
+        { run: '124' },
+        { attempt: '2' },
+        { root: root === 'production' ? 'cloudflare' : 'production' },
+        { environment: undefined },
+        { environment: 'preview' },
+        { repositoryId: '111' },
+        { ownerId: '111' },
+        { provider: other.planner.actor.provider },
+        { account: other.planner.actor.account },
+        {
+          account:
+            role === planner ? apply.actor.account : planner.actor.account,
+        },
+      ])
+        expect(
+          matchesPlanScope(after, {
+            ...role,
+            actor: { ...role.actor, ...patch },
+          }),
+        ).toBe(false);
+    }
+    const actor = (patch: object) =>
+      matchesPlanScope(after, {
+        ...apply,
+        actor: { ...apply.actor, ...patch },
+      });
+    expect(actor({ event: 'workflow_dispatch' })).toBe(true);
+    expect(actor({ approved: undefined })).toBe(false);
+    expect(actor({ review: 'unknown' })).toBe(false);
+    expect(actor({ review: 'empty' })).toBe(root === 'staging');
+    for (const key of ['plan', 'receipt', 'report', 'run', 'attempt']) {
+      expect(actor({ approved: { ...apply.saved, [key]: '999' } })).toBe(false);
+    }
+  },
+);
+
+test('the inactive infrastructure template has no R2 credential path', () => {
+  for (const path of ['infra/infra-apply.yml', 'infra/deploy.sh']) {
+    const source = readFileSync(path, 'utf8');
+    expect(/cloudflare_r2|\br2[_-]|workers_r2/i.test(source)).toBe(false);
+  }
 });

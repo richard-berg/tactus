@@ -306,6 +306,22 @@ Before enabling CI, inspect effective access for both projects, including inheri
 - A separate list permission supports workspace discovery. [GCS listing is bucket-wide](https://docs.cloud.google.com/storage/docs/access-control/iam#conditions) and can expose names, generations, sizes and other metadata, including bootstrap metadata.
 - Apply is a different identity with broad IAM powers. Never add those permissions to Plan. Gate production changes on operator approval.
 
+### Saved-plan access checks (#44)
+
+**Activation blocked.** The [bootstrap proposal](modules/gcp-bootstrap/main.tf) includes project-wide `roles/storage.admin` and IAM administration for Apply. A separate bucket in that project alone cannot enforce read-only access. Both Plan accounts also trust the shared `infra-plan` environment. The provider maps the workflow reference without enforcing the intended workflow, root or job. Review inherited permissions, escalation paths, job isolation and the private reviewer identity with the operator before activation. This proposal creates no grants.
+
+Run `pnpm exec vitest run scripts/infra-inventory.test.ts` for [synthetic checks](../scripts/infra-inventory.test.ts). The [offline comparison](../scripts/infra-plan-scope.ts) checks one independently verified access record against the complete inventory. Supply the full effective set of saved-plan operations including inherited access. Check state and lock permissions separately against the bootstrap golden tests. Never infer access from a successful request alone.
+
+| Principal | Exact access to `<projectId>-tfplans` for one root, commit, run and attempt |
+| --- | --- |
+| Plan | Create the encrypted plan, report and receipt only if absent. Read each back at its recorded generation. |
+| Authenticated browser or CLI reviewer | Read only the authorized receipt and report at their recorded generations. |
+| Apply | Read those three exact generations after matching review. Only a verified empty staging plan can omit operator approval. |
+
+Use `ifGenerationMatch` of `0` for create and the independently verified generation for reads, including a reviewer's equivalent version selection. Reject listing, replacement, removal, other runs and bootstrap. Production also owns the Cloudflare root. These roles require no R2 administration. Provisioning R2 for either environment needs separate production approval.
+
+The comparison assumes trusted observations of the current main commit, job, identity and review. It cannot verify a token, classify a plan, establish report integrity, check freshness or authorize deployment. Keep the workflow disabled pending the #43 controls, operator review and independent, non-destructive checks of actual effective permissions.
+
 ### GitHub Environments and future delivery
 
 All six environments are restricted to `main`. WIF checks numeric repository and owner IDs and the branch, then maps the subject, environment and workflow reference. A job without an environment must fail token exchange. Never use the Cloudflare Global API Key.
