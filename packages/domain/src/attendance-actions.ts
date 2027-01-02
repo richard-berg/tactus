@@ -65,14 +65,14 @@ export function planAttendanceAction(
   const {
     source,
     sequence,
-    matched,
+    matched: conditionMatched,
     versionId,
     repetition: repeat,
     explicitlyEnabled,
     ...key
   } = current;
   if (
-    !explicitlyEnabled ||
+    (!explicitlyEnabled && source !== 'adoption') ||
     (source !== 'live' && source !== 'adoption' && source !== 'confirmation')
   )
     return null;
@@ -92,6 +92,9 @@ export function planAttendanceAction(
   )
     return null;
 
+  // Persist a disabled adoption as an exit, retaining the last intent.
+  // Re-enabling while still over the threshold is newly applicable.
+  const matched = conditionMatched && explicitlyEnabled;
   const now = ctx.clock.now();
   const last = old?.lastPlannedAt ?? null;
   if (last && Temporal.Instant.compare(now, last) < 0) return null;

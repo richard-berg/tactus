@@ -1,7 +1,7 @@
 
 ## Attendance action planning
 
-The offline #380 transition accepts one explicitly enabled action on one matched or unmatched step. Guidance stays in the ladder and requires no work item. Production and season are stable periods. Rolling windows await a period decision. Step IDs must remain stable across edits and cannot be inferred from names or thresholds.
+The offline #380 transition accepts one action on one matched or unmatched step. Only explicitly enabled actions may produce an intent. Evaluate disabled and removed actions at adoption too, so that re-enabling a matching rule requires fresh confirmation. Guidance stays in the ladder and requires no work item. Production and season are stable periods. Rolling windows await a period decision. Step IDs must remain stable across edits and cannot be inferred from names or thresholds.
 
 Supply the effective version, the authoritative match from the policy evaluator, and a strictly increasing evaluation sequence per tenant, person, ladder, step, period and action. Under that key, atomically compare the expected sequence and persist the next state and any intent together. A conflicting writer must reload and reevaluate. The unit test models this race in memory. Durable keys, authorization, database constraints, commands, events and delivery integration remain pending. Never accept source or confirmation from a client as evidence of authority.
 

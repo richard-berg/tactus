@@ -190,3 +190,45 @@ test('an outstanding hold follows a superseding adoption', () => {
     ),
   ).toBeNull();
 });
+
+test('re-enabling a matching recurring action requires a new confirmation', () => {
+  const input = {
+    ...sample,
+    repetition: { kind: 'recurring' as const, intervalSeconds: 1 },
+  };
+  const initial = planAttendanceAction(at(), input, null);
+  const disabled = planAttendanceAction(
+    at(1),
+    {
+      ...input,
+      source: 'adoption',
+      versionId: id(7),
+      sequence: 2,
+      explicitlyEnabled: false,
+    },
+    initial?.next ?? null,
+  );
+  expect(disabled?.intent).toBeNull();
+  expect(disabled?.next.matched).toBe(false);
+  expect(disabled?.next.lastPlannedAt).toEqual(now);
+  const enabled = { ...input, versionId: id(8) };
+  const adoption = planAttendanceAction(
+    at(2),
+    { ...enabled, source: 'adoption', sequence: 3 },
+    disabled?.next ?? null,
+  );
+  expect(adoption?.intent).toBeNull();
+  const live = planAttendanceAction(
+    at(3),
+    { ...enabled, sequence: 4 },
+    adoption?.next ?? null,
+  );
+  expect(live?.intent).toBeNull();
+  expect(
+    planAttendanceAction(
+      at(4),
+      { ...enabled, sequence: 5, source: 'confirmation' },
+      live?.next ?? null,
+    )?.intent,
+  ).toMatchObject({ versionId: id(8) });
+});
