@@ -287,6 +287,9 @@ test('stable promotion reuses verified bytes and requires fresh approval of this
     tag: 'refs/tags/v1.0.0-rc.1',
     release,
     digest: build.digest,
+    archive: build.archive,
+    sbom: build.sbom,
+    protectedPrerelease: true,
     verifiedProvenance: true,
     verifiedSbom: true,
     verifiedStaging: true,
@@ -310,6 +313,7 @@ test('stable promotion reuses verified bytes and requires fresh approval of this
   for (const changed of [
     { digest: 'sha256:' + 'a'.repeat(64) },
     { release: workflow },
+    { protectedPrerelease: false },
     { verifiedProvenance: false },
     { verifiedSbom: false },
     { verifiedStaging: false },
@@ -326,6 +330,31 @@ test('stable promotion reuses verified bytes and requires fresh approval of this
   ])
     await expect(promote({ productionApproval })).rejects.toThrow();
   await expect(promote({ prior: null })).rejects.toThrow();
+});
+
+test('the first promotion gate checks previously verified archive and SBOM bytes', async () => {
+  for (const file of ['app.oci.tar', 'sbom.spdx.json']) {
+    const { check, evidence, build, dir } = fixture();
+    const prior = {
+      tag: 'refs/tags/v1.0.0-rc.1',
+      release,
+      digest: build.digest,
+      archive: build.archive,
+      sbom: build.sbom,
+      protectedPrerelease: true,
+      verifiedProvenance: true,
+      verifiedSbom: true,
+      verifiedStaging: true,
+    };
+    const promote = () =>
+      check('build', {
+        GITHUB_JOB: 'build',
+        RELEASE_EVIDENCE: JSON.stringify({ ...evidence, prior }),
+      });
+    await expect(promote()).resolves.toMatchObject({ digest: build.digest });
+    appendFileSync(join(dir, file), ' ');
+    await expect(promote()).rejects.toThrow('Prerelease files changed.');
+  }
 });
 
 test('rejects changed files even if the manifest remains unchanged', async () => {

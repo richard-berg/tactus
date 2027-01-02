@@ -48,6 +48,9 @@ const verifiedSource = z.strictObject({
       tag: protectedTag,
       release: sha,
       digest: imageDigest,
+      archive: imageDigest,
+      sbom: imageDigest,
+      protectedPrerelease: z.literal(true),
       verifiedProvenance: z.literal(true),
       verifiedSbom: z.literal(true),
       verifiedStaging: z.literal(true),
@@ -108,6 +111,7 @@ function selectCandidate(
     throw new Error('Release selection failed.');
   return {
     release,
+    prior,
     selection: {
       workflow,
       tag,
@@ -279,13 +283,23 @@ export async function checkRelease(
 
   const runId = positiveId.parse(env.GITHUB_RUN_ID);
   const attempt = positiveId.parse(env.GITHUB_RUN_ATTEMPT);
-  const { release, selection } = selectCandidate(env, workflow, runId, attempt);
+  const { release, selection, prior } = selectCandidate(
+    env,
+    workflow,
+    runId,
+    attempt,
+  );
   const artifact = await checkArtifact(
     directory,
     env.IMAGE_DIGEST ?? '',
     github.repository,
     release,
   );
+  if (
+    prior &&
+    (prior.archive !== artifact.archive || prior.sbom !== artifact.sbom)
+  )
+    throw new Error('Prerelease files changed.');
   const build = { runId, attempt, release, selection, ...artifact };
   // Compare with trusted outputs of successful jobs, never a record stored
   // in the downloaded artifact. Preserve the exact compact JSON between jobs.
