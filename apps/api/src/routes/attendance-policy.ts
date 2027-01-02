@@ -266,6 +266,21 @@ const put = createOrgRoute({
 
 type PreviewDb = Parameters<typeof evaluateAttendancePolicy>[0];
 
+// The editor sends the saved ensemble period. A grandfathered production
+// may legitimately use a different period in the same snapshot.
+async function assertSavedScope(
+  db: PreviewDb,
+  expected: z.infer<typeof previewScope>,
+  instant: Temporal.Instant,
+) {
+  const saved = await getAttendancePolicy(db, expected.ensembleId, { instant });
+  if (
+    (saved?.scope ?? 'production') !== expected.scope ||
+    (saved?.windowDays ?? null) !== expected.windowDays
+  )
+    throw new CommandRejected('policy_scope_changed');
+}
+
 async function previewEvaluation(
   db: PreviewDb,
   ctx: ReturnType<typeof requireOrg>,
@@ -273,11 +288,12 @@ async function previewEvaluation(
   expectedScope: z.infer<typeof previewScope> | undefined,
   condition?: AttendanceCondition,
 ) {
+  const clock = new FixedClock(ctx.clock.now());
   const evaluation = await evaluateAttendancePolicy(
     db,
     {
       orgId: ctx.org.id,
-      clock: ctx.clock,
+      clock,
       timeTravel: ctx.timeTravel,
     },
     {
@@ -302,11 +318,13 @@ async function previewEvaluation(
       ensembleId = anchor?.ensembleId;
     }
     if (ensembleId !== expectedScope.ensembleId) throw new CommandNotFound();
+    await assertSavedScope(db, expectedScope, clock.now());
+    // A threshold or condition draft only has meaning within one period.
     if (
       evaluation.scope.kind !== expectedScope.scope ||
       evaluation.scope.windowDays !== expectedScope.windowDays
     )
-      throw new CommandRejected('policy_scope_changed');
+      throw new CommandRejected('policy_period_mismatch');
   }
   return evaluation;
 }
@@ -535,16 +553,7 @@ export function registerAttendancePolicy(app: OpenAPIHono<AppEnv>) {
       });
       if (alternative.ladder?.ensembleId !== expectedScope.ensembleId)
         throw new CommandNotFound();
-      // Check the editor's saved scope, not the draft. A grandfathered
-      // production can legitimately be following an earlier scope.
-      const saved = await getAttendancePolicy(db, expectedScope.ensembleId, {
-        instant: clock.now(),
-      });
-      if (
-        (saved?.scope ?? 'production') !== expectedScope.scope ||
-        (saved?.windowDays ?? null) !== expectedScope.windowDays
-      )
-        throw new CommandRejected('policy_scope_changed');
+      await assertSavedScope(db, expectedScope, clock.now());
       const current = await evaluateAttendancePolicy(db, context, {
         anchorEventId: eventId,
       });

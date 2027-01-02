@@ -10,7 +10,7 @@ import { useApi } from '../app/context.ts';
 import { Button } from '../components/ui/button.tsx';
 import { useCan, useOrg } from '../org/index.ts';
 import { formatNumber } from '../format/index.ts';
-import { RequestError, inputStyle, quiet } from './Report.tsx';
+import { PreviewError, inputStyle, quiet } from './Report.tsx';
 import { conditionPreviewQuery, type PolicyInput } from './queries.ts';
 import {
   type RuleInput,
@@ -301,7 +301,7 @@ function Result({
           />
         )}
       </div>
-      {requested && query.error && <RequestError error={query.error} />}
+      {requested && query.error && <PreviewError error={query.error} />}
       {data && admin && people && data.people.length > 0 && (
         <>
           <p className={quiet}>

@@ -2271,6 +2271,10 @@
     "defaultMessage": "Version {number, number} · {name}",
     "description": "A recorded version number and the policy name."
   },
+  "policy.versions.period-mismatch": {
+    "defaultMessage": "This production follows a different counting period, so the draft cannot be compared. Open Version history to compare recorded versions.",
+    "description": "An older counting period still applies to this production."
+  },
   "policy.versions.periods": {
     "defaultMessage": "{before} → {after}",
     "description": "Counting periods of the effective and alternative versions."
@@ -2282,6 +2286,10 @@
   "policy.versions.production": {
     "defaultMessage": "By default, new productions use the changes immediately. Existing productions keep their rules.",
     "description": "Default when editing a production policy."
+  },
+  "policy.versions.production-id": {
+    "defaultMessage": "Production ID {id}",
+    "description": "Distinguish productions that share a name and date range."
   },
   "policy.versions.recorded": {
     "defaultMessage": "Recorded {date}",
@@ -2314,6 +2322,10 @@
   "policy.versions.unchanged": {
     "defaultMessage": "This version was already saved.",
     "description": "Repeated save of an existing change."
+  },
+  "policy.versions.undated": {
+    "defaultMessage": "No dates scheduled",
+    "description": "Production has no event span."
   },
   "policy.versions.window": {
     "defaultMessage": "{days, plural, one {Last # day} other {Last # days}}",

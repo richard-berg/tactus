@@ -402,6 +402,41 @@ dbTest(
     );
     expect(inherited.status).toBe(200);
     expect(await inherited.json()).toEqual(narrower);
+    const beforeDrafts = await counts(db);
+    for (const [operation, draft] of [
+      ['threshold-preview', { thresholds: ['2'] }],
+      [
+        'condition-preview',
+        {
+          position: 1,
+          condition: { kind: 'absencePoints', op: 'gte', n: '2' },
+        },
+      ],
+    ] as const) {
+      const url = preview.replace('version-preview', operation);
+      // The saved production period is fresh. The effective season period
+      // cannot be used to evaluate this draft on the administrator's behalf.
+      const fresh = await admin(url, post({ ...draft, expectedScope }));
+      expect(fresh.status).toBe(409);
+      expect(await fresh.json()).toMatchObject({
+        type: problemTypeUri('command-rejected'),
+        code: 'policy_period_mismatch',
+      });
+      // An older editor matches the event but no longer matches the ensemble.
+      const stale = await admin(
+        url,
+        post({
+          ...draft,
+          expectedScope: { ...expectedScope, scope: 'season' },
+        }),
+      );
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({
+        type: problemTypeUri('command-rejected'),
+        code: 'policy_scope_changed',
+      });
+    }
+    expect(await counts(db)).toEqual(beforeDrafts);
     expect(mail.sent).toHaveLength(0);
   },
 );

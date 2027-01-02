@@ -5,7 +5,7 @@ import { FormattedMessage, useIntl } from 'react-intl';
 import { useApi } from '../app/context.ts';
 import { useCan, useOrg } from '../org/index.ts';
 import { orgAccessOptions } from '../org/queries.ts';
-import { Loading } from '../schedule/Events.tsx';
+import { DateRange, Loading } from '../schedule/Events.tsx';
 import { productionsQuery } from '../schedule/queries.ts';
 import { ZonedInstant } from '../time-travel/AsOfPicker.tsx';
 import { CommandButton } from '../time-travel/CommandButton.tsx';
@@ -14,6 +14,7 @@ import { EventPreview } from './ThresholdPreview.tsx';
 import { versionsQuery, type PolicyInput } from './queries.ts';
 import { versions as m } from './version-messages.ts';
 import {
+  adoptionLabels,
   effectiveInstant,
   eligibleProductions,
   type Timing,
@@ -153,32 +154,51 @@ export function PolicyTiming({
               ) : loading ? (
                 <Loading />
               ) : choices.length ? (
-                <div className="mt-2 grid gap-x-3 sm:grid-cols-2">
-                  {choices.map(({ id, name }) => (
-                    <label
-                      key={id}
-                      className="flex min-h-(--tactus-min-target) items-center gap-2"
-                    >
-                      <input
-                        type="checkbox"
-                        className="size-5 shrink-0 accent-accent"
-                        checked={options.selected.includes(id)}
-                        onChange={(e) => {
-                          change({
-                            ...options,
-                            selected: e.target.checked
-                              ? [...options.selected, id]
-                              : options.selected.filter(
-                                  (value) => value !== id,
-                                ),
-                          });
-                        }}
-                      />
-                      <bdi data-i18n-exempt className="wrap-anywhere">
-                        {name}
-                      </bdi>
-                    </label>
-                  ))}
+                <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                  {adoptionLabels(choices, timeZone).map(
+                    ({ id, name, dates, showId }) => (
+                      <label
+                        key={id}
+                        className="flex min-h-(--tactus-min-target) items-center gap-2"
+                      >
+                        <input
+                          type="checkbox"
+                          className="size-5 shrink-0 accent-accent"
+                          checked={options.selected.includes(id)}
+                          onChange={(e) => {
+                            change({
+                              ...options,
+                              selected: e.target.checked
+                                ? [...options.selected, id]
+                                : options.selected.filter(
+                                    (value) => value !== id,
+                                  ),
+                            });
+                          }}
+                        />
+                        <span className="grid min-w-0 wrap-anywhere">
+                          <bdi data-i18n-exempt>{name}</bdi>
+                          <span className={quiet}>
+                            {dates ? (
+                              <DateRange {...dates} />
+                            ) : (
+                              <FormattedMessage {...m.undated} />
+                            )}
+                          </span>
+                          {showId && (
+                            <span className={quiet}>
+                              <FormattedMessage
+                                {...m.productionId}
+                                values={{
+                                  id: <bdi data-i18n-exempt>{id}</bdi>,
+                                }}
+                              />
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                    ),
+                  )}
                 </div>
               ) : (
                 <p className="mt-2">

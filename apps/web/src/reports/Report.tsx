@@ -12,7 +12,8 @@ import { NotFoundPage } from '../routes/NotFoundPage.tsx';
 import { Loading } from '../schedule/Events.tsx';
 import { PageHeading } from '../shell/PageHeading.tsx';
 import { PageError } from '../shell/Shell.tsx';
-import { reports as m } from './messages.ts';
+import { versions } from './version-messages.ts';
+import { policy, reports as m } from './messages.ts';
 import {
   choicesQuery,
   ReportError,
@@ -37,6 +38,25 @@ export function RequestError({ error }: { error: unknown }) {
       </div>
     );
   return <PageError error={error} />;
+}
+
+export function PreviewError({ error }: { error: unknown }) {
+  const code = error instanceof ReportError ? error.problem?.code : undefined;
+  const message =
+    code === 'policy_period_mismatch'
+      ? versions.periodMismatch
+      : code === 'policy_scope_changed'
+        ? versions.scopeChanged
+        : code === 'thresholds_not_increasing'
+          ? policy.order
+          : undefined;
+  return message ? (
+    <p role="alert" className="text-danger">
+      <FormattedMessage {...message} />
+    </p>
+  ) : (
+    <RequestError error={error} />
+  );
 }
 
 export function ScheduleLink() {

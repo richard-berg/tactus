@@ -5,6 +5,7 @@ import { Link, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import { useApi } from '../app/context.ts';
+import { productionDates } from '../format/index.ts';
 import { useOrg } from '../org/index.ts';
 import { DateRange, EventList, Loading, State } from '../schedule/Events.tsx';
 import { schedule } from '../schedule/messages.ts';
@@ -31,17 +32,7 @@ function ProductionCard({ item }: { item: Production }) {
       <bdi data-i18n-exempt className="text-lg font-semibold">
         {item.name}
       </bdi>
-      {span && (
-        <DateRange
-          from={Temporal.Instant.from(span.from)
-            .toZonedDateTimeISO(timeZone)
-            .toPlainDate()}
-          to={Temporal.Instant.from(span.to)
-            .subtract({ nanoseconds: 1 })
-            .toZonedDateTimeISO(timeZone)
-            .toPlainDate()}
-        />
-      )}
+      {span && <DateRange {...productionDates(span, timeZone)} />}
       <span className="mt-auto text-sm text-muted">
         <FormattedMessage
           {...schedule.count}

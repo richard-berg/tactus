@@ -1,5 +1,5 @@
 // Pure formatters: the locale and the time zone are always explicit (ADR-025, ADR-032).
-import type { Temporal } from '@tactus/clock';
+import { Temporal } from '@tactus/clock';
 
 const DATE = { dateStyle: 'medium' } as const;
 const TIME = { timeStyle: 'short' } as const;
@@ -21,6 +21,22 @@ export function formatInstant(
     ...INSTANT_STYLES[options.style],
     timeZone: options.timeZone,
   });
+}
+
+/** A production ends just before its exclusive upper bound in the org's zone. */
+export function productionDates(
+  span: { from: string; to: string },
+  timeZone: string,
+) {
+  return {
+    from: Temporal.Instant.from(span.from)
+      .toZonedDateTimeISO(timeZone)
+      .toPlainDate(),
+    to: Temporal.Instant.from(span.to)
+      .subtract({ nanoseconds: 1 })
+      .toZonedDateTimeISO(timeZone)
+      .toPlainDate(),
+  };
 }
 
 export function formatPlainDate(

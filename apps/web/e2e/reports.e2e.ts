@@ -641,6 +641,116 @@ test('recorded version comparison works during time travel with no policy write'
   );
 });
 
+test('policy adoption distinguishes repeated gig names by dates and ID in the checkbox label', async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.route('**/orgs/*/productions', async (route) => {
+    const response = await route.fetch();
+    const choices =
+      (await response.json()) as components['schemas']['ProductionsPage'];
+    await route.fulfill({
+      response,
+      json: {
+        ...choices,
+        items: choices.items.map((item) => {
+          if (item.ensembleId !== POLICY_ENSEMBLE) return item;
+          const undated =
+            item.id === POLICY_PRODUCTIONS.marked ||
+            item.id === POLICY_PRODUCTIONS.atRisk;
+          return {
+            ...item,
+            name: 'Synthetic gig',
+            span: undated
+              ? null
+              : { from: '2027-02-01T22:00:00Z', to: '2027-02-03T05:00:00Z' },
+            eventCount: undated ? 0 : 2,
+            anchorAt: null,
+          };
+        }),
+      },
+    });
+  });
+  await page.goto(appUrl(policy));
+  await page.getByLabel('Ensemble').selectOption(POLICY_ENSEMBLE);
+  await button(page, 'Change how this applies').click();
+  const checkbox = (id: string, dates: string) =>
+    page.getByRole('checkbox', {
+      name: 'Synthetic gig ' + dates + ' Production ID ' + id,
+      exact: true,
+    });
+  const noDates = 'No dates scheduled';
+  const span = 'Feb 1, 2027 – Feb 2, 2027';
+  const undated = checkbox(POLICY_PRODUCTIONS.marked, noDates);
+  const dated = checkbox(POLICY_PRODUCTIONS.retreat, span);
+  await undated.press('Space');
+  await dated.press('Space');
+  await expect(undated).toBeChecked();
+  await expect(dated).toBeChecked();
+  await expect(checkbox(POLICY_PRODUCTIONS.lateFree, span)).not.toBeChecked();
+  await expect(checkbox(POLICY_PRODUCTIONS.atRisk, noDates)).not.toBeChecked();
+  await check(page, 'policy-duplicate-names');
+  const versions = '**/attendance-policy/versions';
+  await page.route(versions, (route) =>
+    route.fulfill({
+      json: {
+        changed: false,
+        ladderId: '01920000-0000-7000-8000-000000001370',
+      },
+    }),
+  );
+  const sent = page.waitForRequest(versions);
+  await button(page, 'Save policy').click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    adoptProductionIds: [POLICY_PRODUCTIONS.marked, POLICY_PRODUCTIONS.retreat],
+  });
+});
+
+test('both draft previews explain inherited periods and distinguish stale saved scope', async ({
+  page,
+  problems,
+}) => {
+  problems.expected.push(
+    /^Failed to load resource: the server responded with a status of 409 /,
+  );
+  await signIn(page);
+  await page.goto(appUrl(policy));
+  await page.getByLabel('Ensemble').selectOption(POLICY_ENSEMBLE);
+  let code = 'policy_period_mismatch';
+  await page.route('**/attendance-policy/*-preview', (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: 'application/problem+json',
+      json: {
+        type: 'https://jointactus.com/problems/command-rejected',
+        title: 'Command rejected',
+        status: 409,
+        instance: 'urn:uuid:01920000-0000-7000-8000-000000001370',
+        code,
+      },
+    }),
+  );
+  const impact = page.getByRole('region', { name: 'Threshold impact' });
+  await impact.locator('details summary').press('Enter');
+  const runBoth = async () => {
+    await button(page, 'Preview changes').click();
+    await button(page, 'Test rule').click();
+  };
+  await runBoth();
+  await expect(
+    impact.getByRole('alert').filter({ hasText: 'Open Version history' }),
+  ).toHaveCount(2);
+  await expect(impact.getByText(/Compared on/)).toHaveCount(0);
+  code = 'policy_scope_changed';
+  await runBoth();
+  await expect(
+    impact.getByRole('alert').filter({ hasText: 'Reload the policy' }),
+  ).toHaveCount(2);
+  await expect(
+    impact.getByText('Open Version history', { exact: false }),
+  ).toHaveCount(0);
+});
+
 test('policy adoption refuses a stale selection after a production closes', async ({
   page,
 }) => {

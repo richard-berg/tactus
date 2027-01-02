@@ -61,6 +61,22 @@ const messages = defineMessages({
       'Only checked productions switch to this version on its effective date.',
     description: 'Adoption is opt-in for each existing production.',
   },
+  undated: {
+    id: 'policy.versions.undated',
+    defaultMessage: 'No dates scheduled',
+    description: 'Production has no event span.',
+  },
+  productionId: {
+    id: 'policy.versions.production-id',
+    defaultMessage: 'Production ID {id}',
+    description: 'Distinguish productions that share a name and date range.',
+  },
+  periodMismatch: {
+    id: 'policy.versions.period-mismatch',
+    defaultMessage:
+      'This production follows a different counting period, so the draft cannot be compared. Open Version history to compare recorded versions.',
+    description: 'An older counting period still applies to this production.',
+  },
   none: {
     id: 'policy.versions.none',
     defaultMessage: 'No eligible productions in this ensemble.',

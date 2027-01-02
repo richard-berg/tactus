@@ -8,14 +8,20 @@ import { Button } from '../components/ui/button.tsx';
 import { formatInstant, formatNumber } from '../format/index.ts';
 import { useCan, useOrg } from '../org/index.ts';
 import { Loading } from '../schedule/Events.tsx';
-import { EventPicker, RequestError, heading, panel, quiet } from './Report.tsx';
+import {
+  EventPicker,
+  PreviewError,
+  RequestError,
+  heading,
+  panel,
+  quiet,
+} from './Report.tsx';
 import { versions } from './version-messages.ts';
 import { policy as m, reports } from './messages.ts';
 import {
   choicesQuery,
   stepPreviewQuery,
   type StepProposal,
-  ReportError,
   type PolicyInput,
   type EventChoice,
 } from './queries.ts';
@@ -80,7 +86,6 @@ function PreviewAction({
     value === null
       ? intl.formatMessage(m.noStep)
       : formatNumber(value as `${number}`, intl);
-  const code = error instanceof ReportError ? error.problem?.code : undefined;
   return (
     <>
       <Button
@@ -113,22 +118,7 @@ function PreviewAction({
           />
         )}
       </div>
-      {requested &&
-        error &&
-        (code === 'thresholds_not_increasing' ||
-        code === 'policy_scope_changed' ? (
-          <p role="alert" className="text-danger">
-            <FormattedMessage
-              {...(code === 'thresholds_not_increasing'
-                ? m.order
-                : 'versionId' in proposal
-                  ? versions.scopeChanged
-                  : m.scopeChanged)}
-            />
-          </p>
-        ) : (
-          <RequestError error={error} />
-        ))}
+      {requested && error && <PreviewError error={error} />}
       {data?.currentScope && data.proposedScope && (
         <p className="font-medium">
           <FormattedMessage
