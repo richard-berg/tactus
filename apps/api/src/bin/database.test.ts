@@ -76,6 +76,8 @@ for (const stage of ['staging', 'production']) {
           value.replace('verify-full', 'verify-ca'),
           value.replace('db.example.test', '%2Ftmp'),
           value.replace('db.example.test', '192.0.2.1'),
+          value.replace('db.example.test', '127.1'),
+          value.replace('db.example.test', '0x7f000001'),
           value.replace('db.example.test', '[2001:db8::1]'),
           value.replace(encodeURIComponent(marker), ''),
           value + '&sslmode=disable',

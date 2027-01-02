@@ -29,13 +29,17 @@ export function readDatabaseUrl(env: Env, variable: string, key?: RoleKey) {
   if (requiresVerifiedDatabase(env)) {
     // Accept only this transport option. In particular, do not pass along
     // alternate hosts, local socket paths, TLS overrides or certificate files.
+    // A postgres: URL preserves short and hexadecimal IPv4 spellings.
+    // Reparse only the hostname with DNS and IP normalization.
+    const host = URL.parse('https://' + url.hostname);
     const stage = env['TACTUS_ENV'];
     if (
       (stage !== 'staging' && stage !== 'production') ||
       env['NODE_TLS_REJECT_UNAUTHORIZED'] === '0' ||
       url.search !== '?sslmode=verify-full' ||
       !z.hostname().safeParse(url.hostname).success ||
-      isIP(url.hostname) !== 0 ||
+      !host ||
+      isIP(host.hostname) !== 0 ||
       !url.username ||
       !url.password ||
       !Database.safeParse(url.pathname.slice(1)).success
