@@ -16,13 +16,12 @@ import {
   createSyntheticMailQuota,
   type OrgMailAttempt,
 } from '../packages/domain/src/mail-quota.ts';
-import { createSesMailProvider, sesNames } from '../packages/mail/src/ses.ts';
+import { sesNames } from '../packages/mail/src/ses.ts';
 import { correlateSesFeedback } from '../packages/mail/src/ses-feedback.ts';
 import {
-  fakeFetch,
   mail,
+  recordSesRequests,
   sesConfig,
-  testDeps,
 } from '../packages/mail/src/fixtures/mail.ts';
 import { channelsFor } from '../packages/notify/src/notifications/plan.ts';
 
@@ -290,15 +289,7 @@ async function feedback(reason: 'bounce' | 'complaint'): Promise<Step[]> {
     sendingAccountId: '000000000000',
     namePrefix: sesConfig.namePrefix,
   };
-  const transport = fakeFetch(() =>
-    Response.json({
-      MessageId: `synthetic-message-${String(transport.requests.length)}`,
-    }),
-  );
-  const provider = createSesMailProvider(
-    sesConfig,
-    testDeps(transport.fetch).deps,
-  );
+  const transport = recordSesRequests();
   const records = new Map<
     string,
     Extract<
@@ -324,7 +315,7 @@ async function feedback(reason: 'bounce' | 'complaint'): Promise<Step[]> {
         configurationSetName: null,
       };
     }
-    const result = await provider.send(
+    const result = await transport.send(
       mail({
         origin: { kind: 'org', orgId: target.orgId },
         to: [{ address: raw }],

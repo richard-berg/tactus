@@ -2,6 +2,7 @@
 import { FixedClock, Temporal } from '@tactus/clock';
 import { createLogger, redactionPolicy } from '@tactus/observability';
 import { captureLogs } from '@tactus/observability/testing';
+import { createSesMailProvider } from '../ses.ts';
 import type { MailDeps, OutboundMail } from '../types.ts';
 
 export const ORG_ID = '01920000-0000-7000-8000-000000007f02';
@@ -58,6 +59,20 @@ export const sesConfig = {
   namePrefix: 'tactus-test',
   allowedFromDomains: ALLOWED,
 };
+
+// This fixture gives drills a recorder with no configurable network transport.
+export function recordSesRequests() {
+  const transport = fakeFetch(() =>
+    Response.json({
+      MessageId: `synthetic-message-${String(transport.requests.length)}`,
+    }),
+  );
+  const { send } = createSesMailProvider(
+    sesConfig,
+    testDeps(transport.fetch).deps,
+  );
+  return { send, requests: transport.requests };
+}
 
 export const smtpConfig = (port: number) => ({
   host: '127.0.0.1',
