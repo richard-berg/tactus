@@ -1,5 +1,5 @@
 // ADR-030. Persist this queue only on the paired device. Never put its
-// contents (including personal and sensitive notes) in errors or telemetry.
+// contents in errors or telemetry. Private attendance notes are online-only.
 import { z } from 'zod';
 import { RecordAttendanceInput, RecordRsvpInput } from './attendance.ts';
 import { IsoInstant } from './structure.ts';
@@ -19,7 +19,9 @@ const write = z.discriminatedUnion('type', [
   z.strictObject({
     ...common,
     type: z.literal('attendance.record'),
-    input: RecordAttendanceInput.extend({ recordedAt: IsoInstant }).strict(),
+    input: RecordAttendanceInput.omit({ attendanceNote: true })
+      .extend({ recordedAt: IsoInstant })
+      .strict(),
   }),
 ]);
 export type OfflineParticipationWrite = z.output<typeof write>;
@@ -29,6 +31,7 @@ const outcome = z.enum([
   'unchanged',
   'superseded',
   'denied',
+  'revoked',
   'retry',
 ]);
 interface Device {
@@ -74,26 +77,36 @@ export async function replayParticipation(input: unknown, device: Device) {
       pending: pending.slice(index),
       reason,
     });
-    try {
+    // Only the storage adapter can erase all orgs on sign-out. Never let
+    // a late reply recreate a signed-out or revoked partition.
+    const inactive = () => {
       const current = binding.safeParse(device.current());
-      if (
+      return (
         !current.success ||
         current.data.orgId !== item.orgId ||
         current.data.credentialId !== item.credentialId
-      )
-        return stop('denied');
-      const result = outcome.safeParse(
-        await device.dispatch(write.parse(item)),
       );
-      if (!result.success || result.data === 'retry') return stop('retry');
-      if (result.data === 'denied') return stop('denied');
-      acknowledged.push({
-        idempotencyKey: item.idempotencyKey,
-        outcome: result.data,
-      });
+    };
+    const discard = {
+      acknowledged: [],
+      pending: [],
+      reason: 'discard' as const,
+    };
+    if (inactive()) return discard;
+    let response: unknown;
+    try {
+      response = await device.dispatch(write.parse(item));
     } catch {
-      return stop('retry');
+      return inactive() ? discard : stop('retry');
     }
+    const result = outcome.safeParse(response);
+    if (inactive() || result.data === 'revoked') return discard;
+    if (!result.success || result.data === 'retry') return stop('retry');
+    if (result.data === 'denied') return stop('denied');
+    acknowledged.push({
+      idempotencyKey: item.idempotencyKey,
+      outcome: result.data,
+    });
   }
   return { acknowledged, pending: [], reason: 'complete' as const };
 }

@@ -33,7 +33,6 @@ const mark = {
     recordedAt,
     source: 'admin',
     attendanceValueDefId: '01920000-0000-7000-8000-000000007f07',
-    attendanceNote: 'synthetic-sensitive',
   },
 };
 
@@ -46,6 +45,10 @@ test('restore checks the full partition, command source, clock and key reuse bef
     { ...answer, input: { ...answer.input, recordedAt: undefined } },
     { ...answer, input: { ...answer.input, source: 'automation' } },
     { ...mark, input: { ...mark.input, source: 'import' } },
+    {
+      ...mark,
+      input: { ...mark.input, attendanceNote: 'synthetic-sensitive' },
+    },
   ])
     expect(() => participationQueue([mark, entry])).toThrow(
       /^Invalid offline participation queue\.$/,
@@ -81,7 +84,7 @@ test('account switch and server denial stop subsequent writes', async () => {
   const session = vi.fn().mockReturnValueOnce(current()).mockReturnValue(null);
   expect(
     await replayParticipation([answer, mark], { current: session, dispatch }),
-  ).toMatchObject({ reason: 'denied', pending: [mark] });
+  ).toMatchObject({ reason: 'discard', pending: [], acknowledged: [] });
   expect(dispatch).toHaveBeenCalledTimes(1);
   for (const [reply, reason] of [
     ['denied', 'denied'],
@@ -93,4 +96,27 @@ test('account switch and server denial stop subsequent writes', async () => {
     ).toMatchObject({ reason, pending: [answer, mark] });
     expect(send).toHaveBeenCalledTimes(1);
   }
+});
+
+test('sign-out and loss of org access discard pending data even with a late failure', async () => {
+  const discard = { reason: 'discard', pending: [], acknowledged: [] };
+  const dispatch = vi.fn(() => Promise.resolve('revoked'));
+  expect(
+    await replayParticipation([answer, mark], {
+      current: () => ({ orgId, credentialId: orgPersonId }),
+      dispatch,
+    }),
+  ).toEqual(discard);
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(
+    await replayParticipation([answer, mark], { current, dispatch }),
+  ).toEqual(discard);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  const session = vi.fn().mockReturnValueOnce(current()).mockReturnValue(null);
+  expect(
+    await replayParticipation([answer], {
+      current: session,
+      dispatch: () => Promise.reject(new Error('synthetic offline')),
+    }),
+  ).toEqual(discard);
 });
