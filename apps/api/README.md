@@ -215,6 +215,24 @@ These initial values are for synthetic evaluation. The limits bound intentional 
 | Zero tolerance | 1, 1, 2, 1, 1, 1 | 4 | 65 s | 0 s | 1,840 micro-USD |
 | Defaults | 2, 2, 2, 1 | 3 | 45 s | 60 s | 1,340 micro-USD |
 
+### Local activation and queue recovery (#123, #126)
+
+[The in-process adapter](src/run-worker.ts) requires explicit local imports and an isolated local development environment. It supplies the registered tasks and product crons to [the activation driver](src/jobs/activation.ts). No CLI command or hosted service starts it by default. It supplies no mail sender. Use only synthetic fixtures and an isolated queue. Local connector traffic still needs the guarded client.
+
+- Reconcile serially on changes, alarms and recovery. Supply a fresh trusted snapshot of committed work for the pool. Include task name, org ID, current queue eligibility time, attempt count and limit, claim and cancellation flags, urgency, latest safe wake for this attempt and any explicit tolerance. Scheduled jobs also carry their original fire instant and a null org ID. These are directory metadata. Never pass payloads, addresses, credentials or URLs. The driver retains only lifecycle state between snapshots.
+- Skip unregistered, claimed, cancelled and exhausted occurrences. Reject a cron with a queue time before its scheduled instant. A shared drain could otherwise claim it early. A delayed retry keeps its new queue time. Source checks, fetches, mapping and commits bypass batching. Cleanup and scheduled work use the urgency and timing supplied by their owners.
+- Replace the alarm with the returned `checkAt`. A successful drain asks for immediate reconciliation because jobs may have spawned follow-up work. A failed drain gives a fixed error. Reconcile again from authoritative state after failure. Coalesce changes during a drain and supply them on the next call. The driver rejects overlapping calls.
+- One admitted cohort runs the existing `--once` path, including separate role checks, queue claims, guarded connectors and command authorization. Graphile controls dispatch order and may claim additional eligible jobs. The worker opens and closes the local pools on each drain. The logical idle grace controls admission only. Durable discovery, periodic enqueueing, fair physical dispatch, connection reuse and hosted cost remain unverified.
+
+[The Postgres exercise](src/jobs/activation-queue.test.ts) uses a prequeued notification tick and synthetic import. The interactive request wakes both, then a failed fetch triggers real Graphile backoff. Advancing the synthetic clock past a missed wake completes mapping without rewriting the retry row. Cancellation cleans up only the affected tenant’s snapshots. [The local worker test](src/worker-imports.test.ts) exercises the adapter through the normal startup checks.
+
+[The eight-job simulation](src/jobs/activation.test.ts) uses the same service time, suspension and synthetic rates as the planner trace above. It includes a source check arriving two seconds after a scheduled tick. Both interactive jobs have zero admission delay. The modeled cost counts busy and idle worker seconds plus database wakeups. It excludes provider startup time, queue discovery, storage and network charges.
+
+| Policy | Jobs per worker wake | Database wakes | Worker idle | Maximum admission delay | Estimated cost before credits |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Zero tolerance | 1, 1, 2, 1, 1, 2 | 4 | 66 s | 0 s | 1,880 micro-USD |
+| Planner defaults | 2, 2, 2, 2 | 3 | 45 s | 60 s | 1,360 micro-USD |
+
 ### Local imports
 
 The [worker](src/run-worker.ts) registers all five [import handlers](src/jobs/imports.ts) alongside its existing tasks only when `TACTUS_IMPORT_WORKER=local` and `TACTUS_ENV=local` are explicit. Both worker modes use the normal `tactus_app` pool for commands. Invalid local settings stop startup before either pool opens. Leave this feature off in Compose, previews and hosted environments.

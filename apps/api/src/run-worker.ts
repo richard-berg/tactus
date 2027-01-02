@@ -10,7 +10,11 @@ import type {
 import { createJobRunner } from '@tactus/commands/jobs';
 import type { NotifyConfig, ReportKindRegistry } from '@tactus/notify';
 import { checkRolePosture, type RoleKey } from '@tactus/db';
-import { importFlagsFromEnv } from '@tactus/import/api';
+import {
+  defaultImportRegistration,
+  importFlagsFromEnv,
+  importSchemaRegistry,
+} from '@tactus/import/api';
 import type { Logger, Message } from '@tactus/observability';
 import { run, runOnce, type WorkerEvents } from 'graphile-worker';
 import { Pool } from 'pg';
@@ -19,6 +23,7 @@ import {
   authBootstrapCron,
   parseBootstrapEmails,
 } from './jobs/auth-bootstrap.ts';
+import { createWorkerActivation } from './jobs/activation.ts';
 import { deadJobsCron } from './jobs/dead-jobs.ts';
 
 const DatabaseUrl = z.string().regex(/^postgres(ql)?:\/\/./);
@@ -47,6 +52,50 @@ interface WorkerOptions {
   signals: Pick<EventEmitter, 'once' | 'off'>;
   taskHandlers: readonly TaskHandler[];
   cronHandlers: readonly CronHandler[];
+}
+
+/**
+ * In-process adapter for isolated local imports. No CLI or service enables
+ * this automatically. Keep the normal role checks and Graphile claim path.
+ * An activation drains all eligible work and schedules no additional crons.
+ */
+export function createLocalWorkerActivation(
+  options: Omit<WorkerOptions, 'args' | 'sendNotification'>,
+) {
+  const local: WorkerOptions = {
+    env: { ...options.env },
+    args: ['--once'],
+    clock: options.clock,
+    log: options.log,
+    signals: options.signals,
+    taskHandlers: [...options.taskHandlers],
+    cronHandlers: [...options.cronHandlers],
+    ...(options.reports && { reports: options.reports }),
+    ...(options.notifyConfig && { notifyConfig: options.notifyConfig }),
+    ...(options.reportFailure && { reportFailure: options.reportFailure }),
+  };
+  const settings = parseSettings(local);
+  if (
+    'problem' in settings ||
+    settings.importMode !== 'local' ||
+    local.env.TACTUS_ENV !== 'local'
+  )
+    throw new TypeError('local worker activation requires local imports');
+  const { tasks } = importSchemaRegistry(
+    defaultImportRegistration(settings.importFlags),
+  );
+  return createWorkerActivation({
+    clock: local.clock,
+    taskHandlers: [
+      ...local.taskHandlers,
+      ...Object.values(tasks).map((task) => ({ task })),
+    ],
+    cronHandlers: local.cronHandlers,
+    async drain() {
+      if ((await runWorker(local)) !== 0)
+        throw new Error('local worker failed');
+    },
+  });
 }
 
 /** The settings, or the literal message for the first bad one. */

@@ -41,7 +41,11 @@ import {
 } from '@tactus/test-db/fixtures';
 import { Pool } from 'pg';
 import { expect, test, vi } from 'vitest';
-import { parseSettings, runWorker } from './run-worker.ts';
+import {
+  createLocalWorkerActivation,
+  parseSettings,
+  runWorker,
+} from './run-worker.ts';
 
 // The only transport in this file is the synthetic in-process ChoirGenius site.
 vi.mock(import('@tactus/http-guard'), async (original) => ({
@@ -171,6 +175,19 @@ dbTest(
     expect(failures).toEqual([]);
   },
 );
+
+test('on-demand imports require explicit local mode and an isolated local environment', () => {
+  const options = worker();
+  for (const env of [
+    { ...urls, TACTUS_ENV: 'local' },
+    { ...urls, TACTUS_ENV: 'staging', TACTUS_IMPORT_WORKER: 'local' },
+    { ...urls, TACTUS_ENV: 'production', TACTUS_IMPORT_WORKER: 'local' },
+  ]) {
+    expect(() => createLocalWorkerActivation({ ...options, env })).toThrow(
+      'local worker activation requires local imports',
+    );
+  }
+});
 
 test('unsafe local mode fails before opening either pool and omits input values', async () => {
   await using dir = await mkdtempDisposable(join(tmpdir(), 'tactus-import-'));
@@ -306,16 +323,35 @@ dbTest(
           "select task_identifier, attempts from graphile_worker.jobs where task_identifier like 'import.%' order by id",
         )
       ).rows;
+    const activate = createLocalWorkerActivation({ ...options, env });
     const once = async (mode?: string) => {
       await db.query(
         "update graphile_worker._private_jobs set run_at=now()-interval '1 second'",
       );
-      const result = await runWorker({
-        ...options,
-        env: { ...env, TACTUS_IMPORT_WORKER: mode },
-      });
+      if (mode === 'local') {
+        const pending = await queued();
+        const activation = await activate(
+          pending.map(({ task_identifier: task, attempts }) => ({
+            task,
+            attempts,
+            maxAttempts: 3,
+            locked: false,
+            cancelled: false,
+            orgId: ORG_A,
+            runAt: options.clock.now(),
+            wakeBy: options.clock.now().add({ minutes: 1 }),
+            urgency: 'normal',
+          })),
+        );
+        expect(activation.batch).toHaveLength(pending.length);
+      } else {
+        const result = await runWorker({
+          ...options,
+          env: { ...env, TACTUS_IMPORT_WORKER: mode },
+        });
+        expect(result).toBe(0);
+      }
       expect(failures).toEqual([]);
-      expect(result).toBe(0);
     };
     await once();
     await once('off');
