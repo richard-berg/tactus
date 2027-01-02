@@ -138,3 +138,55 @@ test('two competing evaluations propose the same conditional write and the losin
   expect(await Promise.all([commit(), commit()])).toEqual([true, false]);
   expect(await commit()).toBe(false);
 });
+
+test('a continuous match cannot recross on adoption or lose an existing reminder', () => {
+  for (const repetition of [
+    { kind: 'recrossing', cooldownSeconds: 10 },
+    { kind: 'recurring', intervalSeconds: 10 },
+  ] as const) {
+    const current = { ...sample, repetition };
+    const initial = planAttendanceAction(at(), current, null);
+    const changed = { ...current, versionId: id(7), sequence: 2 };
+    const adopted = planAttendanceAction(
+      at(10),
+      { ...changed, source: 'adoption' },
+      initial?.next ?? null,
+    );
+    expect(adopted?.intent).toBeNull();
+    expect(adopted?.next.awaitingConfirmation).toBeNull();
+    const next = { ...changed, sequence: 3 };
+    expect(
+      planAttendanceAction(
+        at(11),
+        { ...next, source: 'confirmation' },
+        adopted?.next ?? null,
+      ),
+    ).toBeNull();
+    expect(
+      Boolean(
+        planAttendanceAction(at(11), next, adopted?.next ?? null)?.intent,
+      ),
+    ).toBe(repetition.kind === 'recurring');
+  }
+});
+
+test('an outstanding hold follows a superseding adoption', () => {
+  const held = planAttendanceAction(
+    at(),
+    { ...sample, source: 'adoption' },
+    null,
+  );
+  const next = planAttendanceAction(
+    at(1),
+    { ...sample, versionId: id(7), sequence: 2, source: 'adoption' },
+    held?.next ?? null,
+  );
+  expect(next?.next.awaitingConfirmation).toBe(id(7));
+  expect(
+    planAttendanceAction(
+      at(2),
+      { ...sample, source: 'confirmation', sequence: 3 },
+      next?.next ?? null,
+    ),
+  ).toBeNull();
+});

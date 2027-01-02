@@ -105,12 +105,13 @@ export function planAttendanceAction(
   const awaitingConfirmation =
     !matched || source === 'confirmation'
       ? null
-      : source === 'adoption'
+      : source === 'adoption' &&
+          (!old?.matched || old.awaitingConfirmation !== null)
         ? versionId
         : (old?.awaitingConfirmation ?? null);
   const crossing = !old?.matched || source === 'confirmation';
   let due = false;
-  if (matched && !awaitingConfirmation) {
+  if (source !== 'adoption' && matched && !awaitingConfirmation) {
     if (!last) due = crossing;
     else if (repeat.kind !== 'once') {
       const seconds =
