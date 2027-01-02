@@ -83,17 +83,25 @@ export const drills = {
 } as const satisfies Record<string, readonly Step[]>;
 
 const revision = z.string().regex(/^(?!0{40}$)[a-f0-9]{40}$/);
+export const additionSource = z.enum(['admin', 'import']);
 const evidence = z.strictObject({
+  additionSource: additionSource.optional(),
   revision,
   traces: z.record(z.string(), z.unknown()),
 });
 
 /** Only emit fixed control identifiers. Raw event data and parse errors are private. */
-export function checkSesEvidence(candidate: unknown, input: unknown) {
+export function checkSesEvidence(
+  candidate: unknown,
+  input: unknown,
+  expectedAdditionSource?: unknown,
+) {
   const result = evidence.safeParse(input);
   if (
     !result.success ||
     result.data.revision !== candidate ||
+    (expectedAdditionSource !== undefined &&
+      result.data.additionSource !== expectedAdditionSource) ||
     Object.keys(result.data.traces).some((key) => !Object.hasOwn(drills, key))
   ) {
     throw new Error('Invalid SES drill evidence.');
@@ -111,7 +119,7 @@ export function checkSesEvidence(candidate: unknown, input: unknown) {
 if (import.meta.main) {
   try {
     const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
-    const report = checkSesEvidence(process.argv[2], input);
+    const report = checkSesEvidence(process.argv[2], input, process.argv[3]);
     console.log(JSON.stringify(report));
     if (!report.complete) process.exitCode = 1;
   } catch {

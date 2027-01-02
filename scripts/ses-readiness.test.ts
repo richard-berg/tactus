@@ -110,3 +110,18 @@ test.each([
     );
   },
 );
+
+test('the addition source can be required when verifying separate evidence reports', () => {
+  const revision = 'b'.repeat(40);
+  const input = { revision, additionSource: 'admin', traces: drills };
+  expect(checkSesEvidence(revision, input, 'admin').complete).toBe(true);
+  for (const [report, expected] of [
+    [input, 'import'],
+    [{ revision, traces: drills }, 'admin'],
+    [{ ...input, additionSource: 'synthetic-private-source' }, undefined],
+  ]) {
+    expect(() => checkSesEvidence(revision, report, expected)).toThrow(
+      'Invalid SES drill evidence.',
+    );
+  }
+});
