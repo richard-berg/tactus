@@ -257,7 +257,7 @@ CloudWatch groups events by the [SES configuration set auto-tag](https://docs.aw
 
 ## Deploys
 
-**Approved target (#45, #386).** Use [tag-driven releases](../docs/decisions/2027-01-02-operator-decisions.md#infrastructure-and-releases). Keep the trusted workflow revision from the selected verified main commit. Validate tag authority, provenance, scale results, current scan, schema compatibility and staging proof against the exact candidate. Reuse the verified digest for promotion. Run the full pipeline for direct stable tags. Require operator approval for production. Preserve previous stable compatibility.
+**Approved target (#45, #386).** Use [tag-driven releases](../docs/decisions/2027-01-02-operator-decisions.md#infrastructure-and-releases). Run privileged automation from reviewed main, independently of the selected release commit. Validate tag authority, provenance, scale results, current scan, schema compatibility and staging proof against the exact candidate. Reuse the verified digest for promotion. Run the full pipeline for direct stable tags. Require operator approval for production. Preserve previous stable compatibility.
 
 
 **Offline proposal for #45.** No application deployment or database bootstrap workflow is enabled. The [release checks](../scripts/deploy-release.ts) read local files and supplied observations only. They cannot verify GitHub approvals, attestations, project ownership or live state themselves. The checked-in inventory deliberately blocks both deployment targets. `infra/deploy.sh` is for OpenTofu only.
