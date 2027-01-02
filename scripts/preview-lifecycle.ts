@@ -36,7 +36,7 @@ const admission = image.extend({
 const sameRevision = (
   a: z.infer<typeof revision>,
   b: z.infer<typeof revision>,
-) => a.pr === b.pr && a.head === b.head && a.repositoryId === b.repositoryId;
+) => a.pr === b.pr && a.head === b.head;
 
 function userFacing(path: string) {
   if (
